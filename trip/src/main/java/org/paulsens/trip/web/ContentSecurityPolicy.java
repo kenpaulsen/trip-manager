@@ -44,9 +44,13 @@ public final class ContentSecurityPolicy {
         // Mojarra and PrimeFaces render inline scripts and on* handlers, and both evaluate the scripts an ajax
         // partial response carries (unsafe-eval). The foreign scripts a page loads are Stripe.js (plus its
         // performance sub-origins), the analytics tag, and the Flickr album embed on the old microsite trip pages
-        // (embedr's loader on embedr.flickr.com pulls its widget from widgets.flickr.com).
+        // (embedr's loader on embedr.flickr.com pulls its widget from widgets.flickr.com). wasm-unsafe-eval lets
+        // the profile page's background removal compile its WebAssembly runtime (served from 'self'); today
+        // unsafe-eval already covers that, but it is named on its own so dropping unsafe-eval later cannot
+        // silently break the feature.
         policy.add("script-src 'self' 'unsafe-inline' 'unsafe-eval' https://js.stripe.com https://*.js.stripe.com"
-                + " https://www.googletagmanager.com https://embedr.flickr.com https://widgets.flickr.com");
+                + " https://www.googletagmanager.com https://embedr.flickr.com https://widgets.flickr.com"
+                + " 'wasm-unsafe-eval'");
         // PrimeFaces writes style attributes everywhere (unsafe-inline). A trip page's own stylesheets are media
         // library rows the CDN serves in production, and a designer's sheet @imports a font service (the mir
         // summerfest page pulls League Spartan and Playfair Display from Google Fonts), so any https stylesheet

@@ -38,3 +38,10 @@ paths:
   message now references them, so a manual restore copies the objects to fresh keys first. A direct write to the
   media table needs a cache clear: `MediaDAO.getAllMedia` reads the whole-table hash even on `Cached.NO` paths
   (`PhotoChatCommands.mediaFor` answers "Photo not found."). Uploads log nothing on success.
+- **Profile background removal runs in the BROWSER** (since 2026-11-29;
+  `../medjugorje/webapp/resources/trip-js/bgRemove.js`, U^2-Net small under ONNX Runtime Web, both vendored in
+  `trip-js/vendor/`). `ProfilePhotoCommands.startBgRemoval` only parks the slot's current picture and re-serves it
+  SAME-ORIGIN (`/profile-photos/preview/{token}`: a CDN image would taint the canvas), and `applyBackground` stores the
+  posted PNG data URL through `processProfile` like any upload (size-capped before decoding). Never bring model
+  inference back onto the server: the onnxruntime jar was 93 MB and ~283 MiB of native memory per session on a single
+  task with an OOM history (medjugorje#186).

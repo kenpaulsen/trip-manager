@@ -101,17 +101,41 @@ public class ProfilePhotoServletTest {
         Mockito.verify(resp).setHeader("Cache-Control", "private, no-store");
     }
 
-    /** Background-removal cutouts are PNGs; the preview endpoint must say so or the canvas draws garbage. */
+    /**
+     * The background dialog reads the slot's own picture from here into its canvas (same-origin, so the canvas
+     * stays readable): served as the JPEG it is, privately, to the session that parked it.
+     */
     @Test
-    public void bgCutoutPreviewsServeAsPng() throws IOException {
-        final PendingUploads.Pending cutout = pending.put(new byte[] {7},
+    public void bgSourcePreviewsServeAsJpeg() throws IOException {
+        final PendingUploads.Pending source = pending.put(new byte[] {7},
                 new PhotoProcessor.PreviewImage(new byte[] {8}, 512, 512, 512, 512), "me",
                 org.paulsens.trip.action.ProfilePhotoCommands.BG_PURPOSE, "p1#2");
         signIn("me");
-        Mockito.when(req.getPathInfo()).thenReturn("/preview/" + cutout.token());
+        Mockito.when(req.getPathInfo()).thenReturn("/preview/" + source.token());
         servlet.doGet(req, resp);
         Assert.assertEquals(out.toByteArray(), new byte[] {8});
-        Mockito.verify(resp).setContentType("image/png");
+        Mockito.verify(resp).setContentType("image/jpeg");
+        Mockito.verify(resp).setHeader("Cache-Control", "private, no-store");
+    }
+
+    /**
+     * Unwired (as the container builds it), the servlet must read the SAME shared store the beans park into:
+     * a private instance would 404 every background-dialog source picture and every crop preview.
+     */
+    @Test
+    public void anUnwiredServletReadsTheSharedPendingStore() throws IOException {
+        final PendingUploads.Pending source = PendingUploads.getPendingUploads().put(new byte[] {7},
+                new PhotoProcessor.PreviewImage(new byte[] {6}, 512, 512, 512, 512), "me",
+                org.paulsens.trip.action.ProfilePhotoCommands.BG_PURPOSE, "p1#1");
+        try {
+            final ProfilePhotoServlet unwired = new ProfilePhotoServlet();
+            signIn("me");
+            Mockito.when(req.getPathInfo()).thenReturn("/preview/" + source.token());
+            unwired.doGet(req, resp);
+            Assert.assertEquals(out.toByteArray(), new byte[] {6});
+        } finally {
+            PendingUploads.getPendingUploads().consume(source.token());
+        }
     }
 
     @Test

@@ -833,33 +833,6 @@ public final class PhotoProcessor {
         return src.getColorModel().hasAlpha() ? BufferedImage.TYPE_INT_ARGB : BufferedImage.TYPE_INT_RGB;
     }
 
-    /**
-     * A background-removal result made storable: the RGBA cutout drawn over a solid color, as a
-     * {@link #PROFILE_SIZE}-square JPEG. The cutout's alpha does the blending; nothing else is touched.
-     */
-    public static byte[] compositeOnColor(final byte[] rgbaPng, final int rgb) {
-        final BufferedImage cutout;
-        try {
-            cutout = ImageIO.read(new ByteArrayInputStream(rgbaPng));
-        } catch (final IOException ex) {
-            throw new PhotoRejectedException(Text.get("server.photos.cutoutUnreadable"), ex);
-        }
-        if (cutout == null) {
-            throw new PhotoRejectedException(Text.get("server.photos.cutoutUnreadable"));
-        }
-        final BufferedImage out = new BufferedImage(PROFILE_SIZE, PROFILE_SIZE, BufferedImage.TYPE_INT_RGB);
-        final Graphics2D g = out.createGraphics();
-        try {
-            g.setColor(new Color(rgb));
-            g.fillRect(0, 0, PROFILE_SIZE, PROFILE_SIZE);
-            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-            g.drawImage(cutout, 0, 0, PROFILE_SIZE, PROFILE_SIZE, null);
-        } finally {
-            g.dispose();
-        }
-        return encodeJpeg(out, FULL_JPEG_QUALITY);
-    }
-
     /** JPEG has no alpha: transparent sources are composited onto white first, not left to the encoder. */
     static byte[] encodeJpeg(final BufferedImage img, final float quality) {
         final BufferedImage opaque = img.getColorModel().hasAlpha() ? flattenOntoWhite(img) : img;

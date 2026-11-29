@@ -12,7 +12,7 @@ layer. The ONLY `CompletableFuture` in the main tree is Lettuce's, consumed insi
 interruptible await point; `ArchitectureTest` greps these invariants into the build (no CF import elsewhere, no future
 `join()`, no cached platform pools). There is deliberately no `maxThreads`-style cap: admission control lives where load
 lands -- the DynamoDB connection pool (200), the two Lettuce request queues (5000 foreground / 500 background via
-`CacheLane`), `RefreshPermits`, and per-feature gates (e.g. `BackgroundRemover.GATE`).
+`CacheLane`), `RefreshPermits`, and per-feature gates (e.g. `DecodeBudget` for image work).
 
 - Fan-out uses `StructuredTaskScope` (a preview API -- `--enable-preview` is set in the compiler args, the
   surefire argLine, the container's `CATALINA_OPTS` AND `ci/buildspec-integtest.yml`): trip-event resolve,
@@ -27,9 +27,10 @@ lands -- the DynamoDB connection pool (200), the two Lettuce request queues (500
 - Never run caller code on a Lettuce/Netty event loop (pub/sub listeners hand off to a fresh virtual thread)
   and never block a request on delivery backends: the audit sinks queue to dedicated daemon writer threads.
 - The few remaining platform threads are ones we cannot make virtual: Lettuce's Netty event loops, the AWS
-  SDK's Apache client internals, the dedicated `bg-remover-inference` thread, and the shutdown hook. Native (JNI)
-  or long CPU-bound work never runs on a request virtual thread: JNI pins its carrier, the scheduler does not
-  compensate, and a 1-vCPU container may have ONE carrier, so one inference froze every request. The audit-sink
+  SDK's Apache client internals, and the shutdown hook. Native (JNI) or long CPU-bound work never runs on a request
+  virtual thread: JNI pins its carrier, the scheduler does not compensate, and a 1-vCPU container may have ONE
+  carrier, so one ONNX inference (the server-side background remover, moved into the browser 2026-11-29) froze
+  every request. The audit-sink
   writers and the `ChatDigestScheduler` and `ReminderScheduler` (`trip-reminders`) timer threads are virtual, as is
   the metrics publisher (`TripMetrics`, our own minute-aligned scheduler on `TripThreads.factory()`, so its
   once-a-minute Valkey writes ride the BACKGROUND lane; Micrometer's own `start()` is never called; `docs/metrics.md`). The AWS SDK's `PoolMetricPublisher` runs inside every

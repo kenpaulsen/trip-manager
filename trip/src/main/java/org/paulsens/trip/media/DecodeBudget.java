@@ -6,8 +6,7 @@ import java.util.function.Supplier;
 import org.paulsens.trip.i18n.Text;
 
 /**
- * Bounds the memory that decoded images hold AT ONCE across the whole process, the way
- * {@link BackgroundRemover}'s gate bounds inference.
+ * Bounds the memory that decoded images hold AT ONCE across the whole process.
  *
  * <p>The upload byte cap does not bound decoded size: deflate shrinks a single-color 10000x10000 16-bit RGBA
  * PNG to under a megabyte, and it decodes to 800 MB. One such image is refused by {@link #MAX_DECODED_BYTES};

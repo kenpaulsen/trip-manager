@@ -1,14 +1,16 @@
 package org.paulsens.trip.action;
 
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.faces.context.FacesContext;
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
+import java.util.Base64;
 import java.util.Locale;
 import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.i18n.Text;
-import org.paulsens.trip.media.BackgroundRemover;
+import org.paulsens.trip.media.ImageFormat;
 import org.paulsens.trip.media.PendingUploads;
 import org.paulsens.trip.media.PhotoProcessor;
 import org.paulsens.trip.media.PhotoRejectedException;
@@ -37,9 +39,22 @@ public class ProfilePhotoCommands extends PhotoUploadBean {
     /** What a pending profile upload is marked as, so a chat token cannot be finalized as a profile photo. */
     static final String PURPOSE = "profile";
 
-    /** The background-removal dialog's own token key + purpose (its pending entry is a cutout PNG). */
+    /** The background-removal dialog's own token key + purpose (its pending entry is the slot's picture). */
     static final String BG_TOKEN_KEY = "profileBgCutoutToken";
     public static final String BG_PURPOSE = "profileBg";
+
+    /** The request parameter Apply posts the finished picture in, and its one accepted shape. */
+    static final String BG_RESULT_PARAM = "bgResult";
+    /** The request parameter naming the token of the picture the browser cut out (see applyBackground). */
+    static final String BG_TOKEN_PARAM = "bgToken";
+    static final String PNG_DATA_URL = "data:image/png;base64,";
+
+    /**
+     * The largest finished picture accepted. A 512-square RGBA raster is 1 MiB and a PNG of a photo is usually
+     * well under that; the cap keeps the base64 post under Tomcat's 2 MB {@code maxPostSize} with room for the
+     * rest of the page's form.
+     */
+    static final int MAX_BG_RESULT_BYTES = 1_200_000;
 
     @Inject
     private PersonCommands people;
@@ -320,10 +335,15 @@ public class ProfilePhotoCommands extends PhotoUploadBean {
     }
 
     /**
-     * Background removal, step 1 (flag-gated by {@code profile.bgRemoval.enabled}): runs the model over the
-     * slot's current picture and parks the RGBA cutout behind a token. The dialog previews it entirely
-     * client-side (canvas: fill color, draw cutout via the published {@code cutoutUrl}); nothing is stored
-     * until {@link #applyBackground}.
+     * Background removal, step 1 (flag-gated by {@code profile.bgRemoval.enabled}): parks the slot's CURRENT
+     * picture behind a token and publishes {@code sourceUrl}, where the dialog's script reads it. The model runs
+     * in the visitor's browser ({@code resources/trip-js/bgRemove.js} in the pages repo), never here. The
+     * picture is re-served from this site, not from the media CDN, because the script draws it into a canvas
+     * and reads it back: a cross-origin image taints the canvas, and a tainted canvas cannot be read.
+     *
+     * <p>Until 2026-11-29 this step ran U^2-Net under the onnxruntime Java jar here: 93 MB in the WAR, ~283 MiB
+     * of native memory per session, and the headroom guard, idle reaper and dedicated thread that memory
+     * needed on a single task with an OOM history (medjugorje#186).
      */
     public void startBgRemoval(final Person subject, final int slot) {
         if (!mayEdit(caller(), subject) || !bgRemovalEnabled()) {
@@ -337,33 +357,33 @@ public class ProfilePhotoCommands extends PhotoUploadBean {
             publishParam("bgReady", false);
             return;
         }
-        final Optional<byte[]> cutout;
-        try {
-            cutout = removeBackground(current.get());
-        } catch (final PhotoRejectedException ex) {
-            error(Text.get("feedback.photoUploadBean.rejected.photo", ex.getMessage()));
-            publishParam("bgReady", false);
-            return;
-        }
-        if (cutout.isEmpty()) {
-            error(Text.get("feedback.profilePhotoCommands.backgroundBusy"));
-            publishParam("bgReady", false);
-            return;
-        }
-        final PhotoProcessor.PreviewImage preview = new PhotoProcessor.PreviewImage(cutout.get(),
+        final PhotoProcessor.PreviewImage preview = new PhotoProcessor.PreviewImage(current.get(),
                 PhotoProcessor.PROFILE_SIZE, PhotoProcessor.PROFILE_SIZE,
                 PhotoProcessor.PROFILE_SIZE, PhotoProcessor.PROFILE_SIZE);
-        final PendingUploads.Pending pending = pendingUploads().put(cutout.get(), preview,
+        final PendingUploads.Pending pending = pendingUploads().put(current.get(), preview,
                 callerId(), BG_PURPOSE, subject.getId().getValue() + "#" + slot);
         sessionPut(BG_TOKEN_KEY, pending.token());
         publishParam("bgReady", true);
-        publishParam("cutoutUrl", contextPath() + "/profile-photos/preview/" + pending.token());
+        publishParam("bgToken", pending.token());
+        publishParam("sourceUrl", contextPath() + "/profile-photos/preview/" + pending.token());
     }
 
     /**
-     * Background removal, step 2: composites the parked cutout over the chosen color
-     * ({@code viewScope.bgPhotoColor}, the dialog's p:colorPicker) and stores the result as a NEW versioned
-     * key in the same slot -- the original object is replaced only here, on explicit confirm.
+     * Background removal, step 2: the browser's finished picture (the cutout already painted over the chosen
+     * color) arrives as a PNG data URL in the request parameter {@value #BG_RESULT_PARAM}, and is stored as a NEW
+     * versioned key in the slot the token was minted for -- the original object is replaced only here, on
+     * explicit confirm. It is read from the request, never bound into the view: half a megabyte in viewScope
+     * would ride the session.
+     *
+     * <p>Nothing new is trusted. The bytes are a picture this caller could have uploaded to this slot anyway,
+     * and they take the ordinary profile path ({@link PhotoProcessor#processProfile}, under the decode budget),
+     * which re-squares, re-scales and re-encodes them. PNG rather than JPEG from the browser, so the stored
+     * picture is encoded once, as before.
+     *
+     * <p>Apply also posts the token its picture was cut from ({@value #BG_TOKEN_PARAM}), and anything but the
+     * session's latest token is refused. The session holds ONE token, so after a second tab opened the dialog on
+     * another slot, the first tab's picture would otherwise be stored into that other slot, deleting its
+     * previous version.
      */
     public boolean applyBackground(final Person subject) {
         if (!mayEdit(caller(), subject) || !bgRemovalEnabled()) {
@@ -372,8 +392,8 @@ public class ProfilePhotoCommands extends PhotoUploadBean {
             return false;
         }
         final String token = sessionGet(BG_TOKEN_KEY);
-        final Optional<PendingUploads.Pending> found =
-                token == null ? Optional.empty() : pendingUploads().peek(token, callerId());
+        final Optional<PendingUploads.Pending> found = (token == null || !token.equals(requestParam(BG_TOKEN_PARAM)))
+                ? Optional.empty() : pendingUploads().peek(token, callerId());
         final String targetPrefix = subject.getId().getValue() + "#";
         if (found.isEmpty() || !BG_PURPOSE.equals(found.get().purpose())
                 || !found.get().targetId().startsWith(targetPrefix)) {
@@ -382,16 +402,16 @@ public class ProfilePhotoCommands extends PhotoUploadBean {
             return false;
         }
         final PendingUploads.Pending pending = found.get();
-        final Integer rgb = parseColor(viewMap("bgPhotoColor"));
-        if (rgb == null) {
-            error(Text.get("feedback.profilePhotoCommands.pickColor"));
+        final byte[] png = decodedResult(requestParam(BG_RESULT_PARAM));
+        if (png == null) {
+            error(Text.get("feedback.profilePhotoCommands.backgroundResultInvalid"));
             publishParam("bgApplied", false);
             return false;
         }
         final int slot = Integer.parseInt(pending.targetId().substring(targetPrefix.length()));
         final byte[] jpeg;
         try {
-            jpeg = PhotoProcessor.compositeOnColor(pending.original(), rgb);
+            jpeg = processor.processProfile(png, null);
         } catch (final PhotoRejectedException ex) {
             error(Text.get("feedback.photoUploadBean.rejected.photo", ex.getMessage()));
             publishParam("bgApplied", false);
@@ -410,16 +430,26 @@ public class ProfilePhotoCommands extends PhotoUploadBean {
         return true;
     }
 
-    /** Accepts the picker's "#rrggbb" or bare "rrggbb"; anything else is a refusal, not a guess. */
-    static Integer parseColor(final String raw) {
-        if (raw == null) {
+    /**
+     * The PNG inside a {@code data:image/png;base64,} URL, or null for anything else: another scheme or type,
+     * broken base64, bytes that are not a PNG, or more than {@link #MAX_BG_RESULT_BYTES}. The length is checked
+     * BEFORE decoding, so an oversized post costs no second copy.
+     */
+    static byte[] decodedResult(final String dataUrl) {
+        if (dataUrl == null || !dataUrl.startsWith(PNG_DATA_URL)) {
             return null;
         }
-        final String hex = raw.startsWith("#") ? raw.substring(1) : raw;
-        if (!hex.matches("[0-9a-fA-F]{6}")) {
+        final String body = dataUrl.substring(PNG_DATA_URL.length());
+        if (body.length() > (MAX_BG_RESULT_BYTES + 2) / 3 * 4) {
             return null;
         }
-        return Integer.parseInt(hex, 16);
+        final byte[] bytes;
+        try {
+            bytes = Base64.getDecoder().decode(body);
+        } catch (final IllegalArgumentException ex) {
+            return null;
+        }
+        return ImageFormat.detect(bytes).filter(ImageFormat.PNG::equals).isPresent() ? bytes : null;
     }
 
     /**
@@ -441,9 +471,10 @@ public class ProfilePhotoCommands extends PhotoUploadBean {
         return ScopeUtil.getInstance().getViewMap("person");
     }
 
-    /** Seam: the model call -- a test substitutes a canned cutout so inference is not a unit-test concern. */
-    protected Optional<byte[]> removeBackground(final byte[] source) {
-        return BackgroundRemover.cutout(source);
+    /** Seam: one request parameter (the dialog's plain {@code bgResult} and {@code bgToken} inputs); tests override. */
+    protected String requestParam(final String name) {
+        final FacesContext ctx = FacesContext.getCurrentInstance();
+        return ctx == null ? null : ctx.getExternalContext().getRequestParameterMap().get(name);
     }
 
     /** Seam: the feature flag ({@code KnownSettings.PROFILE_BG_REMOVAL_ENABLED}); tests override. */

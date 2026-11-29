@@ -3,7 +3,11 @@ package org.paulsens.trip.action;
 import jakarta.faces.component.UIComponent;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.lang.reflect.Field;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
 import javax.imageio.ImageIO;
@@ -29,9 +33,8 @@ public class ProfilePhotoCommandsTest {
     private final Map<String, Object> viewMap = new HashMap<>();
     private final Map<String, Object> params = new HashMap<>();
     private final java.util.List<Boolean> outcomes = new java.util.ArrayList<>();
+    private final Map<String, String> requestParams = new HashMap<>();
     private boolean bgFlagOn;
-    private boolean bgThrow;
-    private byte[] cannedCutout;
     private Person subject;
     private Caller caller;
     private PersonCommands people;
@@ -45,9 +48,8 @@ public class ProfilePhotoCommandsTest {
         viewMap.clear();
         params.clear();
         outcomes.clear();
+        requestParams.clear();
         bgFlagOn = false;
-        bgThrow = false;
-        cannedCutout = null;
         subject = new Person();
         caller = callerFor(subject.getId(), false);
         people = Mockito.mock(PersonCommands.class);
@@ -100,11 +102,8 @@ public class ProfilePhotoCommandsTest {
             }
 
             @Override
-            protected java.util.Optional<byte[]> removeBackground(final byte[] source) {
-                if (bgThrow) {
-                    throw new org.paulsens.trip.media.PhotoRejectedException("canned rejection");
-                }
-                return java.util.Optional.ofNullable(cannedCutout);
+            protected String requestParam(final String name) {
+                return requestParams.get(name);
             }
         };
         set("people", people);
@@ -386,6 +385,7 @@ public class ProfilePhotoCommandsTest {
             fc.when(jakarta.faces.context.FacesContext::getCurrentInstance).thenReturn(ctx);
             final Map<String, Object> sess = new HashMap<>();
             Mockito.when(ctx.getExternalContext().getSessionMap()).thenReturn(sess);
+            Mockito.when(ctx.getExternalContext().getRequestParameterMap()).thenReturn(Map.of("bgResult", "x"));
             final org.primefaces.PrimeFaces pf =
                     Mockito.mock(org.primefaces.PrimeFaces.class, Mockito.RETURNS_DEEP_STUBS);
             pfs.when(org.primefaces.PrimeFaces::current).thenReturn(pf);
@@ -396,6 +396,7 @@ public class ProfilePhotoCommandsTest {
             Assert.assertEquals(sess.get("k"), "v");
             bare.sessionPut("k", null);
             Assert.assertFalse(sess.containsKey("k"));
+            Assert.assertEquals(bare.requestParam("bgResult"), "x");
 
             bare.publishOutcome(true);
             Mockito.verify(pf.ajax()).addCallbackParam("cropStored", true);
@@ -419,85 +420,92 @@ public class ProfilePhotoCommandsTest {
         bare.publishOutcome(true);
         bare.publishParam("bgReady", true);
         Assert.assertFalse(bare.bgRemovalEnabled(), "No injected config means the flag reads off");
-        // The model may load only with enough free memory; pinned, so the answer depends on the classpath alone.
-        org.paulsens.trip.media.BackgroundRemoverHooks.reset();
-        org.paulsens.trip.media.BackgroundRemoverHooks.roomy();
-        try {
-            Assert.assertEquals(bare.removeBackground(PhotoFixtures.jpeg(64, 64)).isPresent(),
-                    org.paulsens.trip.media.BackgroundRemover.isAvailable(),
-                    "The real seam infers exactly when the model is on the classpath");
-        } finally {
-            org.paulsens.trip.media.BackgroundRemoverHooks.reset();
-        }
+        Assert.assertNull(bare.requestParam("bgResult"), "No context means no request parameter");
     }
 
     private static CroppedImage crop(final int left, final int top, final int width, final int height) {
         return new CroppedImage(null, null, left, top, width, height);
     }
 
-    // --- background replacement ---
+    // --- background replacement (the model runs in the browser; the server parks and stores) ---
 
-    private byte[] transparentLeftRedRight() {
-        final java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(100, 100,
-                java.awt.image.BufferedImage.TYPE_INT_ARGB);
-        for (int y = 0; y < 100; y++) {
-            for (int x = 50; x < 100; x++) {
-                img.setRGB(x, y, 0xFFFF0000);
+    /** The browser's finished picture: blue on the left half, red on the right, as Apply posts it. */
+    private static String finishedPicture(final int size) {
+        final BufferedImage img = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+        for (int y = 0; y < size; y++) {
+            for (int x = 0; x < size; x++) {
+                img.setRGB(x, y, x < size / 2 ? 0xFF3366FF : 0xFFFF0000);
             }
         }
-        final java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        return ProfilePhotoCommands.PNG_DATA_URL + Base64.getEncoder().encodeToString(png(img));
+    }
+
+    private static byte[] png(final BufferedImage img) {
+        final ByteArrayOutputStream out = new ByteArrayOutputStream();
         try {
             ImageIO.write(img, "png", out);
-        } catch (final java.io.IOException ex) {
-            throw new java.io.UncheckedIOException(ex);
+        } catch (final IOException ex) {
+            throw new UncheckedIOException(ex);
         }
         return out.toByteArray();
     }
 
+    private void slotTwoHoldsAPicture() {
+        Mockito.when(profilePhotos.currentBytes(subject.getId().getValue(), 2))
+                .thenReturn(java.util.Optional.of(SLOT_PICTURE));
+    }
+
+    private static final byte[] SLOT_PICTURE = PhotoFixtures.jpeg(512, 512);
+
     @Test
     public void bgRemovalIsRefusedWhenTheFlagIsOff() {
-        cannedCutout = transparentLeftRedRight();
-        Mockito.when(profilePhotos.currentBytes(subject.getId().getValue(), 1))
-                .thenReturn(java.util.Optional.of(PhotoFixtures.jpeg(512, 512)));
-        bean.startBgRemoval(subject, 1);
+        slotTwoHoldsAPicture();
+        bean.startBgRemoval(subject, 2);
         Assert.assertEquals(params.get("bgReady"), Boolean.FALSE);
         Assert.assertFalse(session.containsKey("profileBgCutoutToken"));
     }
 
     @Test
-    public void bgRemovalParksTheCutoutAndPublishesItsUrl() {
+    public void bgRemovalParksTheSlotsPictureAndPublishesItsSameOriginUrl() {
         bgFlagOn = true;
-        cannedCutout = transparentLeftRedRight();
-        Mockito.when(profilePhotos.currentBytes(subject.getId().getValue(), 2))
-                .thenReturn(java.util.Optional.of(PhotoFixtures.jpeg(512, 512)));
+        slotTwoHoldsAPicture();
         bean.startBgRemoval(subject, 2);
         Assert.assertEquals(params.get("bgReady"), Boolean.TRUE);
         final String token = session.get("profileBgCutoutToken");
         Assert.assertNotNull(token);
-        Assert.assertEquals(params.get("cutoutUrl"), "/profile-photos/preview/" + token);
-        Assert.assertEquals(pendingUploads.peek(token, subject.getId().getValue()).orElseThrow().purpose(),
-                "profileBg");
+        Assert.assertEquals(params.get("sourceUrl"), "/profile-photos/preview/" + token);
+        Assert.assertEquals(params.get("bgToken"), token);
+        // What the dialog's script posts back with Apply.
+        requestParams.put("bgToken", token);
+        final PendingUploads.Pending parked = pendingUploads.peek(token, subject.getId().getValue()).orElseThrow();
+        Assert.assertEquals(parked.purpose(), "profileBg");
+        Assert.assertEquals(parked.targetId(), subject.getId().getValue() + "#2");
+        // The servlet serves previewJpeg; it must be the slot's own picture, untouched, for the canvas to read.
+        Assert.assertEquals(parked.previewJpeg(), SLOT_PICTURE);
     }
 
     @Test
-    public void bgRemovalReportsBusyAndEmptySlots() {
+    public void bgRemovalReportsAnEmptySlotAndAStrangerIsRefused() {
         bgFlagOn = true;
         Mockito.when(profilePhotos.currentBytes(subject.getId().getValue(), 1))
                 .thenReturn(java.util.Optional.empty());
         bean.startBgRemoval(subject, 1);
         Assert.assertEquals(params.get("bgReady"), Boolean.FALSE, "Empty slot");
 
-        Mockito.when(profilePhotos.currentBytes(subject.getId().getValue(), 1))
-                .thenReturn(java.util.Optional.of(PhotoFixtures.jpeg(512, 512)));
-        cannedCutout = null;   // the model is busy/unavailable
-        bean.startBgRemoval(subject, 1);
-        Assert.assertEquals(params.get("bgReady"), Boolean.FALSE, "Busy model");
+        // The stranger HAS a picture, so only the permission check can refuse: an empty slot would also refuse.
+        final Person stranger = new Person();
+        Mockito.when(profilePhotos.currentBytes(stranger.getId().getValue(), 2))
+                .thenReturn(java.util.Optional.of(SLOT_PICTURE));
+        bean.startBgRemoval(stranger, 2);
+        Assert.assertEquals(params.get("bgReady"), Boolean.FALSE, "Not someone this caller may edit");
+        Assert.assertFalse(session.containsKey("profileBgCutoutToken"));
+        Mockito.verify(profilePhotos, Mockito.never()).currentBytes(stranger.getId().getValue(), 2);
     }
 
     @Test
-    public void applyBackgroundCompositesAndStoresANewVersion() throws Exception {
-        bgRemovalParksTheCutoutAndPublishesItsUrl();
-        viewMap.put("bgPhotoColor", "#3366ff");
+    public void applyBackgroundStoresTheBrowsersPictureAsANewVersion() throws Exception {
+        bgRemovalParksTheSlotsPictureAndPublishesItsSameOriginUrl();
+        requestParams.put("bgResult", finishedPicture(512));
         Mockito.when(profilePhotos.store(ArgumentMatchers.eq(subject.getId().getValue()),
                 ArgumentMatchers.eq(2), ArgumentMatchers.any())).thenReturn(true);
 
@@ -505,33 +513,96 @@ public class ProfilePhotoCommandsTest {
         final ArgumentCaptor<byte[]> jpeg = ArgumentCaptor.forClass(byte[].class);
         Mockito.verify(profilePhotos).store(ArgumentMatchers.eq(subject.getId().getValue()),
                 ArgumentMatchers.eq(2), jpeg.capture());
+        Assert.assertEquals(org.paulsens.trip.media.ImageFormat.detect(jpeg.getValue()).orElseThrow(),
+                org.paulsens.trip.media.ImageFormat.JPEG, "Stored as the ordinary JPEG rendition");
         final BufferedImage decoded = ImageIO.read(new ByteArrayInputStream(jpeg.getValue()));
         Assert.assertEquals(decoded.getWidth(), PhotoProcessor.PROFILE_SIZE);
-        // Left half of the cutout is transparent: the fill color shows through (JPEG-approximately).
+        Assert.assertEquals(decoded.getHeight(), PhotoProcessor.PROFILE_SIZE);
         final int left = decoded.getRGB(50, 256);
-        Assert.assertTrue(((left >> 16) & 0xFF) < 0x80, "Transparent side shows the blue fill: " + left);
+        Assert.assertTrue(((left >> 16) & 0xFF) < 0x80 && (left & 0xFF) > 0xC0, "The browser's blue: " + left);
         Assert.assertEquals(params.get("bgApplied"), Boolean.TRUE);
         Assert.assertFalse(session.containsKey("profileBgCutoutToken"), "Applied consumes the token");
     }
 
     @Test
-    public void applyBackgroundGuards() {
+    public void applyBackgroundRefusesWithoutAParkedPictureOrForSomeoneElse() {
         bgFlagOn = true;
-        Assert.assertFalse(bean.applyBackground(subject), "No parked cutout");
+        requestParams.put("bgResult", finishedPicture(64));
+        Assert.assertFalse(bean.applyBackground(subject), "No parked picture");
 
-        bgRemovalParksTheCutoutAndPublishesItsUrl();
-        viewMap.put("bgPhotoColor", "chartreuse");
-        Assert.assertFalse(bean.applyBackground(subject), "Not a hex color");
-        viewMap.remove("bgPhotoColor");
-        Assert.assertFalse(bean.applyBackground(subject), "No color at all");
-
-        // Another subject cannot apply a cutout parked for someone else (admin editing two people).
+        bgRemovalParksTheSlotsPictureAndPublishesItsSameOriginUrl();
+        // Another subject cannot apply a picture parked for someone else (an admin editing two people).
         caller = callerFor(caller.personId(), true);
-        viewMap.put("bgPhotoColor", "3366ff");
         Assert.assertFalse(bean.applyBackground(new Person()), "Foreign target refused");
+        Assert.assertEquals(params.get("bgApplied"), Boolean.FALSE);
+        Mockito.verify(profilePhotos, Mockito.never()).store(ArgumentMatchers.anyString(),
+                ArgumentMatchers.anyInt(), ArgumentMatchers.any());
     }
 
-    /** A corrupt parked original is a message, not a 500 — and a flag-off apply refuses. */
+    /**
+     * Two tabs: A opens the dialog on slot 2, then B opens it on slot 3, so the session's token is B's. A's
+     * Apply (A's picture, A's token) must not be stored into slot 3, deleting slot 3's previous version.
+     */
+    @Test
+    public void applyFromAStaleDialogIsRefusedRatherThanStoredIntoAnotherSlot() {
+        bgRemovalParksTheSlotsPictureAndPublishesItsSameOriginUrl();
+        final String tabA = requestParams.get("bgToken");
+        Mockito.when(profilePhotos.currentBytes(subject.getId().getValue(), 3))
+                .thenReturn(java.util.Optional.of(SLOT_PICTURE));
+        bean.startBgRemoval(subject, 3);
+        final String tabB = session.get("profileBgCutoutToken");
+        Assert.assertNotEquals(tabB, tabA);
+
+        requestParams.put("bgToken", tabA);
+        requestParams.put("bgResult", finishedPicture(64));
+        Assert.assertFalse(bean.applyBackground(subject), "Tab A's picture, cut from slot 2");
+        requestParams.remove("bgToken");
+        Assert.assertFalse(bean.applyBackground(subject), "No token posted");
+        Assert.assertEquals(params.get("bgApplied"), Boolean.FALSE);
+        Mockito.verify(profilePhotos, Mockito.never()).store(ArgumentMatchers.anyString(),
+                ArgumentMatchers.anyInt(), ArgumentMatchers.any());
+        Assert.assertEquals(session.get("profileBgCutoutToken"), tabB, "Tab B may still apply");
+    }
+
+    @Test
+    public void applyBackgroundRefusesAnythingButAPngDataUrl() {
+        bgRemovalParksTheSlotsPictureAndPublishesItsSameOriginUrl();
+        final String jpegB64 = Base64.getEncoder().encodeToString(PhotoFixtures.jpeg(64, 64));
+        final String[] refused = {
+            null,
+            "",
+            "data:image/jpeg;base64," + jpegB64,
+            "https://example.com/picture.png",
+            ProfilePhotoCommands.PNG_DATA_URL + "not*base64!",
+            ProfilePhotoCommands.PNG_DATA_URL + jpegB64,
+        };
+        for (final String value : refused) {
+            if (value == null) {
+                requestParams.remove("bgResult");
+            } else {
+                requestParams.put("bgResult", value);
+            }
+            Assert.assertFalse(bean.applyBackground(subject), "Refused: " + value);
+            Assert.assertEquals(params.get("bgApplied"), Boolean.FALSE);
+        }
+        Mockito.verify(profilePhotos, Mockito.never()).store(ArgumentMatchers.anyString(),
+                ArgumentMatchers.anyInt(), ArgumentMatchers.any());
+        Assert.assertNotNull(session.get("profileBgCutoutToken"), "A refusal keeps the token: Apply may retry");
+    }
+
+    @Test
+    public void theFinishedPictureIsCappedBeforeItIsDecoded() {
+        final int cap = ProfilePhotoCommands.MAX_BG_RESULT_BYTES;
+        final byte[] atCap = new byte[cap];
+        System.arraycopy(new byte[] {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'}, 0, atCap, 0, 8);
+        final String encoded = Base64.getEncoder().encodeToString(atCap);
+        Assert.assertNotNull(ProfilePhotoCommands.decodedResult(ProfilePhotoCommands.PNG_DATA_URL + encoded),
+                "Exactly at the cap is accepted (as bytes; decoding them is processProfile's job)");
+        Assert.assertNull(ProfilePhotoCommands.decodedResult(ProfilePhotoCommands.PNG_DATA_URL + encoded + "AAAA"),
+                "Past the cap is refused unread");
+    }
+
+    /** A corrupt parked original is a message, not a 500 -- and a flag-off apply refuses. */
     @Test
     public void rejectionPathsRefuseGracefully() {
         final PendingUploads.Pending garbage = pendingUploads.put("garbage".getBytes(),
@@ -547,35 +618,18 @@ public class ProfilePhotoCommandsTest {
     }
 
     @Test
-    public void bgRejectionAndStoreFailuresRefuseGracefully() {
-        bgFlagOn = true;
-        bgThrow = true;
-        Mockito.when(profilePhotos.currentBytes(subject.getId().getValue(), 1))
-                .thenReturn(java.util.Optional.of(PhotoFixtures.jpeg(512, 512)));
-        bean.startBgRemoval(subject, 1);
-        Assert.assertEquals(params.get("bgReady"), Boolean.FALSE, "A model rejection is a message");
-        bgThrow = false;
+    public void aCorruptPngAndAFailedStoreRefuseGracefully() {
+        bgRemovalParksTheSlotsPictureAndPublishesItsSameOriginUrl();
+        final byte[] corrupt = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 1, 2, 3, 4};
+        requestParams.put("bgResult", ProfilePhotoCommands.PNG_DATA_URL
+                + Base64.getEncoder().encodeToString(corrupt));
+        Assert.assertFalse(bean.applyBackground(subject), "A PNG that will not decode must not store");
 
-        cannedCutout = "garbage".getBytes();
-        bean.startBgRemoval(subject, 1);
-        viewMap.put("bgPhotoColor", "#3366ff");
-        Assert.assertFalse(bean.applyBackground(subject), "A garbage cutout must not store");
-
-        cannedCutout = transparentLeftRedRight();
-        bean.startBgRemoval(subject, 1);
-        Mockito.when(profilePhotos.store(ArgumentMatchers.anyString(), ArgumentMatchers.eq(1),
+        requestParams.put("bgResult", finishedPicture(64));
+        Mockito.when(profilePhotos.store(ArgumentMatchers.anyString(), ArgumentMatchers.eq(2),
                 ArgumentMatchers.any())).thenReturn(false);
         Assert.assertFalse(bean.applyBackground(subject), "A failed store reports honestly");
-    }
-
-    @Test
-    public void colorParsingIsStrict() {
-        Assert.assertEquals(ProfilePhotoCommands.parseColor("#3366ff"), Integer.valueOf(0x3366ff));
-        Assert.assertEquals(ProfilePhotoCommands.parseColor("A1B2C3"), Integer.valueOf(0xA1B2C3));
-        Assert.assertNull(ProfilePhotoCommands.parseColor(null));
-        Assert.assertNull(ProfilePhotoCommands.parseColor("#fff"));
-        Assert.assertNull(ProfilePhotoCommands.parseColor("bluish"));
-        Assert.assertNull(ProfilePhotoCommands.parseColor("#12345g"));
+        Assert.assertNotNull(session.get("profileBgCutoutToken"), "Nothing stored, so the token survives");
     }
 
     // --- rotation ---

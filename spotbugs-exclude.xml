@@ -221,19 +221,6 @@
         <Method name="put"/>
         <Bug pattern="USO_UNSAFE_METHOD_SYNCHRONIZATION"/>
     </Match>
-    <!-- startReaper's only caller holds the class lock, and the field is volatile: no race. -->
-    <Match>
-        <Class name="org.paulsens.trip.media.BackgroundRemover"/>
-        <Method name="startReaper"/>
-        <Bug pattern="LI_LAZY_INIT_UPDATE_STATIC"/>
-    </Match>
-    <!-- Deliberate and documented: one System.gc() before declining a model load for lack of headroom. -->
-    <Match>
-        <Class name="org.paulsens.trip.media.BackgroundRemover"/>
-        <Method name="enoughHeadroomForSession"/>
-        <Bug pattern="DM_GC"/>
-    </Match>
-
     <!-- ======================================= serialization ======================================= -->
     <!--
         A servlet is Serializable only because HttpServlet inherits the interface. The container owns the

@@ -26,7 +26,7 @@ public class ContentSecurityPolicyTest {
         final String policy = ContentSecurityPolicy.build(MEDIA, "/csp-report");
         Assert.assertTrue(policy.contains("script-src 'self' 'unsafe-inline' 'unsafe-eval' https://js.stripe.com"
                 + " https://*.js.stripe.com https://www.googletagmanager.com https://embedr.flickr.com"
-                + " https://widgets.flickr.com;"), policy);
+                + " https://widgets.flickr.com 'wasm-unsafe-eval';"), policy);
         // The two named Flickr hosts, never the whole of Flickr.
         Assert.assertFalse(policy.contains("*.flickr.com"), policy);
         // The CDN serves images, stylesheets, fonts and PDFs; it must never be a script source.

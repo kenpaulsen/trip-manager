@@ -6,7 +6,6 @@ import jakarta.servlet.http.HttpSession;
 import java.io.IOException;
 import java.util.Optional;
 import org.paulsens.trip.action.PersonCommands;
-import org.paulsens.trip.action.ProfilePhotoCommands;
 import org.paulsens.trip.action.ProfilePhotos;
 import org.paulsens.trip.api.Beans;
 import org.paulsens.trip.media.PendingUploads;
@@ -73,10 +72,9 @@ public class ProfilePhotoServlet extends LocalKeyServlet {
             resp.sendError(404);
             return;
         }
-        // Background-removal cutouts are RGBA PNGs (the alpha IS the result); everything else is JPEG.
-        final String type = ProfilePhotoCommands.BG_PURPOSE.equals(pending.get().purpose())
-                ? "image/png" : "image/jpeg";
-        write(resp, pending.get().previewJpeg(), type, "private, no-store");
+        // Every preview is a JPEG: the crop dialog's rendition, or the slot's own picture the background
+        // dialog reads into its canvas (same-origin on purpose, so the canvas is not tainted).
+        write(resp, pending.get().previewJpeg(), "image/jpeg", "private, no-store");
     }
 
     private PendingUploads pendingUploads() {
