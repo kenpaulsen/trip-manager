@@ -160,8 +160,8 @@ person says so with a second list (`declareReturn("id,kind", "*")`). A page that
 pins it (`tripUtil.pinReturn("trip", id)`), and one the switch must not come back to names another page
 (`tripUtil.declareReturnPage("/")`, the invite landing). Until then every switch went to a bare
 `/trip/itinerary.jsf`: for a member on no trip the resolver picked a trip nobody had named and the page redirected
-to its registration form, which is how a manager registered his wife for the wrong (and unlisted) trip. The
-organization selector and Back to Admin use the same declaration (`tripUtil.returnTarget()`).
+to its registration form, which is how a manager registered his wife for the wrong (and unlisted) trip. Back to
+Admin uses the same declaration (`tripUtil.returnTarget()`).
 
 **Chat while switched (2026-10-10).** A post made while "Viewing: Lucy" is still authored by Ken -- the
 membership row, mute, rate limit, staged photos and adminship are all Ken's -- but carries

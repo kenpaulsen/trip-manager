@@ -179,11 +179,6 @@ public class OrgCommands {
         return getManageableOrgs().size() > 1;
     }
 
-    /** Autocomplete over EVERY org, for site-admin-only pickers (the org switcher). */
-    public List<Organization> completeAllOrgs(final String query) {
-        return caller().isSiteAdmin() ? matching(getOrganizations(), query) : List.of();
-    }
-
     /**
      * The Org People page's members table: {@link PersonCommands#listOrSearch} over this org's members (every
      * member when they fit the limit and there is no query, else those matching it, last-name order). Empty
@@ -825,22 +820,6 @@ public class OrgCommands {
         }
         return onThisSite.stream()
                 .filter(org -> canViewOrgHub(org.getId().getValue()))
-                .toList();
-    }
-
-    /**
-     * The organizations the site admin's topbar org selector offers on a SHARED site: the ones its menus can
-     * list ({@link ListingScope#listsSiteWide}: no site of their own, or curated by this site's page). Site
-     * admins only (the selector is theirs); empty for everyone else.
-     */
-    public List<Organization> switchableOrgs() {
-        if (!caller().isSiteAdmin()) {
-            return List.of();
-        }
-        final ListingScope here = ListingScope.forSite();
-        return getOrganizations().stream()
-                .filter(org -> org.getSlug() == null || org.getSlug().isBlank()
-                        || here.listsSiteWide(org.getId().getValue()))
                 .toList();
     }
 

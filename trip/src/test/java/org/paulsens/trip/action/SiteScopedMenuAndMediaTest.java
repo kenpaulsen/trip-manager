@@ -62,21 +62,10 @@ public class SiteScopedMenuAndMediaTest {
         // Shared site: CFPW (no site of its own) lists; hosted Acme NEVER does -- not for its members, not
         // for a site admin: a hosted org's content is seen on its own site. The rule takes no viewer, so the
         // member and admin cases are the ones the menu lists below prove.
-        Assert.assertTrue(trips.listsInMenu(cfpwPublic, null));
-        Assert.assertTrue(trips.listsInMenu(orgless, null));
-        Assert.assertFalse(trips.listsInMenu(acmePublic, null), "hosted org off the shared menu");
-        Assert.assertFalse(trips.listsInMenu(acmeMine, null), "...even a members-only trip");
-        // The site admin's org selector narrows the shared menus to one sharing org.
-        Assert.assertTrue(trips.listsInMenu(cfpwPublic, FakeData.CFPW_ORG_ID));
-        Assert.assertFalse(trips.listsInMenu(cfpwPublic, FakeData.BETA_ORG_ID));
-        Assert.assertFalse(trips.listsInMenu(orgless, FakeData.CFPW_ORG_ID), "a selection means that org only");
-        Assert.assertFalse(trips.listsInMenu(acmePublic, FakeData.ACME_ORG_ID),
-                "selecting a hosted org still shows nothing of it here");
-        Assert.assertTrue(trips.listsInMenu(cfpwPublic, " "), "blank = no selection");
-        Assert.assertTrue(trips.getMenuTrips(1, null, true, FakeData.CFPW_ORG_ID).stream()
-                .allMatch(t -> FakeData.CFPW_ORG_ID.equals(t.getOrgId())));
-        Assert.assertTrue(trips.getMenuOldTrips(null, true, 1, 100, FakeData.CFPW_ORG_ID).stream()
-                .allMatch(t -> FakeData.CFPW_ORG_ID.equals(t.getOrgId())));
+        Assert.assertTrue(trips.listsInMenu(cfpwPublic));
+        Assert.assertTrue(trips.listsInMenu(orgless));
+        Assert.assertFalse(trips.listsInMenu(acmePublic), "hosted org off the shared menu");
+        Assert.assertFalse(trips.listsInMenu(acmeMine), "...even a members-only trip");
 
         // Acme's site: Acme's trips only, whoever is looking.
         onSite(ACME_SITE, () -> assertAcmeSiteListsOnlyAcme(acmePublic, acmeMine, cfpwPublic, orgless));
@@ -86,14 +75,6 @@ public class SiteScopedMenuAndMediaTest {
         Assert.assertTrue(trips.getMenuTrips(1, null, true).stream()
                 .noneMatch(t -> FakeData.ACME_ORG_ID.equals(t.getOrgId())), "admin: still no hosted org");
 
-        // The selector offers only the orgs that share the site: CFPW, never hosted Acme or Beta.
-        final OrgCommands asAdmin = new OrgCommands(TestCallers::siteAdmin);
-        final List<String> switchable = asAdmin.switchableOrgs().stream().map(o -> o.getId().getValue()).toList();
-        Assert.assertTrue(switchable.contains(FakeData.CFPW_ORG_ID));
-        Assert.assertFalse(switchable.contains(FakeData.ACME_ORG_ID));
-        Assert.assertFalse(switchable.contains(FakeData.BETA_ORG_ID));
-        Assert.assertTrue(new OrgCommands(() -> TestCallers.person(me)).switchableOrgs().isEmpty(),
-                "the selector is a site admin's");
         Assert.assertTrue(trips.getMenuOldTrips(me, false, 1, 100).stream()
                 .noneMatch(t -> FakeData.ACME_ORG_ID.equals(t.getOrgId())), "member: still no hosted org");
         final List<Trip> acmeMenu = onSite(ACME_SITE, () -> trips.getMenuTrips(1, null, true));
@@ -133,22 +114,20 @@ public class SiteScopedMenuAndMediaTest {
     /** On Acme's site: Acme's trips list, whoever is looking; another org's and org-less trips never do. */
     private Void assertAcmeSiteListsOnlyAcme(final Trip acmePublic, final Trip acmeMine, final Trip cfpwPublic,
             final Trip orgless) {
-        Assert.assertTrue(trips.listsInMenu(acmePublic, null));
-        Assert.assertTrue(trips.listsInMenu(acmeMine, null));
-        Assert.assertFalse(trips.listsInMenu(cfpwPublic, null), "never a CFPW trip on Acme's site");
-        Assert.assertFalse(trips.listsInMenu(orgless, null), "org-less legacy trips are nobody's");
+        Assert.assertTrue(trips.listsInMenu(acmePublic));
+        Assert.assertTrue(trips.listsInMenu(acmeMine));
+        Assert.assertFalse(trips.listsInMenu(cfpwPublic), "never a CFPW trip on Acme's site");
+        Assert.assertFalse(trips.listsInMenu(orgless), "org-less legacy trips are nobody's");
         return null;
     }
 
     /** Every site-wide surface of the shared site lists the curated Acme trip, and the selector only Acme. */
     private Void assertListsCuratedAcme(final Trip acmeOpen) {
-        Assert.assertTrue(trips.listsInMenu(acmeOpen, null), "curated: on the menu");
+        Assert.assertTrue(trips.listsInMenu(acmeOpen), "curated: on the menu");
         Assert.assertTrue(ids(trips.getMenuTrips(1, null, false)).contains(acmeOpen.getId()));
         Assert.assertTrue(ids(trips.getPublicTrips()).contains(acmeOpen.getId()), "sidebar, countdown");
         Assert.assertTrue(media.getHomeAlbums(3650, 0).stream()
                 .anyMatch(album -> acmeOpen.getId().equals(album.trip().getId())), "home albums");
-        Assert.assertTrue(switchableIds().contains(FakeData.ACME_ORG_ID), "the admin's selector");
-        Assert.assertFalse(switchableIds().contains(FakeData.BETA_ORG_ID), "only the curated org");
         return null;
     }
 
@@ -162,21 +141,15 @@ public class SiteScopedMenuAndMediaTest {
 
     /** Whether ANY of the shared site's site-wide surfaces lists Acme or this Acme trip. */
     private boolean listsAcme(final Trip acmeTrip) {
-        return trips.listsInMenu(acmeTrip, null)
+        return trips.listsInMenu(acmeTrip)
                 || ids(trips.getMenuTrips(1, null, true)).contains(acmeTrip.getId())
                 || ids(trips.getPublicTrips()).contains(acmeTrip.getId())
                 || media.getHomeAlbums(3650, 0).stream().anyMatch(album -> acmeTrip.getId().equals(album.trip()
-                        .getId()))
-                || switchableIds().contains(FakeData.ACME_ORG_ID);
+                        .getId()));
     }
 
     private static List<String> ids(final List<Trip> list) {
         return list.stream().map(Trip::getId).toList();
-    }
-
-    private static List<String> switchableIds() {
-        return new OrgCommands(TestCallers::siteAdmin).switchableOrgs().stream().map(o -> o.getId().getValue())
-                .toList();
     }
 
     @Test

@@ -1192,30 +1192,18 @@ public class TripCommands {
      */
     public List<Trip> getMenuTrips(final int pastDaysToCountAsActive, final Person.Id userId,
             final boolean showAll) {
-        return getMenuTrips(pastDaysToCountAsActive, userId, showAll, null);
-    }
-
-    /** {@link #getMenuTrips(int, Person.Id, boolean)} narrowed by the site admin's org selector. */
-    public List<Trip> getMenuTrips(final int pastDaysToCountAsActive, final Person.Id userId,
-            final boolean showAll, final String selectedOrgId) {
         final ListingScope scope = ListingScope.forSite();
         return activeTripsAnywhere(pastDaysToCountAsActive).stream()
-                .filter(trip -> listsInMenu(trip, selectedOrgId, scope))
+                .filter(trip -> listsInMenu(trip, scope))
                 .toList();
     }
 
     /** The past trips the Trips menu may list for this viewer -- the whole-system list, site-narrowed. */
     public List<Trip> getMenuOldTrips(final Person.Id userId, final boolean showAll,
             final int pastDaysStillActive, final int limit) {
-        return getMenuOldTrips(userId, showAll, pastDaysStillActive, limit, null);
-    }
-
-    /** {@link #getMenuOldTrips(Person.Id, boolean, int, int)} narrowed by the site admin's org selector. */
-    public List<Trip> getMenuOldTrips(final Person.Id userId, final boolean showAll,
-            final int pastDaysStillActive, final int limit, final String selectedOrgId) {
         final ListingScope scope = ListingScope.forSite();
         return getInactiveTrips(userId, true, pastDaysStillActive, limit).stream()
-                .filter(trip -> listsInMenu(trip, selectedOrgId, scope))
+                .filter(trip -> listsInMenu(trip, scope))
                 .toList();
     }
 
@@ -1224,28 +1212,21 @@ public class TripCommands {
      * whoever is looking. A SHARED site's menus list the organizations that share it plus any hosted org its
      * page curates ({@link ListingScope#listsSiteWide}); an uncurated org with a site of its own (or one that
      * opted out of shared sites) never appears here -- not for its members, not for a site admin; they see
-     * that content on the org's own site. The site admin's org selector
-     * (the topbar chip, {@code sessionScope.currentOrgId}) then narrows the menus to one sharing org; the
-     * menu's own public/member/admin guard still applies on top. Properties of the site and the selector,
-     * never permissions -- which is why the viewer is not an argument.
+     * that content on the org's own site. The menu's own public/member/admin guard still applies on top. A
+     * property of the site, never a permission -- which is why the viewer is not an argument. (A site admin's
+     * topbar org selector used to narrow this further; it was removed on the owner's say, 2026-11-29.)
      */
-    boolean listsInMenu(final Trip trip, final String selectedOrgId) {
-        return listsInMenu(trip, selectedOrgId, ListingScope.forSite());
+    boolean listsInMenu(final Trip trip) {
+        return listsInMenu(trip, ListingScope.forSite());
     }
 
     /**
-     * {@link #listsInMenu(Trip, String)} with the site's scope built by the caller: a menu list builds it ONCE,
-     * so the shared page's curation is read once per list rather than once per trip.
+     * {@link #listsInMenu(Trip)} with the site's scope built by the caller: a menu list builds it ONCE, so the
+     * shared page's curation is read once per list rather than once per trip.
      */
-    private static boolean listsInMenu(final Trip trip, final String selectedOrgId, final ListingScope scope) {
+    private static boolean listsInMenu(final Trip trip, final ListingScope scope) {
         final SiteContext site = SiteContext.current();
-        if (site.isOrg()) {
-            return site.admits(trip.getOrgId());
-        }
-        if (!scope.listsSiteWide(trip.getOrgId())) {
-            return false;
-        }
-        return selectedOrgId == null || selectedOrgId.isBlank() || selectedOrgId.equals(trip.getOrgId());
+        return site.isOrg() ? site.admits(trip.getOrgId()) : scope.listsSiteWide(trip.getOrgId());
     }
 
     /** A trip's detail page, site-relative: where a trip link goes unless something below says otherwise. */

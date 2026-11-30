@@ -539,11 +539,8 @@ no script, no DNS step, no deploy (wildcard DNS and the wildcard certificate alr
   still allowing shared sites). Owner decision 2026-11-13, when CFPW got its own site but stayed on
   visitqueenofpeace.com: a shared site that lists an org's trips in its sections lists them in its menus too.
   An uncurated hosted org's trips never appear there, not for their members, not for a site admin, who sees
-  them on the org's own host. The site admin's topbar org selector
-  (`sessionScope.currentOrgId`, offered only on shared sites and only over `OrgCommands.switchableOrgs()`
-  = the orgs `ListingScope.listsSiteWide` lists: no site of their own, or curated by this site's page)
-  narrows the menus to one listed org. The page's SECTIONS are
-  curated separately (below).
+  them on the org's own host. (A site admin's topbar org selector used to narrow the menus to one listed
+  org; it was removed on the owner's say, 2026-11-29.) The page's SECTIONS are curated separately (below).
 - **Shared sites and the org's content -- the double gate** (`site/ListingScope`, see
   `content-templates.md` "Organization sites"): a shared site's sections list a hosted org only when the
   section's `includeOrgs` pick includes it AND the org has not unchecked "Shared sites" on its profile

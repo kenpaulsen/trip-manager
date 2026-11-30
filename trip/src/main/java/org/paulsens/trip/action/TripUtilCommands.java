@@ -139,7 +139,7 @@ public class TripUtilCommands {
     private static final String FIRST_LOAD_QS = "qsFirstLoad";
 
     /**
-     * Where an action in the page chrome (the organization selector, Back to Admin) sends the browser so the
+     * Where an action in the page chrome (Back to Admin) sends the browser so the
      * person stays where they were. Such an action is a postback, and a postback carries no query string, so
      * "the current URL" is not in the request. It is what the page declared: {@link #declareReturn} for the
      * query parameters that identify the view, {@link #pinReturn} for a value the URL may not hold (a trip the

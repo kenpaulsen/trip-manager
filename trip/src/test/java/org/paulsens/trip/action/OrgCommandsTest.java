@@ -156,15 +156,6 @@ public class OrgCommandsTest {
         assertFalse(cmds.completeOrgs("no-such-" + unique()).contains(org));
     }
 
-    @Test
-    public void completeAllOrgsIsSiteAdminOnly() throws IOException {
-        final Person acmeAdmin = savedPerson();
-        final Organization acme = orgWithAdmin(acmeAdmin);
-        assertTrue(admin().completeAllOrgs(acme.getName()).contains(acme));
-        assertEquals(commandsFor(acmeAdmin).completeAllOrgs(acme.getName()), List.of(),
-                "The every-org picker (the switcher) is for site admins only");
-    }
-
     // ------------------------------------------------------------------ membership
 
     @Test
