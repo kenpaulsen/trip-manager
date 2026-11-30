@@ -48,7 +48,7 @@ app are sold, so:
   (LGPL-2.1), JaCoCo (EPL-2.0), SpotBugs (engine LGPL-2.1; its Maven plugin Apache-2.0) with Find Security Bugs
   (LGPL-3.0), the license-maven-plugin (LGPL-3.0), and PMD (below).
 
-PMD (`pmd-java` 7.17, BSD-style) is build-only too: a TEST-scoped dependency, run unmodified by `DuplicationTest` for
+PMD (`pmd-java` 7.30, BSD-style) is build-only too: a TEST-scoped dependency, run unmodified by `DuplicationTest` for
 its copy-paste detector (CPD), never on the application classpath or in the WAR (added 2026-11-29). It brings
 Saxon-HE (MPL-2.0), pcollections (MIT), checker-qual (MIT) and ASM (BSD), all test scope. It is declared LAST in
 `trip/pom.xml` so none of its transitive versions can win over one the WAR ships; after bumping it, diff
