@@ -151,6 +151,18 @@ PayPal return URL carries no query string. Switching the acting-for subject clea
 the pending-upload and bg-cutout tokens) so an abandoned payment target or staged upload can never attach to the next
 member.
 
+**Where a switch lands (2026-11-29).** Back on the page the manager was on, for the same trip:
+`tripUtil.switchTarget()`. The switch is a postback, which carries no query string, so every page DECLARES the
+parameters that identify it, first thing in `initPage` (`tripUtil.declareReturn("trip,id,print")`), and the
+declaration filters the first load's query string into the view. `id` is dropped on a person switch, because an
+explicit `?id=` outranks the switcher and would show the person just switched away from; a page whose `id` is not a
+person says so with a second list (`declareReturn("id,kind", "*")`). A page that shows a trip its URL did not name
+pins it (`tripUtil.pinReturn("trip", id)`), and one the switch must not come back to names another page
+(`tripUtil.declareReturnPage("/")`, the invite landing). Until then every switch went to a bare
+`/trip/itinerary.jsf`: for a member on no trip the resolver picked a trip nobody had named and the page redirected
+to its registration form, which is how a manager registered his wife for the wrong (and unlisted) trip. The
+organization selector and Back to Admin use the same declaration (`tripUtil.returnTarget()`).
+
 **Chat while switched (2026-10-10).** A post made while "Viewing: Lucy" is still authored by Ken -- the
 membership row, mute, rate limit, staged photos and adminship are all Ken's -- but carries
 `ChatMessage.onBehalfOfId = Lucy`, and every surface (site, mail, push, digest, the apps) renders the byline

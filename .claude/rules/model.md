@@ -45,10 +45,12 @@ later request (looks like a site-wide outage). `ModelSerializationTest` is the g
   (every dynamic image an empty 200), repaired per request by `web/DynamicResourceMap`; it shows only after a
   SAME-image restart (a class-shape change drops the session instead). Test with
   `ReflectionFactory.newConstructorForSerialization` (`DynamicResourceMapTest`).
-- `Trip.openToPublic` decides whether a trip is LISTED, not who may open it (owner-confirmed): `canJoin` and
-  `TripCommands.getTripForUser`'s joinable fallback deliberately ignore it, and the admin Approve button asks
-  `canJoin` whether someone may be ADDED to an invite-only trip. Do not "fix" it
-  (`TripResolutionTest.aClosedTripIsStillOfferedBecausePrivateMeansUnlistedNotInaccessible`).
+- `Trip.openToPublic` decides whether a trip is LISTED, not who may open it (owner-confirmed): an unlisted trip
+  opens for anyone holding its link, so `canJoin` deliberately ignores the flag (the admin Approve button asks it
+  whether someone may be ADDED to an invite-only trip). Do not "fix" `canJoin`. But nothing may OFFER an unlisted
+  trip to someone who named none (owner, 2026-11-29): `TripCommands.getTripForUser`'s joinable fallback takes
+  listed trips only (`TripResolutionTest.anUnlistedTripIsNeverOfferedAsTheDefault`), and a listing must
+  check the flag (the menu and `trip/trips.xhtml` do; the template's `trips` list itself is unfiltered).
 - A chat URL token leaves trailing punctuation AND marker chars outside itself (`ChatMarkup.URL_TRAILING`).
 
 `Person.privacy` (`PrivacySettings`) holds the owner's field-visibility choices; `PersonDto.redactedFor`

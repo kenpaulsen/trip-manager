@@ -8,6 +8,7 @@ import jakarta.faces.model.SelectItem;
 import jakarta.inject.Named;
 import jakarta.servlet.http.HttpServletRequest;
 import java.lang.reflect.Array;
+import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
@@ -20,14 +21,19 @@ import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.dynamo.LocalMode;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.util.ScopeUtil;
+import org.paulsens.trip.web.LocalRedirect;
 import org.paulsens.trip.web.Sessions;
 import org.primefaces.model.SortMeta;
 import org.primefaces.model.SortOrder;
@@ -120,6 +126,243 @@ public class TripUtilCommands {
         }
         final String query = req.getQueryString();
         return req.getRequestURI() + ((query == null) ? "" : "?" + query);
+    }
+
+    /** Query parameters that say something ONCE (a growl) and must not ride a "come back here" redirect. */
+    private static final Set<String> ONE_SHOT_PARAMS = Set.of(
+            "info", "infoDetail", "warn", "warnDetail", "error", "errorDetail");
+
+    /** View-map keys of a page's declared return target; {@code template.xhtml} seeds {@code qs}. */
+    private static final String RETURN_QS = "qs";
+    private static final String SWITCH_QS = "switchQs";
+    private static final String RETURN_PAGE = "returnPage";
+    private static final String FIRST_LOAD_QS = "qsFirstLoad";
+
+    /**
+     * Where an action in the page chrome (the organization selector, Back to Admin) sends the browser so the
+     * person stays where they were. Such an action is a postback, and a postback carries no query string, so
+     * "the current URL" is not in the request. It is what the page declared: {@link #declareReturn} for the
+     * query parameters that identify the view, {@link #pinReturn} for a value the URL may not hold (a trip the
+     * page resolved), {@link #declareReturnPage} for a different page altogether. {@code template.xhtml}'s
+     * whole-query seed of {@code viewScope.qs} is only the default for a page that declared nothing.
+     *
+     * <p>Read from the view map HERE, never handed over as arguments by the page script: EL coerces a null
+     * {@code String} argument to {@code ""}, which erased the difference between "this page declared no switch
+     * query" and "it declared an empty one" and sent every switch back to a bare page (review, 2026-11-29).
+     *
+     * <p>The top bar used to rebuild the URL from the postback request, which lost {@code ?trip=}; the family
+     * switcher went to a bare {@code /trip/itinerary.jsf} instead, where a member with no trip was handed the
+     * registration form of whichever trip the resolver picked (2026-11-29).
+     */
+    public String returnTarget() {
+        final Map<String, Object> view = viewMapOrEmpty();
+        return returnUrl(text(view.get(RETURN_PAGE)), text(view.get(RETURN_QS)));
+    }
+
+    /**
+     * {@link #returnTarget} for the family "Viewing:" switcher. A page that declared ({@link #declareReturn})
+     * is taken at its word, an empty list included. One that did not loses {@code id}: on most pages it names
+     * the person shown, an explicit {@code ?id=} outranks the switcher's selection
+     * ({@code PersonCommands.getSubject}), and coming back with the old one would show the person just
+     * switched AWAY from.
+     */
+    public String switchTarget() {
+        final Map<String, Object> view = viewMapOrEmpty();
+        final String declared = view.containsKey(SWITCH_QS) ? text(view.get(SWITCH_QS)) : null;
+        return switchPersonUrl(text(view.get(RETURN_PAGE)), text(view.get(RETURN_QS)), declared);
+    }
+
+    /** {@code qs} on {@code page} (null: the current page), without the one-shot parameters; local only. */
+    String returnUrl(final String page, final String qs) {
+        return returnUrl(page, qs, ONE_SHOT_PARAMS);
+    }
+
+    /** As {@link #switchTarget}: {@code switchQs} when the page declared one (non-null), else qs minus id. */
+    String switchPersonUrl(final String page, final String qs, final String switchQs) {
+        if (switchQs != null) {
+            return returnUrl(page, switchQs, ONE_SHOT_PARAMS);
+        }
+        final Set<String> dropped = new HashSet<>(ONE_SHOT_PARAMS);
+        dropped.add("id");
+        return returnUrl(page, qs, dropped);
+    }
+
+    /**
+     * A page's DECLARATION of the query parameters that identify what it shows: the ones the top bar's actions
+     * put back when they return here. Called first thing in the page's {@code initPage}:
+     * {@code tripUtil.declareReturn("trip,tab");}. Parameters not named are left behind (a payment token, a
+     * one-shot flag), which is the point: remembering the whole first-load query string is right most of the
+     * time, and only the page knows the rest (owner design, 2026-11-29).
+     *
+     * <p>Safe wherever it sits: for a signed-out visitor it does nothing at all, so it never reads the view
+     * map, which would mint a session on a public page (issue 19). It re-runs on every postback and always
+     * filters the FIRST load's query, so it does not matter whether {@code template.xhtml} seeded
+     * {@code viewScope.qs} before or after it. A person switch carries the same list without {@code id}.
+     *
+     * @param names  Comma-separated parameter names, in no particular order; blank for "none".
+     */
+    public void declareReturn(final String names) {
+        declareReturn(names, withoutId(names));
+    }
+
+    /**
+     * {@link #declareReturn(String)} for a page whose person switch carries something else than "the same
+     * list without {@code id}": a page whose {@code id} is not a person (a trip, a photo) passes {@code "*"}
+     * so the switch keeps it.
+     *
+     * @param switchNames  The names a family "Viewing:" switch carries; {@code "*"} for the same list as
+     *                     {@code names}; blank for none.
+     */
+    public void declareReturn(final String names, final String switchNames) {
+        final Map<String, Object> view = signedInViewMap();
+        if (view == null) {
+            return;
+        }
+        final String firstLoad = firstLoadQuery(FacesContext.getCurrentInstance(), view);
+        final boolean same = switchNames != null && "*".equals(switchNames.trim());
+        view.put(RETURN_QS, queryKeeping(firstLoad, names));
+        view.put(SWITCH_QS, queryKeeping(firstLoad, same ? names : switchNames));
+    }
+
+    /**
+     * Adds to the declared return target a value the URL may not hold: a page that resolved a trip nobody
+     * named calls {@code tripUtil.pinReturn("trip", viewScope.theTripId);} after it pinned the id, on every
+     * request (the declaration above it starts again from the first load's query each time). A blank value
+     * changes nothing, so the page needs no guard; a signed-out visitor's view is never touched.
+     */
+    public void pinReturn(final String name, final String value) {
+        final Map<String, Object> view = signedInViewMap();
+        if (view == null) {
+            return;
+        }
+        view.put(RETURN_QS, queryWith(text(view.get(RETURN_QS)), name, value));
+        if (view.containsKey(SWITCH_QS)) {
+            view.put(SWITCH_QS, queryWith(text(view.get(SWITCH_QS)), name, value));
+        }
+    }
+
+    /**
+     * Sends the top bar's actions to another page instead of back here: a page that makes no sense to return
+     * to (a one-shot landing that redeems a token) or should not be re-entered under another identity names
+     * {@code "/"}. The declared query still applies, so such a page usually declares none.
+     */
+    public void declareReturnPage(final String page) {
+        final Map<String, Object> view = signedInViewMap();
+        if (view != null) {
+            view.put(RETURN_PAGE, page);
+        }
+    }
+
+    private static String withoutId(final String names) {
+        return names == null ? null : Arrays.stream(names.split(","))
+                .map(String::trim).filter(name -> !"id".equals(name)).collect(Collectors.joining(","));
+    }
+
+    private static String text(final Object value) {
+        return value == null ? null : value.toString();
+    }
+
+    /** The view map, or an empty one off a request: reading a return target never creates anything. */
+    private static Map<String, Object> viewMapOrEmpty() {
+        final FacesContext ctx = FacesContext.getCurrentInstance();
+        if (ctx == null || ctx.getViewRoot() == null) {
+            return Map.of();
+        }
+        final Map<String, Object> view = ctx.getViewRoot().getViewMap(false);
+        return view == null ? Map.of() : view;
+    }
+
+    /** The view map of a SIGNED-IN request, created on demand; null for a visitor or off a request. */
+    private static Map<String, Object> signedInViewMap() {
+        final FacesContext ctx = FacesContext.getCurrentInstance();
+        if (ctx == null || ctx.getViewRoot() == null || !signedIn(ctx)) {
+            return null;
+        }
+        return ctx.getViewRoot().getViewMap(true);
+    }
+
+    private static boolean signedIn(final FacesContext ctx) {
+        return ctx.getExternalContext().getSession(false) != null
+                && ctx.getExternalContext().getSessionMap().get(PersonCommands.ACTIVE_USER_ID) != null;
+    }
+
+    /** The query string this view was first loaded with: a postback has none, so the first load's is kept. */
+    private static String firstLoadQuery(final FacesContext ctx, final Map<String, Object> view) {
+        if (!ctx.isPostback() && ctx.getExternalContext().getRequest() instanceof HttpServletRequest req) {
+            view.put(FIRST_LOAD_QS, req.getQueryString() == null ? "" : req.getQueryString());
+        }
+        return (String) view.get(FIRST_LOAD_QS);
+    }
+
+    /** Only the parameters of {@code qs} that {@code names} lists, in their original order and encoding. */
+    static String queryKeeping(final String qs, final String names) {
+        if (names == null) {
+            return "";
+        }
+        final Set<String> kept = Arrays.stream(names.split(",")).map(String::trim).collect(Collectors.toSet());
+        return filterQuery(qs, kept::contains);
+    }
+
+    /**
+     * {@code qs} with {@code name} set to {@code value}, replacing any value it had, and every other parameter
+     * kept. A null or blank value leaves {@code qs} as it was.
+     */
+    static String queryWith(final String qs, final String name, final String value) {
+        if (name == null || name.isBlank() || value == null || value.isBlank()) {
+            return qs;
+        }
+        final String rest = filterQuery(qs, other -> !name.equals(other));
+        final String pair = URLEncoder.encode(name, StandardCharsets.UTF_8) + "="
+                + URLEncoder.encode(value, StandardCharsets.UTF_8);
+        return rest.isEmpty() ? pair : rest + "&" + pair;
+    }
+
+    private String returnUrl(final String page, final String qs, final Set<String> dropped) {
+        final String declared = (page == null || page.isBlank()) ? currentPath() : page.trim();
+        final String target = LocalRedirect.sanitizeLocalTarget(declared);
+        if (target == null || target.indexOf('?') >= 0) {
+            // Not a plain local path: home rather than a guess. A declared page carries its query in qs.
+            return "/";
+        }
+        final String query = filterQuery(qs, name -> !dropped.contains(name));
+        return query.isEmpty() ? target : target + "?" + query;
+    }
+
+    private String currentPath() {
+        final FacesContext ctx = FacesContext.getCurrentInstance();
+        if (ctx == null || !(ctx.getExternalContext().getRequest() instanceof HttpServletRequest req)) {
+            return "/";
+        }
+        return req.getRequestURI();
+    }
+
+    /**
+     * The ONE filter every return query goes through: the pairs of {@code qs} whose (decoded) name
+     * {@code keepName} accepts, in their original order and encoding; empty when none remain. A query holding
+     * a line break is dropped whole, and so is a pair whose name is not a valid escape: a mangled link
+     * ({@code ?trip=x&50%off}) must not turn the page into a 500.
+     */
+    private static String filterQuery(final String qs, final Predicate<String> keepName) {
+        if (qs == null || qs.indexOf('\r') >= 0 || qs.indexOf('\n') >= 0) {
+            return "";
+        }
+        return Arrays.stream(qs.replaceFirst("^\\?", "").split("&"))
+                .filter(pair -> !pair.isBlank() && keeps(keepName, paramName(pair)))
+                .collect(Collectors.joining("&"));
+    }
+
+    private static boolean keeps(final Predicate<String> keepName, final String name) {
+        return name != null && keepName.test(name);
+    }
+
+    /** The decoded parameter name of {@code name=value}; null when the name is not a decodable escape. */
+    private static String paramName(final String pair) {
+        final int eq = pair.indexOf('=');
+        try {
+            return URLDecoder.decode(eq < 0 ? pair : pair.substring(0, eq), StandardCharsets.UTF_8);
+        } catch (final IllegalArgumentException ex) {
+            return null;
+        }
     }
 
     /**

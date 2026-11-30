@@ -112,23 +112,51 @@ public class TripResolutionTest {
     }
 
     /**
-     * {@code openToPublic} is a LISTING flag, not an access control, and this pins that on purpose.
+     * {@code openToPublic} is a LISTING flag, not an access control: an unlisted trip stays open to anyone who
+     * arrives by its own link, and {@link org.paulsens.trip.model.Trip#canJoin} deliberately does NOT consult
+     * the flag (the admin Approve button in {@code admin/tripRegistrations.xhtml} asks it whether somebody may
+     * be ADDED to an invite-only trip).
      *
-     * <p>A "private" trip is private by not being advertised -- {@code menu.xhtml} and {@code trips.xhtml} both
-     * hide it from their listings -- and not by refusing access to anyone who arrives at it. So
-     * {@link org.paulsens.trip.model.Trip#canJoin} deliberately does NOT consult it, and the joinable fallback
-     * here offers any future trip to a signed-in user who has none of their own.
-     *
-     * <p>Worth stating because the opposite reading looks like a bug: it was raised as one, and the answer is
-     * that adding an {@code openToPublic} check to {@code canJoin} would also break the admin Approve button in
-     * {@code admin/tripRegistrations.xhtml}, which asks the same method whether somebody may be ADDED to a
-     * trip -- the ordinary workflow for an invite-only trip.
+     * <p>But the site must not CHOOSE an unlisted trip for someone who named none. Until 2026-11-29 the
+     * joinable fallback did: a family manager switched to a member with no trip, the itinerary page resolved
+     * the earliest future trip (unlisted) and redirected to its registration form, and she was registered for
+     * a trip nobody had been told about. The fake store is shared across the suite, so another test's listed
+     * trip may legitimately be offered here; what may never come back is the unlisted one.
      */
     @Test
-    public void aClosedTripIsStillOfferedBecausePrivateMeansUnlistedNotInaccessible() {
-        savedTrip(LocalDateTime.now().plusDays(30), LocalDateTime.now().plusDays(40), member);
+    public void anUnlistedTripIsNeverOfferedAsTheDefault() {
+        final Trip unlisted = savedTrip(LocalDateTime.now().plusMinutes(5), LocalDateTime.now().plusDays(3), member);
 
-        Assert.assertNotNull(trips.getTripForUser(null, outsider, false, null));
+        final Trip resolved = trips.getTripForUser(null, outsider, false, null);
+
+        if (resolved != null) {
+            Assert.assertNotEquals(resolved.getId(), unlisted.getId(), "An unlisted trip was offered by default");
+            Assert.assertEquals(resolved.getOpenToPublic(), Boolean.TRUE, "Only a listed trip may be offered");
+        }
+    }
+
+    @Test
+    public void aListedFutureTripIsOfferedToSomeoneWithNoTripOfTheirOwn() {
+        final Trip listed = savedTrip(LocalDateTime.now().plusDays(30), LocalDateTime.now().plusDays(40), member);
+        listed.setOpenToPublic(true);
+        Assert.assertTrue(trips.saveTrip(listed));
+
+        final Trip resolved = trips.getTripForUser(null, outsider, false, null);
+
+        Assert.assertNotNull(resolved);
+        Assert.assertEquals(resolved.getOpenToPublic(), Boolean.TRUE);
+        Assert.assertTrue(resolved.canJoin(outsider));
+    }
+
+    /** The link still works: an unlisted trip named by id resolves for the people on it, as itself. */
+    @Test
+    public void anUnlistedTripIsStillResolvedByItsOwnId() {
+        final Trip unlisted = savedTrip(LocalDateTime.now().plusDays(30), LocalDateTime.now().plusDays(40), member);
+
+        final Trip resolved = trips.getTripForUser(null, member, false, unlisted.getId());
+
+        Assert.assertNotNull(resolved);
+        Assert.assertEquals(resolved.getId(), unlisted.getId());
     }
 
     @Test

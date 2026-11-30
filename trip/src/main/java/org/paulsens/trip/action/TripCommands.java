@@ -2039,6 +2039,10 @@ public class TripCommands {
      * could land someone in the wrong conversation. The ladder is for the pages that ask with NO id (a menu
      * link, the "last trip visited" landing, the profile's current-trip card); see {@link #noTripUrl}.
      *
+     * <p>The ladder's last rung, "a trip they could join", offers only trips that are shown on the homepage
+     * ({@code openToPublic}). An unlisted trip is private by not being advertised, and choosing it for someone
+     * who named no trip advertises it.
+     *
      * @param currTrip  The resolved trip, which may already be calculated, if supplied this will be returned.
      * @param userId    The userId.
      * @param tripId    The desired tripId -- returned if it exists on this site and the user may see it, else null.
@@ -2065,9 +2069,14 @@ public class TripCommands {
                 result = findTrip(getRecentTrips(RECENT_TRIP_LIMIT), userId, showAll);
             }
             if (result == null) {
-                // See if there's anything they can join
+                // See if there's anything they can join -- among the LISTED trips only. An unlisted trip stays
+                // reachable by its own link (the explicit-id branch above, and the public trip page), but the
+                // site must never volunteer one: a family manager who switched to a member with no trip was
+                // sent straight to the registration form of an unlisted trip, and registered her for it
+                // (2026-11-29). canJoin itself still ignores the flag: Approve asks it for invite-only trips.
                 result = getRecentTrips(RECENT_TRIP_LIMIT).stream()
-                        .filter(trip -> trip.canJoin(userId)).findAny().orElse(null);
+                        .filter(trip -> Boolean.TRUE.equals(trip.getOpenToPublic()) && trip.canJoin(userId))
+                        .findFirst().orElse(null);
             }
         }
         return result;
