@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import org.mockito.Mockito;
 import org.paulsens.trip.action.ConfigCommands;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.cache.InMemoryCacheClient;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
@@ -14,7 +15,6 @@ import org.paulsens.trip.util.TestPeople;
 import org.testng.Assert;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
-import org.paulsens.trip.cache.Cached;
 
 /**
  * Full WebAuthn ceremonies against {@link PasskeyService}, with {@link WebAuthnTestFixture} playing the

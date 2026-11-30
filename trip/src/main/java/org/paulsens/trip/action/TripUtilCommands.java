@@ -103,7 +103,7 @@ public class TripUtilCommands {
      * @param msg       The {@code FacesMessage}.
      */
     public static void addMessage(final String clientId, final FacesMessage msg) {
-        FacesContext ctx = FacesContext.getCurrentInstance();
+        final FacesContext ctx = FacesContext.getCurrentInstance();
         if (ctx != null) {
             ctx.addMessage(clientId, msg);
         } else {
@@ -312,7 +312,7 @@ public class TripUtilCommands {
         return epochSeconds == null ? null : LocalDateTime.ofEpochSecond(epochSeconds, 0, ZoneOffset.UTC);
     }
 
-    public <T> List<T> getMapValues(Map<?, T> map) {
+    public <T> List<T> getMapValues(final Map<?, T> map) {
         return asList(map.values());
     }
 
@@ -327,12 +327,12 @@ public class TripUtilCommands {
         if ((labels == null) || (values == null)) {
             return new SelectItem[0];
         }
-        int len = labels.size();
+        final int len = labels.size();
         if (len != values.size()) {
             throw new IllegalArgumentException(
                     "'labels' and 'values' size must be equal length!");
         }
-        SelectItem[] options = (SelectItem[]) Array.newInstance(SelectItem.class, len);
+        final SelectItem[] options = (SelectItem[]) Array.newInstance(SelectItem.class, len);
 
         // Iterate through and create the SelectItems
         final Iterator<String> labelIT = labels.iterator();

@@ -23,41 +23,41 @@ import org.paulsens.trip.action.ConfigCommands;
 import org.paulsens.trip.action.DemoTripPictures;
 import org.paulsens.trip.action.TripEventComposer;
 import org.paulsens.trip.audit.AuditActor;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.content.MarketingPageBootstrap;
 import org.paulsens.trip.content.OrgPageBootstrap;
 import org.paulsens.trip.content.StarterTemplates;
 import org.paulsens.trip.metrics.DemoMetrics;
-import org.paulsens.trip.model.chat.ChatChannel;
-import org.paulsens.trip.model.chat.ChatMembership;
+import org.paulsens.trip.model.Address;
 import org.paulsens.trip.model.ContentInstance;
 import org.paulsens.trip.model.ContentTemplate;
+import org.paulsens.trip.model.Family;
 import org.paulsens.trip.model.Language;
 import org.paulsens.trip.model.MediaItem;
-import org.paulsens.trip.model.Address;
 import org.paulsens.trip.model.OptionChoice;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.PaymentProcessorConfig;
 import org.paulsens.trip.model.Person;
-import org.paulsens.trip.model.ReminderSend;
-import org.paulsens.trip.model.ProcessorType;
-import org.paulsens.trip.security.ProcessorSecrets;
 import org.paulsens.trip.model.Person.Sex;
 import org.paulsens.trip.model.Privilege;
+import org.paulsens.trip.model.ProcessorType;
 import org.paulsens.trip.model.Registration;
 import org.paulsens.trip.model.RegistrationOption;
-import org.paulsens.trip.model.Family;
+import org.paulsens.trip.model.ReminderSend;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripEvent;
-import org.paulsens.trip.model.TripPicture;
 import org.paulsens.trip.model.TripKind;
+import org.paulsens.trip.model.TripPicture;
 import org.paulsens.trip.model.WaiverDocument;
 import org.paulsens.trip.model.WaiverVersion;
+import org.paulsens.trip.model.chat.ChatChannel;
+import org.paulsens.trip.model.chat.ChatMembership;
+import org.paulsens.trip.security.ProcessorSecrets;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.GetItemRequest;
 import software.amazon.awssdk.services.dynamodb.model.QueryRequest;
 import software.amazon.awssdk.services.dynamodb.model.QueryResponse;
-import org.paulsens.trip.cache.Cached;
 
 public final class FakeData {
 
@@ -107,7 +107,7 @@ public final class FakeData {
             final Consumer<Consumer<QueryRequest.Builder>> whenQueryCalled) {
         return new Persistence() {
             @Override
-            public QueryResponse query(Consumer<QueryRequest.Builder> queryRequest) {
+            public QueryResponse query(final Consumer<QueryRequest.Builder> queryRequest) {
                 whenQueryCalled.accept(queryRequest);
                 return QueryResponse.builder().items(new ArrayList<>()).build();
             }
@@ -117,20 +117,8 @@ public final class FakeData {
     public static void addFakeData() {
         if (isLocal()) {
             // Setup some sample data
-            FakeData.getFakePeople().forEach(p -> {
-                try {
-                    DAO.getInstance().savePerson(p);
-                } catch (IOException ex) {
-                    throw new IllegalStateException("Should have worked...");
-                }
-            });
-            FakeData.getFakeTrips().forEach(t -> {
-                try {
-                    DAO.getInstance().saveTrip(t);
-                } catch (IOException ex) {
-                    throw new IllegalStateException("Should have worked...");
-                }
-            });
+            FakeData.getFakePeople().forEach(FakeData::seedPerson);
+            FakeData.getFakeTrips().forEach(FakeData::seedTrip);
             addFakeMedia();
             addFakePrivileges();
             addFakeContent();
@@ -147,6 +135,22 @@ public final class FakeData {
             addEndedAlbumChatGuest();
             // The metrics dashboard's demo week (two servers, a deploy two days ago); once per JVM, outside t1:.
             DemoMetrics.seedOnce(DAO.getInstance().getCacheClient(), Instant.now());
+        }
+    }
+
+    private static void seedPerson(final Person person) {
+        try {
+            DAO.getInstance().savePerson(person);
+        } catch (final IOException ex) {
+            throw new IllegalStateException("Should have worked...");
+        }
+    }
+
+    private static void seedTrip(final Trip trip) {
+        try {
+            DAO.getInstance().saveTrip(trip);
+        } catch (final IOException ex) {
+            throw new IllegalStateException("Should have worked...");
         }
     }
 

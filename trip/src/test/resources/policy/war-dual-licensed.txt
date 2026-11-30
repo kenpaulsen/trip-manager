@@ -1,0 +1,6 @@
+# Libraries the WAR ships whose POM lists a copyleft license beside a permissive one AND that really are offered
+# under a choice, so the permissive option is the one taken (ShippedLicensesTest). One `group:artifact  # reason`
+# per line. A POM that merely names the licenses of code it bundles (Jersey) does not belong here: that library is
+# held to its copyleft license and needs the owner's approval in war-weak-copyleft.txt instead.
+# Javassist: "MPL 1.1, LGPL 2.1 or Apache 2.0" at the licensee's choice (its LICENSE.html).
+org.javassist:javassist  # we take Apache 2.0

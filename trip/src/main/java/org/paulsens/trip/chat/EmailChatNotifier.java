@@ -7,11 +7,12 @@ import java.util.Locale;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.action.ConfigCommands;
-import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.action.MailCommands;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.CacheClient;
 import org.paulsens.trip.cache.CacheKeys;
+import org.paulsens.trip.cache.Cached;
+import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.ReaderLanguage;
 import org.paulsens.trip.i18n.Text;
@@ -19,7 +20,6 @@ import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.chat.ChatMembership;
 import org.paulsens.trip.model.chat.ChatNotifyPref;
-import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.site.SiteUrls;
 import org.paulsens.trip.util.EmailAddresses;
 
@@ -32,7 +32,6 @@ import org.paulsens.trip.util.EmailAddresses;
  */
 @Slf4j
 public final class EmailChatNotifier implements ChatNotifier {
-
 
     private final MailCommands mail;
     private final CacheClient cacheClient;

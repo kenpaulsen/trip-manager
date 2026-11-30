@@ -6,6 +6,7 @@ import java.util.Optional;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.paulsens.trip.audit.AuditActor;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.ContentInstance;
 import org.paulsens.trip.model.ContentRecord;
@@ -14,7 +15,6 @@ import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.TemplateRecord;
 import org.testng.Assert;
 import org.testng.annotations.Test;
-import org.paulsens.trip.cache.Cached;
 
 /**
  * The store-failure legs of the content beans: a public page must render (empty) and an admin action must

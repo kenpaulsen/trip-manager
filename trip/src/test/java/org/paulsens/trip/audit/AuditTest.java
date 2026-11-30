@@ -107,32 +107,10 @@ public class AuditTest {
         final AuditSink sink = new ConsoleAuditSink();
         final int threads = 8;
         final int perThread = 50;
-        final String out = captureStdout(() -> {
-            final List<Thread> workers = new ArrayList<>();
-            for (int t = 0; t < threads; t++) {
-                final int id = t;
-                final Thread worker = new Thread(() -> {
-                    for (int i = 0; i < perThread; i++) {
-                        sink.write(Audit.builder(AuditAction.LOGIN, AuditOutcome.SUCCESS)
-                                .actor("line-" + id + "-" + i + "@example.com", null)
-                                .message("concurrent")
-                                .build());
-                    }
-                });
-                workers.add(worker);
-                worker.start();
-            }
-            workers.forEach(w -> {
-                try {
-                    w.join();
-                } catch (InterruptedException ex) {
-                    Thread.currentThread().interrupt();
-                }
-            });
-        });
+        final String out = captureStdout(() -> writeConcurrently(sink, threads, perThread));
 
         // Count only THIS test's records. Other threads share stdout -- the audit sink's writer and anything
-        // logging through logback -- so counting every captured line made this flaky the moment the DynamoDB
+        // logging through Log4j -- so counting every captured line made this flaky the moment the DynamoDB
         // sink became always-on. The property under test is that none of these 400 records is lost or
         // corrupted by interleaving, which is unaffected by unrelated output.
         final List<String> lines = new ArrayList<>(List.of(out.split("\\R")));
@@ -142,6 +120,34 @@ public class AuditTest {
         Assert.assertEquals(lines.stream().distinct().count(), (long) threads * perThread, "No record lost");
         lines.forEach(l -> Assert.assertTrue(l.contains("| line-") && l.contains("| LOGIN |"),
                 "Line was corrupted by interleaving: " + l));
+    }
+
+    private static void writeConcurrently(final AuditSink sink, final int threads, final int perThread) {
+        final List<Thread> workers = new ArrayList<>();
+        for (int t = 0; t < threads; t++) {
+            final int id = t;
+            final Thread worker = new Thread(() -> writeLines(sink, id, perThread));
+            workers.add(worker);
+            worker.start();
+        }
+        workers.forEach(AuditTest::joinQuietly);
+    }
+
+    private static void writeLines(final AuditSink sink, final int id, final int perThread) {
+        for (int i = 0; i < perThread; i++) {
+            sink.write(Audit.builder(AuditAction.LOGIN, AuditOutcome.SUCCESS)
+                    .actor("line-" + id + "-" + i + "@example.com", null)
+                    .message("concurrent")
+                    .build());
+        }
+    }
+
+    private static void joinQuietly(final Thread worker) {
+        try {
+            worker.join();
+        } catch (final InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     @Test

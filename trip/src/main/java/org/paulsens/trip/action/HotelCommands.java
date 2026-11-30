@@ -711,7 +711,6 @@ public class HotelCommands {
         return monthOf(month).atDay(1);
     }
 
-
     // ================================================================== plumbing
 
     private static YearMonth monthOf(final String month) {
@@ -741,13 +740,15 @@ public class HotelCommands {
 
     private List<RoomBlock> sortedBlocks(final Accommodation acc) {
         final List<RoomBlock> blocks = new ArrayList<>(blocks(acc));
-        blocks.sort((a, b) -> {
-            if (a.getStart() == null || b.getStart() == null) {
-                return (a.getStart() == null) ? 1 : -1;
-            }
-            return a.getStart().compareTo(b.getStart());
-        });
+        blocks.sort(HotelCommands::byStartUndatedLast);
         return blocks;
+    }
+
+    private static int byStartUndatedLast(final RoomBlock a, final RoomBlock b) {
+        if (a.getStart() == null || b.getStart() == null) {
+            return (a.getStart() == null) ? 1 : -1;
+        }
+        return a.getStart().compareTo(b.getStart());
     }
 
     private RoomBlock findBlock(final String accId, final String blockId) {

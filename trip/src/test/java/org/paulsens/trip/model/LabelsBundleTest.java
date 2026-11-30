@@ -1,10 +1,5 @@
 package org.paulsens.trip.model;
 
-import static org.testng.Assert.assertEquals;
-import static org.testng.Assert.assertFalse;
-import static org.testng.Assert.assertNull;
-import static org.testng.Assert.assertTrue;
-
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -16,6 +11,11 @@ import java.util.Properties;
 import java.util.function.Function;
 import org.paulsens.trip.config.KnownSettings;
 import org.testng.annotations.Test;
+
+import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
+import static org.testng.Assert.assertNull;
+import static org.testng.Assert.assertTrue;
 
 /**
  * The {@code labels} bundle against the code that reads it. Enum names and setting words are looked up by a

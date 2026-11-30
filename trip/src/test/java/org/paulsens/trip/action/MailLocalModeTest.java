@@ -1,9 +1,9 @@
 package org.paulsens.trip.action;
 
+import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.dynamo.FakeData;
 import org.testng.Assert;
 import org.testng.annotations.Test;
-import org.paulsens.trip.audit.AuditActor;
 
 /**
  * Local mode must not send real email.

@@ -237,7 +237,7 @@ public class TripPageLookTest {
         final String page = OrgPageBootstrap.tripPageKey(trip.getId());
         final ContentInstance onPage = new ContentInstance(UUID.randomUUID().toString(), page, "Pictures",
                 StarterTemplates.PHOTO_ALBUMS_ID, 1, new HashMap<>(), null, 9, 0, null, "test");
-        List<MediaCommands.TripAlbum> albums = media.getHomeAlbumsFor(onPage, null);
+        final List<MediaCommands.TripAlbum> albums = media.getHomeAlbumsFor(onPage, null);
         assertEquals(albums.size(), 1, "the page's own event, however young or small its album");
         assertEquals(albums.get(0).trip().getId(), trip.getId());
         assertEquals(albums.get(0).photos().size(), 2);

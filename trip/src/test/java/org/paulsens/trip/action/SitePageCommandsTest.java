@@ -1,15 +1,5 @@
 package org.paulsens.trip.action;
 
-import static org.paulsens.trip.action.TenancyFixtures.orgWithAdmin;
-import static org.paulsens.trip.action.TenancyFixtures.reread;
-import static org.paulsens.trip.action.TestCallers.grantsNothing;
-import static org.paulsens.trip.util.TestPeople.savedPerson;
-import static org.testng.Assert.assertEquals;
-import static org.testng.Assert.assertFalse;
-import static org.testng.Assert.assertNotNull;
-import static org.testng.Assert.assertNull;
-import static org.testng.Assert.assertTrue;
-
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.faces.context.ExternalContext;
 import jakarta.faces.context.FacesContext;
@@ -42,6 +32,16 @@ import org.paulsens.trip.site.SiteContext;
 import org.paulsens.trip.util.RandomData;
 import org.paulsens.trip.util.TestWaits;
 import org.testng.annotations.Test;
+
+import static org.paulsens.trip.action.TenancyFixtures.orgWithAdmin;
+import static org.paulsens.trip.action.TenancyFixtures.reread;
+import static org.paulsens.trip.action.TestCallers.grantsNothing;
+import static org.paulsens.trip.util.TestPeople.savedPerson;
+import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
+import static org.testng.Assert.assertNotNull;
+import static org.testng.Assert.assertNull;
+import static org.testng.Assert.assertTrue;
 
 /**
  * An org site's own pages and menu links: the starter pages a new site gets once, the org admins' list (add,

@@ -1,14 +1,14 @@
 package org.paulsens.trip.metrics;
 
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
-import static org.testng.Assert.assertEquals;
-
 import org.paulsens.trip.metrics.PoolMetricPublisher.PoolSample;
+import org.testng.annotations.Test;
 import software.amazon.awssdk.http.HttpMetric;
 import software.amazon.awssdk.metrics.MetricCollection;
 import software.amazon.awssdk.metrics.MetricCollector;
-import org.testng.annotations.Test;
+
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.testng.Assert.assertEquals;
 
 /** The SDK's per-call pool numbers, folded into one minute's peaks; a report it cannot read never fails the call. */
 public class PoolMetricPublisherTest {

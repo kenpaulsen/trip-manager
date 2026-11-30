@@ -54,11 +54,14 @@ public final class MediaEvents {
         if (key == null) {
             return;
         }
-        LISTENERS.forEach((prefix, listeners) -> {
-            if (key.startsWith(prefix)) {
-                listeners.forEach(listener -> notifyOne(listener, change, key));
-            }
-        });
+        LISTENERS.forEach((prefix, listeners) -> notifyIfUnder(prefix, listeners, change, key));
+    }
+
+    private static void notifyIfUnder(final String prefix, final List<Listener> listeners, final Change change,
+            final String key) {
+        if (key.startsWith(prefix)) {
+            listeners.forEach(listener -> notifyOne(listener, change, key));
+        }
     }
 
     private static void notifyOne(final Listener listener, final Change change, final String key) {

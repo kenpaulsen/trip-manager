@@ -1,9 +1,5 @@
 package org.paulsens.trip.content;
 
-import static org.testng.Assert.assertEquals;
-import static org.testng.Assert.assertFalse;
-import static org.testng.Assert.assertTrue;
-
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -19,6 +15,10 @@ import org.paulsens.trip.metrics.MetricCatalog.Metric;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Placeholder;
 import org.testng.annotations.Test;
+
+import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
+import static org.testng.Assert.assertTrue;
 
 /**
  * The metrics graph content type: its options, its "which number" list built from the catalog, and every text key

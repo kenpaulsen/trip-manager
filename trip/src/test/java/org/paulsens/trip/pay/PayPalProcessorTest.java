@@ -108,14 +108,18 @@ public class PayPalProcessorTest {
         assertTrue(PayPalProcessor.isAlreadyCaptured(alreadyCaptured));
 
         final ApiResponse<Order> recovered = response(completedOrder("CAP-OLD", "50.00", null));
-        final PayPalProcessor processor = processorAnswering(controller -> {
-            Mockito.when(controller.captureOrder(ArgumentMatchers.any())).thenThrow(alreadyCaptured);
-            Mockito.when(controller.getOrder(ArgumentMatchers.any())).thenReturn(recovered);
-        });
+        final PayPalProcessor processor =
+                processorAnswering(controller -> refuseThenRecover(controller, alreadyCaptured, recovered));
         final PaymentProcessor.CaptureResult result = processor.capture("ORDER-1");
         assertEquals(result.status(), PaymentProcessor.CaptureResult.Status.ALREADY_CAPTURED);
         assertEquals(result.captureId(), "CAP-OLD");
         assertEquals(result.grossCents(), 5000L);
+    }
+
+    private static void refuseThenRecover(final OrdersController controller, final ErrorException refusal,
+            final ApiResponse<Order> recovered) throws Exception {
+        Mockito.when(controller.captureOrder(ArgumentMatchers.any())).thenThrow(refusal);
+        Mockito.when(controller.getOrder(ArgumentMatchers.any())).thenReturn(recovered);
     }
 
     /**

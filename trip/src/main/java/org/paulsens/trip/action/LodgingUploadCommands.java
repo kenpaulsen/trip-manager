@@ -18,9 +18,9 @@ import org.paulsens.trip.media.LocalObjectStore;
 import org.paulsens.trip.media.PendingUploads;
 import org.paulsens.trip.media.PhotoRejectedException;
 import org.paulsens.trip.media.QuarterTurn;
+import org.paulsens.trip.model.Accommodation;
 import org.paulsens.trip.model.AuditAction;
 import org.paulsens.trip.model.AuditOutcome;
-import org.paulsens.trip.model.Accommodation;
 import org.paulsens.trip.model.MediaItem;
 import org.primefaces.model.CroppedImage;
 

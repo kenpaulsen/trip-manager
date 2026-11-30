@@ -1,0 +1,73 @@
+# Known copy-paste duplicates of 100+ tokens (DuplicationTest). One line per duplicate:
+#   <tokens> <first 12 hex of SHA-256 of the first copy, whitespace collapsed> <sorted paths from src/, without java/org/paulsens/trip/>
+# A new duplicate fails the build: extract the shared code, or add its line here under a # reason saying why the
+# copy is deliberate. A line that no longer matches fails too: delete it. Line numbers are left out on purpose.
+
+# TripDto keeps one constructor per older shape of the record (so a client or test that builds a body without the
+# newer fields still compiles), each spelling the components that shape had. The lists are the point of each
+# constructor, so the copies are deliberate.
+101 4a5baec1822f main/api/dto/TripDto.java main/api/dto/TripDto.java
+103 002cc9cde830 main/api/dto/TripDto.java main/api/dto/TripDto.java
+103 06de9036d273 main/api/dto/TripDto.java main/api/dto/TripDto.java
+103 d5f068b169ea main/api/dto/TripDto.java main/api/dto/TripDto.java
+105 002cc9cde830 main/api/dto/TripDto.java main/api/dto/TripDto.java
+105 f55566677bc9 main/api/dto/TripDto.java main/api/dto/TripDto.java
+107 06de9036d273 main/api/dto/TripDto.java main/api/dto/TripDto.java
+107 d5f068b169ea main/api/dto/TripDto.java main/api/dto/TripDto.java
+107 f55566677bc9 main/api/dto/TripDto.java main/api/dto/TripDto.java
+109 4414aa8c22c8 main/api/dto/TripDto.java main/api/dto/TripDto.java
+111 902e51a92777 main/api/dto/TripDto.java main/api/dto/TripDto.java
+111 d5f068b169ea main/api/dto/TripDto.java main/api/dto/TripDto.java
+115 16e98c019edf main/api/dto/TripDto.java main/api/dto/TripDto.java
+140 fcb4d374aea8 main/api/dto/TripDto.java main/api/dto/TripDto.java
+
+# Main-code duplicates that existed when the check was added (2026-11-29), baselined as found: the check went
+# in without refactoring production code, so each extraction is left to a deliberate change of its own.
+109 f0ef4b2242dc main/action/CustomPalettes.java main/action/CustomPalettes.java
+112 8ccf560c7352 main/action/FamilyCommands.java main/action/FamilyCommands.java
+113 3b55ef9614f7 main/action/PdfSheet.java main/action/RoomInvoicePdf.java
+229 d16ebc810073 main/api/BudgetResource.java main/api/ExpenseReportResource.java
+103 2938d629f775 main/api/ChatResource.java main/api/ChatResource.java
+109 05e15e33bb89 main/api/TransactionsResource.java main/api/TransactionsResource.java
+
+# Photo and upload tests: arrange-and-act blocks repeated across or within test classes, baselined as found
+# (2026-11-29); a shared fixture would remove them.
+168 59d0d587a01c test/action/BadgePhotoCommandsTest.java test/action/ChatPhotoUploadTest.java
+137 0efdb24b1fcf test/action/BadgePhotoCommandsTest.java test/action/ProfilePhotoCommandsTest.java
+161 59d0d587a01c test/action/BadgePhotoCommandsTest.java test/action/ProfilePhotoCommandsTest.java
+100 ffde1c7b9006 test/action/BrandingUploadCommandsTest.java test/action/ChatPhotoUploadTest.java test/action/LodgingUploadCommandsTest.java
+125 5ca4d1603d41 test/action/BrandingUploadCommandsTest.java test/action/LodgingUploadCommandsTest.java
+133 b3e42fa13c5c test/action/ChatPhotoRotationTest.java test/action/ChatPhotoRotationTest.java
+100 a853f8c90f70 test/action/ChatPhotoRotationTest.java test/action/ChatPhotoSendTest.java
+102 77a1ac9c2ec4 test/action/ChatPhotoUploadTest.java test/action/ProfilePhotoCommandsTest.java
+104 a71c593246ee test/web/MediaUploadServletTest.java test/web/MediaUploadServletTest.java test/web/MediaUploadServletTest.java
+
+# Report, ledger, expense and lodging tests: repeated set-up blocks, baselined as found (2026-11-29).
+124 953449aa53fb test/action/BilledVsCostReportTest.java test/action/RoomInvoiceReportTest.java
+182 7403e252bb62 test/action/BilledVsCostReportTest.java test/action/RoomInvoiceReportTest.java
+100 a4fea44256eb test/action/ExpenseCommandsTest.java test/action/ExpenseCommandsTest.java
+144 e4db4945b520 test/action/LedgerCommandsTest.java test/action/LedgerTripStatementTest.java
+132 9a7542c0ef69 test/action/LodgingCommandsTest.java test/action/LodgingCommandsTest.java
+109 f2c168a3c13a test/api/LodgingResourceTest.java test/api/LodgingResourceTest.java
+
+# Organization, membership and registration tests: repeated set-up blocks, baselined as found (2026-11-29).
+105 f091e4b3b36f test/action/ActingForAndFamilyVisibilityTest.java test/action/RegistrationDraftTest.java
+116 69f2ebbec2bc test/action/ConferenceFoundationsTest.java test/action/FamilyRegistrationAndMailTest.java
+102 a342f061081c test/action/OrgCommandsTest.java test/action/OrgCommandsTest.java
+119 4c1456de9a77 test/action/OrgCommandsTest.java test/action/OrgCommandsTest.java
+121 484d7702e82e test/action/OrgCommandsTest.java test/action/OrgCommandsTest.java
+146 e5acb8b810c0 test/action/OrgCommandsTest.java test/action/OrgCommandsTest.java
+110 18f2a7432dd0 test/action/OrgCommandsTest.java test/action/PeopleSearchOrgTest.java
+121 212be5cdd5c7 test/action/OrgSelfJoinTest.java test/action/OrgSelfJoinTest.java
+122 72fac637dad1 test/api/RegistrationsResourceTest.java test/api/RegistrationsResourceTest.java
+
+# The remaining test duplicates that existed when the check was added (2026-11-29), baselined as found.
+159 7c258a626e50 test/action/PassCommandsTailsTest.java test/action/PassCommandsTailsTest.java
+100 37cad27bbb45 test/api/ApiCoverageTailTest.java test/api/ApiCoverageTailTest.java
+101 07da0ccccc32 test/api/DiscoverResourceTest.java test/api/TripsResourceTest.java
+100 fc21d70336bf test/api/DiscoverResourceTest.java test/api/mapper/DiscoverTripDtoAllowListTest.java
+130 a6a800a18a1d test/cache/PartitionCacheTest.java test/cache/PartitionCacheTest.java
+131 9f01ea2ef656 test/cache/PartitionCacheTest.java test/cache/PartitionCacheTest.java
+102 2152182ab3b8 test/dynamo/CredentialsDAOTest.java test/dynamo/CredentialsDAOTest.java test/dynamo/CredentialsDAOTest.java test/dynamo/CredentialsDAOTest.java
+125 daa86091b709 test/web/RememberMeFilterTest.java test/web/RememberMeFilterTest.java
+104 3243024eb6e9 test/web/SessionRecoveryFilterTest.java test/web/SessionRecoveryFilterTest.java

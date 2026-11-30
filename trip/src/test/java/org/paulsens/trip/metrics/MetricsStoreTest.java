@@ -1,10 +1,5 @@
 package org.paulsens.trip.metrics;
 
-import static org.testng.Assert.assertEquals;
-import static org.testng.Assert.assertFalse;
-import static org.testng.Assert.assertNull;
-import static org.testng.Assert.assertTrue;
-
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -18,6 +13,11 @@ import org.paulsens.trip.metrics.MetricsStore.Line;
 import org.paulsens.trip.metrics.MetricsStore.Point;
 import org.paulsens.trip.metrics.MetricsStore.Series;
 import org.testng.annotations.Test;
+
+import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
+import static org.testng.Assert.assertNull;
+import static org.testng.Assert.assertTrue;
 
 /**
  * Reading a metric back: the range, the buckets, the servers combined or apart, gaps as nulls, and last week's value

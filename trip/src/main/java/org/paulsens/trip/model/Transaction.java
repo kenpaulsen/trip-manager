@@ -39,16 +39,16 @@ public final class Transaction implements Serializable {
 
     @JsonCreator
     public Transaction(
-            @JsonProperty("txId") String txId,
-            @JsonProperty("userId") Person.Id userId,
-            @JsonProperty("groupId") String groupId,
-            @JsonProperty("type") Type type,
-            @JsonProperty("txType") TransactionType txType,
-            @JsonProperty("txDate") LocalDateTime txDate,
-            @JsonProperty("amount") Float amount,
-            @JsonProperty("category") String category,
-            @JsonProperty("notes") String note,
-            @JsonProperty("groupPeople") List<Person.Id> groupPeople) {
+            @JsonProperty("txId") final String txId,
+            @JsonProperty("userId") final Person.Id userId,
+            @JsonProperty("groupId") final String groupId,
+            @JsonProperty("type") final Type type,
+            @JsonProperty("txType") final TransactionType txType,
+            @JsonProperty("txDate") final LocalDateTime txDate,
+            @JsonProperty("amount") final Float amount,
+            @JsonProperty("category") final String category,
+            @JsonProperty("notes") final String note,
+            @JsonProperty("groupPeople") final List<Person.Id> groupPeople) {
         if (userId == null) {
             throw new IllegalArgumentException("You must provide a userId for a new Transaction!");
         }

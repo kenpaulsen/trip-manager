@@ -13,12 +13,13 @@ import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.action.ChatOnBehalf;
 import org.paulsens.trip.action.ConfigCommands;
-import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.action.MailCommands;
 import org.paulsens.trip.action.PersonCommands;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.CacheClient;
 import org.paulsens.trip.cache.CacheKeys;
+import org.paulsens.trip.cache.Cached;
+import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.ReaderLanguage;
 import org.paulsens.trip.i18n.Text;
@@ -32,7 +33,6 @@ import org.paulsens.trip.model.chat.ChatVisibility;
 import org.paulsens.trip.site.SiteUrls;
 import org.paulsens.trip.util.EmailAddresses;
 import software.amazon.awssdk.services.ses.model.SendEmailResponse;
-import org.paulsens.trip.cache.Cached;
 
 /**
  * Works out who is owed a digest and sends it.

@@ -158,8 +158,11 @@ public class ArchitectureTest {
     /** A receiver with nothing done to it, up to its dot: {@code x.}, {@code node.asText().}, {@code a.b().}. */
     private static final String RECEIVER = "(?:\\w+(?:\\(\\))?\\.)+";
 
-    /** A null-safe blank test called as a HELPER on one argument: {@code isBlank(x)}, {@code Util.isEmpty(x)}. */
-    private static final String BLANK_HELPER = "is(?:Blank|Empty)\\(([\\w.]+(?:\\(\\))?)\\)";
+    /**
+     * A null-safe blank test called as a HELPER on one argument: {@code isBlank(x)}, {@code Util.isEmpty(x)}, and
+     * the bare {@code blank(x)} two classes define privately.
+     */
+    private static final String BLANK_HELPER = "\\b(?:is(?:Blank|Empty)|blank|empty)\\(([\\w.]+(?:\\(\\))?)\\)";
 
     /**
      * The spellings {@code Util.trimToNull} replaces, over code with its whitespace collapsed (so a wrapped
@@ -187,7 +190,13 @@ public class ArchitectureTest {
             // !isBlank(x) ? x.trim() : null
             Pattern.compile("! ?" + BLANK_HELPER + "\\)? \\? \\1\\.trim\\(\\) : null"),
             // if (isBlank(x)) { return null; } return x.trim();
-            Pattern.compile(BLANK_HELPER + "\\) \\{ return null; \\} return \\1\\.trim\\(\\);"));
+            Pattern.compile(BLANK_HELPER + "\\) \\{ return null; \\} return \\1\\.trim\\(\\);"),
+            // t = x == null ? null : x.trim(); return t == null || t.isEmpty() ? null : t;
+            Pattern.compile("(\\w+) = [^;]*\\.trim\\(\\); return \\(?\\1 == null \\|\\| "
+                    + "\\1\\.is(?:Blank|Empty)\\(\\)\\)? \\? null : \\1;"),
+            // Optional.ofNullable(x).map(String::trim).filter(t -> !t.isEmpty()).orElse(null)
+            Pattern.compile("\\.map\\(String::trim\\)\\.filter\\((\\w+) -> !\\1\\.is(?:Blank|Empty)\\(\\)\\)"
+                    + "\\.orElse\\(null\\)"));
 
     /**
      * "Trimmed, or null when nothing is left" has ONE definition ({@code Util.trimToNull}). Inline copies test
@@ -219,7 +228,10 @@ public class ArchitectureTest {
                 "return Util.isEmpty(node.asText()) ? null : node.asText().trim();",
                 "final String a = !isBlank(email) ? email.trim() : null;",
                 "return (!isBlank(email)) ? email.trim() : null;",
-                "if (isBlank(email)) { return null; } return email.trim();")) {
+                "if (isBlank(email)) { return null; } return email.trim();",
+                "final String a = blank(email) ? null : email.trim();",
+                "final String t = x == null ? null : x.trim(); return t == null || t.isEmpty() ? null : t;",
+                "return Optional.ofNullable(x).map(String::trim).filter(t -> !t.isEmpty()).orElse(null);")) {
             Assert.assertEquals(trimToNullSpellings(copy).size(), 1, copy);
         }
         for (final String legal : List.of(
@@ -228,7 +240,11 @@ public class ArchitectureTest {
                 "final Person.Sex parsed = isBlank(sex) ? null : Person.Sex.valueOf(sex);",
                 "final String a = isBlank(email) ? null : other.trim();",
                 "final String a = !isBlank(email) ? email.trim() : fallback;",
-                "if (isBlank(email)) { return null; } return email.trim().toLowerCase();")) {
+                "if (isBlank(email)) { return null; } return email.trim().toLowerCase();",
+                "final String a = notblank(email) ? null : email.trim();",
+                "return EmailAddresses.isValid(value) ? value.trim() : null;",
+                "final String t = x == null ? null : x.trim(); return t == null || t.isEmpty() ? \"\" : t;",
+                "return Optional.ofNullable(x).map(String::trim).filter(t -> !t.isEmpty()).orElse(\"\");")) {
             Assert.assertEquals(trimToNullSpellings(legal), List.of(), legal);
         }
     }

@@ -671,7 +671,7 @@ public class BudgetCommandsTest {
         tips.setPercentOf(guideId);
         assertTrue(admin.saveLine(id, tips), tips.getProblem());
 
-        BudgetPage page = admin.budgetPage(id);
+        final BudgetPage page = admin.budgetPage(id);
         assertEquals(page.getSharedRows().get(1).getAmount(), "$144.00");
         assertEquals(page.getSharedRows().get(1).getPercentLabel(), "10% of Guide");
         assertNull(page.getSharedRows().get(0).getPercentLabel());

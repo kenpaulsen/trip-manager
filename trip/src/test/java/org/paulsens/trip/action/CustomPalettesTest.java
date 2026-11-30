@@ -1,15 +1,5 @@
 package org.paulsens.trip.action;
 
-import static org.paulsens.trip.action.TenancyFixtures.orgWithAdmin;
-import static org.paulsens.trip.action.TenancyFixtures.reread;
-import static org.paulsens.trip.util.TestPeople.savedPerson;
-import static org.testng.Assert.assertEquals;
-import static org.testng.Assert.assertFalse;
-import static org.testng.Assert.assertNotEquals;
-import static org.testng.Assert.assertNotNull;
-import static org.testng.Assert.assertNull;
-import static org.testng.Assert.assertTrue;
-
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpSession;
 import java.util.HashMap;
@@ -23,6 +13,16 @@ import org.paulsens.trip.model.Person;
 import org.paulsens.trip.theme.ThemeColorMath;
 import org.paulsens.trip.web.FakeSessions;
 import org.testng.annotations.Test;
+
+import static org.paulsens.trip.action.TenancyFixtures.orgWithAdmin;
+import static org.paulsens.trip.action.TenancyFixtures.reread;
+import static org.paulsens.trip.util.TestPeople.savedPerson;
+import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
+import static org.testng.Assert.assertNotEquals;
+import static org.testng.Assert.assertNotNull;
+import static org.testng.Assert.assertNull;
+import static org.testng.Assert.assertTrue;
 
 /**
  * An org's own color palettes: cloning a stock palette exactly from the generator's manifest, saving and

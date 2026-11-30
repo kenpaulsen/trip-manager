@@ -7,8 +7,8 @@ import java.util.Map;
 import org.mockito.ArgumentMatchers;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
-import org.paulsens.trip.action.ChatCommands;
 import org.paulsens.trip.action.Caller;
+import org.paulsens.trip.action.ChatCommands;
 import org.paulsens.trip.action.ProfilePhotos;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.model.Person;
@@ -944,7 +944,6 @@ public class ChatResourceTest extends ResourceTestSupport {
         Mockito.verify(chat).clearDraft(TRIP_ID, ME);
         assertThrown(() -> resource.deleteDraft("junk-channel", CSRF_OK), 400, ChatErrors.BAD_CHANNEL);
     }
-
 
     // --- photo upload ---
 

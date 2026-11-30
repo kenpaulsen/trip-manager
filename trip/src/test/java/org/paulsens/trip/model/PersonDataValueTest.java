@@ -106,9 +106,12 @@ public class PersonDataValueTest {
                 .dataId(DataId.newInstance())
                 .type(RandomData.genAlpha(5))
                 .content(content).build();
-        assertThrows(ClassCastException.class, () -> {
-            long l = pdv.castContent();
-        });
+        assertThrows(ClassCastException.class, () -> asLong(pdv));
+    }
+
+    /** The cast under test: {@code castContent} is generic, so the long target is what makes it fail. */
+    private static long asLong(final PersonDataValue pdv) {
+        return pdv.castContent();
     }
 
     @Test

@@ -4,6 +4,7 @@ import jakarta.ws.rs.core.Response;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.PasskeyCredential;
 import org.paulsens.trip.model.Person;
@@ -12,7 +13,6 @@ import org.paulsens.trip.util.TestPeople;
 import org.testng.Assert;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
-import org.paulsens.trip.cache.Cached;
 
 /**
  * {@link PasskeyResource}'s edge behaviour: auth gating, CSRF on writes, the feature switch, and the

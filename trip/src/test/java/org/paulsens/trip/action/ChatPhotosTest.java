@@ -5,6 +5,7 @@ import java.util.List;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import org.paulsens.trip.audit.AuditActor;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.media.PhotoFixtures;
 import org.paulsens.trip.media.PhotoRejectedException;
@@ -13,7 +14,6 @@ import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.chat.ChatAttachment;
 import org.testng.Assert;
 import org.testng.annotations.Test;
-import org.paulsens.trip.cache.Cached;
 
 /**
  * The photo service against the LOCAL store (no bucket configured — the whole unit suite runs that way) plus

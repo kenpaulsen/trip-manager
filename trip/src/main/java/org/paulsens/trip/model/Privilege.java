@@ -48,9 +48,9 @@ public class Privilege implements Serializable {
 
     @JsonCreator
     public Privilege(
-            @JsonProperty("name") String id,
-            @JsonProperty("description") String description,
-            @JsonProperty("people") List<Person.Id> people) {
+            @JsonProperty("name") final String id,
+            @JsonProperty("description") final String description,
+            @JsonProperty("people") final List<Person.Id> people) {
         this.id = id;
         this.description = description;
         this.people = (people == null) ? List.of() : people;

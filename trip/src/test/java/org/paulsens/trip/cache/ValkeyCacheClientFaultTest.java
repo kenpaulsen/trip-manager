@@ -37,26 +37,30 @@ public class ValkeyCacheClientFaultTest {
     @BeforeClass
     public void start() throws Exception {
         server = RedisServer.newRedisServer()
-                .setOptions(ServiceOptions.withInterceptor((state, name, params) -> {
-                    // NOTE: PING cannot be failed here -- Lettuce's own connection handshake pings, so an
-                    // erroring PING prevents connect() entirely and the startup log-only path stays untestable.
-                    if (FAIL_EXPIRE.get() && "expire".equalsIgnoreCase(name)) {
-                        return Response.error("ERR expire disabled by test");
-                    }
-                    if (FAIL_SCAN.get() && "scan".equalsIgnoreCase(name)) {
-                        return Response.error("ERR scan disabled by test");
-                    }
-                    if (FAIL_GET.get() && "get".equalsIgnoreCase(name)) {
-                        return Response.error("ERR get disabled by test");
-                    }
-                    if (PARK_VICTIM_GET.get() && "get".equalsIgnoreCase(name) && isVictimKey(params)) {
-                        sleepQuietly(VICTIM_PARK_MILLIS);
-                    }
-                    return MockExecutor.proceed(state, name, params);
-                }))
+                .setOptions(ServiceOptions.withInterceptor(ValkeyCacheClientFaultTest::intercept))
                 .start();
         System.setProperty("trip.valkey.uri", "redis://" + server.getHost() + ":" + server.getBindPort());
         client = new ValkeyCacheClient(CacheConfig.resolve());
+    }
+
+    private static com.github.fppt.jedismock.datastructures.Slice intercept(
+            final com.github.fppt.jedismock.storage.OperationExecutorState state, final String name,
+            final List<com.github.fppt.jedismock.datastructures.Slice> params) {
+        // NOTE: PING cannot be failed here -- Lettuce's own connection handshake pings, so an
+        // erroring PING prevents connect() entirely and the startup log-only path stays untestable.
+        if (FAIL_EXPIRE.get() && "expire".equalsIgnoreCase(name)) {
+            return Response.error("ERR expire disabled by test");
+        }
+        if (FAIL_SCAN.get() && "scan".equalsIgnoreCase(name)) {
+            return Response.error("ERR scan disabled by test");
+        }
+        if (FAIL_GET.get() && "get".equalsIgnoreCase(name)) {
+            return Response.error("ERR get disabled by test");
+        }
+        if (PARK_VICTIM_GET.get() && "get".equalsIgnoreCase(name) && isVictimKey(params)) {
+            sleepQuietly(VICTIM_PARK_MILLIS);
+        }
+        return MockExecutor.proceed(state, name, params);
     }
 
     @AfterClass(alwaysRun = true)

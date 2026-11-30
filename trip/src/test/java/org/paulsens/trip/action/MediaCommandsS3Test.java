@@ -4,6 +4,7 @@ import java.io.ByteArrayInputStream;
 import java.util.List;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.model.MediaItem;
 import org.testng.Assert;
 import org.testng.annotations.AfterClass;
@@ -16,7 +17,6 @@ import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Object;
 import software.amazon.awssdk.services.s3.paginators.ListObjectsV2Iterable;
-import org.paulsens.trip.cache.Cached;
 
 /**
  * {@link MediaCommands}' S3-touching paths, with the client injected so no bucket is ever contacted.

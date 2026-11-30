@@ -26,21 +26,21 @@ import software.amazon.awssdk.services.dynamodb.model.ScanResponse;
  * they model.
  */
 public interface Persistence {
-    default PutItemResponse putItem(Consumer<PutItemRequest.Builder> putItemRequest) {
+    default PutItemResponse putItem(final Consumer<PutItemRequest.Builder> putItemRequest) {
         final PutItemResponse.Builder builder = PutItemResponse.builder();
         builder.sdkHttpResponse(SdkHttpResponse.builder().statusCode(200).build());
         return builder.build();
     }
 
-    default ScanResponse scan(Consumer<ScanRequest.Builder> scanRequest) {
+    default ScanResponse scan(final Consumer<ScanRequest.Builder> scanRequest) {
         return ScanResponse.builder().items(new ArrayList<>()).build();
     }
 
-    default QueryResponse query(Consumer<QueryRequest.Builder> queryRequest) {
+    default QueryResponse query(final Consumer<QueryRequest.Builder> queryRequest) {
         return QueryResponse.builder().items(new ArrayList<>()).build();
     }
 
-    default GetItemResponse getItem(Consumer<GetItemRequest.Builder> getItemRequest) {
+    default GetItemResponse getItem(final Consumer<GetItemRequest.Builder> getItemRequest) {
         final GetItemRequest.Builder builder = GetItemRequest.builder();
         getItemRequest.accept(builder); // Populate it from the consumer
         final GetItemRequest giReq = builder.build();
@@ -49,7 +49,7 @@ public interface Persistence {
         return GetItemResponse.builder().item(attrs).build();
     }
 
-    default DeleteItemResponse deleteItem(Consumer<DeleteItemRequest.Builder> deleteItemRequest) {
+    default DeleteItemResponse deleteItem(final Consumer<DeleteItemRequest.Builder> deleteItemRequest) {
         final DeleteItemResponse.Builder builder = DeleteItemResponse.builder();
         builder.sdkHttpResponse(SdkHttpResponse.builder().statusCode(200).build());
         return builder.build();
@@ -60,7 +60,7 @@ public interface Persistence {
      * the 1 MB response limit; loaders that feed the shared cache must use this instead. This default delegates to
      * {@link #scan} (one page) so fakes and tests keep their existing behavior.
      */
-    default List<Map<String, AttributeValue>> scanAll(Consumer<ScanRequest.Builder> scanRequest) {
+    default List<Map<String, AttributeValue>> scanAll(final Consumer<ScanRequest.Builder> scanRequest) {
         return scan(scanRequest).items();
     }
 
@@ -74,7 +74,7 @@ public interface Persistence {
      * partition that grows without bound, such as a chat channel's message log -- call {@link #query} and take
      * the one page.
      */
-    default List<Map<String, AttributeValue>> queryAll(Consumer<QueryRequest.Builder> queryRequest) {
+    default List<Map<String, AttributeValue>> queryAll(final Consumer<QueryRequest.Builder> queryRequest) {
         return query(queryRequest).items();
     }
 

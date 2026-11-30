@@ -7,11 +7,11 @@ import org.paulsens.trip.cache.InMemoryCacheClient;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.util.RandomData;
 import org.testng.annotations.Test;
+import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
 
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertThrows;
 import static org.testng.Assert.assertTrue;
-import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
 
 /** {@code organizations} rows through the DAO facade against the in-memory fake. */
 public class OrganizationDAOTest {

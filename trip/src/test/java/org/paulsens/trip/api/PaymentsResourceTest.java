@@ -267,7 +267,6 @@ public class PaymentsResourceTest extends ResourceTestSupport {
         return returnUrl.substring(returnUrl.indexOf("payment=") + 8);
     }
 
-
     /** The sandbox toggle's gate reaches the client through the quote: site admins yes, ordinary payers no. */
     @Test
     public void quoteReportsWhetherSandboxIsAllowed() {

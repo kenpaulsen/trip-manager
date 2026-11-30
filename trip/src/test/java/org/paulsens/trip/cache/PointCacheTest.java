@@ -7,6 +7,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
+import org.paulsens.trip.util.CountingLoaders;
 import org.testng.annotations.Test;
 
 import static org.testng.Assert.assertEquals;
@@ -18,10 +19,7 @@ public class PointCacheTest {
         final AtomicInteger loads = new AtomicInteger();
         final AtomicLong clock = new AtomicLong(1_000_000L);
         final PointCache<String> cache = point(clock);
-        final Function<String, String> loader = id -> {
-            loads.incrementAndGet();
-            return "val-" + id;
-        };
+        final Function<String, String> loader = CountingLoaders.function(loads, id -> "val-" + id);
 
         assertEquals(cache.get("e1", loader), Optional.of("val-e1"));
         assertEquals(loads.get(), 1);
@@ -36,14 +34,7 @@ public class PointCacheTest {
         final AtomicLong clock = new AtomicLong(1_000_000L);
         final CountDownLatch secondLoad = new CountDownLatch(1);
         final PointCache<String> cache = point(clock);
-        final Function<String, String> loader = id -> {
-            final int n = loads.incrementAndGet();
-            if (n == 1) {
-                return "v1";
-            }
-            secondLoad.countDown();
-            return "v2";
-        };
+        final Function<String, String> loader = id -> v1ThenSignalled(loads, secondLoad, "v2");
 
         assertEquals(cache.get("e1", loader), Optional.of("v1"));
         clock.addAndGet(Duration.ofMinutes(2).toMillis());
@@ -62,14 +53,7 @@ public class PointCacheTest {
         final AtomicLong clock = new AtomicLong(1_000_000L);
         final CountDownLatch secondLoad = new CountDownLatch(1);
         final PointCache<String> cache = point(clock);
-        final Function<String, String> loader = id -> {
-            final int n = loads.incrementAndGet();
-            if (n == 1) {
-                return "v1";
-            }
-            secondLoad.countDown();
-            return null;
-        };
+        final Function<String, String> loader = id -> v1ThenSignalled(loads, secondLoad, null);
 
         assertEquals(cache.get("e1", loader), Optional.of("v1"));
         clock.addAndGet(Duration.ofMinutes(2).toMillis());
@@ -92,10 +76,7 @@ public class PointCacheTest {
         final FailingPutClient client = new FailingPutClient();
         final PointCache<String> cache = point(clock, client);
         final CountDownLatch refreshTried = new CountDownLatch(1);
-        final Function<String, String> loader = id -> {
-            refreshTried.countDown();
-            return "fresh";
-        };
+        final Function<String, String> loader = id -> signalled(refreshTried, "fresh");
 
         assertEquals(cache.get("e1", id -> "v1"), Optional.of("v1"));
         client.failPuts = true;
@@ -116,10 +97,7 @@ public class PointCacheTest {
         final AtomicInteger loads = new AtomicInteger();
         final AtomicLong clock = new AtomicLong(1_000_000L);
         final PointCache<String> cache = point(clock);
-        final Function<String, String> loader = id -> {
-            loads.incrementAndGet();
-            return "v" + loads.get();
-        };
+        final Function<String, String> loader = CountingLoaders.function(loads, id -> "v" + loads.get());
 
         assertEquals(cache.get("e1", loader), Optional.of("v1"));
         clock.addAndGet(Duration.ofMinutes(2).toMillis());
@@ -349,5 +327,20 @@ public class PointCacheTest {
             }
             return super.removeKey(key);
         }
+    }
+
+    /** The first load answers v1; every later one signals {@code reloaded} and answers {@code later}. */
+    private static String v1ThenSignalled(final AtomicInteger loads, final CountDownLatch reloaded,
+            final String later) {
+        if (loads.incrementAndGet() == 1) {
+            return "v1";
+        }
+        reloaded.countDown();
+        return later;
+    }
+
+    private static String signalled(final CountDownLatch latch, final String answer) {
+        latch.countDown();
+        return answer;
     }
 }

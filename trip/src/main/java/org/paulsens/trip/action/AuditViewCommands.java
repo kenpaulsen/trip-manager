@@ -13,6 +13,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.AuditAction;
 import org.paulsens.trip.model.AuditEvent;
@@ -21,7 +22,6 @@ import org.paulsens.trip.model.AuditPage;
 import org.paulsens.trip.model.AuditQuery;
 import org.paulsens.trip.model.AuditScope;
 import org.paulsens.trip.model.Organization;
-import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.site.SiteContext;
 import org.paulsens.trip.util.Util;
 

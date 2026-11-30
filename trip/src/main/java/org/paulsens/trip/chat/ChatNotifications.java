@@ -7,7 +7,7 @@ import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.action.ConfigCommands;
 import org.paulsens.trip.audit.AuditActor;
-import org.paulsens.trip.util.TripThreads;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
@@ -20,7 +20,7 @@ import org.paulsens.trip.model.chat.ChatNotifyPref;
 import org.paulsens.trip.model.chat.ChatQuote;
 import org.paulsens.trip.push.PushChatNotifier;
 import org.paulsens.trip.push.PushLinks;
-import org.paulsens.trip.cache.Cached;
+import org.paulsens.trip.util.TripThreads;
 
 /**
  * Decides who hears about a message, and whether they are told what it said.

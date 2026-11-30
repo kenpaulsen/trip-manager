@@ -1,8 +1,8 @@
 package org.paulsens.trip.dynamo;
 
 import java.util.List;
-import java.util.stream.Stream;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 import org.paulsens.trip.cache.NoopCacheClient;
 import org.paulsens.trip.model.BindingType;
 import org.paulsens.trip.util.RandomData;
@@ -71,7 +71,7 @@ public class BindingDAOTest {
 
     @Test
     public void cachingPreventsDBAccess() {
-        AtomicInteger dbAccess = new AtomicInteger(0);
+        final AtomicInteger dbAccess = new AtomicInteger(0);
         final BindingDAO dao = new BindingDAO(FakeData.createFakePersistenceWithQueryMonitor(
                 q -> dbAccess.incrementAndGet()));
         final String id1 = RandomData.genAlpha(3);

@@ -11,9 +11,12 @@
       - Tabs are banned everywhere (FileTabCharacter checks every line).
       - Mandatory-Javadoc checks (JavadocMethod/Type/Variable, MissingJavadoc*) are omitted;
         Javadoc that exists must still be well-placed (InvalidJavadocPosition).
-      - The noisiest Sun design checks (DesignForExtension, FinalParameters, MagicNumber,
-        HiddenField, VisibilityModifier) are omitted: they fight Lombok-generated code and
-        idiomatic setters, and enforcing them would mean rewriting, not formatting.
+      - The noisiest Sun design checks (DesignForExtension, MagicNumber, HiddenField,
+        VisibilityModifier) are omitted: they fight Lombok-generated code and idiomatic setters,
+        and enforcing them would mean rewriting, not formatting.
+      - Added beyond Sun, from the house Java rules that reviews kept enforcing by hand:
+        FinalParameters and FinalLocalVariable, a single-expression lambda rule (blockLambda),
+        and no two blank lines in a row (doubleBlank).
       - ParameterNumber is omitted: every hit is a Jackson @JsonCreator constructor (this repo
         hand-writes builders on purpose - see CLAUDE.md on Lombok @Builder) or a JAX-RS method
         whose parameters ARE the query contract; neither is fixable by style edits.
@@ -42,6 +45,12 @@
     <module name="RegexpSingleline">
         <property name="format" value="\s+$"/>
         <property name="message" value="Line has trailing whitespace."/>
+    </module>
+    <!-- Deleting a method tends to leave its separating blank line behind; reviews found the gap again and again. -->
+    <module name="RegexpMultiline">
+        <property name="id" value="doubleBlank"/>
+        <property name="format" value="\n[ \t]*\n[ \t]*\n"/>
+        <property name="message" value="Two blank lines in a row"/>
     </module>
 
     <module name="SuppressWarningsFilter"/>
@@ -78,6 +87,17 @@
         <module name="IllegalImport"/>
         <module name="RedundantImport"/>
         <module name="UnusedImports"/>
+        <!--
+            One import order, owner's rule (2026-11-29): every type import in one block, sorted by plain character
+            order (ASCII, so `api.Foo` follows `ZooKeeper`); then exactly one blank line; then the static imports,
+            sorted the same way. AvoidStarImport above already bans `*` in both kinds. Before this, files mixed
+            orders freely and reviews kept asking for "imports in order" by hand.
+        -->
+        <module name="CustomImportOrder">
+            <property name="customImportOrderRules" value="THIRD_PARTY_PACKAGE###STATIC"/>
+            <property name="sortImportsInGroupAlphabetically" value="true"/>
+            <property name="separateLineBetweenGroups" value="true"/>
+        </module>
 
         <!-- Size violations -->
         <module name="MethodLength"/>
@@ -126,5 +146,19 @@
         <!-- Miscellaneous -->
         <module name="ArrayTypeStyle"/>
         <module name="UpperEll"/>
+
+        <!-- House Java rules (global CLAUDE.md): reviewers flagged these by hand until the build did. -->
+        <module name="FinalParameters"/>
+        <module name="FinalLocalVariable"/>
+        <!--
+            A lambda body is one expression. More than one statement, a local, or control flow belongs in a
+            named method: it gets a name, a stack frame and a readable diff. A single-statement block such as
+            "-> { throw ...; }" passes, and switch arms are not lambdas.
+        -->
+        <module name="MatchXpath">
+            <property name="id" value="blockLambda"/>
+            <property name="query" value="//LAMBDA/SLIST[count(*[not(self::SEMI) and not(self::RCURLY)]) &gt; 1 or VARIABLE_DEF or LITERAL_IF or LITERAL_FOR or LITERAL_WHILE or LITERAL_DO or LITERAL_TRY or LITERAL_SWITCH]"/>
+            <message key="matchxpath.match" value="Lambda body needs more than one expression: extract a named method"/>
+        </module>
     </module>
 </module>

@@ -17,6 +17,7 @@ import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.audit.AuditEventBuilder;
 import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.CacheKeys;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.chat.ChatRateLimiter;
 import org.paulsens.trip.chat.MailTemplates;
 import org.paulsens.trip.config.KnownSettings;
@@ -33,9 +34,8 @@ import org.paulsens.trip.model.chat.ChatMembership;
 import org.paulsens.trip.model.chat.ChatMessage;
 import org.paulsens.trip.model.chat.ChatSettings;
 import org.paulsens.trip.util.EmailAddresses;
-import org.paulsens.trip.util.TripThreads;
-import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.util.Html;
+import org.paulsens.trip.util.TripThreads;
 
 /**
  * The site-wide technical-support channel ({@code support:main}) -- the {@code PhotoChatCommands} precedent:

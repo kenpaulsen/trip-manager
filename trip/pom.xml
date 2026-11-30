@@ -236,9 +236,16 @@
             <groupId>org.slf4j</groupId>
             <artifactId>slf4j-api</artifactId>
         </dependency>
+        <!-- The logging backend behind SLF4J: Log4j 2 (Apache-2.0); versions held in the parent. -->
         <dependency>
-            <groupId>ch.qos.logback</groupId>
-            <artifactId>logback-classic</artifactId>
+            <groupId>org.apache.logging.log4j</groupId>
+            <artifactId>log4j-slf4j2-impl</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        <!-- runtime: no main class names Log4j; tests capture log lines through it (util/LogCapture). -->
+        <dependency>
+            <groupId>org.apache.logging.log4j</groupId>
+            <artifactId>log4j-core</artifactId>
             <scope>runtime</scope>
         </dependency>
         <dependency>
@@ -389,26 +396,17 @@
         </dependency>
         <!--
             The Room Invoice PDF (RoomInvoicePdf): PDFBox draws it, pure Java with no natives. It embeds
-            Liberation Sans (SIL Open Font License) taken from OpenPDF's font jar, because the PDF standard
-            fonts cannot encode the Croatian and Bosnian letters in hotel and guest names (the c in
-            Dragicevic with an acute accent), and a server font would differ between a Mac and the container.
-            OpenPDF itself is excluded: only the font files are wanted.
+            Liberation Sans, because the PDF standard fonts cannot encode the Croatian and Bosnian letters in
+            hotel and guest names (the c in Dragicevic with an acute accent), and a server font would differ
+            between a Mac and the container. The two faces live in src/main/resources/liberation with their
+            license (SIL Open Font License 1.1, which allows bundling with any software). They once came from
+            OpenPDF's font jar, whose own license is MPL-2.0 / LGPL-2.1: copyleft the WAR does not ship
+            (owner, 2026-11-29).
         -->
         <dependency>
             <groupId>org.apache.pdfbox</groupId>
             <artifactId>pdfbox</artifactId>
             <version>3.0.8</version>
-        </dependency>
-        <dependency>
-            <groupId>com.github.librepdf</groupId>
-            <artifactId>openpdf-fonts-extra</artifactId>
-            <version>3.0.5</version>
-            <exclusions>
-                <exclusion>
-                    <groupId>com.github.librepdf</groupId>
-                    <artifactId>openpdf</artifactId>
-                </exclusion>
-            </exclusions>
         </dependency>
         <!--
             ICU4J (Unicode License v3, a permissive MIT-style license, no runtime dependencies): plural-aware
@@ -464,17 +462,6 @@
             <scope>test</scope>
         </dependency>
         <!--
-            DynamoDBLocal drags in log4j-core 2.17.1, while POI puts log4j-api on the compile classpath.
-            The mismatch is not a warning: log4j-core dies with NoSuchMethodError LoaderUtil.getClassLoaders()
-            while DynamoDB Local is still starting, so every test using it fails in @BeforeClass. The version
-            (and the api it must match) is held in the parent dependencyManagement.
-        -->
-        <dependency>
-            <groupId>org.apache.logging.log4j</groupId>
-            <artifactId>log4j-core</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <!--
             An EL IMPLEMENTATION, test scope only. jakarta.el-api on the compile classpath is just the API;
             ExpressionFactory.newInstance() needs a provider, which at runtime comes from Tomcat. Without this,
             anything exercising ELUtil.renderWithoutJsf (the email templates) fails in unit tests with
@@ -486,6 +473,17 @@
             <groupId>org.glassfish</groupId>
             <artifactId>jakarta.el</artifactId>
             <version>4.0.2</version>
+            <scope>test</scope>
+        </dependency>
+        <!--
+            PMD's copy-paste detector (CPD), run by DuplicationTest against a ratchet baseline. Test scope only,
+            never in the WAR. Declared LAST on purpose: Maven settles a version two dependencies share by the
+            first declaration at the same depth, so PMD's transitive libraries cannot move a version the WAR ships.
+        -->
+        <dependency>
+            <groupId>net.sourceforge.pmd</groupId>
+            <artifactId>pmd-java</artifactId>
+            <version>7.17.0</version>
             <scope>test</scope>
         </dependency>
     </dependencies>
@@ -691,6 +689,36 @@
                                 </rule>
                             </rules>
                         </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <!--
+                    License list of what the WAR ships: every runtime dependency with the licenses its POM
+                    declares, written to target/generated-sources/license/THIRD-PARTY.txt (and so also into the
+                    WAR as WEB-INF/classes/THIRD-PARTY.txt, the attribution notice). ShippedLicensesTest fails the
+                    build on a license the owner's rule does not allow (owner, 2026-11-29): no strong or network
+                    copyleft ever, and weak copyleft only for the unmodified libraries listed, with a reason, in
+                    src/test/resources/policy/war-weak-copyleft.txt. Test and provided scopes never ship and are
+                    not listed. The plugin itself is LGPL-3.0, a build-only tool the rule allows; nothing of it
+                    reaches the WAR.
+                -->
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>license-maven-plugin</artifactId>
+                <version>2.4.0</version>
+                <configuration>
+                    <excludedScopes>test,provided,system</excludedScopes>
+                    <!-- Rewritten on every build (about a second): left alone, the plugin rewrites the list only when
+                         THIS pom is newer than it, so a version bumped in the parent or a jsft dependency would
+                         leave ShippedLicensesTest reading a stale list. -->
+                    <force>true</force>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>third-party</id>
+                        <goals>
+                            <goal>add-third-party</goal>
+                        </goals>
                     </execution>
                 </executions>
             </plugin>

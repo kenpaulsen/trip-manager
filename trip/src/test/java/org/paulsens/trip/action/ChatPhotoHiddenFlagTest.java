@@ -2,6 +2,7 @@ package org.paulsens.trip.action;
 
 import java.util.List;
 import org.paulsens.trip.audit.AuditActor;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.MediaItem;
 import org.paulsens.trip.model.Person;
@@ -9,7 +10,6 @@ import org.paulsens.trip.model.chat.ChatAttachment;
 import org.testng.Assert;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
-import org.paulsens.trip.cache.Cached;
 
 /**
  * The uploader's "keep off the public site" choice, end to end through the send-time plumbing: the tray JSON

@@ -1,12 +1,5 @@
 package org.paulsens.trip.action;
 
-import static org.paulsens.trip.action.TenancyFixtures.orgWithAdmin;
-import static org.paulsens.trip.util.TestPeople.savedPerson;
-import static org.testng.Assert.assertEquals;
-import static org.testng.Assert.assertFalse;
-import static org.testng.Assert.assertNull;
-import static org.testng.Assert.assertTrue;
-
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -16,6 +9,13 @@ import org.paulsens.trip.model.BrandColor;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.testng.annotations.Test;
+
+import static org.paulsens.trip.action.TenancyFixtures.orgWithAdmin;
+import static org.paulsens.trip.util.TestPeople.savedPerson;
+import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
+import static org.testng.Assert.assertNull;
+import static org.testng.Assert.assertTrue;
 
 /**
  * An org's own named colors: adding, editing and deleting them, every value and name checked, the cap, the screening

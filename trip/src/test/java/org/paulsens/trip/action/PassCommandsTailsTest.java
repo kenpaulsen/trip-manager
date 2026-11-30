@@ -3,12 +3,12 @@ package org.paulsens.trip.action;
 import jakarta.faces.context.FacesContext;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.model.Creds;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.util.TestPeople;
 import org.testng.Assert;
 import org.testng.annotations.Test;
-import org.paulsens.trip.cache.Cached;
 
 /**
  * {@link PassCommands}' remaining branches: the email-collision revert, the reset flow, and the

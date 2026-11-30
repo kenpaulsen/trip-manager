@@ -23,34 +23,34 @@ import java.util.Set;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
+import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.audit.RequestContext;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.content.ContentRenderer;
 import org.paulsens.trip.content.PageHtml;
 import org.paulsens.trip.dynamo.DAO;
-import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.i18n.Formats;
+import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.BindingType;
 import org.paulsens.trip.model.CompositeKey;
 import org.paulsens.trip.model.ContentInstance;
 import org.paulsens.trip.model.Language;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
-import org.paulsens.trip.model.SharedSiteRegisterTarget;
 import org.paulsens.trip.model.Registration;
 import org.paulsens.trip.model.RegistrationOption;
+import org.paulsens.trip.model.SharedSiteRegisterTarget;
 import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
-import org.paulsens.trip.model.TripPageOptions;
 import org.paulsens.trip.model.TripEvent;
 import org.paulsens.trip.model.TripKind;
-
-import static java.time.temporal.ChronoUnit.DAYS;
-import org.paulsens.trip.cache.Cached;
-import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.model.TripPageOptions;
 import org.paulsens.trip.site.ListingScope;
 import org.paulsens.trip.site.SiteContext;
 import org.paulsens.trip.util.RichText;
 import org.paulsens.trip.util.Util;
+
+import static java.time.temporal.ChronoUnit.DAYS;
 
 @Slf4j
 @Named("trip")
@@ -470,7 +470,6 @@ public class TripCommands {
     public static boolean hasLedgerRows(final String tripId) {
         return tripId != null && !DAO_LEDGER_READS.rowKeys(tripId).isEmpty();
     }
-
 
     /**
      * Re-stamps every row on the moved trip's books with its new organization, then audits the move in both

@@ -9,9 +9,9 @@ import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.Person;
-import org.paulsens.trip.site.SiteContext;
 import org.paulsens.trip.model.Privilege;
 import org.paulsens.trip.security.TokenPrincipal;
+import org.paulsens.trip.site.SiteContext;
 import org.paulsens.trip.util.ScopeUtil;
 
 /**

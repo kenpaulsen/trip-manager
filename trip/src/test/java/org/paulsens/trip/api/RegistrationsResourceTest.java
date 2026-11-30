@@ -398,7 +398,6 @@ public class RegistrationsResourceTest extends ResourceTestSupport {
         Assert.assertEquals(new RegistrationsResource().versionedType(), ApiMediaTypes.REGISTRATIONS_V1);
     }
 
-
     // --- party registration ---
 
     private static final Person.Id THIRD = Person.Id.from("reg-third");

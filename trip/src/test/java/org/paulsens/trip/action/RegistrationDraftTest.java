@@ -11,6 +11,7 @@ import java.util.UUID;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.paulsens.trip.audit.AuditActor;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Registration;
@@ -26,7 +27,6 @@ import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNotSame;
 import static org.testng.Assert.assertSame;
 import static org.testng.Assert.assertTrue;
-import org.paulsens.trip.cache.Cached;
 
 /**
  * The session-held registration draft: typed answers must survive the add-a-family-member detour, and a

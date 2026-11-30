@@ -1,10 +1,5 @@
 package org.paulsens.trip.action;
 
-import static org.testng.Assert.assertEquals;
-import static org.testng.Assert.assertFalse;
-import static org.testng.Assert.assertNull;
-import static org.testng.Assert.assertTrue;
-
 import jakarta.servlet.http.HttpSession;
 import java.util.List;
 import java.util.Map;
@@ -19,6 +14,11 @@ import org.paulsens.trip.site.SiteContext;
 import org.paulsens.trip.web.FakeSessions;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
+
+import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
+import static org.testng.Assert.assertNull;
+import static org.testng.Assert.assertTrue;
 
 /**
  * An org site drawn in one of the org's OWN palettes: the generated custom theme and layout, the palette's colors
@@ -55,51 +55,53 @@ public class BrandCommandsCustomPaletteTest {
 
     @Test
     public void theSiteDrawsTheCustomThemeWithThePalettesColors() {
-        onSite(site, () -> {
-            assertEquals(brand.getTheme(), "freya-custom-light");
-            assertEquals(brand.getLayoutCss(), "layout-custom-light");
-            final String style = brand.getRootStyle();
-            assertTrue(style.startsWith("--site-bg:none;--site-bg-color:"), style);
-            assertTrue(style.contains(";--ct-primary-color:#8a2be2;"), style);
-            assertTrue(style.contains("--ct-shade700:#222222;"), style);
-        });
+        onSite(site, this::assertTheCustomLightTheme);
         brand.setDarkSource(() -> true);
-        onSite(site, () -> {
-            assertEquals(brand.getTheme(), "freya-custom-dark");
-            assertEquals(brand.getLayoutCss(), "layout-custom-dark");
-            assertTrue(brand.getRootStyle().contains("--ct-shade800:#101010;"), "the dark override");
-            assertTrue(brand.getRootStyle().contains("--ct-primary-dark-color:#8a2be2;"), "the derived dark accent");
-        });
+        onSite(site, this::assertTheCustomDarkTheme);
+    }
+
+    private void assertTheCustomLightTheme() {
+        assertEquals(brand.getTheme(), "freya-custom-light");
+        assertEquals(brand.getLayoutCss(), "layout-custom-light");
+        final String style = brand.getRootStyle();
+        assertTrue(style.startsWith("--site-bg:none;--site-bg-color:"), style);
+        assertTrue(style.contains(";--ct-primary-color:#8a2be2;"), style);
+        assertTrue(style.contains("--ct-shade700:#222222;"), style);
+    }
+
+    private void assertTheCustomDarkTheme() {
+        assertEquals(brand.getTheme(), "freya-custom-dark");
+        assertEquals(brand.getLayoutCss(), "layout-custom-dark");
+        assertTrue(brand.getRootStyle().contains("--ct-shade800:#101010;"), "the dark override");
+        assertTrue(brand.getRootStyle().contains("--ct-primary-dark-color:#8a2be2;"), "the derived dark accent");
     }
 
     @Test
     public void aConferencePagesOwnBackgroundKeepsThePalette() {
-        onSite(site, () -> {
-            final String style = brand.rootStyleWith("--site-bg:url(x.png)");
-            assertTrue(style.startsWith("--site-bg:url(x.png);--ct-"), style);
-            assertEquals(brand.rootStyleWith(""), brand.getRootStyle());
-            assertEquals(brand.rootStyleWith(null), brand.getRootStyle());
-        });
+        onSite(site, this::assertAPageBackgroundKeepsThePalette);
         org.getSettingsOverrides().put(SETTING, "blue");
         onSite(site, () -> assertEquals(brand.rootStyleWith("--site-bg:url(x.png)"), "--site-bg:url(x.png)",
                 "a stock palette adds nothing"));
-        onSite(SiteContext.shared("www.visitqueenofpeace.com"), () -> {
-            assertEquals(brand.rootStyleWith("--site-bg:url(x.png)"), "--site-bg:url(x.png)");
-            assertNull(brand.rootStyleWith(""), "the shared site keeps no root style at all");
-        });
+        onSite(SiteContext.shared("www.visitqueenofpeace.com"), this::assertTheSharedSiteKeepsOnlyThePageBackground);
+    }
+
+    private void assertAPageBackgroundKeepsThePalette() {
+        final String style = brand.rootStyleWith("--site-bg:url(x.png)");
+        assertTrue(style.startsWith("--site-bg:url(x.png);--ct-"), style);
+        assertEquals(brand.rootStyleWith(""), brand.getRootStyle());
+        assertEquals(brand.rootStyleWith(null), brand.getRootStyle());
+    }
+
+    private void assertTheSharedSiteKeepsOnlyThePageBackground() {
+        assertEquals(brand.rootStyleWith("--site-bg:url(x.png)"), "--site-bg:url(x.png)");
+        assertNull(brand.rootStyleWith(""), "the shared site keeps no root style at all");
     }
 
     @Test
     public void theOrgsBrandColorsRideAlongInEveryPaletteAndMode() {
         org.setBrandColors(List.of(new BrandColor("gold1", "Parish gold", "#a07a2c", "#e0b85c"),
                 new BrandColor("navy1", "Navy", "#123456", null)));
-        onSite(site, () -> {
-            final String style = brand.getRootStyle();
-            assertTrue(style.contains("--brand-gold1:#a07a2c;--brand-navy1:#123456;"), style);
-            assertTrue(brand.getOrgColorVars().startsWith("--ct-"), "the palette's own colors come first");
-            assertTrue(brand.getOrgColorVars().endsWith("--brand-navy1:#123456;"), brand.getOrgColorVars());
-            assertFalse(brand.getPaletteVars().contains("--brand-"), "getPaletteVars is the palette alone");
-        });
+        onSite(site, this::assertTheBrandColorsFollowThePalette);
         brand.setDarkSource(() -> true);
         onSite(site, () -> assertTrue(brand.getRootStyle().contains("--brand-gold1:#e0b85c;--brand-navy1:#123456;"),
                 "dark mode: the dark value, or the light one when the org set none"));
@@ -110,19 +112,31 @@ public class BrandCommandsCustomPaletteTest {
                 "the shared site is not the org's: its content draws the fallback each color carries"));
     }
 
+    private void assertTheBrandColorsFollowThePalette() {
+        final String style = brand.getRootStyle();
+        assertTrue(style.contains("--brand-gold1:#a07a2c;--brand-navy1:#123456;"), style);
+        assertTrue(brand.getOrgColorVars().startsWith("--ct-"), "the palette's own colors come first");
+        assertTrue(brand.getOrgColorVars().endsWith("--brand-navy1:#123456;"), brand.getOrgColorVars());
+        assertFalse(brand.getPaletteVars().contains("--brand-"), "getPaletteVars is the palette alone");
+    }
+
     @Test
     public void thePaletteEditorIsDrawnInThePaletteItEdits() {
         brand.setPaletteEditorSource(() -> OURS);
-        onSite(SiteContext.shared("www.visitqueenofpeace.com"), () -> {
-            assertEquals(brand.getTheme(), "freya-custom-light", "wherever the editor is opened");
-            assertEquals(brand.getLayoutCss(), "layout-custom-light");
-            assertTrue(brand.getRootStyle().startsWith("--ct-"), brand.getRootStyle());
-            assertTrue(brand.getRootStyle().contains("--ct-primary-color:#8a2be2;"));
-        });
-        onSite(SiteContext.shared("www.visitqueenofpeace.com"), () -> {
-            brand.setPaletteEditorSource(() -> null);
-            assertEquals(brand.getTheme(), BrandCommands.DEFAULT_THEME_LIGHT, "any other view: the usual rule");
-        });
+        onSite(SiteContext.shared("www.visitqueenofpeace.com"), this::assertTheEditorDrawsItsPalette);
+        onSite(SiteContext.shared("www.visitqueenofpeace.com"), this::assertAnyOtherViewKeepsTheUsualRule);
+    }
+
+    private void assertTheEditorDrawsItsPalette() {
+        assertEquals(brand.getTheme(), "freya-custom-light", "wherever the editor is opened");
+        assertEquals(brand.getLayoutCss(), "layout-custom-light");
+        assertTrue(brand.getRootStyle().startsWith("--ct-"), brand.getRootStyle());
+        assertTrue(brand.getRootStyle().contains("--ct-primary-color:#8a2be2;"));
+    }
+
+    private void assertAnyOtherViewKeepsTheUsualRule() {
+        brand.setPaletteEditorSource(() -> null);
+        assertEquals(brand.getTheme(), BrandCommands.DEFAULT_THEME_LIGHT, "any other view: the usual rule");
     }
 
     @Test
@@ -144,29 +158,34 @@ public class BrandCommandsCustomPaletteTest {
         try (MockedStatic<jakarta.faces.context.FacesContext> faces =
                 Mockito.mockStatic(jakarta.faces.context.FacesContext.class)) {
             faces.when(jakarta.faces.context.FacesContext::getCurrentInstance).thenReturn(ctx);
-            onSite(SiteContext.shared("www.visitqueenofpeace.com"), () -> {
-                assertEquals(real.getTheme(), "freya-custom-light", "the editor, for the guarded org");
-                params.put("paletteId", "gone");
-                assertEquals(real.getTheme(), BrandCommands.DEFAULT_THEME_LIGHT, "a palette the org does not hold");
-                params.remove("paletteId");
-                params.put("from", "purple");
-                assertEquals(real.getTheme(), "freya-custom-light", "create mode draws the draft");
-                assertTrue(real.getRootStyle().contains("--ct-primary-color:#464df2;"), "purple's own accent");
-                params.put("from", "custom:gone");
-                assertEquals(real.getTheme(), BrandCommands.DEFAULT_THEME_LIGHT, "a draft of nothing draws nothing");
-                params.remove("from");
-                params.put("paletteId", OURS.id());
-                viewScope.put("theOrgId", "another-org");
-                assertEquals(real.getTheme(), BrandCommands.DEFAULT_THEME_LIGHT,
-                        "an orgId the page's guard never checked draws nothing of that org's");
-                Mockito.when(view.getViewMap(false)).thenReturn(null);
-                assertEquals(real.getTheme(), BrandCommands.DEFAULT_THEME_LIGHT, "no view scope yet");
-                Mockito.when(view.getViewId()).thenReturn("/admin/orgConfig.xhtml");
-                assertEquals(real.getTheme(), BrandCommands.DEFAULT_THEME_LIGHT, "another view");
-                Mockito.when(ctx.getViewRoot()).thenReturn(null);
-                assertEquals(real.getTheme(), BrandCommands.DEFAULT_THEME_LIGHT, "no view");
-            });
+            onSite(SiteContext.shared("www.visitqueenofpeace.com"),
+                    () -> walkTheEditorRungs(real, params, viewScope, view, ctx));
         }
+    }
+
+    private static void walkTheEditorRungs(final BrandCommands real, final Map<String, String> params,
+            final Map<String, Object> viewScope, final jakarta.faces.component.UIViewRoot view,
+            final jakarta.faces.context.FacesContext ctx) {
+        assertEquals(real.getTheme(), "freya-custom-light", "the editor, for the guarded org");
+        params.put("paletteId", "gone");
+        assertEquals(real.getTheme(), BrandCommands.DEFAULT_THEME_LIGHT, "a palette the org does not hold");
+        params.remove("paletteId");
+        params.put("from", "purple");
+        assertEquals(real.getTheme(), "freya-custom-light", "create mode draws the draft");
+        assertTrue(real.getRootStyle().contains("--ct-primary-color:#464df2;"), "purple's own accent");
+        params.put("from", "custom:gone");
+        assertEquals(real.getTheme(), BrandCommands.DEFAULT_THEME_LIGHT, "a draft of nothing draws nothing");
+        params.remove("from");
+        params.put("paletteId", OURS.id());
+        viewScope.put("theOrgId", "another-org");
+        assertEquals(real.getTheme(), BrandCommands.DEFAULT_THEME_LIGHT,
+                "an orgId the page's guard never checked draws nothing of that org's");
+        Mockito.when(view.getViewMap(false)).thenReturn(null);
+        assertEquals(real.getTheme(), BrandCommands.DEFAULT_THEME_LIGHT, "no view scope yet");
+        Mockito.when(view.getViewId()).thenReturn("/admin/orgConfig.xhtml");
+        assertEquals(real.getTheme(), BrandCommands.DEFAULT_THEME_LIGHT, "another view");
+        Mockito.when(ctx.getViewRoot()).thenReturn(null);
+        assertEquals(real.getTheme(), BrandCommands.DEFAULT_THEME_LIGHT, "no view");
     }
 
     @Test
@@ -246,15 +265,17 @@ public class BrandCommandsCustomPaletteTest {
     @Test
     public void aDeletedPaletteFallsBackToThePlatformDefault() {
         org.setCustomPalettes(null);
-        onSite(site, () -> {
-            assertEquals(brand.getTheme(), BrandCommands.DEFAULT_THEME_LIGHT);
-            assertEquals(brand.getLayoutCss(), "layout-light");
-            assertFalse(brand.getRootStyle().contains("--ct-"));
-        });
+        onSite(site, this::assertTheDefaultLook);
         final BrandCommands.OrgLook look = brand.lookOf(org);
         assertNull(look.palette(), "the REST look names no palette either");
         assertNull(look.customPalette());
         assertNull(brand.customColorsOf(look, false));
+    }
+
+    private void assertTheDefaultLook() {
+        assertEquals(brand.getTheme(), BrandCommands.DEFAULT_THEME_LIGHT);
+        assertEquals(brand.getLayoutCss(), "layout-light");
+        assertFalse(brand.getRootStyle().contains("--ct-"));
     }
 
     @Test

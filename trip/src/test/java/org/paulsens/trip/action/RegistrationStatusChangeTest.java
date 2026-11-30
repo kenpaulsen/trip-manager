@@ -141,7 +141,7 @@ public class RegistrationStatusChangeTest {
         Mockito.verify(mail).send(
                 ArgumentMatchers.eq("notify-from@example.com"), ArgumentMatchers.eq("notify@example.com"),
                 ArgumentMatchers.isNull(), ArgumentMatchers.isNull(),
-                ArgumentMatchers.eq("Registration Cancelled - " + trip.getTitle()),
+                ArgumentMatchers.eq("Registration Canceled - " + trip.getTitle()),
                 // The notice says what the audit line says, in the office's language (English here), on its own.
                 ArgumentMatchers.eq(AuditCommands.describe(traveler) + " was removed from '" + trip.getTitle()
                         + "'."), ArgumentMatchers.any());

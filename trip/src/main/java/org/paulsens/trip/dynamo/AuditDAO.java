@@ -11,10 +11,11 @@ import java.util.List;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.model.AuditEvent;
-import org.paulsens.trip.model.AuditQuery;
 import org.paulsens.trip.model.AuditPage;
+import org.paulsens.trip.model.AuditQuery;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
+import software.amazon.awssdk.services.dynamodb.model.QueryRequest;
 
 /**
  * The audit trail's queryable index, one row per event in the {@code audit} table.
@@ -183,15 +184,7 @@ public class AuditDAO {
         }
 
         try {
-            return persistence.queryAll(b -> {
-                b.tableName(AUDIT_TABLE)
-                        .keyConditionExpression(keyCond.toString())
-                        .expressionAttributeNames(names)
-                        .expressionAttributeValues(values)
-                        // Newest first WITHIN the partition; the walk supplies the across-partition ordering.
-                        .scanIndexForward(false);
-                b.build();
-            }).stream()
+            return persistence.queryAll(b -> dayRequest(b, keyCond.toString(), names, values)).stream()
                     .map(item -> item.get(CONTENT))
                     .filter(content -> content != null)
                     .map(content -> rows.parse(AuditEvent.class, content.s()))
@@ -206,6 +199,17 @@ public class AuditDAO {
             failures.incrementAndGet();
             return List.of();
         }
+    }
+
+    private static void dayRequest(final QueryRequest.Builder b, final String keyCond, final Map<String, String> names,
+            final Map<String, AttributeValue> values) {
+        b.tableName(AUDIT_TABLE)
+                .keyConditionExpression(keyCond)
+                .expressionAttributeNames(names)
+                .expressionAttributeValues(values)
+                // Newest first WITHIN the partition; the walk supplies the across-partition ordering.
+                .scanIndexForward(false);
+        b.build();
     }
 
     /**

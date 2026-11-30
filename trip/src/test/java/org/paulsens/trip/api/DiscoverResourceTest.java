@@ -357,7 +357,6 @@ public class DiscoverResourceTest extends ResourceTestSupport {
         DAO.getInstance().deleteMedia(row.getId());
     }
 
-
     /** A trip that visits two countries is found under either, listed once, and counted under each. */
     @Test
     public void aTripInTwoCountriesIsFoundUnderEitherAndCountedUnderEach() throws IOException {

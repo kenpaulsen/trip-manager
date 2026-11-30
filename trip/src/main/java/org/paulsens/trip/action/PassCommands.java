@@ -16,6 +16,7 @@ import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.audit.Audit;
 import org.paulsens.trip.cache.CacheKeys;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.Text;
@@ -29,7 +30,6 @@ import org.paulsens.trip.util.Util;
 import org.paulsens.trip.web.Sessions;
 
 import static org.paulsens.trip.action.TripUtilCommands.addMessage;
-import org.paulsens.trip.cache.Cached;
 
 @Slf4j
 @Named("pass")

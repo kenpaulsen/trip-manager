@@ -14,6 +14,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.audit.Audit;
 import org.paulsens.trip.audit.AuditEventBuilder;
 import org.paulsens.trip.audit.RequestContext;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.cache.NearCacheClient;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.config.OrgSettingsTabs;
@@ -21,7 +22,6 @@ import org.paulsens.trip.content.ContentRenderer;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.SiteLanguages;
 import org.paulsens.trip.i18n.Text;
-import org.paulsens.trip.util.EmailAddresses;
 import org.paulsens.trip.model.AuditAction;
 import org.paulsens.trip.model.AuditOutcome;
 import org.paulsens.trip.model.Config;
@@ -29,8 +29,8 @@ import org.paulsens.trip.model.Language;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.SettingDef;
 import org.paulsens.trip.model.SettingSection;
-import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.site.SiteContext;
+import org.paulsens.trip.util.EmailAddresses;
 
 /**
  * Runtime settings, exposed to pages as {@code #{config}}.

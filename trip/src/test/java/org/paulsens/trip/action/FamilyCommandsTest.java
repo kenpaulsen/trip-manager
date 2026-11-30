@@ -6,6 +6,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import org.mockito.Mockito;
 import org.paulsens.trip.audit.AuditActor;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.Family;
@@ -24,7 +25,6 @@ import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNotNull;
 import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertTrue;
-import org.paulsens.trip.cache.Cached;
 
 /**
  * The family invariants. Every test drives the REAL command + DAO + in-memory store; only the caller (no
@@ -705,7 +705,6 @@ public class FamilyCommandsTest {
     private static String unique() {
         return RandomData.genAlpha(10);
     }
-
 
     // ------------------------------------------------------------------ outcomes (the REST edge's view)
 

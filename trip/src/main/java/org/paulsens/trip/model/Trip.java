@@ -24,9 +24,9 @@ import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
 import org.paulsens.trip.audit.RequestContext;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.Formats;
-import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.util.PersonNames;
 
 @Data

@@ -570,6 +570,4 @@ public class HotelCommandsTest {
     private static SelectEvent<LocalDateTime> selectEvent(final LocalDateTime when) {
         return new SelectEvent<>(new UIPanel(), new AjaxBehavior(), when);
     }
-
-
 }

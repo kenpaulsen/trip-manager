@@ -253,33 +253,12 @@ public class MediaTenancyTest {
         final MediaItem acmes = DAO.getInstance().getMedia("fake-acme-doc", Cached.NO).orElseThrow();
         for (final SiteContext elsewhere : List.of(SiteContext.shared("localhost"), BETA_SITE,
                 SiteContext.marketing("www.localhost"))) {
-            onSite(elsewhere, () -> {
-                Assert.assertFalse(media.mayManage(acmes), elsewhere.toString());
-                Assert.assertNull(media.getManageable("fake-acme-doc"), "the edit page: absent");
-                Assert.assertFalse(media.setHidden("fake-acme-doc", true, "x"));
-                Assert.assertFalse(media.update("fake-acme-doc", null, "Stolen", null, null, null, false, "x"));
-                Assert.assertFalse(media.update("fake-acme-doc", "downloads/moved.pdf", "T", null, null, null,
-                        "x"));
-                Assert.assertFalse(media.assignToSlot("fake-acme-doc", "homepage", "x"));
-                Assert.assertFalse(media.delete("fake-acme-doc", "x"));
-                return null;
-            });
+            onSite(elsewhere, () -> refuseEveryAcmeWrite(acmes, elsewhere));
         }
         Assert.assertEquals(DAO.getInstance().getMedia("fake-acme-doc", Cached.NO).orElseThrow(), acmes,
                 "nothing changed");
 
-        onSite(ACME_SITE, () -> {
-            Assert.assertNotNull(media.getManageable("fake-acme-doc"), "on Acme's host a site admin manages it");
-            Assert.assertTrue(media.setHidden("fake-acme-doc", true, "x"));
-            Assert.assertTrue(media.setHidden("fake-acme-doc", false, "x"));
-            Assert.assertTrue(media.update("fake-acme-doc", null, acmes.getTitle(), acmes.getDescription(),
-                    acmes.getSlot(), acmes.getPosition(), false, "x"));
-            // ...and the shared site's row is not writable from an org host, site admin or not.
-            Assert.assertNull(media.getManageable("fake-doc-1"));
-            Assert.assertFalse(media.setHidden("fake-doc-1", true, "x"));
-            Assert.assertFalse(media.delete("fake-doc-1", "x"));
-            return null;
-        });
+        onSite(ACME_SITE, () -> writeAcmesRowOnlyOnAcme(acmes));
         Assert.assertEquals(DAO.getInstance().getMedia("fake-acme-doc", Cached.NO).orElseThrow(), acmes);
 
         // A chat album is the trip's: moderated wherever the trip's pages are, whichever org owns the rows.
@@ -296,6 +275,32 @@ public class MediaTenancyTest {
         Assert.assertFalse(media.mayManage(receipt));
         Assert.assertTrue(media.getAll().stream().noneMatch(item -> "receipt-x".equals(item.getId())));
         Assert.assertTrue(DAO.getInstance().deleteMedia("receipt-x"));
+    }
+
+    /** Void, not void: {@link #onSite} runs a {@code CallableOp}, which must answer a value. */
+    private Void refuseEveryAcmeWrite(final MediaItem acmes, final SiteContext elsewhere) {
+        Assert.assertFalse(media.mayManage(acmes), elsewhere.toString());
+        Assert.assertNull(media.getManageable("fake-acme-doc"), "the edit page: absent");
+        Assert.assertFalse(media.setHidden("fake-acme-doc", true, "x"));
+        Assert.assertFalse(media.update("fake-acme-doc", null, "Stolen", null, null, null, false, "x"));
+        Assert.assertFalse(media.update("fake-acme-doc", "downloads/moved.pdf", "T", null, null, null,
+                "x"));
+        Assert.assertFalse(media.assignToSlot("fake-acme-doc", "homepage", "x"));
+        Assert.assertFalse(media.delete("fake-acme-doc", "x"));
+        return null;
+    }
+
+    private Void writeAcmesRowOnlyOnAcme(final MediaItem acmes) {
+        Assert.assertNotNull(media.getManageable("fake-acme-doc"), "on Acme's host a site admin manages it");
+        Assert.assertTrue(media.setHidden("fake-acme-doc", true, "x"));
+        Assert.assertTrue(media.setHidden("fake-acme-doc", false, "x"));
+        Assert.assertTrue(media.update("fake-acme-doc", null, acmes.getTitle(), acmes.getDescription(),
+                acmes.getSlot(), acmes.getPosition(), false, "x"));
+        // ...and the shared site's row is not writable from an org host, site admin or not.
+        Assert.assertNull(media.getManageable("fake-doc-1"));
+        Assert.assertFalse(media.setHidden("fake-doc-1", true, "x"));
+        Assert.assertFalse(media.delete("fake-doc-1", "x"));
+        return null;
     }
 
     /**

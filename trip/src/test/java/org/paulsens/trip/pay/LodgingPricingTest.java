@@ -258,7 +258,6 @@ public class LodgingPricingTest {
         assertEquals(LodgingPricing.joinNames(List.of(ADA), null), "a-ada");
     }
 
-
     // ------------------------------------------------------------------ price vs cost, concessions
 
     @Test

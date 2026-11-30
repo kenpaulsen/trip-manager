@@ -1,9 +1,5 @@
 package org.paulsens.trip.theme;
 
-import static org.testng.Assert.assertEquals;
-import static org.testng.Assert.assertNotNull;
-import static org.testng.Assert.assertNull;
-
 import jakarta.faces.context.ExternalContext;
 import jakarta.faces.context.FacesContext;
 import java.io.ByteArrayInputStream;
@@ -13,6 +9,10 @@ import java.nio.charset.StandardCharsets;
 import org.mockito.Mockito;
 import org.paulsens.trip.action.TestFaces;
 import org.testng.annotations.Test;
+
+import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertNotNull;
+import static org.testng.Assert.assertNull;
 
 /**
  * The one reader of theme jar files answers from the web application first, then the class path, and degrades to

@@ -146,12 +146,8 @@ public class MiscDynamoTailsTest {
         // Fails from the SECOND serialization on: the row write succeeds, the cache serializer does not.
         final java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
         final ObjectMapper flaky = Mockito.mock(ObjectMapper.class, AdditionalAnswers.delegatesTo(mapper));
-        Mockito.doAnswer(invocation -> {
-            if (calls.incrementAndGet() > 1) {
-                throw new com.fasterxml.jackson.databind.JsonMappingException(null, "flaky");
-            }
-            return mapper.writeValueAsString(invocation.getArgument(0));
-        }).when(flaky).writeValueAsString(ArgumentMatchers.any());
+        Mockito.doAnswer(invocation -> serializeOnlyOnce(calls, invocation))
+                .when(flaky).writeValueAsString(ArgumentMatchers.any());
 
         final TripEventDAO dao = new TripEventDAO(flaky, DynamoLocal.persistence());
         final org.paulsens.trip.model.TripEvent event = new org.paulsens.trip.model.TripEvent(
@@ -160,6 +156,15 @@ public class MiscDynamoTailsTest {
 
         Assert.assertTrue(dao.saveTripEvent(event),
                 "the row landed; a cache-serializer failure must not fail the save");
+    }
+
+    private String serializeOnlyOnce(final java.util.concurrent.atomic.AtomicInteger calls,
+            final org.mockito.invocation.InvocationOnMock invocation)
+            throws com.fasterxml.jackson.core.JsonProcessingException {
+        if (calls.incrementAndGet() > 1) {
+            throw new com.fasterxml.jackson.databind.JsonMappingException(null, "flaky");
+        }
+        return mapper.writeValueAsString(invocation.getArgument(0));
     }
 
     /** The endpoint override seam: explicit, never inferred, and buildable without touching AWS. */

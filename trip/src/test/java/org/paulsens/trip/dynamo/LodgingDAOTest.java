@@ -17,13 +17,13 @@ import org.paulsens.trip.model.RoomBlock;
 import org.paulsens.trip.model.RoomType;
 import org.paulsens.trip.util.RandomData;
 import org.testng.annotations.Test;
+import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
+import software.amazon.awssdk.services.dynamodb.model.GetItemRequest;
 
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertThrows;
 import static org.testng.Assert.assertTrue;
-import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
-import software.amazon.awssdk.services.dynamodb.model.GetItemRequest;
 
 /** The lodging tables through the DAO facade against the in-memory fake. */
 public class LodgingDAOTest {

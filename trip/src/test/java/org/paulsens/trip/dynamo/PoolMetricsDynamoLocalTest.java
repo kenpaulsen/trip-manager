@@ -1,11 +1,11 @@
 package org.paulsens.trip.dynamo;
 
-import static org.testng.Assert.assertEquals;
-import static org.testng.Assert.assertTrue;
-
 import org.paulsens.trip.metrics.PoolMetricPublisher;
 import org.paulsens.trip.metrics.PoolMetricPublisher.PoolSample;
 import org.testng.annotations.Test;
+
+import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertTrue;
 
 /**
  * The real DynamoDB client (against DynamoDB Local) reports its connection pool to the metrics publisher on every

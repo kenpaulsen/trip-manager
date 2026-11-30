@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import org.paulsens.trip.util.CountingLoaders;
 import org.testng.Assert;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
@@ -40,10 +41,7 @@ public class TripIndexTest {
                 .cache(cache)
                 .clock(now::get)
                 .ttlJitter(() -> 0.5) // pins the effective soft TTL to exactly softTtl (no test flake)
-                .loader(() -> {
-                    loads.incrementAndGet();
-                    return entries;
-                })
+                .loader(CountingLoaders.supplier(loads, () -> entries))
                 .build();
     }
 

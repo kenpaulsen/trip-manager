@@ -6,11 +6,11 @@ import org.paulsens.trip.model.FeesPaidBy;
 import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.Person;
 import org.testng.annotations.Test;
+import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
 
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertThrows;
 import static org.testng.Assert.assertTrue;
-import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
 
 /** The payment state machine's persistence rules, against the in-memory fake's honest conditional puts. */
 public class PaymentDAOTest {

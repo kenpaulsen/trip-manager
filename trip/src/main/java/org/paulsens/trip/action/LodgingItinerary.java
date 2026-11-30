@@ -73,10 +73,7 @@ final class LodgingItinerary {
                         answersText(trip, person), true));
             }
         }
-        rows.sort((a, b) -> {
-            final int byRoom = LodgingCommands.naturalCompare(a.getRoom(), b.getRoom());
-            return (byRoom != 0) ? byRoom : nullSafe(a.getName()).compareToIgnoreCase(nullSafe(b.getName()));
-        });
+        rows.sort(LodgingItinerary::byRoomThenName);
         // The unreserved: their room, if any, is the LEGACY free-text one (the person_data row the old
         // rooms page wrote), so past trips keep printing what they always did.
         final List<RoomingRow> rest = new ArrayList<>();
@@ -148,7 +145,6 @@ final class LodgingItinerary {
         }
         return labels.isEmpty() ? null : String.join(" / ", labels);
     }
-
 
     /**
      * The itinerary's rows in the page's FROZEN event order: every event as it is, except a LODGING event for
@@ -274,6 +270,11 @@ final class LodgingItinerary {
         final String notes = res.getNotes();
         row.setReservationNotes(notes == null || notes.isBlank() ? null : notes);
         row.setNights(Reservation.nightsBetween(row.getEffectiveStart(), row.getEffectiveEnd()));
+    }
+
+    private static int byRoomThenName(final RoomingRow a, final RoomingRow b) {
+        final int byRoom = LodgingCommands.naturalCompare(a.getRoom(), b.getRoom());
+        return (byRoom != 0) ? byRoom : nullSafe(a.getName()).compareToIgnoreCase(nullSafe(b.getName()));
     }
 
     private static String nullSafe(final String value) {

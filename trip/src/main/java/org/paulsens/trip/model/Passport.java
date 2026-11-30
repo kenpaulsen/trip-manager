@@ -18,11 +18,11 @@ public final class Passport implements Serializable {
     private String placeOfBirth;
 
     public Passport(
-            @JsonProperty("number") String number,
-            @JsonProperty("country") String country,
-            @JsonProperty("expires") LocalDate expires,
-            @JsonProperty("issued") LocalDate issued,
-            @JsonProperty("placeOfBirth") String placeOfBirth) {
+            @JsonProperty("number") final String number,
+            @JsonProperty("country") final String country,
+            @JsonProperty("expires") final LocalDate expires,
+            @JsonProperty("issued") final LocalDate issued,
+            @JsonProperty("placeOfBirth") final String placeOfBirth) {
         this.number = number;
         this.country = country;
         this.expires = expires;

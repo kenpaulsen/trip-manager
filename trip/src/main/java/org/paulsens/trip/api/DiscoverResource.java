@@ -16,11 +16,11 @@ import java.util.Optional;
 import org.paulsens.trip.api.dto.DiscoverListDto;
 import org.paulsens.trip.api.dto.DiscoverTripDto;
 import org.paulsens.trip.api.mapper.DiscoverTripMapper;
+import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.site.DiscoverIndex;
 import org.paulsens.trip.site.DiscoverQuery;
 import org.paulsens.trip.site.DiscoverSearch;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.site.SiteContext;
 import org.paulsens.trip.web.SessionlessPaths;
 

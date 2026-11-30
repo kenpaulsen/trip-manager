@@ -1,12 +1,5 @@
 package org.paulsens.trip.action;
 
-import static org.paulsens.trip.action.TenancyFixtures.orgWithAdmin;
-import static org.paulsens.trip.util.TestPeople.savedPerson;
-import static org.testng.Assert.assertEquals;
-import static org.testng.Assert.assertFalse;
-import static org.testng.Assert.assertNull;
-import static org.testng.Assert.assertTrue;
-
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
@@ -31,6 +24,13 @@ import org.paulsens.trip.model.Person;
 import org.paulsens.trip.util.RandomData;
 import org.paulsens.trip.util.TestWaits;
 import org.testng.annotations.Test;
+
+import static org.paulsens.trip.action.TenancyFixtures.orgWithAdmin;
+import static org.paulsens.trip.util.TestPeople.savedPerson;
+import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
+import static org.testng.Assert.assertNull;
+import static org.testng.Assert.assertTrue;
 
 /**
  * The metrics dashboard's bean: site admins only, the hub card's link to the organization's dashboard, and what one

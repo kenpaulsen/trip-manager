@@ -101,13 +101,15 @@ public class ChatNudgeRegistryTest {
         final ChatNudgeRegistry registry = new ChatNudgeRegistry(new InMemoryCacheClient());
         final AtomicLong woken = new AtomicLong(-1);
         final AutoCloseable[] holder = new AutoCloseable[1];
-        holder[0] = registry.park(CHANNEL, upTo -> {
-            woken.set(upTo);
-            closeQuietly(holder[0]);
-        });
+        holder[0] = registry.park(CHANNEL, upTo -> wakeAndUnpark(upTo, woken, holder));
         registry.nudge(CHANNEL, 42L);
         Assert.assertEquals(woken.get(), 42L);
         Assert.assertFalse(registry.isSubscribed(CHANNEL), "the waiter unparked itself");
+    }
+
+    private static void wakeAndUnpark(final long upTo, final AtomicLong woken, final AutoCloseable[] holder) {
+        woken.set(upTo);
+        closeQuietly(holder[0]);
     }
 
     @Test

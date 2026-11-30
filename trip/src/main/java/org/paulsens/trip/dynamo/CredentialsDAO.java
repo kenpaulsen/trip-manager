@@ -14,6 +14,7 @@ import org.paulsens.trip.util.RandomData;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
 import software.amazon.awssdk.services.dynamodb.model.GetItemResponse;
+import software.amazon.awssdk.services.dynamodb.model.PutItemRequest;
 
 @Slf4j
 public class CredentialsDAO {
@@ -170,12 +171,7 @@ public class CredentialsDAO {
             map.put(LAST_LOGIN, AttributeValue.builder().n("" + creds.getLastLogin()).build());
         }
         try {
-            return persistence.putItem(b -> {
-                b.tableName(PASS_TABLE).item(map);
-                if (onlyIfAbsent) {
-                    b.conditionExpression("attribute_not_exists(" + EMAIL + ")");
-                }
-            }).sdkHttpResponse().isSuccessful();
+            return persistence.putItem(b -> credsPut(b, map, onlyIfAbsent)).sdkHttpResponse().isSuccessful();
         } catch (final ConditionalCheckFailedException ex) {
             log.warn("Refusing to create credentials for '{}': that address already has a login.",
                     creds.getEmail());
@@ -183,6 +179,14 @@ public class CredentialsDAO {
         } catch (final RuntimeException ex) {
             log.error("Failed to save credentials!", ex);
             return false;
+        }
+    }
+
+    private static void credsPut(final PutItemRequest.Builder b, final Map<String, AttributeValue> item,
+            final boolean onlyIfAbsent) {
+        b.tableName(PASS_TABLE).item(item);
+        if (onlyIfAbsent) {
+            b.conditionExpression("attribute_not_exists(" + EMAIL + ")");
         }
     }
 

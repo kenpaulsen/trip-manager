@@ -30,6 +30,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.action.ConfigCommands;
 import org.paulsens.trip.cache.CacheClient;
 import org.paulsens.trip.cache.CacheKeys;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.Creds;
@@ -37,7 +38,6 @@ import org.paulsens.trip.model.PasskeyCredential;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.util.RandomData;
 import org.paulsens.trip.util.Util;
-import org.paulsens.trip.cache.Cached;
 
 /**
  * WebAuthn (passkey) ceremonies over the Yubico library: registration binds a new keypair to the signed-in

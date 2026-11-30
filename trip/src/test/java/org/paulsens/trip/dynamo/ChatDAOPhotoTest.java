@@ -6,6 +6,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.chat.ChatNudgeRegistry;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
@@ -18,7 +19,6 @@ import org.paulsens.trip.model.chat.ChatSettings;
 import org.paulsens.trip.model.chat.PhotoChatMeta;
 import org.testng.Assert;
 import org.testng.annotations.Test;
-import org.paulsens.trip.cache.Cached;
 
 /**
  * The DAO half of photo threads: per-photo meta (rebuild, cache, invalidation), the roll-up fold into a trip

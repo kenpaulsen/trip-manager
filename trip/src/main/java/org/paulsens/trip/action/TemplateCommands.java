@@ -19,6 +19,7 @@ import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.audit.Audit;
 import org.paulsens.trip.audit.AuditEventBuilder;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.content.ContentRenderer;
 import org.paulsens.trip.content.HtmlCheck;
 import org.paulsens.trip.content.PageVersions;
@@ -39,7 +40,6 @@ import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Placeholder;
 import org.paulsens.trip.model.TemplateKind;
 import org.paulsens.trip.model.TemplateRecord;
-import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.site.SiteContext;
 import org.paulsens.trip.util.Util;
 

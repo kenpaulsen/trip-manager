@@ -1,8 +1,5 @@
 package org.paulsens.trip.site;
 
-import ch.qos.logback.classic.Logger;
-import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
@@ -19,7 +16,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import org.slf4j.LoggerFactory;
+import org.paulsens.trip.util.LogCapture;
 import org.testng.Assert;
 import org.testng.annotations.AfterMethod;
 import org.testng.annotations.Test;
@@ -141,24 +138,19 @@ public class DomainProbeTest {
     @Test
     public void aHostThatStallsItsBodyIsRefusedWithinTheDeadline() throws IOException {
         final String origin = serve(this::headersThenStall);
-        final Logger probeLog = (Logger) LoggerFactory.getLogger(DomainProbe.class);
-        final ListAppender<ILoggingEvent> logged = new ListAppender<>();
-        logged.start();
-        probeLog.addAppender(logged);
-        try {
+        try (LogCapture logged = LogCapture.of(DomainProbe.class)) {
             final long started = System.nanoTime();
             final String problem = DomainProbe.probe(HTTP, origin, "example.org", "abc", Duration.ofMillis(500));
             final Duration took = Duration.ofNanos(System.nanoTime() - started);
             Assert.assertTrue(problem.contains("did not answer"), problem);
             Assert.assertTrue(took.compareTo(Duration.ofSeconds(4)) < 0, "gave up after " + took);
-            Assert.assertTrue(logged.list.stream().noneMatch(DomainProbeTest::isFailureLine), logged.list.toString());
-        } finally {
-            probeLog.detachAppender(logged);
+            Assert.assertTrue(logged.lines().stream().noneMatch(DomainProbeTest::isFailureLine),
+                    logged.lines().toString());
         }
     }
 
-    private static boolean isFailureLine(final ILoggingEvent event) {
-        return event.getMessage().contains("failed");
+    private static boolean isFailureLine(final LogCapture.Line line) {
+        return line.message().contains("failed");
     }
 
     @Test

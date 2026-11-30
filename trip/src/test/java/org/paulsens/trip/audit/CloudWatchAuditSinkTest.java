@@ -7,6 +7,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
+import org.mockito.invocation.InvocationOnMock;
 import org.paulsens.trip.model.AuditAction;
 import org.paulsens.trip.model.AuditEvent;
 import org.paulsens.trip.model.AuditOutcome;
@@ -62,11 +63,7 @@ public class CloudWatchAuditSinkTest {
         final CountDownLatch delivered = new CountDownLatch(1);
         final AtomicReference<PutLogEventsRequest> sent = new AtomicReference<>();
         Mockito.when(client.putLogEvents(ArgumentMatchers.any(PutLogEventsRequest.class)))
-                .thenAnswer(call -> {
-                    sent.set(call.getArgument(0));
-                    delivered.countDown();
-                    return PutLogEventsResponse.builder().build();
-                });
+                .thenAnswer(call -> recordEach(call, sent, delivered));
 
         final CloudWatchAuditSink sink = new CloudWatchAuditSink("/trip/audit", client);
         try {
@@ -91,11 +88,7 @@ public class CloudWatchAuditSinkTest {
         Mockito.when(client.putLogEvents(ArgumentMatchers.any(PutLogEventsRequest.class)))
                 .thenThrow(new IllegalStateException("cloudwatch is down"));
 
-        final String out = captureStdout(() -> {
-            final CloudWatchAuditSink sink = new CloudWatchAuditSink("/trip/audit", client);
-            sink.write(event("must-not-be-lost"));
-            sink.close();
-        });
+        final String out = captureStdout(() -> writeOneAndClose(client, "must-not-be-lost", null));
 
         Assert.assertTrue(out.contains("AUDIT-DELIVERY-FAILED"), out);
         Assert.assertTrue(out.contains("must-not-be-lost"),
@@ -116,17 +109,7 @@ public class CloudWatchAuditSinkTest {
         Mockito.when(client.putLogEvents(ArgumentMatchers.any(PutLogEventsRequest.class)))
                 .thenAnswer(call -> slowOk());
 
-        final String out = captureStdout(() -> {
-            final CloudWatchAuditSink sink = new CloudWatchAuditSink("/trip/audit", client);
-            // Comfortably past the 10,000 capacity; each call must return promptly.
-            final long start = System.nanoTime();
-            for (int i = 0; i < 12_000; i++) {
-                sink.write(event("flood-" + i));
-            }
-            Assert.assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(20),
-                    "writes must never block on the logging backend");
-            sink.close();
-        });
+        final String out = captureStdout(() -> floodAndClose(client));
 
         Assert.assertTrue(out.contains("AUDIT-QUEUE-FULL"),
                 "Once the bounded queue is full the overflow has to go to stdout");
@@ -166,10 +149,7 @@ public class CloudWatchAuditSinkTest {
         final CloudWatchLogsClient client = clientThatWorks();
         final AtomicReference<PutLogEventsRequest> sent = new AtomicReference<>();
         Mockito.when(client.putLogEvents(ArgumentMatchers.any(PutLogEventsRequest.class)))
-                .thenAnswer(call -> {
-                    sent.compareAndSet(null, call.getArgument(0));
-                    return PutLogEventsResponse.builder().build();
-                });
+                .thenAnswer(call -> recordFirst(call, sent));
 
         final CloudWatchAuditSink sink = new CloudWatchAuditSink("/trip/audit", client);
         sink.write(event("queued-at-shutdown"));
@@ -206,12 +186,7 @@ public class CloudWatchAuditSinkTest {
         Mockito.when(client.putLogEvents(ArgumentMatchers.any(PutLogEventsRequest.class)))
                 .thenAnswer(call -> countDown(delivered));
 
-        final String out = captureStdout(() -> {
-            final CloudWatchAuditSink sink = new CloudWatchAuditSink("/trip/audit", client);
-            sink.write(event("after-the-timeout"));
-            awaitDelivery(delivered);
-            sink.close();
-        });
+        final String out = captureStdout(() -> writeOneAndClose(client, "after-the-timeout", delivered));
 
         Assert.assertTrue(out.contains("AUDIT-STREAM-PENDING"), out);
         Assert.assertTrue(out.contains("AUDIT-STREAM-READY"), out);
@@ -228,11 +203,7 @@ public class CloudWatchAuditSinkTest {
         Mockito.when(client.createLogStream(ArgumentMatchers.any(CreateLogStreamRequest.class)))
                 .thenThrow(SdkClientException.builder().message("connection reset").build());
 
-        final String out = captureStdout(() -> {
-            final CloudWatchAuditSink sink = new CloudWatchAuditSink("/trip/audit", client);
-            sink.write(event("must-not-be-lost-either"));
-            sink.close();
-        });
+        final String out = captureStdout(() -> writeOneAndClose(client, "must-not-be-lost-either", null));
 
         Assert.assertTrue(out.contains("AUDIT-DELIVERY-FAILED (stream still pending)"), out);
         Assert.assertTrue(out.contains("must-not-be-lost-either"), out);
@@ -247,11 +218,7 @@ public class CloudWatchAuditSinkTest {
                 .thenThrow(timeout())
                 .thenThrow(new IllegalStateException("group deleted meanwhile"));
 
-        final String out = captureStdout(() -> {
-            final CloudWatchAuditSink sink = new CloudWatchAuditSink("/trip/audit", client);
-            sink.write(event("still-printed"));
-            sink.close();
-        });
+        final String out = captureStdout(() -> writeOneAndClose(client, "still-printed", null));
 
         Assert.assertTrue(out.contains("refused"), out);
         Assert.assertTrue(out.contains("still-printed"), out);
@@ -272,6 +239,42 @@ public class CloudWatchAuditSinkTest {
 
     private static PutLogEventsResponse countDown(final CountDownLatch latch) {
         latch.countDown();
+        return PutLogEventsResponse.builder().build();
+    }
+
+    /** One record through a fresh sink, then close; {@code delivered}, when given, is awaited before the close. */
+    private static void writeOneAndClose(final CloudWatchLogsClient client, final String message,
+            final CountDownLatch delivered) {
+        final CloudWatchAuditSink sink = new CloudWatchAuditSink("/trip/audit", client);
+        sink.write(event(message));
+        if (delivered != null) {
+            awaitDelivery(delivered);
+        }
+        sink.close();
+    }
+
+    private static void floodAndClose(final CloudWatchLogsClient client) {
+        final CloudWatchAuditSink sink = new CloudWatchAuditSink("/trip/audit", client);
+        // Comfortably past the 10,000 capacity; each call must return promptly.
+        final long start = System.nanoTime();
+        for (int i = 0; i < 12_000; i++) {
+            sink.write(event("flood-" + i));
+        }
+        Assert.assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(20),
+                "writes must never block on the logging backend");
+        sink.close();
+    }
+
+    private static PutLogEventsResponse recordEach(final InvocationOnMock call,
+            final AtomicReference<PutLogEventsRequest> sent, final CountDownLatch delivered) {
+        sent.set(call.getArgument(0));
+        delivered.countDown();
+        return PutLogEventsResponse.builder().build();
+    }
+
+    private static PutLogEventsResponse recordFirst(final InvocationOnMock call,
+            final AtomicReference<PutLogEventsRequest> sent) {
+        sent.compareAndSet(null, call.getArgument(0));
         return PutLogEventsResponse.builder().build();
     }
 

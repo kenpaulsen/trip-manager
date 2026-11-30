@@ -11,6 +11,7 @@ import java.util.function.Supplier;
 import org.mockito.AdditionalAnswers;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
+import org.paulsens.trip.util.CountingLoaders;
 import org.testng.Assert;
 import org.testng.annotations.Test;
 
@@ -53,10 +54,7 @@ public class CacheTemplateTailsTest {
         final AtomicLong clock = new AtomicLong(1_000_000L);
         final AtomicInteger loads = new AtomicInteger();
         final PartitionCache<String, String> cache = partition(client, clock);
-        final Supplier<List<String>> loader = () -> {
-            loads.incrementAndGet();
-            return List.of("a-db");
-        };
+        final Supplier<List<String>> loader = CountingLoaders.supplier(loads, () -> List.of("a-db"));
         cache.getAll("p1", loader);
         client.putHashField("tails:p1", CacheKeys.LOADED_AT, "garbage");
 
@@ -76,10 +74,7 @@ public class CacheTemplateTailsTest {
         final AtomicLong clock = new AtomicLong(1_000_000L);
         final AtomicInteger loads = new AtomicInteger();
         final PartitionCache<String, String> cache = partition(client, clock);
-        final Supplier<List<String>> loader = () -> {
-            loads.incrementAndGet();
-            return List.of("a-db");
-        };
+        final Supplier<List<String>> loader = CountingLoaders.supplier(loads, () -> List.of("a-db"));
         cache.getAll("p1", loader);
         clock.addAndGet(Duration.ofMinutes(2).toMillis());
         Assert.assertTrue(client.tryAcquireLock(
@@ -102,10 +97,7 @@ public class CacheTemplateTailsTest {
         final AtomicLong clock = new AtomicLong(1_000_000L);
         final AtomicInteger loads = new AtomicInteger();
         final PartitionCache<String, String> cache = partition(failing, clock);
-        final Supplier<List<String>> loader = () -> {
-            loads.incrementAndGet();
-            return List.of("a-db");
-        };
+        final Supplier<List<String>> loader = CountingLoaders.supplier(loads, () -> List.of("a-db"));
         cache.getAll("p1", loader);
         final int afterWarm = loads.get();
 
@@ -123,10 +115,7 @@ public class CacheTemplateTailsTest {
         final AtomicLong clock = new AtomicLong(1_000_000L);
         final AtomicInteger loads = new AtomicInteger();
         final PointCache<String> cache = point(client, clock);
-        final Function<String, String> loader = id -> {
-            loads.incrementAndGet();
-            return "v-" + id;
-        };
+        final Function<String, String> loader = CountingLoaders.function(loads, id -> "v-" + id);
         Assert.assertEquals(cache.get("x", loader), Optional.of("v-x"));
         // A mangled envelope prefix decodes as legacy (the whole string is the value) and counts as stale.
         client.putValue("pt-tails:x", "99xx|v-x", Duration.ofMinutes(5));
@@ -146,10 +135,7 @@ public class CacheTemplateTailsTest {
         final AtomicLong clock = new AtomicLong(1_000_000L);
         final AtomicInteger loads = new AtomicInteger();
         final PointCache<String> cache = point(client, clock);
-        final Function<String, String> loader = id -> {
-            loads.incrementAndGet();
-            return "v-" + id;
-        };
+        final Function<String, String> loader = CountingLoaders.function(loads, id -> "v-" + id);
         cache.get("y", loader);
         clock.addAndGet(Duration.ofMinutes(2).toMillis());
         Assert.assertTrue(client.tryAcquireLock(
@@ -168,10 +154,7 @@ public class CacheTemplateTailsTest {
         final AtomicLong clock = new AtomicLong(1_000_000L);
         final AtomicInteger loads = new AtomicInteger();
         final PointCache<String> cache = point(client, clock);
-        cache.get("z", id -> {
-            loads.incrementAndGet();
-            return "v-z";
-        });
+        cache.get("z", CountingLoaders.function(loads, id -> "v-z"));
         clock.addAndGet(Duration.ofMinutes(2).toMillis());
 
         cache.get("z", this::throwDbDown);

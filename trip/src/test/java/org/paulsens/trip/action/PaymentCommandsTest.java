@@ -16,12 +16,12 @@ import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
 import org.paulsens.trip.model.Config;
+import org.paulsens.trip.model.FeesPaidBy;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Payment;
-import org.paulsens.trip.model.ProcessorType;
-import org.paulsens.trip.model.FeesPaidBy;
 import org.paulsens.trip.model.PaymentProcessorConfig;
 import org.paulsens.trip.model.Person;
+import org.paulsens.trip.model.ProcessorType;
 import org.paulsens.trip.model.SettingDef;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.pay.FakeProcessor;
@@ -354,17 +354,20 @@ public class PaymentCommandsTest {
                         ArgumentMatchers.any()))
                 .thenReturn(new PaymentProcessor.CreatedOrder("REF-3", "http://processor/approve"));
         final boolean[] refuse = {false};
-        final PaymentCommands commands = commandsFor(payer, false, (config, sandbox) -> {
-            if (refuse[0]) {
-                throw new PaymentProcessor.ProcessorException("credentials rotated away");
-            }
-            return flaky;
-        });
+        final PaymentCommands commands = commandsFor(payer, false, (config, sandbox) -> refusable(refuse, flaky));
         assertNotNull(commands.startPayment(trip(), Map.of(payer.getId().getValue(), "40"), null, false,
                 "http://localhost/pay"));
         refuse[0] = true;
         assertEquals(commands.completePayment(started.getValue().getPaymentId(), null).getStatus(),
                 "failed");
+    }
+
+    /** The processor, until {@code refuse[0]} is set: then the lookup itself refuses, as a rotated key does. */
+    private static PaymentProcessor refusable(final boolean[] refuse, final PaymentProcessor processor) {
+        if (refuse[0]) {
+            throw new PaymentProcessor.ProcessorException("credentials rotated away");
+        }
+        return processor;
     }
 
     @Test

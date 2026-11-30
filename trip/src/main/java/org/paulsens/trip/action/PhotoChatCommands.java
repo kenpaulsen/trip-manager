@@ -18,16 +18,17 @@ import org.paulsens.trip.audit.Audit;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.audit.AuditEventBuilder;
 import org.paulsens.trip.cache.CacheKeys;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.chat.ChatNotifications;
 import org.paulsens.trip.chat.ChatRateLimiter;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.PersonMatch;
+import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.AuditAction;
 import org.paulsens.trip.model.AuditOutcome;
 import org.paulsens.trip.model.MediaItem;
 import org.paulsens.trip.model.Person;
-import org.paulsens.trip.moderation.ContentFilter;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.chat.ChatAttachment;
 import org.paulsens.trip.model.chat.ChatChannel;
@@ -39,8 +40,7 @@ import org.paulsens.trip.model.chat.ChatReaction;
 import org.paulsens.trip.model.chat.ChatReactionSummary;
 import org.paulsens.trip.model.chat.ChatSettings;
 import org.paulsens.trip.model.chat.PhotoChatMeta;
-import org.paulsens.trip.cache.Cached;
-import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.moderation.ContentFilter;
 
 /**
  * Per-photo comment threads and image reactions. A photo's thread is an ordinary chat channel whose id is

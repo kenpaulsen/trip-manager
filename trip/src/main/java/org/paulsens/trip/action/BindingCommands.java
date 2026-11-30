@@ -10,10 +10,10 @@ import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.BindingType;
 import org.paulsens.trip.model.CompositeKey;
-import org.paulsens.trip.cache.Cached;
 
 @Slf4j
 @Named("bind")
@@ -88,8 +88,8 @@ public class BindingCommands {
                 && destIds.stream().allMatch(TransactionsCommands::isNoTrip);
     }
 
-    public boolean removeBinding(final String id, final BindingType type,
-                                 final String destId, final BindingType destType, boolean removeInBothDirections) {
+    public boolean removeBinding(final String id, final BindingType type, final String destId,
+            final BindingType destType, final boolean removeInBothDirections) {
         try {
             return dao.removeBinding(id, type, destId, destType, removeInBothDirections);
         } catch (final RuntimeException ex) {

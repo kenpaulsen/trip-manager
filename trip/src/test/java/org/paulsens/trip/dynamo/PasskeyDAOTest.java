@@ -1,12 +1,12 @@
 package org.paulsens.trip.dynamo;
 
 import java.time.Instant;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.model.PasskeyCredential;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.util.RandomData;
 import org.testng.Assert;
 import org.testng.annotations.Test;
-import org.paulsens.trip.cache.Cached;
 
 /** {@link PasskeyDAO} round-trips and the owner check, against the in-memory fake store. */
 public class PasskeyDAOTest {

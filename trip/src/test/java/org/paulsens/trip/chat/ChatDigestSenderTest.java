@@ -12,6 +12,7 @@ import org.paulsens.trip.action.ConfigCommands;
 import org.paulsens.trip.action.MailCommands;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.CacheClient;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
@@ -25,7 +26,6 @@ import org.testng.Assert;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
 import software.amazon.awssdk.services.ses.model.SendEmailResponse;
-import org.paulsens.trip.cache.Cached;
 
 /**
  * {@link ChatDigestSender}: who gets a daily digest, and what stops tomorrow repeating today.

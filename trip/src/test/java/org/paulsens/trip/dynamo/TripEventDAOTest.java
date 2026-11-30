@@ -9,10 +9,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripEvent;
-import software.amazon.awssdk.services.dynamodb.model.GetItemRequest;
-import software.amazon.awssdk.services.dynamodb.model.GetItemResponse;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
+import software.amazon.awssdk.services.dynamodb.model.GetItemRequest;
+import software.amazon.awssdk.services.dynamodb.model.GetItemResponse;
 
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertNull;
@@ -48,7 +48,7 @@ public class TripEventDAOTest {
         final AtomicInteger getItemCount = new AtomicInteger(0);
         final Persistence countingPersistence = new Persistence() {
             @Override
-            public GetItemResponse getItem(Consumer<GetItemRequest.Builder> getItemRequest) {
+            public GetItemResponse getItem(final Consumer<GetItemRequest.Builder> getItemRequest) {
                 getItemCount.incrementAndGet();
                 return Persistence.super.getItem(getItemRequest);
             }

@@ -1,7 +1,7 @@
 package org.paulsens.trip.action;
 
-import java.time.LocalDateTime;
 import java.io.IOException;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import org.mockito.ArgumentCaptor;
@@ -27,8 +27,8 @@ import static org.paulsens.trip.action.TestCallers.grantsNothing;
 import static org.paulsens.trip.util.TestPeople.savedPerson;
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
-import static org.testng.Assert.assertNotNull;
 import static org.testng.Assert.assertNotEquals;
+import static org.testng.Assert.assertNotNull;
 import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertTrue;
 

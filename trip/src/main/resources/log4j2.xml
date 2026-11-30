@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- One console line per event; ECS ships stdout to CloudWatch. Nothing parses these lines (no metric filter). -->
+<!-- shutdownHook: Log4j's own JVM hook would stop logging at once, while Tomcat's hook is still stopping the app,
+     so every line logged during shutdown (the listeners' errors, a draining request) would be dropped. The
+     console appender flushes every event, so there is nothing left for a stop to flush. -->
+<Configuration status="WARN" shutdownHook="disable">
+    <Appenders>
+        <!-- follow: write to whatever System.out is at the time, as logback did; tests swap it to read log lines. -->
+        <Console name="STDOUT" target="SYSTEM_OUT" follow="true">
+            <PatternLayout pattern="%d{yyyy-MM-dd HH:mm:ss.SSS} [%t] %-5level %c{1.} - %msg%n"/>
+        </Console>
+    </Appenders>
+    <Loggers>
+        <!-- AWS SDK HTTP wire logging, very verbose, keep WARN unless debugging -->
+        <Logger name="software.amazon.awssdk" level="WARN"/>
+        <Logger name="io.netty" level="WARN"/>
+        <Root level="INFO">
+            <AppenderRef ref="STDOUT"/>
+        </Root>
+    </Loggers>
+</Configuration>

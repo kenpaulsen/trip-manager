@@ -12,6 +12,7 @@ import org.mockito.Mockito;
 import org.paulsens.trip.action.TripStylesheets;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
+
 import static org.testng.Assert.assertEquals;
 
 /** The GET-only local-mode serving of a trip page stylesheet, and every 404 leg. */

@@ -87,8 +87,8 @@ import static org.paulsens.trip.action.PageFeedback.callbackParam;
 import static org.paulsens.trip.action.PageFeedback.error;
 import static org.paulsens.trip.action.PageFeedback.info;
 import static org.paulsens.trip.action.PageFeedback.refuse;
-import static org.paulsens.trip.action.PageFeedback.refuseInto;
 import static org.paulsens.trip.action.PageFeedback.refuseAction;
+import static org.paulsens.trip.action.PageFeedback.refuseInto;
 import static org.paulsens.trip.action.PageFeedback.warn;
 
 /**

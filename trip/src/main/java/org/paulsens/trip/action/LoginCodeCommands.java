@@ -16,6 +16,7 @@ import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.CacheClient;
 import org.paulsens.trip.cache.CacheKeys;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
@@ -30,7 +31,6 @@ import org.paulsens.trip.security.RememberMeService;
 import org.paulsens.trip.util.RandomData;
 import org.paulsens.trip.util.Util;
 import org.paulsens.trip.web.Sessions;
-import org.paulsens.trip.cache.Cached;
 
 /**
  * Sign-in with a short code emailed to the account address, which is also the forgot-password flow: once the

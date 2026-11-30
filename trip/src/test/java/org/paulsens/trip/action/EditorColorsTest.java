@@ -1,10 +1,5 @@
 package org.paulsens.trip.action;
 
-import static org.testng.Assert.assertEquals;
-import static org.testng.Assert.assertFalse;
-import static org.testng.Assert.assertNull;
-import static org.testng.Assert.assertTrue;
-
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
@@ -18,6 +13,11 @@ import org.paulsens.trip.model.Person;
 import org.paulsens.trip.site.SiteContext;
 import org.paulsens.trip.util.TestPeople;
 import org.testng.annotations.Test;
+
+import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
+import static org.testng.Assert.assertNull;
+import static org.testng.Assert.assertTrue;
 
 /**
  * The rich-text editors' color lists: the theme colors with the org's current light value as each one's fallback

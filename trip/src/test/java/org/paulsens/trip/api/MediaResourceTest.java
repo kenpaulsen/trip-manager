@@ -1026,7 +1026,6 @@ public class MediaResourceTest extends ResourceTestSupport {
         Assert.assertEquals(new MediaResource().versionedType(), ApiMediaTypes.MEDIA_V1);
     }
 
-
     /** Locally the bases are this server's own servlets, made absolute from the request; both end in a slash. */
     @Test
     public void basesNameTheServletsLocallyAndAreAbsolute() {

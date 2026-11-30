@@ -25,10 +25,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.audit.Audit;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.audit.AuditEventBuilder;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
-import org.paulsens.trip.media.LocalObjectStore;
-import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.media.ChatPhotoStaging;
+import org.paulsens.trip.media.LocalObjectStore;
 import org.paulsens.trip.media.PhotoProcessor;
 import org.paulsens.trip.media.PhotoRejectedException;
 import org.paulsens.trip.media.ProcessedPhoto;
@@ -36,12 +37,11 @@ import org.paulsens.trip.model.AuditAction;
 import org.paulsens.trip.model.AuditOutcome;
 import org.paulsens.trip.model.MediaItem;
 import org.paulsens.trip.model.Person;
+import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.chat.ChatAttachment;
 import org.paulsens.trip.model.chat.ChatChannel;
-import org.paulsens.trip.model.chat.ChatPage;
 import org.paulsens.trip.model.chat.ChatMessage;
-import org.paulsens.trip.cache.Cached;
-import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.model.chat.ChatPage;
 import org.paulsens.trip.util.Util;
 
 /**

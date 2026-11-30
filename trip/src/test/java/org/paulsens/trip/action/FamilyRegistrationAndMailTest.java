@@ -7,11 +7,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.mockito.ArgumentMatchers;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.chat.MailTemplates;
 import org.paulsens.trip.content.StarterTemplates;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.ContentTemplate;
-import org.mockito.ArgumentMatchers;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Registration;
 import org.paulsens.trip.model.TemplateKind;
@@ -26,7 +27,6 @@ import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNotNull;
 import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertTrue;
-import org.paulsens.trip.cache.Cached;
 
 /**
  * Phase-4 behaviors: the family party registration (ordinary rows + reserved keys), the approval-email
@@ -408,7 +408,9 @@ public class FamilyRegistrationAndMailTest {
     // ------------------------------------------------------------------ helpers
 
     private Person savedPerson(final String tag) {
-        return TestPeople.savedPerson(tag + RandomData.genAlpha(4));
+        // The hyphen keeps the random letters from completing a sign-in persona's prefix ("adm" + "INnD" read as
+        // "admin..." and TestPeople refused it, about one run in 700).
+        return TestPeople.savedPerson(tag + "-" + RandomData.genAlpha(4));
     }
 
     private Trip savedTrip() throws IOException {

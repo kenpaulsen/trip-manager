@@ -2,12 +2,12 @@ package org.paulsens.trip.dynamo;
 
 import java.time.Instant;
 import java.util.List;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.chat.ChatChannel;
 import org.paulsens.trip.model.chat.ChatInvite;
 import org.testng.Assert;
 import org.testng.annotations.Test;
-import org.paulsens.trip.cache.Cached;
 
 /** {@code chat_invites} rows through the DAO facade against the in-memory fake. */
 public class ChatInviteDAOTest {

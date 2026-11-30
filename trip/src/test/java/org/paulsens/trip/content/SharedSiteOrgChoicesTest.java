@@ -58,17 +58,20 @@ public class SharedSiteOrgChoicesTest {
         final org.paulsens.trip.site.SiteContext acme = org.paulsens.trip.site.SiteContext.org(
                 Organization.Id.from(FakeData.ACME_ORG_ID), "acme", "acme.localhost");
         ScopedValue.where(org.paulsens.trip.audit.RequestContext.SCOPE,
-                org.paulsens.trip.audit.RequestContext.of(null, null, acme)).call(() -> {
-            Assert.assertFalse(content.showsProperty(pilgrimages, "cfpwOnly"));
-            Assert.assertFalse(content.showsProperty(pilgrimages, ListingScope.INCLUDE_ORGS_PROPERTY));
-            Assert.assertTrue(content.showsProperty(pilgrimages, "language"));
-            Assert.assertTrue(content.showsProperty(pilgrimages, "maxCount"));
-            Assert.assertFalse(content.showsProperty(albums, ListingScope.INCLUDE_ORGS_PROPERTY));
-            Assert.assertTrue(content.showsProperty(albums, "windowDays"));
-            Assert.assertTrue(content.showsProperty(text, "body"), "a STANDARD template has no such prompts");
-            return null;
-        });
+                org.paulsens.trip.audit.RequestContext.of(null, null, acme))
+                .run(() -> assertTheOrgSitePrompts(content, pilgrimages, albums, text));
         Assert.assertTrue(ProgrammaticTypes.byId("file").orElseThrow().sharedSiteOnlyProperties().isEmpty());
+    }
+
+    private static void assertTheOrgSitePrompts(final org.paulsens.trip.action.ContentCommands content,
+            final ContentInstance pilgrimages, final ContentInstance albums, final ContentInstance text) {
+        Assert.assertFalse(content.showsProperty(pilgrimages, "cfpwOnly"));
+        Assert.assertFalse(content.showsProperty(pilgrimages, ListingScope.INCLUDE_ORGS_PROPERTY));
+        Assert.assertTrue(content.showsProperty(pilgrimages, "language"));
+        Assert.assertTrue(content.showsProperty(pilgrimages, "maxCount"));
+        Assert.assertFalse(content.showsProperty(albums, ListingScope.INCLUDE_ORGS_PROPERTY));
+        Assert.assertTrue(content.showsProperty(albums, "windowDays"));
+        Assert.assertTrue(content.showsProperty(text, "body"), "a STANDARD template has no such prompts");
     }
 
     @Test

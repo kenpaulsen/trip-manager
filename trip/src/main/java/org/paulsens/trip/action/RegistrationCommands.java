@@ -13,6 +13,7 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.ReaderLanguage;
 import org.paulsens.trip.i18n.Text;
@@ -22,7 +23,6 @@ import org.paulsens.trip.model.PersonDataValue;
 import org.paulsens.trip.model.Registration;
 import org.paulsens.trip.model.RegistrationOption;
 import org.paulsens.trip.security.TicketCodes;
-import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.util.PersonNames;
 
 @Slf4j

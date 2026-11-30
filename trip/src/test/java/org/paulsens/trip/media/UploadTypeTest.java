@@ -1,11 +1,11 @@
 package org.paulsens.trip.media;
 
+import java.nio.charset.StandardCharsets;
+import org.testng.annotations.Test;
+
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertTrue;
-
-import java.nio.charset.StandardCharsets;
-import org.testng.annotations.Test;
 
 /**
  * What a library upload is served as. The rule that matters: nothing that can run as a page (HTML, SVG, XML,

@@ -35,25 +35,27 @@ public class SiteCommandsTest {
         final Organization.Id orgId = Organization.Id.from("11111111-2222-3333-4444-555555555555");
         final RequestContext ctx = RequestContext.of(new AuditActor("a@x.org", "u-1"), null,
                 SiteContext.org(orgId, "acme", "acme.unitetrip.com"));
-        ScopedValue.where(RequestContext.SCOPE, ctx).call(() -> {
-            Assert.assertTrue(site.isOrgSite());
-            Assert.assertFalse(site.isSharedSite());
-            Assert.assertEquals(site.getSlug(), "acme");
-            Assert.assertEquals(site.getOrgId(), orgId.getValue());
-            Assert.assertEquals(site.getHost(), "acme.unitetrip.com");
-            return null;
-        });
+        ScopedValue.where(RequestContext.SCOPE, ctx).run(() -> assertTheAcmeSite(orgId));
+    }
+
+    private void assertTheAcmeSite(final Organization.Id orgId) {
+        Assert.assertTrue(site.isOrgSite());
+        Assert.assertFalse(site.isSharedSite());
+        Assert.assertEquals(site.getSlug(), "acme");
+        Assert.assertEquals(site.getOrgId(), orgId.getValue());
+        Assert.assertEquals(site.getHost(), "acme.unitetrip.com");
     }
 
     @Test
     public void aBoundMarketingSiteAnswersItsMode() throws Exception {
         final RequestContext ctx = RequestContext.of(null, null, SiteContext.marketing("unitetrip.com"));
-        ScopedValue.where(RequestContext.SCOPE, ctx).call(() -> {
-            Assert.assertTrue(site.isMarketingSite());
-            Assert.assertNull(site.getOrgId());
-            Assert.assertEquals(site.getHost(), "unitetrip.com");
-            return null;
-        });
+        ScopedValue.where(RequestContext.SCOPE, ctx).run(this::assertTheMarketingSite);
+    }
+
+    private void assertTheMarketingSite() {
+        Assert.assertTrue(site.isMarketingSite());
+        Assert.assertNull(site.getOrgId());
+        Assert.assertEquals(site.getHost(), "unitetrip.com");
     }
 
     @Test
@@ -67,28 +69,31 @@ public class SiteCommandsTest {
 
         final Organization.Id acme = Organization.Id.from(FakeData.ACME_ORG_ID);
         ScopedValue.where(RequestContext.SCOPE,
-                RequestContext.of(null, null, SiteContext.org(acme, "acme", "acme.unitetrip.com"))).call(() -> {
-            Assert.assertEquals(site.getPageKey(), OrgPageBootstrap.pageKey(acme),
-                    "an org site renders ITS page, keyed by org id (a slug rename must not lose it)");
-            Assert.assertEquals(site.pageKey("board"), "page:org:" + FakeData.ACME_ORG_ID + ":board");
-            Assert.assertEquals(site.getOrgName(), "Acme Inc");
-            Assert.assertEquals(site.pageTitle("Shared title"), "Acme Inc", "the org name is the title");
-            return null;
-        });
+                RequestContext.of(null, null, SiteContext.org(acme, "acme", "acme.unitetrip.com")))
+                .run(() -> assertTheAcmePage(acme));
         final Organization.Id nobody = Organization.Id.from("00000000-0000-4000-8000-000000000000");
         ScopedValue.where(RequestContext.SCOPE,
-                RequestContext.of(null, null, SiteContext.org(nobody, "ghost", "ghost.unitetrip.com"))).call(() -> {
-            Assert.assertEquals(site.getOrgName(), "ghost", "an unreadable org falls back to the slug");
-            return null;
-        });
+                RequestContext.of(null, null, SiteContext.org(nobody, "ghost", "ghost.unitetrip.com")))
+                .run(() -> Assert.assertEquals(site.getOrgName(), "ghost",
+                        "an unreadable org falls back to the slug"));
         ScopedValue.where(RequestContext.SCOPE,
-                RequestContext.of(null, null, SiteContext.marketing("unitetrip.com"))).call(() -> {
-            Assert.assertEquals(site.getPageKey(), OrgPageBootstrap.MARKETING_PAGE_KEY);
-            Assert.assertEquals(site.pageKey("board"), "page:unitetrip:board");
-            Assert.assertEquals(site.pageTitle("Shared title"), SiteCommands.MARKETING_TITLE);
-            Assert.assertNull(site.getOrgName());
-            return null;
-        });
+                RequestContext.of(null, null, SiteContext.marketing("unitetrip.com")))
+                .run(this::assertTheMarketingPage);
+    }
+
+    private void assertTheAcmePage(final Organization.Id acme) {
+        Assert.assertEquals(site.getPageKey(), OrgPageBootstrap.pageKey(acme),
+                "an org site renders ITS page, keyed by org id (a slug rename must not lose it)");
+        Assert.assertEquals(site.pageKey("board"), "page:org:" + FakeData.ACME_ORG_ID + ":board");
+        Assert.assertEquals(site.getOrgName(), "Acme Inc");
+        Assert.assertEquals(site.pageTitle("Shared title"), "Acme Inc", "the org name is the title");
+    }
+
+    private void assertTheMarketingPage() {
+        Assert.assertEquals(site.getPageKey(), OrgPageBootstrap.MARKETING_PAGE_KEY);
+        Assert.assertEquals(site.pageKey("board"), "page:unitetrip:board");
+        Assert.assertEquals(site.pageTitle("Shared title"), SiteCommands.MARKETING_TITLE);
+        Assert.assertNull(site.getOrgName());
     }
 
     @Test
@@ -176,9 +181,6 @@ public class SiteCommandsTest {
         Assert.assertTrue(RequestContext.of(new AuditActor("s@x.org", "u-2")).site().isShared());
         Assert.assertTrue(RequestContext.from(null).site().isShared());
         final RequestContext ctx = RequestContext.of(new AuditActor("s@x.org", "u-2"));
-        ScopedValue.where(RequestContext.SCOPE, ctx).call(() -> {
-            Assert.assertTrue(site.isSharedSite());
-            return null;
-        });
+        ScopedValue.where(RequestContext.SCOPE, ctx).run(() -> Assert.assertTrue(site.isSharedSite()));
     }
 }

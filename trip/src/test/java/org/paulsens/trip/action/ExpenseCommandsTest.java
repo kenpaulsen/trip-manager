@@ -7,26 +7,26 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
 import org.paulsens.trip.action.BudgetViews.Choice;
 import org.paulsens.trip.action.ExpenseViews.AdvanceForm;
 import org.paulsens.trip.action.ExpenseViews.AdvanceRow;
 import org.paulsens.trip.action.ExpenseViews.BudgetRow;
 import org.paulsens.trip.action.ExpenseViews.CurrencyForm;
 import org.paulsens.trip.action.ExpenseViews.CurrencyRow;
-import org.paulsens.trip.action.ExpenseViews.ExpensePage;
-import org.paulsens.trip.action.ExpenseViews.HeaderForm;
 import org.paulsens.trip.action.ExpenseViews.ExpenseForm;
+import org.paulsens.trip.action.ExpenseViews.ExpensePage;
 import org.paulsens.trip.action.ExpenseViews.ExpenseRow;
+import org.paulsens.trip.action.ExpenseViews.HeaderForm;
 import org.paulsens.trip.action.ExpenseViews.PaymentForm;
 import org.paulsens.trip.action.ExpenseViews.PaymentRow;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.Cached;
+import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
-import org.mockito.ArgumentCaptor;
-import org.mockito.ArgumentMatchers;
-import org.mockito.Mockito;
-import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.model.Accommodation;
 import org.paulsens.trip.model.AdvanceEntry;
 import org.paulsens.trip.model.BindingType;
@@ -1036,7 +1036,6 @@ public class ExpenseCommandsTest {
             treasurer(null);
         }
     }
-
 
     // ------------------------------------------------------------------ the cash-advance worksheet
 

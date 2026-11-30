@@ -5,6 +5,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 import org.paulsens.trip.model.Organization;
+import org.paulsens.trip.util.CountingLoaders;
 import org.testng.Assert;
 import org.testng.annotations.Test;
 
@@ -15,6 +16,20 @@ import org.testng.annotations.Test;
 public class SiteIndexTest {
 
     private static final String BASE = "unitetrip.com";
+
+    private static List<Organization> acmeExceptOnTheSecondLoad(final AtomicInteger loads) {
+        if (loads.incrementAndGet() == 2) {
+            throw new IllegalStateException("cache outage");
+        }
+        return List.of(orgWithSlug("Acme", "acme"));
+    }
+
+    private static String baseOnlyOnTheFirstRead(final AtomicInteger baseReads) {
+        if (baseReads.incrementAndGet() > 1) {
+            throw new IllegalStateException("config outage");
+        }
+        return BASE;
+    }
 
     private static Organization orgWithSlug(final String name, final String slug) {
         final Organization org = new Organization();
@@ -144,10 +159,7 @@ public class SiteIndexTest {
         final AtomicInteger loads = new AtomicInteger();
         final AtomicLong now = new AtomicLong(1_000_000L);
         final SiteIndex index = new SiteIndex(
-                () -> {
-                    loads.incrementAndGet();
-                    return List.of(orgWithSlug("Acme", "acme"));
-                },
+                CountingLoaders.supplier(loads, () -> List.of(orgWithSlug("Acme", "acme"))),
                 () -> BASE, now::get);
         index.resolve("acme.unitetrip.com");
         index.resolve("acme.unitetrip.com");
@@ -163,12 +175,7 @@ public class SiteIndexTest {
     public void aFailedRebuildKeepsServingThePreviousSlugsAndRetriesSoon() {
         final AtomicInteger loads = new AtomicInteger();
         final AtomicLong now = new AtomicLong(0L);
-        final Supplier<List<Organization>> loader = () -> {
-            if (loads.incrementAndGet() == 2) {
-                throw new IllegalStateException("cache outage");
-            }
-            return List.of(orgWithSlug("Acme", "acme"));
-        };
+        final Supplier<List<Organization>> loader = () -> acmeExceptOnTheSecondLoad(loads);
         final SiteIndex index = new SiteIndex(loader, () -> BASE, now::get);
         Assert.assertTrue(index.resolve("acme.unitetrip.com").isOrg());
         now.addAndGet(SiteIndex.REFRESH_INTERVAL.toMillis() + 1);
@@ -198,12 +205,7 @@ public class SiteIndexTest {
         final AtomicLong now = new AtomicLong(0L);
         final SiteIndex index = new SiteIndex(
                 () -> List.of(orgWithSlug("Acme", "acme")),
-                () -> {
-                    if (baseReads.incrementAndGet() > 1) {
-                        throw new IllegalStateException("config outage");
-                    }
-                    return BASE;
-                },
+                () -> baseOnlyOnTheFirstRead(baseReads),
                 now::get);
         Assert.assertTrue(index.resolve("acme.unitetrip.com").isOrg());
         now.addAndGet(SiteIndex.REFRESH_INTERVAL.toMillis() + 1);

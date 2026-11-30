@@ -104,7 +104,7 @@ public class OrgsResourceTest extends ResourceTestSupport {
 
         Assert.assertNull(stored(id).getAllowSharedSites(), "never touched: it reads as allowed");
 
-        Response response = resource.saveProfile(orgId, CSRF_OK, Map.of("allowsSharedSites", false));
+        final Response response = resource.saveProfile(orgId, CSRF_OK, Map.of("allowsSharedSites", false));
         assertOk(response);
         Assert.assertEquals(response.getEntity(), Map.of("allowsSharedSites", false));
         Assert.assertEquals(stored(id).getAllowSharedSites(), Boolean.FALSE);
@@ -191,7 +191,6 @@ public class OrgsResourceTest extends ResourceTestSupport {
     public void theProducedTypeIsTheOrgsMediaType() {
         Assert.assertEquals(new OrgsResource().versionedType(), ApiMediaTypes.ORGS_V1);
     }
-
 
     @Test
     public void anOrgsOwnPaletteReachesTheClientWithItsColors() throws java.io.IOException {

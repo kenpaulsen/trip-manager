@@ -1,10 +1,10 @@
 package org.paulsens.trip.pay;
 
-import org.paulsens.trip.dynamo.FakeData;
 import java.util.List;
 import java.util.Map;
 import org.paulsens.trip.action.PersonCommands;
 import org.paulsens.trip.action.TransactionsCommands;
+import org.paulsens.trip.dynamo.FakeData;
 import org.paulsens.trip.model.FeesPaidBy;
 import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.Person;

@@ -127,7 +127,7 @@ final class PdfSheet {
     static PDFont load(final PDDocument doc, final String resource) throws IOException {
         try (InputStream in = PdfSheet.class.getResourceAsStream(resource)) {
             if (in == null) {
-                throw new IOException("Font " + resource + " is not on the classpath (openpdf-fonts-extra)");
+                throw new IOException("Font " + resource + " is not on the classpath (src/main/resources/liberation)");
             }
             return PDType0Font.load(doc, in);
         }

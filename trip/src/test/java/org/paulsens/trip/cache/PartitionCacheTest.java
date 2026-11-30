@@ -1,8 +1,8 @@
 package org.paulsens.trip.cache;
 
 import java.time.Duration;
-import java.util.Comparator;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -16,6 +16,7 @@ import org.mockito.AdditionalAnswers;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import org.mockito.invocation.InvocationOnMock;
+import org.paulsens.trip.util.CountingLoaders;
 import org.testng.annotations.Test;
 
 import static org.testng.Assert.assertEquals;
@@ -28,10 +29,7 @@ public class PartitionCacheTest {
         final AtomicInteger loads = new AtomicInteger();
         final AtomicLong clock = new AtomicLong(1_000_000L);
         final PartitionCache<String, String> cache = partition(clock);
-        final Supplier<List<String>> loader = () -> {
-            loads.incrementAndGet();
-            return List.of("a-db", "b-db");
-        };
+        final Supplier<List<String>> loader = CountingLoaders.supplier(loads, () -> List.of("a-db", "b-db"));
 
         assertEquals(cache.getAll("p1", loader), List.of("a-db", "b-db"));
         assertEquals(loads.get(), 1);
@@ -46,10 +44,7 @@ public class PartitionCacheTest {
         final AtomicInteger loads = new AtomicInteger();
         final AtomicLong clock = new AtomicLong(1_000_000L);
         final PartitionCache<String, String> cache = partition(clock);
-        final Supplier<List<String>> loader = () -> {
-            loads.incrementAndGet();
-            return List.of("a-db");
-        };
+        final Supplier<List<String>> loader = CountingLoaders.supplier(loads, () -> List.of("a-db"));
 
         cache.getAll("p1", loader);
         assertTrue(cache.put("p1", "c-written"));
@@ -63,14 +58,7 @@ public class PartitionCacheTest {
         final AtomicLong clock = new AtomicLong(1_000_000L);
         final CountDownLatch secondLoad = new CountDownLatch(1);
         final PartitionCache<String, String> cache = partition(clock);
-        final Supplier<List<String>> loader = () -> {
-            final int n = loads.incrementAndGet();
-            if (n == 1) {
-                return List.of("v1");
-            }
-            secondLoad.countDown();
-            return List.of("v2");
-        };
+        final Supplier<List<String>> loader = () -> v1ThenSignalled(loads, secondLoad);
 
         assertEquals(cache.getAll("p1", loader), List.of("v1"));
         clock.addAndGet(Duration.ofMinutes(2).toMillis());
@@ -104,19 +92,7 @@ public class PartitionCacheTest {
         final CountDownLatch enteredLoad = new CountDownLatch(1);
         final CountDownLatch releaseLoad = new CountDownLatch(1);
         final PartitionCache<String, String> cache = partition(clock);
-        final Supplier<List<String>> loader = () -> {
-            final int n = loads.incrementAndGet();
-            if (n == 1) {
-                return List.of("v1");
-            }
-            enteredLoad.countDown();
-            try {
-                assertTrue(releaseLoad.await(3, TimeUnit.SECONDS));
-            } catch (final InterruptedException ex) {
-                Thread.currentThread().interrupt();
-            }
-            return List.of("v2");
-        };
+        final Supplier<List<String>> loader = () -> firstThenHeld(loads, enteredLoad, releaseLoad, "v1", "v2");
 
         cache.getAll("p1", loader);
         clock.addAndGet(Duration.ofMinutes(2).toMillis());
@@ -125,16 +101,7 @@ public class PartitionCacheTest {
         final CountDownLatch start = new CountDownLatch(1);
         final CountDownLatch done = new CountDownLatch(threads);
         for (int i = 0; i < threads; i++) {
-            new Thread(() -> {
-                try {
-                    start.await();
-                    cache.getAll("p1", loader);
-                } catch (final InterruptedException ex) {
-                    Thread.currentThread().interrupt();
-                } finally {
-                    done.countDown();
-                }
-            }).start();
+            new Thread(() -> loadOnStart(start, cache, loader, done)).start();
         }
         start.countDown();
         assertTrue(done.await(3, TimeUnit.SECONDS));
@@ -150,13 +117,7 @@ public class PartitionCacheTest {
         final AtomicLong clock = new AtomicLong(1_000_000L);
         final CountDownLatch secondLoad = new CountDownLatch(1);
         final PartitionCache<String, String> cache = partition(clock);
-        final Supplier<List<String>> loader = () -> {
-            final int n = loads.incrementAndGet();
-            if (n >= 2) {
-                secondLoad.countDown();
-            }
-            return List.of("v1");
-        };
+        final Supplier<List<String>> loader = () -> v1SignallingReloads(loads, secondLoad);
 
         cache.getAll("p1", loader);
         clock.addAndGet(Duration.ofSeconds(30).toMillis());
@@ -174,10 +135,7 @@ public class PartitionCacheTest {
         final AtomicReference<List<String>> db = new AtomicReference<>(List.of("a-db", "b-db"));
         final AtomicInteger loads = new AtomicInteger();
         final PartitionCache<String, String> cache = partition(clock);
-        final Supplier<List<String>> loader = () -> {
-            loads.incrementAndGet();
-            return db.get();
-        };
+        final Supplier<List<String>> loader = CountingLoaders.supplier(loads, db::get);
 
         assertEquals(cache.getAll("p1", loader), List.of("a-db", "b-db"));
         db.set(List.of("a-db")); // out-of-band delete of b
@@ -204,20 +162,9 @@ public class PartitionCacheTest {
         final CountDownLatch releaseSecondLoad = new CountDownLatch(1);
         final AtomicInteger loads = new AtomicInteger();
         final PartitionCache<String, String> cache = partition(clock);
-        final Supplier<List<String>> loader = () -> {
-            final int n = loads.incrementAndGet();
-            if (n == 1) {
-                return List.of("a-db");
-            }
-            enteredSecondLoad.countDown();
-            try {
-                assertTrue(releaseSecondLoad.await(3, TimeUnit.SECONDS));
-            } catch (final InterruptedException ex) {
-                Thread.currentThread().interrupt();
-            }
-            // Stale loader: does not include concurrent write-through "c-written"
-            return List.of("a-db");
-        };
+        // Stale loader: does not include concurrent write-through "c-written"
+        final Supplier<List<String>> loader = () -> firstThenHeld(loads, enteredSecondLoad, releaseSecondLoad,
+                "a-db", "a-db");
 
         cache.getAll("p1", loader);
         clock.addAndGet(Duration.ofMinutes(2).toMillis());
@@ -509,5 +456,52 @@ public class PartitionCacheTest {
                 .clock(clock::get)
                 .ttlJitter(() -> 0.5) // pins the effective soft TTL to exactly softTtl (no test flake)
                 .build();
+    }
+
+    /** The first load answers v1; every later one signals {@code reloaded} and answers v2. */
+    private static List<String> v1ThenSignalled(final AtomicInteger loads, final CountDownLatch reloaded) {
+        if (loads.incrementAndGet() == 1) {
+            return List.of("v1");
+        }
+        reloaded.countDown();
+        return List.of("v2");
+    }
+
+    /** Always v1; the second and later loads signal {@code reloaded}. */
+    private static List<String> v1SignallingReloads(final AtomicInteger loads, final CountDownLatch reloaded) {
+        if (loads.incrementAndGet() >= 2) {
+            reloaded.countDown();
+        }
+        return List.of("v1");
+    }
+
+    /**
+     * The first load answers {@code first} at once; a later one signals {@code entered}, then waits for
+     * {@code release} before answering {@code later}, so the test controls when a background reload lands.
+     */
+    private static List<String> firstThenHeld(final AtomicInteger loads, final CountDownLatch entered,
+            final CountDownLatch release, final String first, final String later) {
+        if (loads.incrementAndGet() == 1) {
+            return List.of(first);
+        }
+        entered.countDown();
+        try {
+            assertTrue(release.await(3, TimeUnit.SECONDS));
+        } catch (final InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
+        return List.of(later);
+    }
+
+    private static void loadOnStart(final CountDownLatch start, final PartitionCache<String, String> cache,
+            final Supplier<List<String>> loader, final CountDownLatch done) {
+        try {
+            start.await();
+            cache.getAll("p1", loader);
+        } catch (final InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        } finally {
+            done.countDown();
+        }
     }
 }

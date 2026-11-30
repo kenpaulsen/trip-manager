@@ -1,23 +1,20 @@
 package org.paulsens.trip.metrics;
 
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
-import static org.testng.Assert.assertEquals;
-import static org.testng.Assert.assertFalse;
-import static org.testng.Assert.assertTrue;
-
-import ch.qos.logback.classic.Logger;
-import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
 import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.binder.jvm.JvmMemoryMetrics;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
 import java.util.Map;
-import org.slf4j.LoggerFactory;
+import org.paulsens.trip.util.LogCapture;
 import org.testng.annotations.Test;
 import software.amazon.awssdk.http.HttpMetric;
 import software.amazon.awssdk.metrics.MetricCollection;
+
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
+import static org.testng.Assert.assertTrue;
 
 /** One minute's records from the meters, a metric with nothing behind it left out, and the catalog's lookups. */
 public class MetricsSamplerTest {
@@ -67,27 +64,21 @@ public class MetricsSamplerTest {
         when(broken.metricValues(HttpMetric.LEASED_CONCURRENCY)).thenThrow(new IllegalStateException("new SDK"));
         final MetricsSampler sampler = new MetricsSampler(pool);
         final SimpleMeterRegistry registry = new SimpleMeterRegistry();
-        final Logger samplerLog = (Logger) LoggerFactory.getLogger(MetricsSampler.class);
-        final ListAppender<ILoggingEvent> logged = new ListAppender<>();
-        logged.start();
-        samplerLog.addAppender(logged);
-        try {
+        try (LogCapture logged = LogCapture.of(MetricsSampler.class)) {
             sampler.sample(registry);
-            assertEquals(logged.list.size(), 0, "no failures, nothing to say");
+            assertEquals(logged.lines().size(), 0, "no failures, nothing to say");
             pool.publish(broken);
             sampler.sample(registry);
-            assertEquals(logged.list.size(), 1, "the first minute with a failure");
-            assertTrue(logged.list.get(0).getFormattedMessage().contains("new SDK"), "says why");
+            assertEquals(logged.lines().size(), 1, "the first minute with a failure");
+            assertTrue(logged.lines().get(0).message().contains("new SDK"), "says why");
             for (int minute = 1; minute < ValkeyMeterRegistry.LOG_EVERY; minute++) {
                 pool.publish(broken);
                 sampler.sample(registry);
             }
-            assertEquals(logged.list.size(), 1, "quiet for the rest of the hour");
+            assertEquals(logged.lines().size(), 1, "quiet for the rest of the hour");
             pool.publish(broken);
             sampler.sample(registry);
-            assertEquals(logged.list.size(), 2, "an hour on, still failing");
-        } finally {
-            samplerLog.detachAppender(logged);
+            assertEquals(logged.lines().size(), 2, "an hour on, still failing");
         }
     }
 

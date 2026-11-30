@@ -6,9 +6,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import org.paulsens.trip.model.Privilege;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import org.paulsens.trip.model.Privilege;
+import org.paulsens.trip.util.CountingLoaders;
 import org.testng.SkipException;
 import org.testng.annotations.AfterClass;
 import org.testng.annotations.BeforeClass;
@@ -78,11 +79,7 @@ public class ValkeyCacheClientIntegrationTest {
                 new java.util.concurrent.atomic.AtomicReference<>();
 
         try (java.io.Closeable ignored = asCloseable(client.subscribe(java.util.List.of(channel),
-                (ch, msg) -> {
-                    payload.set(msg);
-                    thread.set(Thread.currentThread().getName());
-                    arrived.countDown();
-                }))) {
+                (ch, msg) -> recordArrival(msg, payload, thread, arrived)))) {
             // SUBSCRIBE is issued asynchronously; a publish that races it is legitimately dropped, so retry until
             // the subscription is live rather than sleeping a magic number and hoping.
             for (int i = 0; i < 50 && arrived.getCount() > 0; i++) {
@@ -101,13 +98,22 @@ public class ValkeyCacheClientIntegrationTest {
 
     /** Bridges the SPI's {@code AutoCloseable} handle into try-with-resources without a checked-exception clash. */
     private static java.io.Closeable asCloseable(final AutoCloseable handle) {
-        return () -> {
-            try {
-                handle.close();
-            } catch (final Exception ex) {
-                throw new java.io.IOException(ex);
-            }
-        };
+        return () -> closeAsIo(handle);
+    }
+
+    private static void closeAsIo(final AutoCloseable handle) throws java.io.IOException {
+        try {
+            handle.close();
+        } catch (final Exception ex) {
+            throw new java.io.IOException(ex);
+        }
+    }
+
+    private static void recordArrival(final String msg, final AtomicReference<String> payload,
+            final AtomicReference<String> thread, final java.util.concurrent.CountDownLatch arrived) {
+        payload.set(msg);
+        thread.set(Thread.currentThread().getName());
+        arrived.countDown();
     }
 
     @Test
@@ -211,10 +217,7 @@ public class ValkeyCacheClientIntegrationTest {
         final TripIndex index = TripIndex.builder()
                 .cache(client)
                 .softTtl(Duration.ofHours(24))
-                .loader(() -> {
-                    scans.incrementAndGet();
-                    return List.copyOf(live);
-                })
+                .loader(CountingLoaders.supplier(scans, () -> List.copyOf(live)))
                 .build();
         // Cold: first query builds from the "scan" and answers.
         assertEquals(index.activeTripIds(now, 0), List.of("future"));
@@ -247,19 +250,14 @@ public class ValkeyCacheClientIntegrationTest {
                 .keyPrefix(NS + "priv:")
                 .loadedKey(NS + "priv_loaded")
                 .softTtl(Duration.ofHours(24))
-                .loader(() -> {
-                    scans.incrementAndGet();
-                    return List.copyOf(live);
-                })
+                .loader(CountingLoaders.supplier(scans, () -> List.copyOf(live)))
                 .partitioner(p -> p.isGlobal() ? "__global__" : p.getTripId())
                 .fielder(Privilege::getName)
                 .serializer(this::privToJson)
                 .deserializer(this::privFromJson)
                 .build();
-        final java.util.function.Supplier<Optional<Privilege>> failLoader = () -> {
-            pointLoads.incrementAndGet();
-            return Optional.empty();
-        };
+        final java.util.function.Supplier<Optional<Privilege>> failLoader =
+                CountingLoaders.supplier(pointLoads, Optional::empty);
 
         // Cold: one scan builds every partition; the trip partition is one HGETALL.
         assertEquals(names(cache.getPartition(tripId)), Set.of("tripMgr", "tripView"));
@@ -312,14 +310,17 @@ public class ValkeyCacheClientIntegrationTest {
     public void blockingCallsRunOnTheCallingThreadAndStayInterruptible() throws Exception {
         final AtomicReference<String> thread = new AtomicReference<>();
         final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
-        final Thread caller = Thread.ofVirtual().name("it-caller").start(() -> {
-            client.putValue(NS + "onThread", "x", Duration.ofMinutes(1));
-            thread.set(Thread.currentThread().getName());
-            done.countDown();
-        });
+        final Thread caller = Thread.ofVirtual().name("it-caller").start(() -> putAndRecordThread(thread, done));
         assertTrue(done.await(5, java.util.concurrent.TimeUnit.SECONDS));
         caller.join();
         assertEquals(thread.get(), "it-caller", "the value must come back on the calling thread");
+    }
+
+    private void putAndRecordThread(final AtomicReference<String> thread,
+            final java.util.concurrent.CountDownLatch done) {
+        client.putValue(NS + "onThread", "x", Duration.ofMinutes(1));
+        thread.set(Thread.currentThread().getName());
+        done.countDown();
     }
 
     @Test
@@ -335,10 +336,8 @@ public class ValkeyCacheClientIntegrationTest {
                 .deserializer(v -> v)
                 .order(Comparator.naturalOrder())
                 .build();
-        final var loader = (java.util.function.Supplier<List<String>>) () -> {
-            loads.incrementAndGet();
-            return List.of("a-fromDb", "b-fromDb");
-        };
+        final java.util.function.Supplier<List<String>> loader =
+                CountingLoaders.supplier(loads, () -> List.of("a-fromDb", "b-fromDb"));
         // Miss -> loads from "db" and caches with the sentinel
         assertEquals(cache.getAll("p1", loader), List.of("a-fromDb", "b-fromDb"));
         assertEquals(loads.get(), 1);

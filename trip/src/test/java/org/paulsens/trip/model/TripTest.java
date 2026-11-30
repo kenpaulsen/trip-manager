@@ -381,7 +381,6 @@ public class TripTest {
         assertEquals(after, before);
     }
 
-
     /** The one language-to-code mapping a page uses (lang, data-lang, the countdown's words). */
     @Test
     public void theLanguageTagIsTheTripsOwnAndEnglishWhenUnset() {

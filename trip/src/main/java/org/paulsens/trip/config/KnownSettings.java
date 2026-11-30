@@ -370,7 +370,6 @@ public final class KnownSettings {
             "chat.background.image", Config.Type.STRING,
             "https://files.visitqueenofpeace.com/images/mary-link.jpg").withOrgOverride();
 
-
     public static final SettingDef CHAT_REACTIONS_PALETTE = new SettingDef(
             "chat.reactions.palette", Config.Type.STRING, "👍,❤️,😂,🙏,"
                     + "📿,🎉,😮,😢,😊,✅")

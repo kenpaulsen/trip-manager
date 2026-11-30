@@ -14,6 +14,7 @@ import java.util.Optional;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.content.PageHtml;
 import org.paulsens.trip.content.StripNotes;
 import org.paulsens.trip.dynamo.DAO;
@@ -28,7 +29,6 @@ import org.paulsens.trip.model.Trip;
 import org.primefaces.model.dashboard.DashboardModel;
 import org.primefaces.model.dashboard.DefaultDashboardModel;
 import org.primefaces.model.dashboard.DefaultDashboardWidget;
-import org.paulsens.trip.cache.Cached;
 
 @Slf4j
 @Named("todo")

@@ -21,11 +21,11 @@ public final class Creds implements Serializable {
 
     @JsonCreator
     public Creds(
-            @JsonProperty("email") String email,
-            @JsonProperty("userId") Person.Id userId,
-            @JsonProperty("priv") String priv,
-            @JsonProperty("pass") String pass,
-            @JsonProperty("lastLogin") Long lastLogin) {
+            @JsonProperty("email") final String email,
+            @JsonProperty("userId") final Person.Id userId,
+            @JsonProperty("priv") final String priv,
+            @JsonProperty("pass") final String pass,
+            @JsonProperty("lastLogin") final Long lastLogin) {
         this.email = email.toLowerCase(Locale.ROOT);
         this.userId = userId;
         this.priv = priv;

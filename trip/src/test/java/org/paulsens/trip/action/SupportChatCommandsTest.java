@@ -7,6 +7,7 @@ import java.util.Map;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.paulsens.trip.audit.AuditActor;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.chat.ChatRateLimiter;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
@@ -23,7 +24,6 @@ import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNotNull;
 import static org.testng.Assert.assertTrue;
-import org.paulsens.trip.cache.Cached;
 
 /**
  * The support channel's own authorization and the request flows. Real DAO + in-memory store; the rate limiter
@@ -381,7 +381,9 @@ public class SupportChatCommandsTest {
     }
 
     private Person savedPerson(final String tag) {
-        return TestPeople.savedPerson(tag + RandomData.genAlpha(4));
+        // The hyphen keeps the random letters from completing a sign-in persona's prefix ("adm" + "INnD" read as
+        // "admin..." and TestPeople refused it, about one run in 700).
+        return TestPeople.savedPerson(tag + "-" + RandomData.genAlpha(4));
     }
 
     // ------------------------------------------------------------------ email-conflict requests

@@ -9,8 +9,8 @@ import org.paulsens.trip.model.Accommodation;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Reservation;
 import org.paulsens.trip.util.RandomData;
-import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import org.testng.annotations.Test;
+import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertThrows;
@@ -63,7 +63,6 @@ public class InMemoryIndexTest {
         assertEquals(DAO.getInstance().getReservationsAt(acc, AT.plusDays(8)).size(), 1,
                 "the index key is rewritten with the row, so a lengthened stay stays findable");
     }
-
 
     /** A query naming an index the table does not have is a mistake, not an empty answer. */
     @Test

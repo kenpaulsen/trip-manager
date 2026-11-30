@@ -253,8 +253,8 @@ first, and the renderer, handed one anyway, prints the refusal instead of sectio
   `internal` stays on the signature although nothing is drawn differently for an internal reader since the
   cost-assumed note went, so any future internal-only note needs an explicit `true`, never a forgotten
   argument.
-- **Font:** Liberation Sans is embedded (subset), from OpenPDF's `openpdf-fonts-extra` jar (SIL OFL; OpenPDF
-  itself is excluded). The PDF standard fonts are WinAnsi-only and cannot draw hotel and guest names such as
+- **Font:** Liberation Sans is embedded (subset), from `trip/src/main/resources/liberation` (SIL OFL 1.1, its
+  license beside the two faces). The PDF standard fonts are WinAnsi-only and cannot draw hotel and guest names such as
   Dragi&#263;evi&#263;. Drawing is PDFBox 3, pure Java.
 
 ## Billed vs cost

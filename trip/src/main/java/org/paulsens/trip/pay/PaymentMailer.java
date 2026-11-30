@@ -19,10 +19,10 @@ import org.paulsens.trip.i18n.ReaderLanguage;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.Person;
-import org.paulsens.trip.model.Trip;
-import org.paulsens.trip.security.TicketCodes;
 import org.paulsens.trip.model.Registration;
+import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripPaymentConfig;
+import org.paulsens.trip.security.TicketCodes;
 import org.paulsens.trip.site.SiteUrls;
 import org.paulsens.trip.util.PersonNames;
 

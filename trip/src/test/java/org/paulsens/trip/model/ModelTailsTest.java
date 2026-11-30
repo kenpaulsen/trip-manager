@@ -362,7 +362,6 @@ public class ModelTailsTest {
                 () -> TripLink.validateUrlScheme("http://[not-a-valid-uri"));
     }
 
-
     /** Past the 250-id cap, reactors overflow to a counter; totals must still include them. */
     @Test
     public void reactionOverflowCountsWithoutListingEveryReactor() {

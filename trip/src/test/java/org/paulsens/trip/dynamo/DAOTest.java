@@ -14,6 +14,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.paulsens.trip.cache.CacheClient;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.cache.InMemoryCacheClient;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.model.Address;
@@ -34,6 +35,9 @@ import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripEvent;
 import org.paulsens.trip.util.RandomData;
 import org.paulsens.trip.util.TestRandom;
+import org.paulsens.trip.util.TestWaits;
+import org.paulsens.trip.web.CacheInvalidationListener;
+import org.testng.Assert;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
@@ -42,10 +46,6 @@ import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertNotNull;
 import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertTrue;
-import org.paulsens.trip.cache.Cached;
-import org.paulsens.trip.util.TestWaits;
-import org.paulsens.trip.web.CacheInvalidationListener;
-import org.testng.Assert;
 
 public class DAOTest {
     private static DAO dbUtils;

@@ -7,13 +7,13 @@ import java.io.IOException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
-import java.util.Arrays;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
-import java.util.Locale;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -23,11 +23,12 @@ import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.audit.Audit;
 import org.paulsens.trip.audit.AuditActor;
-import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.audit.AuditEventBuilder;
 import org.paulsens.trip.cache.CacheKeys;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.chat.ChatNotifications;
 import org.paulsens.trip.chat.ChatRateLimiter;
+import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.media.PhotoRejectedException;
@@ -35,7 +36,6 @@ import org.paulsens.trip.model.AuditAction;
 import org.paulsens.trip.model.AuditOutcome;
 import org.paulsens.trip.model.Family;
 import org.paulsens.trip.model.Person;
-import org.paulsens.trip.moderation.ContentFilter;
 import org.paulsens.trip.model.Registration;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.chat.ChatAppearance;
@@ -54,12 +54,12 @@ import org.paulsens.trip.model.chat.ChatReaction;
 import org.paulsens.trip.model.chat.ChatReactionSummary;
 import org.paulsens.trip.model.chat.ChatSettings;
 import org.paulsens.trip.model.chat.ChatVisibility;
+import org.paulsens.trip.moderation.ContentFilter;
 import org.paulsens.trip.security.Digests;
-import org.paulsens.trip.util.RandomData;
-import org.paulsens.trip.util.ScopeUtil;
-import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.site.ListingScope;
 import org.paulsens.trip.util.PersonNames;
+import org.paulsens.trip.util.RandomData;
+import org.paulsens.trip.util.ScopeUtil;
 
 /**
  * Chat operations for both JSF pages and the JAX-RS resource. Capture {@link AuditActor} at the top of any
@@ -1187,7 +1187,6 @@ public class ChatCommands {
     }
 
     // --- author self-edit ---
-
 
     /**
      * Lets an author correct their own message inside {@link #EDIT_WINDOW_MINUTES}.

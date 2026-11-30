@@ -3,6 +3,7 @@ package org.paulsens.trip.dynamo;
 import java.io.IOException;
 import java.util.List;
 import java.util.Set;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.cache.InMemoryCacheClient;
 import org.paulsens.trip.model.Family;
 import org.paulsens.trip.model.Person;
@@ -14,7 +15,6 @@ import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedExce
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertThrows;
 import static org.testng.Assert.assertTrue;
-import org.paulsens.trip.cache.Cached;
 
 public class FamilyDAOTest {
     private static DAO dao;

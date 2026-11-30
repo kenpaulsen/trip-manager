@@ -27,10 +27,10 @@ public final class Address implements Serializable {
     private String country;
 
     public Address(
-            @JsonProperty("street") String street,
-            @JsonProperty("city") String city,
-            @JsonProperty("state") String state,
-            @JsonProperty("zip") String zip) {
+            @JsonProperty("street") final String street,
+            @JsonProperty("city") final String city,
+            @JsonProperty("state") final String state,
+            @JsonProperty("zip") final String zip) {
         this.street = street;
         this.city = city;
         this.state = state;

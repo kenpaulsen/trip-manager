@@ -861,7 +861,6 @@ public class PeopleResourceTest extends ResourceTestSupport {
                 .build();
     }
 
-
     /** Address, passport and sex are writable by the same people who may edit the rest; strings follow the
      *  absent-unchanged / empty-clears rule and dates cannot be cleared. */
     @Test

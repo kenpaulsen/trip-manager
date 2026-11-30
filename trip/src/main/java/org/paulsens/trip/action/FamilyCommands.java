@@ -7,6 +7,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.Text;
@@ -17,7 +18,6 @@ import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.util.EmailAddresses;
 import org.paulsens.trip.util.Util;
 import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
-import org.paulsens.trip.cache.Cached;
 
 /**
  * Family accounts: one login owning several full Person profiles. This bean is the ONLY writer of family

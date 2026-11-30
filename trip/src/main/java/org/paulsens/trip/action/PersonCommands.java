@@ -15,6 +15,7 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.PersonDAO;
 import org.paulsens.trip.dynamo.PersonMatch;
@@ -23,10 +24,9 @@ import org.paulsens.trip.media.PendingUploads;
 import org.paulsens.trip.model.Family;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.util.EmailAddresses;
+import org.paulsens.trip.util.PersonNames;
 import org.paulsens.trip.util.ScopeUtil;
 import org.paulsens.trip.web.Sessions;
-import org.paulsens.trip.cache.Cached;
-import org.paulsens.trip.util.PersonNames;
 
 @Slf4j
 @Named("people")

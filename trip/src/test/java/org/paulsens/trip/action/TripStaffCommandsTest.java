@@ -1,16 +1,5 @@
 package org.paulsens.trip.action;
 
-import static org.paulsens.trip.action.TenancyFixtures.addMember;
-import static org.paulsens.trip.action.TenancyFixtures.callerFor;
-import static org.paulsens.trip.action.TenancyFixtures.grantPeopleAdmin;
-import static org.paulsens.trip.action.TenancyFixtures.orgWithAdmin;
-import static org.paulsens.trip.action.TenancyFixtures.savedPerson;
-import static org.paulsens.trip.action.TenancyFixtures.siteAdminCaller;
-import static org.paulsens.trip.action.TenancyFixtures.unique;
-import static org.testng.Assert.assertEquals;
-import static org.testng.Assert.assertFalse;
-import static org.testng.Assert.assertTrue;
-
 import java.io.IOException;
 import java.util.List;
 import java.util.Locale;
@@ -21,6 +10,17 @@ import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
+
+import static org.paulsens.trip.action.TenancyFixtures.addMember;
+import static org.paulsens.trip.action.TenancyFixtures.callerFor;
+import static org.paulsens.trip.action.TenancyFixtures.grantPeopleAdmin;
+import static org.paulsens.trip.action.TenancyFixtures.orgWithAdmin;
+import static org.paulsens.trip.action.TenancyFixtures.savedPerson;
+import static org.paulsens.trip.action.TenancyFixtures.siteAdminCaller;
+import static org.paulsens.trip.action.TenancyFixtures.unique;
+import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
+import static org.testng.Assert.assertTrue;
 
 /**
  * The trip editor's staff pickers take People Admin for the trip's organization (owner, 2026-11-26): the holder

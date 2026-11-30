@@ -95,32 +95,34 @@ public class BrandCommandsTest {
 
     @Test
     public void anOrgHostWithNoSettingsGetsThePlatformDefaultsAndItsOwnName() {
-        onSite(ACME_SITE, () -> {
-            Assert.assertEquals(brand.getTheme(), BrandCommands.DEFAULT_THEME_LIGHT, "no palette: medj");
-            Assert.assertEquals(brand.getLayoutCss(), "layout-light");
-            Assert.assertNull(brand.getLogoUrl());
-            Assert.assertEquals(brand.getWordmark(), "Acme Inc", "no logo: the name is the wordmark");
-            Assert.assertEquals(brand.getFaviconHref(), BrandCommands.NO_FAVICON,
-                    "no icon: the browser must not fetch the shared site's /favicon.ico");
-            Assert.assertNull(brand.getOgImage(), "no image and no logo: no preview picture");
-            Assert.assertEquals(brand.getRootStyle(), PALETTE_BG,
-                    "no image and no chosen color: a plain dark page, never the shared site's photograph");
-            Assert.assertEquals(brand.getFooterTitle(), "Acme Inc");
-            Assert.assertNull(brand.getFooterText());
-            Assert.assertNull(brand.getFooterTitleStyle(), "no color chosen: the theme's own footer color");
-            Assert.assertNull(brand.getFooterTextStyle());
-            Assert.assertNull(brand.getContactName());
-            Assert.assertNull(brand.getContactPhone());
-            Assert.assertNull(brand.getContactEmail(), "Acme's profile has no contact email");
-            Assert.assertFalse(brand.isShowContact());
-            Assert.assertNull(brand.getDonateUrl());
-            Assert.assertFalse(brand.isShowDonate());
-            Assert.assertEquals(brand.getDonateTitle(), "Donate");
-            Assert.assertNull(brand.getDonateText());
-            Assert.assertEquals(brand.getSidebarTitle(), "Trips");
-            Assert.assertNull(brand.getSiteTitle(), "blank: the page title falls back to the org name");
-            Assert.assertNull(brand.orgAnalyticsId(), "blank means no tag, never the shared site's id");
-        });
+        onSite(ACME_SITE, this::assertAcmeHasThePlatformDefaults);
+    }
+
+    private void assertAcmeHasThePlatformDefaults() {
+        Assert.assertEquals(brand.getTheme(), BrandCommands.DEFAULT_THEME_LIGHT, "no palette: medj");
+        Assert.assertEquals(brand.getLayoutCss(), "layout-light");
+        Assert.assertNull(brand.getLogoUrl());
+        Assert.assertEquals(brand.getWordmark(), "Acme Inc", "no logo: the name is the wordmark");
+        Assert.assertEquals(brand.getFaviconHref(), BrandCommands.NO_FAVICON,
+                "no icon: the browser must not fetch the shared site's /favicon.ico");
+        Assert.assertNull(brand.getOgImage(), "no image and no logo: no preview picture");
+        Assert.assertEquals(brand.getRootStyle(), PALETTE_BG,
+                "no image and no chosen color: a plain dark page, never the shared site's photograph");
+        Assert.assertEquals(brand.getFooterTitle(), "Acme Inc");
+        Assert.assertNull(brand.getFooterText());
+        Assert.assertNull(brand.getFooterTitleStyle(), "no color chosen: the theme's own footer color");
+        Assert.assertNull(brand.getFooterTextStyle());
+        Assert.assertNull(brand.getContactName());
+        Assert.assertNull(brand.getContactPhone());
+        Assert.assertNull(brand.getContactEmail(), "Acme's profile has no contact email");
+        Assert.assertFalse(brand.isShowContact());
+        Assert.assertNull(brand.getDonateUrl());
+        Assert.assertFalse(brand.isShowDonate());
+        Assert.assertEquals(brand.getDonateTitle(), "Donate");
+        Assert.assertNull(brand.getDonateText());
+        Assert.assertEquals(brand.getSidebarTitle(), "Trips");
+        Assert.assertNull(brand.getSiteTitle(), "blank: the page title falls back to the org name");
+        Assert.assertNull(brand.orgAnalyticsId(), "blank means no tag, never the shared site's id");
     }
 
     @Test
@@ -140,31 +142,33 @@ public class BrandCommandsTest {
                 Map.entry(KnownSettings.SITE_DONATE_TEXT.getName(), "Help priests visit."),
                 Map.entry(KnownSettings.SITE_SIDEBAR_TITLE.getName(), "Pilgrimages"),
                 Map.entry(KnownSettings.SITE_TITLE.getName(), "Acme Trips")), "info@acme.example");
-        onSite(ACME_SITE, () -> {
-            Assert.assertEquals(brand.getTheme(), "freya-green-light");
-            Assert.assertEquals(brand.getLayoutCss(), "layout-green-light");
-            Assert.assertEquals(brand.getLogoUrl(), "https://cdn.acme.example/logo.png");
-            Assert.assertNull(brand.getWordmark(), "a logo replaces the wordmark");
-            Assert.assertEquals(brand.getFaviconHref(), "https://cdn.acme.example/favicon.ico");
-            Assert.assertEquals(brand.getOgImage(), "https://cdn.acme.example/og.png");
-            Assert.assertEquals(brand.getRootStyle(),
-                    "--site-bg:url(https://cdn.acme.example/bg.jpg);--layout-full-bg:transparent");
-            Assert.assertEquals(brand.getFooterTitle(), "Acme Pilgrimages");
-            Assert.assertEquals(brand.getFooterText(), "A registered charity");
-            Assert.assertEquals(brand.getContactName(), "Wile E.");
-            Assert.assertEquals(brand.getContactPhone(), "+1 555 0100");
-            Assert.assertEquals(brand.getContactEmail(), "info@acme.example");
-            Assert.assertTrue(brand.isShowContact());
-            Assert.assertEquals(brand.getDonateUrl(), "https://donate.acme.example/");
-            Assert.assertTrue(brand.isShowDonate());
-            Assert.assertEquals(brand.getDonateTitle(), "Make Donation");
-            Assert.assertEquals(brand.getDonateText(), "Help priests visit.");
-            Assert.assertFalse(brand.isDonatePaypalImage(), "off unless the org asks for it");
-            Assert.assertEquals(brand.getSidebarTitle(), "Pilgrimages");
-            Assert.assertEquals(brand.getSiteTitle(), "Acme Trips");
-        });
+        onSite(ACME_SITE, this::assertAcmeAnswersEverySetting);
         // The same settings are NOT the shared site's: another host still sees nothing of them.
         onSite(SiteContext.shared("www.visitqueenofpeace.com"), () -> assertNeutral("the shared site"));
+    }
+
+    private void assertAcmeAnswersEverySetting() {
+        Assert.assertEquals(brand.getTheme(), "freya-green-light");
+        Assert.assertEquals(brand.getLayoutCss(), "layout-green-light");
+        Assert.assertEquals(brand.getLogoUrl(), "https://cdn.acme.example/logo.png");
+        Assert.assertNull(brand.getWordmark(), "a logo replaces the wordmark");
+        Assert.assertEquals(brand.getFaviconHref(), "https://cdn.acme.example/favicon.ico");
+        Assert.assertEquals(brand.getOgImage(), "https://cdn.acme.example/og.png");
+        Assert.assertEquals(brand.getRootStyle(),
+                "--site-bg:url(https://cdn.acme.example/bg.jpg);--layout-full-bg:transparent");
+        Assert.assertEquals(brand.getFooterTitle(), "Acme Pilgrimages");
+        Assert.assertEquals(brand.getFooterText(), "A registered charity");
+        Assert.assertEquals(brand.getContactName(), "Wile E.");
+        Assert.assertEquals(brand.getContactPhone(), "+1 555 0100");
+        Assert.assertEquals(brand.getContactEmail(), "info@acme.example");
+        Assert.assertTrue(brand.isShowContact());
+        Assert.assertEquals(brand.getDonateUrl(), "https://donate.acme.example/");
+        Assert.assertTrue(brand.isShowDonate());
+        Assert.assertEquals(brand.getDonateTitle(), "Make Donation");
+        Assert.assertEquals(brand.getDonateText(), "Help priests visit.");
+        Assert.assertFalse(brand.isDonatePaypalImage(), "off unless the org asks for it");
+        Assert.assertEquals(brand.getSidebarTitle(), "Pilgrimages");
+        Assert.assertEquals(brand.getSiteTitle(), "Acme Trips");
     }
 
     @Test
@@ -225,36 +229,44 @@ public class BrandCommandsTest {
         setAcme(Map.of(KnownSettings.SITE_FOOTER_TITLE_COLOR.getName(), " #AABBCC ",
                 KnownSettings.SITE_FOOTER_TEXT_COLOR.getName(), "#fff",
                 KnownSettings.SITE_FOOTER_LINKS_COLOR.getName(), "#00FF00"), null);
-        onSite(ACME_SITE, () -> {
-            Assert.assertEquals(brand.getFooterTitleStyle(), "color:#aabbcc");
-            Assert.assertEquals(brand.getFooterTextStyle(), "color:#fff");
-            Assert.assertEquals(brand.getFooterLinksStyle(), "color:#00ff00", "one color for all three links");
-        });
+        onSite(ACME_SITE, this::assertTheFooterColorsAreStyles);
         // A row written by hand bypasses the save's validation; the style attribute must still be safe.
         setAcme(Map.of(KnownSettings.SITE_FOOTER_TITLE_COLOR.getName(), "red;background:url(x)",
                 KnownSettings.SITE_FOOTER_TEXT_COLOR.getName(), "#fff"), null);
-        onSite(ACME_SITE, () -> {
-            Assert.assertNull(brand.getFooterTitleStyle(), "anything but hex is the theme's own color");
-            Assert.assertEquals(brand.getFooterTextStyle(), "color:#fff", "each color stands alone");
-            Assert.assertNull(brand.getFooterLinksStyle(), "an unset links color is the theme's own");
-        });
+        onSite(ACME_SITE, this::assertOnlyHexReachesTheFooterStyles);
         onSite(SiteContext.shared("www.visitqueenofpeace.com"), () -> assertNeutral("the shared site"));
+    }
+
+    private void assertTheFooterColorsAreStyles() {
+        Assert.assertEquals(brand.getFooterTitleStyle(), "color:#aabbcc");
+        Assert.assertEquals(brand.getFooterTextStyle(), "color:#fff");
+        Assert.assertEquals(brand.getFooterLinksStyle(), "color:#00ff00", "one color for all three links");
+    }
+
+    private void assertOnlyHexReachesTheFooterStyles() {
+        Assert.assertNull(brand.getFooterTitleStyle(), "anything but hex is the theme's own color");
+        Assert.assertEquals(brand.getFooterTextStyle(), "color:#fff", "each color stands alone");
+        Assert.assertNull(brand.getFooterLinksStyle(), "an unset links color is the theme's own");
     }
 
     @Test
     public void theLinkPreviewFallsBackToTheLogoAndTheContactCardNeedsAnyOneField() throws IOException {
         setAcme(Map.of(KnownSettings.SITE_LOGO_URL.getName(), "https://cdn.acme.example/logo.png",
                 KnownSettings.SITE_CONTACT_PHONE.getName(), "555"), null);
-        onSite(ACME_SITE, () -> {
-            Assert.assertEquals(brand.getOgImage(), "https://cdn.acme.example/logo.png", "no og image: the logo");
-            Assert.assertTrue(brand.isShowContact(), "a phone alone shows the card");
-            Assert.assertNull(brand.getContactEmail());
-        });
+        onSite(ACME_SITE, this::assertTheLogoIsThePreviewAndAPhoneShowsTheCard);
         setAcme(Map.of(KnownSettings.SITE_ANALYTICS_ID.getName(), "G-ACME"), "  ");
-        onSite(ACME_SITE, () -> {
-            Assert.assertFalse(brand.isShowContact(), "a blank contact email is no email");
-            Assert.assertEquals(brand.orgAnalyticsId(), "G-ACME");
-        });
+        onSite(ACME_SITE, this::assertABlankEmailIsNoContact);
+    }
+
+    private void assertTheLogoIsThePreviewAndAPhoneShowsTheCard() {
+        Assert.assertEquals(brand.getOgImage(), "https://cdn.acme.example/logo.png", "no og image: the logo");
+        Assert.assertTrue(brand.isShowContact(), "a phone alone shows the card");
+        Assert.assertNull(brand.getContactEmail());
+    }
+
+    private void assertABlankEmailIsNoContact() {
+        Assert.assertFalse(brand.isShowContact(), "a blank contact email is no email");
+        Assert.assertEquals(brand.orgAnalyticsId(), "G-ACME");
     }
 
     @Test
@@ -308,17 +320,21 @@ public class BrandCommandsTest {
         Assert.assertTrue(brand.isDark());
         Assert.assertEquals(brand.getTheme(), BrandCommands.DEFAULT_THEME_DARK, "no org host: the medj dark theme");
         Assert.assertEquals(brand.getLayoutCss(), "layout-dark");
-        onSite(ACME_SITE, () -> {
-            Assert.assertEquals(brand.getTheme(), BrandCommands.DEFAULT_THEME_DARK, "no palette: medj dark");
-            Assert.assertEquals(brand.getLayoutCss(), "layout-dark");
-        });
+        onSite(ACME_SITE, this::assertNoPaletteIsMedjDark);
         setAcme(Map.of(KnownSettings.SITE_THEME_PALETTE.getName(), "green"), null);
-        onSite(ACME_SITE, () -> {
-            Assert.assertEquals(brand.getTheme(), "freya-green-dark");
-            Assert.assertEquals(brand.getLayoutCss(), "layout-green-dark");
-        });
+        onSite(ACME_SITE, this::assertGreenDark);
         brand.setDarkSource(() -> null);
         Assert.assertFalse(brand.isDark(), "an unreadable flag is light");
+    }
+
+    private void assertNoPaletteIsMedjDark() {
+        Assert.assertEquals(brand.getTheme(), BrandCommands.DEFAULT_THEME_DARK, "no palette: medj dark");
+        Assert.assertEquals(brand.getLayoutCss(), "layout-dark");
+    }
+
+    private void assertGreenDark() {
+        Assert.assertEquals(brand.getTheme(), "freya-green-dark");
+        Assert.assertEquals(brand.getLayoutCss(), "layout-green-dark");
     }
 
     /**
@@ -332,19 +348,12 @@ public class BrandCommandsTest {
         setAcme(Map.of(KnownSettings.SITE_THEME_PALETTE.getName(), "green",
                 KnownSettings.SITE_THEME_DARK.getName(), "true"), null);
         brand.setDarkSource(() -> null);        // nobody has touched the personal toggle
-        onSite(ACME_SITE, () -> {
-            Assert.assertTrue(brand.isDark(), "the organization chose a dark site");
-            Assert.assertEquals(brand.getTheme(), "freya-green-dark");
-            Assert.assertEquals(brand.getLayoutCss(), "layout-green-dark");
-        });
+        onSite(ACME_SITE, this::assertTheOrgChoseDark);
         onSite(SiteContext.shared("www.visitqueenofpeace.com"), () -> Assert.assertFalse(brand.isDark(),
                 "an org's choice reaches its own site and no other host"));
 
         brand.setDarkSource(() -> false);
-        onSite(ACME_SITE, () -> {
-            Assert.assertFalse(brand.isDark(), "a visitor who chose light keeps light on a dark org site");
-            Assert.assertEquals(brand.getTheme(), "freya-green-light");
-        });
+        onSite(ACME_SITE, this::assertTheVisitorChoseLight);
         brand.setDarkSource(() -> true);
         setAcme(Map.of(KnownSettings.SITE_THEME_PALETTE.getName(), "green"), null);
         onSite(ACME_SITE, () -> Assert.assertTrue(brand.isDark(),
@@ -354,6 +363,17 @@ public class BrandCommandsTest {
         brand.setDarkSource(() -> null);
         setAcme(Map.of(KnownSettings.SITE_THEME_DARK.getName(), "  "), null);
         onSite(ACME_SITE, () -> Assert.assertFalse(brand.isDark()));
+    }
+
+    private void assertTheOrgChoseDark() {
+        Assert.assertTrue(brand.isDark(), "the organization chose a dark site");
+        Assert.assertEquals(brand.getTheme(), "freya-green-dark");
+        Assert.assertEquals(brand.getLayoutCss(), "layout-green-dark");
+    }
+
+    private void assertTheVisitorChoseLight() {
+        Assert.assertFalse(brand.isDark(), "a visitor who chose light keeps light on a dark org site");
+        Assert.assertEquals(brand.getTheme(), "freya-green-light");
     }
 
     @Test
@@ -389,27 +409,31 @@ public class BrandCommandsTest {
         setAcme(Map.of(KnownSettings.SITE_THEME_PALETTE.getName(), "green",
                 KnownSettings.SITE_CONTACT_NAME.getName(), "Wile E."), "info@acme.example");
         final SiteContext ghost = SiteContext.org(Organization.Id.newInstance(), "ghost", "ghost.unitetrip.com");
-        onSite(ghost, () -> {
-            Assert.assertEquals(brand.getTheme(), BrandCommands.DEFAULT_THEME_LIGHT);
-            Assert.assertEquals(brand.getLayoutCss(), "layout-light");
-            Assert.assertEquals(brand.getWordmark(), "ghost", "no row: the slug, as SiteCommands does");
-            Assert.assertEquals(brand.getFooterTitle(), "ghost");
-            Assert.assertEquals(brand.getFaviconHref(), BrandCommands.NO_FAVICON);
-            Assert.assertEquals(brand.getRootStyle(), PALETTE_BG);
-            Assert.assertFalse(brand.isShowContact());
-            Assert.assertNull(brand.getContactEmail());
-        });
+        onSite(ghost, this::assertAnUnknownOrgIsNeutral);
         brand.setOrgSource(id -> {
             throw new IllegalStateException("cache down");
         });
-        onSite(ACME_SITE, () -> {
-            Assert.assertEquals(brand.getTheme(), BrandCommands.DEFAULT_THEME_LIGHT, "a failed read: neutral");
-            Assert.assertEquals(brand.getWordmark(), "acme");
-            Assert.assertNull(brand.getContactName());
-            Assert.assertNull(brand.getContactEmail());
-        });
+        onSite(ACME_SITE, this::assertAFailedReadIsNeutral);
         brand.setOrgSource(id -> Optional.empty());
         onSite(ACME_SITE, () -> Assert.assertEquals(brand.getFooterTitle(), "acme"));
+    }
+
+    private void assertAnUnknownOrgIsNeutral() {
+        Assert.assertEquals(brand.getTheme(), BrandCommands.DEFAULT_THEME_LIGHT);
+        Assert.assertEquals(brand.getLayoutCss(), "layout-light");
+        Assert.assertEquals(brand.getWordmark(), "ghost", "no row: the slug, as SiteCommands does");
+        Assert.assertEquals(brand.getFooterTitle(), "ghost");
+        Assert.assertEquals(brand.getFaviconHref(), BrandCommands.NO_FAVICON);
+        Assert.assertEquals(brand.getRootStyle(), PALETTE_BG);
+        Assert.assertFalse(brand.isShowContact());
+        Assert.assertNull(brand.getContactEmail());
+    }
+
+    private void assertAFailedReadIsNeutral() {
+        Assert.assertEquals(brand.getTheme(), BrandCommands.DEFAULT_THEME_LIGHT, "a failed read: neutral");
+        Assert.assertEquals(brand.getWordmark(), "acme");
+        Assert.assertNull(brand.getContactName());
+        Assert.assertNull(brand.getContactEmail());
     }
 
     @Test
@@ -423,19 +447,21 @@ public class BrandCommandsTest {
                 KnownSettings.SITE_BACKGROUND_COLOR.getName(), "red;background:url(//evil)",
                 KnownSettings.SITE_DONATE_URL.getName(), "ftp://x.example/",
                 KnownSettings.SITE_THEME_PALETTE.getName(), "../../etc"), null);
-        onSite(ACME_SITE, () -> {
-            Assert.assertNull(brand.getLogoUrl());
-            Assert.assertEquals(brand.getWordmark(), "Acme Inc", "a refused logo means the wordmark shows");
-            Assert.assertEquals(brand.getFaviconHref(), BrandCommands.NO_FAVICON);
-            Assert.assertNull(brand.getOgImage());
-            Assert.assertEquals(brand.getRootStyle(), PALETTE_BG,
-                    "a color that is not a hex value cannot reach the style attribute");
-            Assert.assertNull(brand.getDonateUrl());
-            Assert.assertFalse(brand.isShowDonate());
-            Assert.assertEquals(brand.getTheme(), BrandCommands.DEFAULT_THEME_LIGHT,
-                    "an unshipped palette is a stylesheet 404, so it is the default look");
-            Assert.assertEquals(brand.getLayoutCss(), "layout-light");
-        });
+        onSite(ACME_SITE, this::assertNoHostileUrlReachesAnAttribute);
+    }
+
+    private void assertNoHostileUrlReachesAnAttribute() {
+        Assert.assertNull(brand.getLogoUrl());
+        Assert.assertEquals(brand.getWordmark(), "Acme Inc", "a refused logo means the wordmark shows");
+        Assert.assertEquals(brand.getFaviconHref(), BrandCommands.NO_FAVICON);
+        Assert.assertNull(brand.getOgImage());
+        Assert.assertEquals(brand.getRootStyle(), PALETTE_BG,
+                "a color that is not a hex value cannot reach the style attribute");
+        Assert.assertNull(brand.getDonateUrl());
+        Assert.assertFalse(brand.isShowDonate());
+        Assert.assertEquals(brand.getTheme(), BrandCommands.DEFAULT_THEME_LIGHT,
+                "an unshipped palette is a stylesheet 404, so it is the default look");
+        Assert.assertEquals(brand.getLayoutCss(), "layout-light");
     }
 
     @Test

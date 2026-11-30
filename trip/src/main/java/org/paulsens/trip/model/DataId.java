@@ -23,7 +23,7 @@ public class DataId implements Serializable, Comparable<DataId> {
     }
 
     @Override
-    public int compareTo(DataId o) {
+    public int compareTo(final DataId o) {
         return value.compareTo(o.getValue());
     }
 }

@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.audit.Audit;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.AuditAction;
@@ -26,7 +27,6 @@ import org.paulsens.trip.model.Person;
 import org.paulsens.trip.security.PasskeyService;
 import org.paulsens.trip.security.RememberMeService;
 import org.paulsens.trip.web.Sessions;
-import org.paulsens.trip.cache.Cached;
 
 /**
  * The passkey (WebAuthn) ceremonies' HTTP edge. Registration and management require the signed-in session

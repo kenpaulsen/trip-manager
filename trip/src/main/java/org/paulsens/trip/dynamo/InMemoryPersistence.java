@@ -324,7 +324,7 @@ public class InMemoryPersistence implements Persistence {
         final Comparator<Map<String, AttributeValue>> bySk = Comparator.comparing(item -> sortKeyOf(item, keys));
         result.sort(Boolean.FALSE.equals(query.scanIndexForward()) ? bySk.reversed() : bySk);
 
-        Integer limit = query.limit();
+        final Integer limit = query.limit();
         if (limit != null && limit > 0 && result.size() > limit) {
             return QueryResponse.builder()
                     .items(new ArrayList<>(result.subList(0, limit)))

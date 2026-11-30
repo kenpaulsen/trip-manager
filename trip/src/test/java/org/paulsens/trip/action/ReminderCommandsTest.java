@@ -1,9 +1,5 @@
 package org.paulsens.trip.action;
 
-import ch.qos.logback.classic.Level;
-import ch.qos.logback.classic.Logger;
-import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
 import jakarta.faces.application.FacesMessage;
 import java.io.IOException;
 import java.time.Instant;
@@ -15,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import org.apache.logging.log4j.Level;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.cache.NoopCacheClient;
@@ -34,8 +31,8 @@ import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripReminder;
 import org.paulsens.trip.model.TripReminderPlan;
+import org.paulsens.trip.util.LogCapture;
 import org.paulsens.trip.util.RandomData;
-import org.slf4j.LoggerFactory;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
 
@@ -424,18 +421,12 @@ public class ReminderCommandsTest {
                 List.of(ReminderCommands.FORMATTING_REMOVED));
         assertTrue(admin().sendTest(trip.getId(), "raw", "raw.test@example.com"));
         assertEquals(mailTo("raw.test@example.com").get(0).body(), "<p>Hi Ann</p>");
-        final Logger senderLog = (Logger) LoggerFactory.getLogger(ReminderSender.class);
-        final ListAppender<ILoggingEvent> logged = new ListAppender<>();
-        logged.start();
-        senderLog.addAppender(logged);
-        try {
+        try (LogCapture logged = LogCapture.of(ReminderSender.class)) {
             assertTrue(admin().sendNow(trip.getId(), "raw"));
-        } finally {
-            senderLog.detachAppender(logged);
+            assertEquals(mailTo(ann.getEmail()).get(0).body(), "<p>Hi Ann</p>");
+            assertTrue(logged.lines().stream().anyMatch(line -> line.level() == Level.WARN
+                    && line.message().contains("lost formatting")), "the send says so in the log");
         }
-        assertEquals(mailTo(ann.getEmail()).get(0).body(), "<p>Hi Ann</p>");
-        assertTrue(logged.list.stream().anyMatch(line -> line.getLevel() == Level.WARN
-                && line.getFormattedMessage().contains("lost formatting")), "the send says so in the log");
     }
 
     /** A row approved before mail refused a field inside an address opens with a warning; a clean row with none. */

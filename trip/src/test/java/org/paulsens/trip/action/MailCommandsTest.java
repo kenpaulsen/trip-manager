@@ -2,6 +2,7 @@ package org.paulsens.trip.action;
 
 import java.util.Collection;
 import java.util.List;
+import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.model.Person;
 import org.testng.annotations.Test;
 import software.amazon.awssdk.services.ses.model.Destination;
@@ -9,7 +10,6 @@ import software.amazon.awssdk.services.ses.model.SendEmailResponse;
 
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertNotNull;
-import org.paulsens.trip.audit.AuditActor;
 
 public class MailCommandsTest {
 

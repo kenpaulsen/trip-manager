@@ -1,0 +1,35 @@
+# Weak-copyleft libraries the WAR may ship, approved by the owner (2026-11-29). One `group:artifact  # reason`
+# per line; a line without a reason does not count. Each is used UNMODIFIED except jsft (our fork, whose source
+# is public in this repo, as its license requires). The WAR runs only on our own servers, so none of these
+# licenses asks anything of us today; were the WAR ever handed to someone else, each library keeps its notice and
+# its source stays available. Strong or network copyleft can never be listed here (ShippedLicensesTest).
+#
+# Jakarta Faces (JSF): Mojarra, EPL-2.0 or GPL-2.0 with Classpath Exception. Apache MyFaces is the permissive
+# alternative, a large migration.
+org.glassfish:jakarta.faces  # the JSF implementation every page runs on
+# Jersey and its HK2 injector (the REST API), EPL-2.0 or GPL-2.0 with Classpath Exception. Their POMs also list
+# the licenses of code they bundle (Apache, MIT, BSD); the test holds them to the copyleft ones all the same.
+org.glassfish.jersey.containers:jersey-container-servlet  # Jersey, the REST API
+org.glassfish.jersey.containers:jersey-container-servlet-core  # Jersey, the REST API
+org.glassfish.jersey.core:jersey-client  # Jersey, the REST API
+org.glassfish.jersey.core:jersey-common  # Jersey, the REST API
+org.glassfish.jersey.core:jersey-server  # Jersey, the REST API
+org.glassfish.jersey.ext:jersey-entity-filtering  # Jersey, the REST API
+org.glassfish.jersey.inject:jersey-hk2  # Jersey, the REST API
+org.glassfish.jersey.media:jersey-media-json-jackson  # Jersey, the REST API
+org.glassfish.hk2:hk2-api  # HK2, Jersey's injector
+org.glassfish.hk2:hk2-locator  # HK2, Jersey's injector
+org.glassfish.hk2:hk2-utils  # HK2, Jersey's injector
+org.glassfish.hk2:osgi-resource-locator  # HK2, Jersey's injector
+org.glassfish.hk2.external:aopalliance-repackaged  # HK2, Jersey's injector
+# The official Jakarta API jars are published only under EPL-2.0 or GPL-2.0 with Classpath Exception: any REST
+# stack needs them.
+jakarta.annotation:jakarta.annotation-api  # Jakarta Annotations API
+jakarta.ws.rs:jakarta.ws.rs-api  # Jakarta REST API
+# Old javax APIs (CDDL or GPL-2.0 with Classpath Exception) that the PayPal server SDK pulls in through
+# io.apimatic:core. Excluding them is a payments change, to be tested before it is made.
+javax.xml.bind:jaxb-api  # needed by the PayPal SDK
+javax.activation:javax.activation-api  # needed by the PayPal SDK
+# JSF Templating, Oracle's CDDL-1.1 / GPL-2.0 code we forked (jsft/ in this repo, public; its POM names no
+# license, so it reads as unknown). 139 pages use it.
+com.sun.jsftemplating:jsft  # our fork of JSF Templating; the pages' event handling

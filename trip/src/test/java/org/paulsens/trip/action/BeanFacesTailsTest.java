@@ -8,8 +8,8 @@ import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.paulsens.trip.model.BindingType;
 import org.paulsens.trip.model.Person;
-import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.Transaction;
+import org.paulsens.trip.model.Trip;
 import org.testng.Assert;
 import org.testng.annotations.Test;
 

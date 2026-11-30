@@ -56,11 +56,13 @@ public class AdjacencyCacheTest {
     }
 
     private Supplier<Map<String, List<String>>> loader() {
-        return () -> {
-            loads.incrementAndGet();
-            loadThreads.add(Thread.currentThread());
-            return partition;
-        };
+        return this::loadOnThisThread;
+    }
+
+    private Map<String, List<String>> loadOnThisThread() {
+        loads.incrementAndGet();
+        loadThreads.add(Thread.currentThread());
+        return partition;
     }
 
     @Test

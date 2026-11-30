@@ -20,6 +20,7 @@ import org.paulsens.trip.action.ConfigCommands;
 import org.paulsens.trip.action.ReminderClock;
 import org.paulsens.trip.action.ReminderSender;
 import org.paulsens.trip.audit.AuditActor;
+import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.CacheClient;
 import org.paulsens.trip.cache.CacheKeys;
 import org.paulsens.trip.cache.CacheProbes;
@@ -30,7 +31,6 @@ import org.paulsens.trip.model.ReminderSend;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripReminder;
 import org.paulsens.trip.model.TripReminderPlan;
-import org.paulsens.trip.audit.RequestContext;
 
 /**
  * Sends each trip's approved messages on their send date, once a day ({@code docs/reminders.md}). The shape is

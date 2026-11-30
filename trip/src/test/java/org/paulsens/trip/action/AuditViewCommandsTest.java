@@ -135,11 +135,7 @@ public class AuditViewCommandsTest {
         // The local audit table is real (FakeData), so a record written on Acme's site reads back through
         // the keyed page and only there.
         final String probe = "probe-" + System.nanoTime() + "@example.com";
-        onSite(ACME_SITE, () -> {
-            org.paulsens.trip.audit.Audit.builder(AuditAction.LOGIN, AuditOutcome.FAILURE)
-                    .actor(probe, null).message("probe").log();
-            return null;
-        });
+        onSite(ACME_SITE, () -> logProbe(probe));
         final AuditViewCommands admin = new AuditViewCommands();
         admin.setCallerSource(TestCallers::siteAdmin);
         Assert.assertTrue(waitForRecord(admin, FakeData.ACME_ORG_ID, probe), "the record lands in Acme's trail");
@@ -148,6 +144,13 @@ public class AuditViewCommandsTest {
         Assert.assertTrue(admin.toCsv(FakeData.ACME_ORG_ID, null, probe, null, null, null).contains(probe));
         Assert.assertFalse(admin.getRecent(FakeData.BETA_ORG_ID, 50).getEvents().stream()
                 .anyMatch(e -> probe.equals(e.getActorEmail())));
+    }
+
+    /** Void, not void: {@link #onSite} runs a {@code CallableOp}, which must answer a value. */
+    private static Void logProbe(final String probe) {
+        org.paulsens.trip.audit.Audit.builder(AuditAction.LOGIN, AuditOutcome.FAILURE)
+                .actor(probe, null).message("probe").log();
+        return null;
     }
 
     /** The sink writes on its own thread; the page read may need a moment to see the record. */

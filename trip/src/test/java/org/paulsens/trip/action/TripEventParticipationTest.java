@@ -2,6 +2,8 @@ package org.paulsens.trip.action;
 
 import java.util.ArrayList;
 import java.util.List;
+import org.paulsens.trip.audit.AuditActor;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
 import org.paulsens.trip.model.Person;
@@ -10,8 +12,6 @@ import org.paulsens.trip.model.TripEvent;
 import org.testng.Assert;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
-import org.paulsens.trip.audit.AuditActor;
-import org.paulsens.trip.cache.Cached;
 
 /**
  * Adding and removing a person from a trip event, the way the itinerary page does it.

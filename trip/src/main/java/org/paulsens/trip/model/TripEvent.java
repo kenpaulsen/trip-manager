@@ -42,14 +42,14 @@ public final class TripEvent implements Serializable {
     private Map<String, String> details;
 
     public TripEvent(
-            @JsonProperty("id") String id,
-            @JsonProperty("type") Type type,
-            @JsonProperty("title") String title,
-            @JsonProperty("notes") String notes,
-            @JsonProperty("start") LocalDateTime start,
-            @JsonProperty("end") LocalDateTime end,
-            @JsonProperty("participants") List<Person.Id> participants,
-            @JsonProperty("privNotes") Map<Person.Id, String> privNotes) {
+            @JsonProperty("id") final String id,
+            @JsonProperty("type") final Type type,
+            @JsonProperty("title") final String title,
+            @JsonProperty("notes") final String notes,
+            @JsonProperty("start") final LocalDateTime start,
+            @JsonProperty("end") final LocalDateTime end,
+            @JsonProperty("participants") final List<Person.Id> participants,
+            @JsonProperty("privNotes") final Map<Person.Id, String> privNotes) {
         if (id == null) {
             throw new IllegalArgumentException("ID is required!");
         }

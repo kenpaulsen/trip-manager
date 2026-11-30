@@ -312,12 +312,7 @@ public class ChatDAOTest {
         final List<String> nudges = new ArrayList<>();
         final ChatMessage[] seen = new ChatMessage[1];
         cache.subscribe(List.of(CacheKeys.chatPubSubChannelFor(channel.getId().getValue())),
-                (ch, payload) -> {
-                    nudges.add(payload);
-                    // Read the buffer from inside the callback: whatever a woken reader would see, right now.
-                    seen[0] = dao.getMessagesSince(channel.getId(), null, 50, null, channel, null, Instant.now())
-                            .getMessages().stream().findFirst().orElse(null);
-                });
+                (ch, payload) -> recordNudge(payload, nudges, seen));
 
         final ChatMessage saved = dao.saveMessage(draft("ring the bell"), channel, null).orElseThrow();
 
@@ -326,6 +321,13 @@ public class ChatDAOTest {
                 "the watermark is the message's own id");
         Assert.assertNotNull(seen[0], "a reader woken by the nudge must already be able to see the message");
         Assert.assertEquals(seen[0].getBody(), "ring the bell");
+    }
+
+    private void recordNudge(final String payload, final List<String> nudges, final ChatMessage[] seen) {
+        nudges.add(payload);
+        // Read the buffer from inside the callback: whatever a woken reader would see, right now.
+        seen[0] = dao.getMessagesSince(channel.getId(), null, 50, null, channel, null, Instant.now())
+                .getMessages().stream().findFirst().orElse(null);
     }
 
     @Test

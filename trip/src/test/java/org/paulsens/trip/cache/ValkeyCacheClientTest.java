@@ -182,10 +182,8 @@ public class ValkeyCacheClientTest {
     @Test
     public void aThrowingSubscriberIsContained() throws Exception {
         final CountDownLatch delivered = new CountDownLatch(1);
-        try (AutoCloseable ignored = client.subscribe(List.of("chan2"), (channel, payload) -> {
-            delivered.countDown();
-            throw new IllegalStateException("listener blew up");
-        })) {
+        try (AutoCloseable ignored = client.subscribe(List.of("chan2"),
+                (channel, payload) -> signalThenThrow(delivered))) {
             Thread.sleep(300);
             client.publish("chan2", "boom");
             Assert.assertTrue(delivered.await(10, TimeUnit.SECONDS));
@@ -199,14 +197,22 @@ public class ValkeyCacheClientTest {
     public void pubSubDeliversToSubscriber() throws Exception {
         final CountDownLatch latch = new CountDownLatch(1);
         final AtomicReference<String> got = new AtomicReference<>();
-        try (AutoCloseable ignored = client.subscribe(List.of("chan1"), (channel, payload) -> {
-            got.set(payload);
-            latch.countDown();
-        })) {
+        try (AutoCloseable ignored = client.subscribe(List.of("chan1"),
+                (channel, payload) -> keep(payload, got, latch))) {
             Thread.sleep(300);
             client.publish("chan1", "hello");
             Assert.assertTrue(latch.await(10, TimeUnit.SECONDS), "No pub/sub message arrived");
             Assert.assertEquals(got.get(), "hello");
         }
+    }
+
+    private static void signalThenThrow(final CountDownLatch delivered) {
+        delivered.countDown();
+        throw new IllegalStateException("listener blew up");
+    }
+
+    private static void keep(final String payload, final AtomicReference<String> got, final CountDownLatch latch) {
+        got.set(payload);
+        latch.countDown();
     }
 }

@@ -171,7 +171,6 @@ public class ApiSmallPiecesTest {
                 AccessLevel.PEER);
     }
 
-
     /** The raw-upload helpers on BaseResource: the cap is enforced before buffering, the crop is all-or-nothing. */
     @Test
     public void rawUploadHelpersRefuseBeforeBufferingAndCropsAreAllOrNothing() throws Exception {

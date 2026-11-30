@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import org.paulsens.trip.audit.AuditActor;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.cache.InMemoryCacheClient;
 import org.paulsens.trip.chat.ChatNotification;
 import org.paulsens.trip.chat.ChatNotifications;
@@ -26,15 +27,14 @@ import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.chat.ChatChannel;
-import org.paulsens.trip.model.chat.ChatMessage;
 import org.paulsens.trip.model.chat.ChatMentions;
+import org.paulsens.trip.model.chat.ChatMessage;
 import org.paulsens.trip.model.chat.ChatPage;
 import org.paulsens.trip.model.chat.PhotoChatMeta;
 import org.testng.Assert;
 import org.testng.annotations.AfterMethod;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
-import org.paulsens.trip.cache.Cached;
 
 /**
  * The photo-thread rules: who may read (comments follow the photo), who may post (any signed-in user), the

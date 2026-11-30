@@ -15,21 +15,21 @@ import java.time.Instant;
 import java.util.IdentityHashMap;
 import java.util.Locale;
 import java.util.Map;
-import org.paulsens.trip.audit.RequestContext;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.audit.Audit;
+import org.paulsens.trip.audit.RequestContext;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.model.AuditAction;
+import org.paulsens.trip.model.AuditOutcome;
+import org.paulsens.trip.model.AuditPage;
+import org.paulsens.trip.model.AuditQuery;
 import org.paulsens.trip.security.BearerTokens;
 import org.paulsens.trip.security.SecureCookies;
 import org.paulsens.trip.security.TokenPrincipal;
 import org.paulsens.trip.site.SiteContext;
 import org.paulsens.trip.site.SiteIndex;
-import org.paulsens.trip.model.AuditAction;
-import org.paulsens.trip.model.AuditOutcome;
-import org.paulsens.trip.model.AuditPage;
-import org.paulsens.trip.model.AuditQuery;
-import org.paulsens.trip.cache.Cached;
 
 /**
  * Recovers a browser whose stored session can no longer be read, instead of showing it a stack trace.

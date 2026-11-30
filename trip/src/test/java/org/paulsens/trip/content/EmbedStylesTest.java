@@ -1,6 +1,7 @@
 package org.paulsens.trip.content;
 
 import org.testng.annotations.Test;
+
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertTrue;
 

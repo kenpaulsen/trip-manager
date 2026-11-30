@@ -101,11 +101,8 @@ public class ValkeyClusterPubSubTest {
         final Set<String> received = ConcurrentHashMap.newKeySet();
         final CountDownLatch latch = new CountDownLatch(channels.size());
 
-        try (AutoCloseable subscription = client.subscribe(channels, (channel, payload) -> {
-            if (received.add(channel)) {
-                latch.countDown();
-            }
-        })) {
+        try (AutoCloseable subscription = client.subscribe(channels,
+                (channel, payload) -> countFirst(channel, received, latch))) {
             // Give the subscription time to be established on every node before publishing.
             Thread.sleep(500);
             for (final String channel : channels) {
@@ -119,6 +116,12 @@ public class ValkeyClusterPubSubTest {
         // The actual claim: 100%, across shards, with no routing or topology work by the caller.
         assertEquals(received.size(), channels.size(),
                 "PUBLISH must reach subscribers regardless of which shard owns the channel name");
+    }
+
+    private static void countFirst(final String channel, final Set<String> received, final CountDownLatch latch) {
+        if (received.add(channel)) {
+            latch.countDown();
+        }
     }
 
     /**

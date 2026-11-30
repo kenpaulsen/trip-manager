@@ -1,12 +1,12 @@
 package org.paulsens.trip.util;
 
+import java.util.List;
+import org.testng.annotations.Test;
+
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertTrue;
-
-import java.util.List;
-import org.testng.annotations.Test;
 
 public class UtilTest {
 

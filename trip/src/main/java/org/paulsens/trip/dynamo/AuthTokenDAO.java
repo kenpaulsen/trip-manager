@@ -223,12 +223,14 @@ public class AuthTokenDAO {
      */
     private Optional<AuthToken> migrateLegacy(final String selector) {
         final Optional<AuthToken> legacy = read(LEGACY_REMEMBER_TABLE, selector);
-        legacy.ifPresent(token -> {
-            if (Boolean.TRUE.equals(saveToken(token))) {
-                deleteFrom(LEGACY_REMEMBER_TABLE, selector);
-            }
-        });
+        legacy.ifPresent(token -> copyForward(token, selector));
         return legacy;
+    }
+
+    private void copyForward(final AuthToken token, final String selector) {
+        if (Boolean.TRUE.equals(saveToken(token))) {
+            deleteFrom(LEGACY_REMEMBER_TABLE, selector);
+        }
     }
 
     /**

@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.paulsens.trip.action.ExpenseReportPdf.ReceiptDoc;
 import org.paulsens.trip.action.ExpenseViews.ExpensePage;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
 import org.paulsens.trip.media.PhotoFixtures;
@@ -17,7 +18,6 @@ import org.paulsens.trip.model.Language;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripExpenseReport;
-import org.paulsens.trip.cache.Cached;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
 

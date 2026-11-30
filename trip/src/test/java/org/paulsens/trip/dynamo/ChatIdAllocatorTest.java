@@ -28,23 +28,26 @@ public class ChatIdAllocatorTest {
         final CountDownLatch start = new CountDownLatch(1);
         final CountDownLatch done = new CountDownLatch(threads);
         for (int t = 0; t < threads; t++) {
-            pool.submit(() -> {
-                try {
-                    start.await();
-                    for (int i = 0; i < perThread; i++) {
-                        seen.add(dao.nextMillis());
-                    }
-                } catch (final Exception ex) {
-                    throw new RuntimeException(ex);
-                } finally {
-                    done.countDown();
-                }
-            });
+            pool.submit(() -> allocateOnStart(dao, start, perThread, seen, done));
         }
         start.countDown();
         Assert.assertTrue(done.await(30, TimeUnit.SECONDS));
         pool.shutdown();
         Assert.assertEquals(seen.size(), threads * perThread);
+    }
+
+    private static void allocateOnStart(final ChatDAO dao, final CountDownLatch start, final int perThread,
+            final Set<Long> seen, final CountDownLatch done) {
+        try {
+            start.await();
+            for (int i = 0; i < perThread; i++) {
+                seen.add(dao.nextMillis());
+            }
+        } catch (final Exception ex) {
+            throw new RuntimeException(ex);
+        } finally {
+            done.countDown();
+        }
     }
 
     @Test

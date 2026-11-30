@@ -9,6 +9,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import org.paulsens.trip.util.CountingLoaders;
 import org.testng.Assert;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.DataProvider;
@@ -53,10 +54,7 @@ public class PartitionScanCacheTest {
                 .softTtl(Duration.ofMinutes(1))
                 .clock(clock::get)
                 .ttlJitter(() -> 0.5) // pins the effective soft TTL to exactly softTtl (no test flake)
-                .loader(() -> {
-                    loads.incrementAndGet();
-                    return table;
-                })
+                .loader(CountingLoaders.supplier(loads, () -> table))
                 .partitioner(v -> v.substring(0, v.indexOf(':')))
                 .fielder(v -> v.substring(v.indexOf(':') + 1))
                 .serializer(v -> v)

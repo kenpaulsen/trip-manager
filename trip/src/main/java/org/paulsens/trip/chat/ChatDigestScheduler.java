@@ -17,10 +17,10 @@ import java.util.concurrent.TimeUnit;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.action.ConfigCommands;
 import org.paulsens.trip.audit.RequestContext;
-import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.cache.CacheClient;
 import org.paulsens.trip.cache.CacheKeys;
 import org.paulsens.trip.cache.CacheProbes;
+import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 
 /**
@@ -49,7 +49,6 @@ import org.paulsens.trip.dynamo.DAO;
  */
 @Slf4j
 public final class ChatDigestScheduler {
-
 
     /** Retry spacing for a task that did not win the lock. */
     private static final Duration RETRY_BASE = Duration.ofMinutes(5);

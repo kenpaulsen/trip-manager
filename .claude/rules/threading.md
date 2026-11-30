@@ -33,8 +33,9 @@ lands -- the DynamoDB connection pool (200), the two Lettuce request queues (500
   every request. The audit-sink
   writers and the `ChatDigestScheduler` and `ReminderScheduler` (`trip-reminders`) timer threads are virtual, as is
   the metrics publisher (`TripMetrics`, our own minute-aligned scheduler on `TripThreads.factory()`, so its
-  once-a-minute Valkey writes ride the BACKGROUND lane; Micrometer's own `start()` is never called; `docs/metrics.md`). The AWS SDK's `PoolMetricPublisher` runs inside every
-  DynamoDB call on the CALLER's thread: it never reads a setting, touches the cache or throws.
+  once-a-minute Valkey writes ride the BACKGROUND lane; Micrometer's own `start()` is never called;
+  `docs/metrics.md`). The AWS SDK's `PoolMetricPublisher` runs inside every DynamoDB call on the CALLER's thread:
+  it never reads a setting, touches the cache or throws.
 - `AuditActor.current()` reads the `RequestContext` ScopedValue, bound per request by `SessionRecoveryFilter`
   and inherited by `StructuredTaskScope` forks. A plain `TripThreads.start` spawn does NOT inherit it -- use
   `startAs(actor, ...)` for work that outlives its request (`CompletableFuture` is banned by `ArchitectureTest`).

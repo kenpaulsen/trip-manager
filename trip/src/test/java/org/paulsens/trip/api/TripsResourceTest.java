@@ -16,13 +16,11 @@ import org.paulsens.trip.action.PersonCommands;
 import org.paulsens.trip.action.PrivilegeCommands;
 import org.paulsens.trip.action.TripCommands;
 import org.paulsens.trip.action.TripPictureCommands;
-import org.paulsens.trip.api.dto.TripPictureDto;
-import org.paulsens.trip.model.TripPicture;
 import org.paulsens.trip.api.dto.TripDto;
 import org.paulsens.trip.api.dto.TripEventDto;
 import org.paulsens.trip.api.dto.TripPaymentConfigDto;
+import org.paulsens.trip.api.dto.TripPictureDto;
 import org.paulsens.trip.audit.RequestContext;
-import org.paulsens.trip.site.SiteContext;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.FeesPaidBy;
 import org.paulsens.trip.model.Organization;
@@ -31,6 +29,8 @@ import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.ProcessorType;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripEvent;
+import org.paulsens.trip.model.TripPicture;
+import org.paulsens.trip.site.SiteContext;
 import org.testng.Assert;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
@@ -1669,7 +1669,6 @@ public class TripsResourceTest extends ResourceTestSupport {
     public void theProducedTypeIsTheTripsMediaType() {
         Assert.assertEquals(new TripsResource().versionedType(), ApiMediaTypes.TRIPS_V1);
     }
-
 
     /** Structured details are sent only when the event has some; a free-text event carries no map at all. */
     @Test

@@ -1,10 +1,10 @@
 package org.paulsens.trip.action;
 
-import static org.testng.Assert.assertEquals;
-
 import java.util.List;
 import org.paulsens.trip.model.CostExtra;
 import org.testng.annotations.Test;
+
+import static org.testng.Assert.assertEquals;
 
 public class OfferSchedulesTest {
 
