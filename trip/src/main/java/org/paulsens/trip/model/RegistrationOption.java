@@ -75,6 +75,16 @@ public final class RegistrationOption implements Serializable {
         this(id, shortDesc, longDesc, show, null, null, null);
     }
 
+    /**
+     * A deep copy of this question for another trip, under {@code newId} (the copying trip numbers its questions
+     * {@code 0..n-1}, as {@code Trip.addTripOption} does); each choice through {@link
+     * OptionChoice#copyForAnotherTrip}. Shares nothing with this question, so editing the copy never edits it.
+     */
+    public RegistrationOption copyAs(final int newId) {
+        final List<OptionChoice> copied = getChoices().stream().map(OptionChoice::copyForAnotherTrip).toList();
+        return new RegistrationOption(newId, shortDesc, longDesc, show, type, required, copied);
+    }
+
     /** Null (a forged or cleared menu) is free text, the type every question had before types existed. */
     public void setType(final QuestionType type) {
         this.type = (type == null) ? QuestionType.TEXT : type;

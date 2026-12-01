@@ -65,6 +65,15 @@ public final class OptionChoice implements Serializable {
         this(null, label, 0L, null, null, null, null);
     }
 
+    /**
+     * This choice as another trip's copy ("Copy from another trip" on Registration Options): a FRESH id, so no
+     * answer stored on either trip can ever name the copy, and no days, since the days are this trip's dates.
+     * Label, price, capacity, attestation and offered carry over.
+     */
+    public OptionChoice copyForAnotherTrip() {
+        return new OptionChoice(null, label, priceCents, capacity, attestationText, null, enabled);
+    }
+
     /** Short, because it is what every answer stores; unique within a trip is all it needs to be. */
     public static String newId() {
         return UUID.randomUUID().toString().substring(0, 8);

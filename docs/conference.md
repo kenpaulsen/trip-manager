@@ -97,6 +97,24 @@ choices, opened by that row's "choices" link with the question's key in an `f:pa
 render). Both bind into the `TripEditDrafts` working copy; nothing persists until the trip page's Save. REST:
 `RegOptionDto` and `RegChoiceDto` carry the same fields.
 
+**Copying another trip's questions** (2026-12-01, owner rules). The Registration Options row offers "Copy from
+another trip" (`WEB-INF/regOptionsCloneDialog.xhtml`), modeled on the Trip Page's copy ("Copying a page" below) but
+not the same in three deliberate ways:
+
+- **Who and when.** It shows wherever the Registration Options row shows (Registration Admin or site admin), and
+  ALSO while a trip is being created, because the questions live in the editor's working copy. It is hidden once
+  the STORED trip has both a question and a registration (`TripCommands.mayCopyRegOptions`): changing questions
+  people already answered confuses them. With no questions, or no registrations, it shows. The stored trip, not
+  the draft, so a copy can be redone with another pick before Save.
+- **Sources** (`regOptionSources`): the SAME organization's trips only, never the trip itself, only trips with a
+  question, and only those whose questions the caller may edit (`registrationAdmin` on that trip, or a site admin).
+- **What happens** (`copyRegOptions`, which re-checks all of the above, the target's own edit right once it is
+  stored, and the registrations with uncached reads): the draft's questions are REPLACED by deep copies
+  (`RegistrationOption.copyAs`, ids renumbered `0..n-1`; `OptionChoice.copyForAnotherTrip`: a fresh choice id, no
+  `days`, everything else kept). Only the working copy changes: Save keeps it, Cancel drops it. The Registration
+  Pricing policy and discount codes are not copied; when a code is limited to a choice the copy removed, the
+  message says so (the pricing dialog would save such a code as "every choice").
+
 ## The widened `Registration`
 
 `Registration` gained `paymentId`, `ticketCode`, `registrationType`, `priceBreakdown` (`PriceBreakdown`),

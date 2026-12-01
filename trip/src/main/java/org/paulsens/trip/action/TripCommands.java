@@ -35,6 +35,7 @@ import org.paulsens.trip.model.BindingType;
 import org.paulsens.trip.model.CompositeKey;
 import org.paulsens.trip.model.ContentInstance;
 import org.paulsens.trip.model.Language;
+import org.paulsens.trip.model.OptionChoice;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Registration;
@@ -1579,6 +1580,131 @@ public class TripCommands {
         if (option != null && choiceId != null) {
             option.removeChoice(choiceId);
         }
+    }
+
+    // ------------------------------------------------------------------ copying another trip's questions
+
+    /** One trip the Registration Options' "Copy from another trip" menu offers. Render-time only, never in a view. */
+    public record RegOptionSource(String id, String label) {
+    }
+
+    /**
+     * How many recent trips the copy menu looks through, and the most it lists: the Trip Page copy's numbers
+     * ({@code TripPageCommands}), for the same reason (last year's trip, a filter box, read only once opened).
+     */
+    private static final int OPTION_CLONE_WINDOW = 1000;
+    private static final int OPTION_CLONE_MAX = 200;
+
+    /**
+     * Whether the Registration Options' "Copy from another trip" is offered for this editor's trip: always while
+     * it is being created, else unless the STORED trip has both a question and a registration (owner, 2026-12-01:
+     * changing the questions after people answered them confuses them). The stored trip, not the draft, so a copy
+     * that put questions into the draft can be redone with another pick.
+     */
+    public boolean mayCopyRegOptions(final Trip draft) {
+        return draft != null && optionsReplaceable(draft.getId(), Cached.YES);
+    }
+
+    private static boolean optionsReplaceable(final String tripId, final Cached cached) {
+        final Trip stored = DAO.getInstance().getTrip(tripId, cached).orElse(null);
+        return stored == null || stored.getRegOptions().isEmpty()
+                || DAO.getInstance().getRegistrations(tripId, cached).isEmpty();
+    }
+
+    /**
+     * The trips whose questions {@code target}'s may be copied from: the SAME organization only (the tenancy
+     * boundary: a trip with no organization offers nothing), never the trip itself, a trip with at least one
+     * question, and one whose questions the caller may edit (a site admin, or its Registration Admin). Newest
+     * first. Read only once the dialog has been opened ({@code viewScope.cloneOptsOpened}).
+     */
+    public List<RegOptionSource> regOptionSources(final Trip target) {
+        if (target == null || target.getOrgId() == null) {
+            return List.of();
+        }
+        final Caller caller = callerSource.get();
+        final List<RegOptionSource> found = new ArrayList<>();
+        try {
+            for (final Trip trip : DAO.getInstance().getRecentTrips(OPTION_CLONE_WINDOW, Cached.YES)) {
+                if (found.size() >= OPTION_CLONE_MAX) {
+                    break;
+                }
+                if (mayCopyOptionsFrom(trip, target, caller)) {
+                    found.add(new RegOptionSource(trip.getId(), trip.getTitle()));
+                }
+            }
+        } catch (final RuntimeException ex) {
+            log.error("Unable to list the trips whose questions trip " + target.getId() + " may copy", ex);
+        }
+        return List.copyOf(found);
+    }
+
+    /** {@link #regOptionSources}' rule for one trip, and the copy's own re-check of the trip it was handed. */
+    private static boolean mayCopyOptionsFrom(final Trip source, final Trip target, final Caller caller) {
+        return source != null && target.getOrgId() != null && target.getOrgId().equals(source.getOrgId())
+                && !source.getId().equals(target.getId()) && !source.getRegOptions().isEmpty()
+                && caller.has(PrivilegeCommands.REGISTRATION_ADMIN, source.getId());
+    }
+
+    /**
+     * The Registration Options' "Copy from another trip": {@code draft}'s questions become a copy of
+     * {@code sourceId}'s, replacing every question it had ({@link RegistrationOption#copyAs}: fresh choice ids,
+     * no days). Only the editor's working copy changes, so the editor's Save keeps it and its Cancel drops it.
+     * Everything the menu offered is re-checked here: the same organization, the source's questions the caller's
+     * to edit, this trip's too once it is stored, and the stored trip not holding both a question and a
+     * registration. The Registration Pricing policy and discount codes are not copied; a code limited to a choice
+     * the copy removed is named in the message, so it can be reviewed.
+     *
+     * @return whether the questions are now the copy
+     */
+    public boolean copyRegOptions(final Trip draft, final String sourceId) {
+        final Optional<String> refusal = copyOptionsRefusal(draft, sourceId);
+        if (refusal.isPresent()) {
+            PageFeedback.warn(refusal.get());
+            PageFeedback.callbackParam("cloneOptsOk", false);
+            return false;
+        }
+        final Trip source = DAO.getInstance().getTrip(sourceId.trim(), Cached.NO).orElseThrow();
+        final List<RegistrationOption> from = source.getRegOptions();
+        final List<RegistrationOption> copies = new ArrayList<>();
+        for (int i = 0; i < from.size(); i++) {
+            copies.add(from.get(i).copyAs(i));
+        }
+        final boolean codesNameRemoved = codesNameMissingChoices(draft, copies);
+        draft.setRegOptions(copies);
+        log.info("Trip {} given the {} questions of trip {}", draft.getId(), copies.size(), source.getId());
+        PageFeedback.info(Text.get(codesNameRemoved ? "feedback.tripCommands.optionsCopiedReviewCodes"
+                : "feedback.tripCommands.optionsCopied", source.getTitle()));
+        PageFeedback.callbackParam("cloneOptsOk", true);
+        return true;
+    }
+
+    /** Why {@link #copyRegOptions} refuses, in the editor's words; empty when the copy may go ahead. */
+    private Optional<String> copyOptionsRefusal(final Trip draft, final String sourceId) {
+        if (draft == null || sourceId == null || sourceId.isBlank()) {
+            return Optional.of(Text.get("feedback.tripCommands.optionsPickTrip"));
+        }
+        final Trip source = DAO.getInstance().getTrip(sourceId.trim(), Cached.NO).orElse(null);
+        if (source == null) {
+            return Optional.of(Text.get("feedback.shared.unknownTrip"));
+        }
+        final Caller caller = callerSource.get();
+        final boolean stored = DAO.getInstance().getTrip(draft.getId(), Cached.NO).isPresent();
+        if (!mayCopyOptionsFrom(source, draft, caller)
+                || (stored && !caller.has(PrivilegeCommands.REGISTRATION_ADMIN, draft.getId()))) {
+            return Optional.of(Text.get("feedback.tripCommands.optionsCopyRefused"));
+        }
+        if (!optionsReplaceable(draft.getId(), Cached.NO)) {
+            return Optional.of(Text.get("feedback.tripCommands.optionsHaveRegistrations"));
+        }
+        return Optional.empty();
+    }
+
+    /** Whether one of the trip's discount codes is limited to a choice none of {@code questions} offers. */
+    private static boolean codesNameMissingChoices(final Trip trip, final List<RegistrationOption> questions) {
+        final Set<String> kept = questions.stream().flatMap(q -> q.getChoices().stream())
+                .map(OptionChoice::getId).collect(Collectors.toSet());
+        return trip.getCheckout().getCodes().stream().flatMap(code -> code.getValidChoiceIds().stream())
+                .anyMatch(id -> !kept.contains(id));
     }
 
     /** The trip editor's "Registrations managed" choice: on this site. */
