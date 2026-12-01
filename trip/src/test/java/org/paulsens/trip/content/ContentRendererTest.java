@@ -369,4 +369,87 @@ public class ContentRendererTest {
         Assert.assertEquals(ContentRenderer.render(tpl, instance(Map.of("tone", "Dark x\""))),
                 "<b class=\"band-Dark x&quot;\"></b>");
     }
+
+    /** A group's own fields: every part of its body reads them, each typed exactly as a section's value is. */
+    @Test
+    public void aContainersFieldsFillItsWrapperAndItsRowTypedAsASectionsAre() {
+        final ContentTemplate band = template("the parts below are filled one by one",
+                ph("eyebrow", Placeholder.Type.TEXT), ph("note", Placeholder.Type.RICH_TEXT),
+                ph("pic", Placeholder.Type.IMAGE_URL), ph("link", Placeholder.Type.URL),
+                ph("blank", Placeholder.Type.TEXT),
+                new Placeholder("pad", Placeholder.Type.TEXT, "Pad", null, false, null, null,
+                        Placeholder.FORMAT_CSS_LENGTH));
+        final ContentInstance holder = instance(Map.of("eyebrow", "A & <b>",
+                "note", "<p>ok</p><script>x()</script>", "pic", "javascript:alert(1)", "link", "/go",
+                "pad", "1px;position:fixed", "undeclared", "never read"));
+        final Map<String, String> values = ContentRenderer.containerValues(band, holder, url -> url + "?seen");
+
+        Assert.assertEquals(ContentRenderer.fillContainerTokens(
+                        "<i>{{eyebrow}}</i><h2>{{container:title}}</h2><img src=\"{{pic}}\"><b style=\"p:{{pad}}\">",
+                        holder, values),
+                "<i>A &amp; &lt;b&gt;</i><h2>C</h2><img src=\"\"><b style=\"p:\">",
+                "text escaped, a picture that is no http address and a length that is no length dropped");
+        final String after = ContentRenderer.fillContainerTokens(
+                "<div>{{note}}</div><a href=\"{{link}}\">[{{blank}}][{{undeclared}}][{{nobody}}]</a>", holder, values);
+        Assert.assertTrue(after.startsWith("<div><p>ok</p>"), "rich text is kept: " + after);
+        Assert.assertFalse(after.contains("script"), "and cleaned: " + after);
+        Assert.assertTrue(after.endsWith("<a href=\"/go?seen\">[][][]</a>"),
+                "a link goes through the page's hook; blank and undeclared names draw nothing: " + after);
+
+        final ContentRenderer.ChildRow row = ContentRenderer.renderChildRow(
+                "<li class=\"{{eyebrow}}\">{{child:index}}. {{child:title}}{{child}}<i>{{link}}</i>{{nobody}}</li>",
+                holder, values, child("c1", "Rome"), false, 2);
+        Assert.assertEquals(row.before(), "<li class=\"A &amp; &lt;b&gt;\">3. Rome");
+        Assert.assertEquals(row.after(), "<i>/go?seen</i></li>", "both halves of the row read the fields");
+
+        Assert.assertTrue(ContentRenderer.containerValues(null, holder, url -> url).isEmpty());
+        Assert.assertTrue(ContentRenderer.containerValues(band, null, url -> url).isEmpty());
+    }
+
+    /**
+     * What a pass writes is data. A field's value or an item's title that spells a token is written as typed and
+     * never read as one: each fragment is filled in a single pass over the template's own text.
+     */
+    @Test
+    public void aTypedValueIsNeverReadAsAToken() {
+        final ContentTemplate band = template("", ph("eyebrow", Placeholder.Type.TEXT),
+                ph("tone", Placeholder.Type.TEXT));
+        final ContentInstance holder = instance(Map.of(
+                "eyebrow", "{{child:title}}|{{container:title}}|{{tone}}|{{child}}", "tone", "dark"));
+        holder.setTitle("{{tone}} and {{child:id}}");
+        final Map<String, String> values = ContentRenderer.containerValues(band, holder, url -> url);
+
+        final ContentRenderer.ChildRow row = ContentRenderer.renderChildRow(
+                "<b>{{eyebrow}}</b><i>{{child:title}}</i><u>{{container:title}}</u>{{child}}<s>{{tone}}</s>",
+                holder, values, child("c1", "{{tone}}{{container:title}}{{eyebrow}}"), false, 0);
+        Assert.assertEquals(row.before(), "<b>{{child:title}}|{{container:title}}|{{tone}}|{{child}}</b>"
+                + "<i>{{tone}}{{container:title}}{{eyebrow}}</i><u>{{tone}} and {{child:id}}</u>");
+        Assert.assertEquals(row.after(), "<s>dark</s>", "while the template's own token is still filled");
+        Assert.assertEquals(ContentRenderer.fillContainerTokens("<h2>{{container:title}}</h2>{{eyebrow}}",
+                        holder, values),
+                "<h2>{{tone}} and {{child:id}}</h2>{{child:title}}|{{container:title}}|{{tone}}|{{child}}");
+    }
+
+    /** The wrapper is written once, around no item: an item's word there, or a second slot, draws nothing. */
+    @Test
+    public void anItemsWordOutsideItsRowDrawsNothing() {
+        Assert.assertEquals(ContentRenderer.fillContainerTokens("<ul id=\"{{child:id}}\">{{child}}{{ child }}",
+                child("b1", "Band"), Map.of()), "<ul id=\"\">");
+        final ContentRenderer.ChildRow row = ContentRenderer.renderChildRow(
+                "<li>{{child}}<b>{{child}}</b></li>", child("c1", "T"), false, 0);
+        Assert.assertEquals(row.after(), "<b></b></li>", "the row is cut at its FIRST slot");
+        Assert.assertEquals(ContentRenderer.fillContainerTokens("{{trip:dates}}{{children}}", null, Map.of()),
+                "{{trip:dates}}", "a word of another vocabulary is no token here; a plain name is");
+    }
+
+    /** "Detect from body" on a group: its fields, never the word for where an item goes. */
+    @Test
+    public void aContainersTokenNamesLeaveOutItsSlot() {
+        Assert.assertEquals(ContentRenderer.containerTokenNames(
+                        "{{tone}}{{children:start}}{{ child }}{{child:title}}{{children}}{{children:end}}{{tone}}")
+                .stream().toList(), List.of("tone", "children"));
+        Assert.assertTrue(ContentRenderer.containerTokenNames(null).isEmpty());
+        Assert.assertTrue(ContentRenderer.tokenNames("{{child}}").contains(ContentRenderer.CHILD_SLOT_NAME),
+                "a section's body may still name a prompt child");
+    }
 }

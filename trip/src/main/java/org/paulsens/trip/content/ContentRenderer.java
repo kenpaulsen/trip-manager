@@ -1,6 +1,7 @@
 package org.paulsens.trip.content;
 
 import java.net.URI;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
@@ -49,6 +50,17 @@ public final class ContentRenderer {
     /** Delimits the repeated region, so the body can also carry a wrapper emitted once around the list. */
     private static final Pattern CHILDREN_REGION =
             Pattern.compile("\\{\\{\\s*children:(start|end)\\s*}}");
+    /**
+     * Everything one fragment of a CONTAINER body may read, as ONE pattern for ONE pass: {@code {{child}}} and
+     * {@code {{child:prop}}} (group 1, the property), {@code {{container:title}}} (group 2) and a field the
+     * template declares, {@code {{name}}} (group 3). One pass because what a pass writes is data: a child's title
+     * or a field's value that spells a token must never be read as one, and two passes, in either order, read
+     * what the first one wrote.
+     */
+    private static final Pattern CONTAINER_TOKEN = Pattern.compile(
+            "\\{\\{\\s*(?:child(?::([A-Za-z0-9_-]+))?|(container:title)|([A-Za-z0-9_.-]+))\\s*}}");
+    /** The one name a CONTAINER's field may not take: {@code {{child}}} is where its body puts each item. */
+    public static final String CHILD_SLOT_NAME = "child";
     private static final String START = "start";
     private static final String END = "end";
     /** YouTube watch/short/shorts forms whose video id should be rewritten to the embed URL. */
@@ -68,6 +80,16 @@ public final class ContentRenderer {
                 names.add(matcher.group(1));
             }
         }
+        return names;
+    }
+
+    /**
+     * {@link #tokenNames} for a CONTAINER body: the fields it reads, which never include its own word for
+     * where an item goes. Every other word of a container's vocabulary carries a ':' and is no token at all.
+     */
+    public static Set<String> containerTokenNames(final String body) {
+        final Set<String> names = tokenNames(body);
+        names.remove(CHILD_SLOT_NAME);
         return names;
     }
 
@@ -131,17 +153,71 @@ public final class ContentRenderer {
     }
 
     /**
-     * Fills {@code {{container:title}}} in one part of a container's body (a row half, or the once-around
-     * wrapper) with the container instance's title: plain text escaped, markup cleaned (the same
-     * WYSIWYG/raw escape hatch {@link #renderContainerTitle} honors, validated at save), blank as "" --
-     * an untitled band's heading element is then empty and its stylesheet hides it.
+     * A CONTAINER's own fields as the page writes them: each declared placeholder's value typed, escaped and
+     * cleaned exactly as a STANDARD body's is ({@link #renderValue}), a blank one as "". Rendered once per
+     * container and handed to every fragment, so a rich-text field is cleaned once however many items the
+     * container holds.
      */
+    public static Map<String, String> containerValues(final ContentTemplate template,
+            final ContentInstance container, final UnaryOperator<String> linkTarget) {
+        if (template == null || container == null) {
+            return Map.of();
+        }
+        final Map<String, String> rendered = new HashMap<>();
+        for (final Placeholder declared : template.getPlaceholders()) {
+            rendered.put(declared.getName(),
+                    renderValue(declared, container.getValues().get(declared.getName()), linkTarget));
+        }
+        return rendered;
+    }
+
+    /** {@link #fillContainerTokens(String, ContentInstance, Map)} for a container that has no fields. */
     public static String fillContainerTokens(final String part, final ContentInstance container) {
+        return fillContainerTokens(part, container, Map.of());
+    }
+
+    /**
+     * Fills the once-around wrapper of a container's body: {@code {{container:title}}} with the container
+     * instance's title (plain text escaped, markup cleaned, the same WYSIWYG/raw escape hatch
+     * {@link #renderContainerTitle} honors, validated at save; blank as "", so an untitled band's heading
+     * element is empty and its stylesheet hides it) and each {@code {{name}}} with the container's own field
+     * ({@link #containerValues}; a name the template does not declare as "", like a STANDARD body's). The
+     * wrapper has no child: a {@code {{child:...}}} written there draws nothing.
+     */
+    public static String fillContainerTokens(final String part, final ContentInstance container,
+            final Map<String, String> values) {
+        return fillFragment(part, container, values, null);
+    }
+
+    /** The child a row is written around; a wrapper passes none. */
+    private record RowChild(ContentInstance child, boolean rendersOwnHeading, int index) {
+    }
+
+    private static String fillFragment(final String part, final ContentInstance container,
+            final Map<String, String> values, final RowChild around) {
         if (part == null || part.isEmpty()) {
             return "";
         }
-        final String title = container == null ? null : container.getTitle();
-        return CONTAINER_TITLE_TOKEN.matcher(part).replaceAll(Matcher.quoteReplacement(titleText(title)));
+        final Matcher token = CONTAINER_TOKEN.matcher(part);
+        final StringBuilder out = new StringBuilder();
+        while (token.find()) {
+            token.appendReplacement(out, Matcher.quoteReplacement(containerToken(token, container, values, around)));
+        }
+        token.appendTail(out);
+        return out.toString();
+    }
+
+    private static String containerToken(final Matcher token, final ContentInstance container,
+            final Map<String, String> values, final RowChild around) {
+        if (token.group(2) != null) {
+            return titleText(container == null ? null : container.getTitle());
+        }
+        if (token.group(3) != null) {
+            return values.getOrDefault(token.group(3), "");
+        }
+        // A child's property, or a bare slot left in a fragment (a second one in the row, any in the wrapper).
+        return around == null ? ""
+                : childProperty(token.group(1), around.child(), around.rendersOwnHeading(), around.index());
     }
 
     /** The title as text for a band's own heading element: escaped, or cleaned when it carries markup. */
@@ -289,17 +365,29 @@ public final class ContentRenderer {
     }
 
     /**
-     * Splits a container's body at {@code {{child}}} and fills the child-property tokens in each half, so
-     * the page can emit the markup around a child that is itself a JSF component tree (a programmatic
-     * fragment, the edit buttons) rather than a string.
+     * {@link #renderChildRow(String, ContentInstance, Map, ContentInstance, boolean, int)} for a row that reads
+     * nothing of its container (the built-in row, a body that failed to resolve).
+     */
+    public static ChildRow renderChildRow(final String body, final ContentInstance child,
+            final boolean childRendersOwnHeading, final int index) {
+        return renderChildRow(body, null, Map.of(), child, childRendersOwnHeading, index);
+    }
+
+    /**
+     * Splits a container's body at {@code {{child}}} and fills each half, so the page can emit the markup
+     * around a child that is itself a JSF component tree (a programmatic fragment, the edit buttons) rather
+     * than a string. The row is cut BEFORE anything is filled and each half is filled in one pass
+     * ({@link #CONTAINER_TOKEN}): the child's properties, the container's title and the container's own fields.
      *
      * <p>Operates on the ROW part of the body ({@link #containerBody}), which for a body with no region
      * markers is the whole of it.
      *
+     * @param values the container's fields as {@link #containerValues} rendered them
      * @param childRendersOwnHeading true for a child that titles itself from live data (a PROGRAMMATIC
      *         one), for which {@code {{child:title}}} is empty -- the instance title would duplicate it.
      */
-    public static ChildRow renderChildRow(final String body, final ContentInstance child,
+    public static ChildRow renderChildRow(final String body, final ContentInstance container,
+            final Map<String, String> values, final ContentInstance child,
             final boolean childRendersOwnHeading, final int index) {
         final String row = containerBody(body).row();
         final Matcher slot = CHILD_TOKEN.matcher(row);
@@ -312,22 +400,9 @@ public final class ContentRenderer {
                 break;
             }
         }
-        return new ChildRow(
-                childTokens(row.substring(0, start), child, childRendersOwnHeading, index),
-                childTokens(row.substring(end), child, childRendersOwnHeading, index));
-    }
-
-    private static String childTokens(final String part, final ContentInstance child,
-            final boolean childRendersOwnHeading, final int index) {
-        final Matcher matcher = CHILD_TOKEN.matcher(part);
-        final StringBuilder out = new StringBuilder();
-        while (matcher.find()) {
-            final String property = matcher.group(1);
-            matcher.appendReplacement(out, Matcher.quoteReplacement(
-                    childProperty(property, child, childRendersOwnHeading, index)));
-        }
-        matcher.appendTail(out);
-        return out.toString();
+        final RowChild around = new RowChild(child, childRendersOwnHeading, index);
+        return new ChildRow(fillFragment(row.substring(0, start), container, values, around),
+                fillFragment(row.substring(end), container, values, around));
     }
 
     /** Child properties a container may read. All escaped: a container body is markup, values are data. */

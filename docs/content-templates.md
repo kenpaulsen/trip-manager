@@ -13,7 +13,7 @@ strand instances; `saveTemplate` rejects it):
 | Kind | What a template declares | What an instance holds | How it renders |
 |------|--------------------------|------------------------|----------------|
 | `STANDARD` | HTML body with `{{token}}` placeholders | placeholder values | `ContentRenderer` substitution, typed escaping |
-| `CONTAINER` | a body that is the ROW wrapped around each child (see below), `allowedChildTemplateIds` (null/empty = any non-container), `maxChildren` (null = unlimited) | optional WYSIWYG title, optional `editorPrivileges`, optional per-instance `allowedChildTemplateIds` | title via `renderContainerTitle`, then its CHILDREN in order, each inside the container's row |
+| `CONTAINER` | a body that is the ROW wrapped around each child (see below), `allowedChildTemplateIds` (null/empty = any non-container), `maxChildren` (null = unlimited), and since 2026-12 placeholders of its own, read by its body as `{{token}}` | optional WYSIWYG title, its own placeholder values, optional `editorPrivileges`, optional per-instance `allowedChildTemplateIds` | title via `renderContainerTitle`, then its CHILDREN in order, each inside the container's row |
 | `PROGRAMMATIC` | `programmaticTypeId` naming a registered type | the type's NVP property values | the type's Facelets fragment (full PrimeFaces behavior) |
 | `MAIL` | an EMAIL body with `{{token}}` placeholders; the template NAME doubles as the subject line | none -- mail templates have no instances | never on a page; rendered by `MailCommands.renderManagedTemplateForOrg` (resolved per organization, below), tokens filled by JAVA only (no EL -- runtime-editable EL would be code execution) |
 
@@ -528,7 +528,8 @@ registry never changes at runtime.
   prompt's label is a `p:outputLabel` FOR the row's widget (`content.widgetIdFor`), so PrimeFaces draws the
   required star from the widget's own `required` and a blank required prompt refuses Apply with the message in
   the dialog (and
-  `validateForSave` refuses it on the API too, an empty paragraph counting as blank); a rich-text prompt a
+  `validateForSave` refuses it for a save that did not come through the form, an empty paragraph counting as
+  blank); a rich-text prompt a
   starter once labeled "Text" or "Body" reads **Content** (`content.promptLabel`, on every installed version;
   the starters themselves say Content now). **The template picker** lists a row per template
   (`content.templateCards`: name, description, a Group or Live badge) and draws the selected one in the page
@@ -616,7 +617,8 @@ this one.
   site-relative, which a picture value may never be, so the SAMPLE render alone retypes such a prompt as a link
   (`requireLinkUrl`) on a copy of the template; a stored value still goes through `requireHttpUrl`. A CONTAINER
   renders its wrapper and row exactly as the page emits them (`ContentRenderer.containerBody` /
-  `renderChildRow` / `fillContainerTokens`) around three sample items (fewer when `maxChildren` is lower) built
+  `renderChildRow` / `fillContainerTokens`), its own prompts holding their samples as a section's do, around
+  three sample items (fewer when `maxChildren` is lower) built
   on the first STANDARD template it admits, else its first live one, else plain text; the items' titles come
   from `StarterTemplates.sampleChildTitles`, not the template's name. A PROGRAMMATIC type answers
   `ProgrammaticContentTemplate.getSampleHtml()`: static markup in its fragment's own classes with made-up data
@@ -709,8 +711,15 @@ then asked for the preview to follow the form, field by field. It is `WEB-INF/co
   a NEW section template that way (the sample picture's lenient typing applies only to untouched picture
   prompts), and `content.liveInstance` lends a NEW live section the site's real preview values for the choices
   not made yet. "Hide example text" (`plain`) and every edit of an existing item show the working copy as it
-  is. A group has no examples: its sample (adding) or its own block (editing) stays, and the script follows
-  the Title field in the one heading that holds the title as plain text.
+  is. **A group** being ADDED is drawn the same way since 2026-12 (the owner: "new live, existing on Apply"):
+  it has no items of its own yet, so `liveHtml` draws its wrapper and row around example items
+  (`renderGroupAroundSamples`, what the picker's card shows), its own prompts filled like a section's and its
+  title, while blank, the template's name; "Hide example text" then shows its prompts exactly as typed and keeps
+  the example items, or there would be no group to look at. A group already on the page keeps its own block
+  while its form is open, because its items are component trees no string can redraw: the script follows only
+  the Title field, in the one heading that holds the title as plain text, and the form says its other settings
+  show after Apply (`content.drawer.groupSettingsAfterApply`), which reloads onto the section. A change to one of
+  its prompts still asks the server, so the "will be removed" list follows a rich-text setting as it is typed.
 - **The preview host.** `#form:livePreview` is the ONE server-rendered preview, built with the page, parked in
   `#tripLivePark`, and rendering through `contentLeaf.xhtml` (or `requestScope.liveHtml`). The script MOVES
   that element into the ghost block in the page and PrimeFaces then updates it in place by id; it is outside
@@ -776,6 +785,45 @@ named `child` and "Detect from body" never offers one:
 | `{{child:index}}` | its 1-based position in the container |
 | `{{children:start}}` / `{{children:end}}` | optional pair delimiting the repeated row; everything outside them is emitted ONCE, before and after the whole list |
 | `{{container:title}}` | the container INSTANCE's own title, wherever the body puts it (plain text escaped, markup through the allowlist, blank as ""). A body that carries this slot renders NO separate heading above itself: `ContentCommands.renderTitle` answers "" for it, so the title is written exactly once. The band containers use it to center their heading inside the band |
+| `{{name}}` | one of the container's OWN placeholders (below), anywhere in the body: the wrapper before the list, the row, the wrapper after it |
+
+### A container's own fields (2026-12)
+
+The owner, building a conference page from one general "band" group: a band's eyebrow, note, tone, background
+picture and button must differ between two sections that share a template, and a body's wrapper is the same
+text for every one of them. So a CONTAINER template declares placeholders exactly as a STANDARD one does, and
+each container instance fills them in.
+
+- **The template editor** shows the placeholder table for a CONTAINER (`templateDialog.xhtml`, `dlgPhPanel`), with
+  the same types, menus (`options`), lengths (`format`), samples and Required box. "Detect from body" offers the
+  body's plain `{{name}}` tokens and never `child` (`ContentRenderer.containerTokenNames`). A save applies a
+  section's prompt rules (`TemplateCommands.promptsProblem`: a menu needs options, its sample is one of them) and
+  refuses a placeholder named `child`, the one word of the container vocabulary without a ':'
+  (`ContentRenderer.CHILD_SLOT_NAME`); every other word carries a ':', which a placeholder name cannot.
+- **The drawer** draws the form from `content.placeholdersOf`, which never asked the kind, so a container's
+  fields appear beside its Title, Editors and Allowed items; the save path was already kind-agnostic (required,
+  menu and length checks, rich-text cleaning and its "will be removed" list, clone, restore, the version menu
+  and Stay on Latest's carry). Whoever may edit a group's title may set its fields: `guardContainerConfig`
+  still guards only its editors and its allow-list.
+- **Rendering** (`ContentRenderer`). `containerValues(template, container, linkTarget)` renders each declared
+  value ONCE through the same `renderValue` a STANDARD body uses (escaped text, cleaned rich text, an http(s)
+  picture, a screened link through the page's hook, a checked length), and every fragment is then filled in ONE
+  pass with ONE pattern (`CONTAINER_TOKEN`) that knows `{{child}}`, `{{child:prop}}`, `{{container:title}}` and
+  `{{name}}`. The row is cut at its first bare `{{child}}` BEFORE anything is filled. One pass, because what a
+  pass writes is data: a child's title or a field's value that spells a token must never be read as one, and
+  two passes in either order read what the first one wrote (before this, a child titled `{{container:title}}`
+  WAS substituted). A name the template does not declare, a blank value, a `{{child:...}}` written in the
+  wrapper and a second bare `{{child}}` all render "", as an undeclared token does in a STANDARD body; before
+  this an undeclared `{{x}}` in a container body was printed as written. A colon word of another vocabulary
+  (`{{trip:dates}}`) is no token here and stays as written.
+- **One resolution per container per request** (`ContentCommands.containerRender`, a `RequestMemo`): the page
+  asks for the wrapper twice and for the row twice per item, and the body and the fields must come from the SAME
+  template version, or a Stay on Latest container would draw one version's wrapper around another version's
+  fields. The fields are the values carried to that version (`carriedTo`), and a link goes through
+  `TripPageCommands.contentLink`, so a group's Register button leaves for an external trip's provider as a
+  section's does. No new read: `RenderPathCacheTest`'s lookups are unchanged.
+- **Not built:** a live preview of an EXISTING group's fields ("The content drawer", below), and the style
+  editor's class list still does not read a container's wrapper (`TripStylesheets.collect`).
 
 The default, seeded and used whenever the body is blank, reproduces exactly what the page markup used to
 hardcode, so adopting this changed no rendered byte:

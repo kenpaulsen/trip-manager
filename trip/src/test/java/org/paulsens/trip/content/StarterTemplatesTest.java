@@ -24,13 +24,15 @@ public class StarterTemplatesTest {
 
     @Test
     public void declaredPlaceholdersMatchBodyTokens() {
-        // The body-token invariant only means something for STANDARD templates: containers have no body,
-        // and programmatic templates' placeholders are their type's PROPERTIES, not body tokens.
+        // The body-token invariant holds for hand-written templates, a section's and a group's (whose own fields
+        // sit beside its word for an item); a programmatic template's placeholders are its type's PROPERTIES.
         for (final ContentTemplate template : StarterTemplates.all()) {
-            if (template.getKind() != TemplateKind.STANDARD) {
+            if (template.getKind() != TemplateKind.STANDARD && template.getKind() != TemplateKind.CONTAINER) {
                 continue;
             }
-            final var tokens = ContentRenderer.tokenNames(template.getBody());
+            final var tokens = template.getKind() == TemplateKind.CONTAINER
+                    ? ContentRenderer.containerTokenNames(template.getBody())
+                    : ContentRenderer.tokenNames(template.getBody());
             final var declared = template.getPlaceholders().stream().map(Placeholder::getName).toList();
             Assert.assertEqualsNoOrder(declared.toArray(), tokens.toArray(),
                     "Body tokens and declared placeholders diverge in " + template.getId());

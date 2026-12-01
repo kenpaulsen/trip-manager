@@ -171,6 +171,42 @@ public class TemplateCommandsTest {
         Assert.assertTrue(current.getVersion() >= 1);
     }
 
+    private static ContentTemplate fieldedContainer(final String id, final Placeholder... prompts) {
+        return new ContentTemplate(id, 0, "Fielded", null,
+                "<section class=\"{{tone}}\">{{children:start}}{{child}}{{children:end}}<a>{{label}}</a></section>",
+                new ArrayList<>(List.of(prompts)), null, null, TemplateKind.CONTAINER, null, null, null);
+    }
+
+    /** A group declares prompts of its own, the settings of each section built on it, under a section's rules. */
+    @Test
+    public void aContainerKeepsItsOwnPromptsUnderASectionsRules() {
+        final TemplateCommands admin = as(true);
+        final Placeholder tone = new Placeholder("tone", Placeholder.Type.CHOICE, "Tone", null, false, null,
+                List.of("plain", "dark"), null);
+        final Placeholder label = new Placeholder(" label ", Placeholder.Type.TEXT, "Label", null, true);
+        Assert.assertTrue(admin.saveTemplate(fieldedContainer("tpl-fielded", tone, label)));
+        Assert.assertEquals(admin.getTemplate("tpl-fielded").getPlaceholders().stream()
+                .map(Placeholder::getName).toList(), List.of("tone", "label"), "kept, and normalized as a section's");
+
+        for (final String reserved : List.of("child", " child ")) {
+            Assert.assertFalse(admin.saveTemplate(fieldedContainer("tpl-fielded-child",
+                            new Placeholder(reserved, Placeholder.Type.TEXT, "Child", null, false))),
+                    "{{child}} is the body's word for where an item goes: '" + reserved + "'");
+        }
+        Assert.assertFalse(admin.saveTemplate(fieldedContainer("tpl-fielded-menu",
+                new Placeholder("tone", Placeholder.Type.CHOICE, "Tone", null, false))), "a menu needs options");
+        Assert.assertFalse(admin.saveTemplate(fieldedContainer("tpl-fielded-sample",
+                        new Placeholder("tone", Placeholder.Type.CHOICE, "Tone", null, false, "loud",
+                                List.of("plain", "dark"), null))),
+                "a menu's sample is one of its options");
+
+        final ContentTemplate detecting = fieldedContainer("tpl-fielded-detect", tone);
+        admin.detectPlaceholders(detecting);
+        Assert.assertEquals(detecting.getPlaceholders().stream().map(Placeholder::getName).toList(),
+                List.of("tone", "label"), "its fields are offered; child and the colon words never are");
+        Assert.assertTrue(admin.deleteTemplate("tpl-fielded"));
+    }
+
     @Test
     public void detectPlaceholdersAppendsOnlyMissingOnes() {
         final TemplateCommands admin = as(true);
@@ -286,8 +322,6 @@ public class TemplateCommandsTest {
         Assert.assertTrue(admin.saveTemplate(sound));
         Assert.assertEquals(admin.getTemplate("tpl-good-container").getBody(), row,
                 "the container's row is kept verbatim");
-        Assert.assertTrue(admin.getTemplate("tpl-good-container").getPlaceholders().isEmpty(),
-                "a container declares no placeholders of its own -- it reads the child's");
 
         final ContentTemplate blank = new ContentTemplate("tpl-blank-container", 0, "Blank", null, "",
                 List.of(), null, null, TemplateKind.CONTAINER, null, null, null);

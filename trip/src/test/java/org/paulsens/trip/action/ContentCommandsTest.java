@@ -1359,10 +1359,152 @@ public class ContentCommandsTest {
         Assert.assertEquals(content.liveHtml(stored, "", null), "");
         Assert.assertSame(content.liveInstance(stored, "", null), stored);
 
-        // A group has no examples of its own: the drawer retitles its sample in the browser.
+        // A group being added has no items the page could draw, so it is drawn here around example items.
         final ContentInstance group = content.createContent(page, StarterTemplates.CONTAINER_ID);
-        Assert.assertEquals(content.liveHtml(group, "", null), "");
+        Assert.assertTrue(content.liveHtml(group, "", null).contains("class=\"contentItem\""), "example items");
         Assert.assertSame(content.liveInstance(group, "", null), group);
+    }
+
+    private static final String FIELDED_BAND = "cc-fielded-band";
+
+    /** A group with settings of its own, read in its wrapper, in its row and after its items. */
+    private static ContentTemplate fieldedBand() {
+        final ContentTemplate stored = DAO.getInstance().getTemplate(FIELDED_BAND, Cached.NO).orElse(null);
+        if (stored != null) {
+            return stored;
+        }
+        final ContentTemplate band = new ContentTemplate(FIELDED_BAND, 0, "Fielded band", null,
+                "<section class=\"band band-{{tone}}\"><p class=\"eyebrow\">{{eyebrow}}</p>"
+                        + "<h2>{{container:title}}</h2><div class=\"note\">{{note}}</div>"
+                        + "{{children:start}}<div class=\"cell cell-{{tone}}\">{{child}}</div>{{children:end}}"
+                        + "<img src=\"{{picture}}\"><a href=\"{{buttonUrl}}\" style=\"margin:{{gap}}\">"
+                        + "{{buttonText}}</a></section>",
+                List.of(new Placeholder("tone", Placeholder.Type.CHOICE, "Tone", null, false, "dark",
+                                List.of("plain", "dark"), null),
+                        new Placeholder("eyebrow", Placeholder.Type.TEXT, "Eyebrow", null, true, "An eyebrow"),
+                        new Placeholder("note", Placeholder.Type.RICH_TEXT, "Note", null, false),
+                        new Placeholder("picture", Placeholder.Type.IMAGE_URL, "Picture", null, false),
+                        new Placeholder("buttonUrl", Placeholder.Type.URL, "Button link", null, false),
+                        new Placeholder("buttonText", Placeholder.Type.TEXT, "Button", null, false),
+                        new Placeholder("gap", Placeholder.Type.TEXT, "Gap", null, false, null, null,
+                                Placeholder.FORMAT_CSS_LENGTH)),
+                null, null, TemplateKind.CONTAINER, null, null, null);
+        Assert.assertTrue(DAO.getInstance().saveTemplate(band, 5));
+        return DAO.getInstance().getTemplate(FIELDED_BAND, Cached.NO).orElseThrow();
+    }
+
+    /** A group's own settings: asked for, checked, cleaned, stored and drawn exactly as a section's are. */
+    @Test
+    public void aGroupsOwnSettingsAreCheckedStoredAndDrawnLikeASections() {
+        fieldedBand();
+        final ContentCommands content = as(ADMIN, false);
+        final String page = "cc.page-fielded-" + UUID.randomUUID();
+        final ContentInstance band = content.createContent(page, FIELDED_BAND);
+        Assert.assertEquals(content.placeholdersOf(band).stream().map(Placeholder::getName).toList(),
+                List.of("tone", "eyebrow", "note", "picture", "buttonUrl", "buttonText", "gap"),
+                "the drawer's form is built from these");
+        band.setTitle("What & why");
+        Assert.assertFalse(content.saveContent(band), "a required setting is required of a group too");
+        band.getValues().put("eyebrow", "Join <us>");
+        band.getValues().put("tone", "Loud");
+        Assert.assertFalse(content.saveContent(band), "not one of the menu's choices");
+        band.getValues().put("tone", "dark");
+        band.getValues().put("gap", "1px;position:fixed");
+        Assert.assertFalse(content.saveContent(band), "not a length");
+        band.getValues().put("gap", "");
+        band.getValues().put("note", DIRTY);
+        band.getValues().put("buttonUrl", "#tickets");
+        band.getValues().put("buttonText", "Go");
+        Assert.assertFalse(content.wouldRemove(band).isEmpty(), "the drawer says what a save will remove");
+        Assert.assertTrue(content.saveContent(band));
+        final ContentInstance stored = content.getContent(band.getId());
+        Assert.assertFalse(stored.getValues().get("note").contains("script"), "rich text is cleaned on its way in");
+
+        final ContentInstance item = content.createContent(band.getId(), StarterTemplates.TEXT_ONLY_ID);
+        item.setTitle("Item");
+        item.getValues().put("body", "<p>x</p>");
+        Assert.assertTrue(content.saveContent(item));
+        final String before = content.childrenBefore(stored);
+        Assert.assertTrue(before.startsWith("<section class=\"band band-dark\"><p class=\"eyebrow\">"
+                + "Join &lt;us&gt;</p><h2>What &amp; why</h2><div class=\"note\"><p class=\"k\">kept</p>"), before);
+        Assert.assertFalse(before.contains("script") || before.contains("onclick"), before);
+        Assert.assertEquals(content.childRowBefore(stored, item, 0), "<div class=\"cell cell-dark\">");
+        Assert.assertEquals(content.childRowAfter(stored, item, 0), "</div>");
+        Assert.assertEquals(content.childrenAfter(stored),
+                "<img src=\"\"><a href=\"#tickets\" style=\"margin:\">Go</a></section>",
+                "a blank picture and a blank length draw nothing");
+
+        // A copy and an earlier version keep the settings: they are the instance's values, as a section's are.
+        final String copyId = content.cloneContent(stored.getId());
+        Assert.assertTrue(content.wasCloned(copyId));
+        Assert.assertTrue(content.childrenBefore(content.getContent(copyId)).contains("Join &lt;us&gt;"));
+        stored.getValues().put("eyebrow", "Changed");
+        Assert.assertTrue(content.saveContent(stored));
+        Assert.assertTrue(content.childrenBefore(content.getContent(stored.getId())).contains(">Changed<"));
+        Assert.assertTrue(content.restoreContent(stored.getId(), 1));
+        Assert.assertTrue(content.childrenBefore(content.getContent(stored.getId())).contains("Join &lt;us&gt;"));
+
+        Assert.assertTrue(content.deleteContent(copyId));
+        Assert.assertTrue(content.deleteContent(stored.getId()));
+    }
+
+    /**
+     * Every group stored before groups had settings carries no values, and a row a script wrote may carry no
+     * {@code values} at all: both draw with every setting blank, wrapper and row alike, and nothing throws.
+     */
+    @Test
+    public void aGroupStoredWithoutValuesDrawsWithEverySettingBlank() throws Exception {
+        fieldedBand();
+        final ContentCommands content = as(ADMIN, false);
+        final ContentInstance bare = new ContentInstance("cc-bare-band", "cc.page-bare", "Bare", FIELDED_BAND, 1,
+                null, null, 0, 1, null, null);
+        Assert.assertTrue(content.childrenBefore(bare).startsWith("<section class=\"band band-\">"
+                + "<p class=\"eyebrow\"></p><h2>Bare</h2><div class=\"note\"></div>"), content.childrenBefore(bare));
+        final ContentInstance read = DAO.getInstance().getMapper().readValue("{\"id\":\"cc-bare-json\","
+                + "\"section\":\"cc.page-bare\",\"title\":\"Read\",\"templateId\":\"" + FIELDED_BAND
+                + "\",\"templateVersion\":1,\"version\":1}", ContentInstance.class);
+        Assert.assertEquals(content.childRowBefore(read, bare, 0), "<div class=\"cell cell-\">");
+        Assert.assertEquals(content.childRowAfter(read, bare, 0), "</div>");
+        Assert.assertEquals(content.childrenAfter(read),
+                "<img src=\"\"><a href=\"\" style=\"margin:\"></a></section>");
+    }
+
+    /** The picker's card and the drawer's preview of a group being added: its settings filled like a section's. */
+    @Test
+    public void aGroupBeingAddedIsPreviewedAroundExampleItemsWithItsSettings() {
+        final ContentTemplate template = fieldedBand();
+        final ContentCommands content = as(ADMIN, false);
+        final String card = content.sampleRender(template);
+        Assert.assertTrue(card.startsWith("<section class=\"band band-dark\"><p class=\"eyebrow\">An eyebrow</p>"
+                + "<h2>Fielded band</h2><div class=\"note\">Note</div><div class=\"cell cell-dark\">"), card);
+        Assert.assertTrue(card.contains("<img src=\"" + StarterTemplates.SAMPLE_PICTURE + "\">"),
+                "a picture setting with no sample shows the bundled one: " + card);
+        Assert.assertFalse(card.contains("{{"), "no token may leak: " + card);
+
+        final ContentInstance fresh = content.createContent("cc.page-fielded-live-" + UUID.randomUUID(),
+                FIELDED_BAND);
+        final String untouched = content.liveHtml(fresh, null, null);
+        Assert.assertTrue(untouched.contains(">An eyebrow<") && untouched.contains("<h2>Fielded band</h2>"),
+                "untouched: each setting's example, and the template's name for a title: " + untouched);
+        Assert.assertTrue(untouched.contains("class=\"contentItem\""), "around example items: " + untouched);
+        fresh.setTitle("Typed title");
+        fresh.getValues().put("buttonText", "Typed");
+        final String typed = content.liveHtml(fresh, "eyebrow,buttonText", "");
+        Assert.assertTrue(typed.contains("<p class=\"eyebrow\"></p><h2>Typed title</h2>"),
+                "touched and blank is blank: " + typed);
+        Assert.assertTrue(typed.contains(">Typed</a>"), typed);
+        final String plain = content.liveHtml(fresh, "", "1");
+        Assert.assertTrue(plain.contains("<section class=\"band band-\"><p class=\"eyebrow\"></p>"),
+                "examples hidden: exactly what a save would publish: " + plain);
+        Assert.assertTrue(plain.contains("<img src=\"\">") && plain.contains("class=\"contentItem\""),
+                "no sample picture, and the example items stay so there is a group to look at: " + plain);
+        Assert.assertEquals(fresh.getValues().get("eyebrow"), "", "the working copy is never changed");
+
+        // A group already on the page keeps its own block: its items are components no string can redraw.
+        fresh.getValues().put("eyebrow", "Saved");
+        Assert.assertTrue(content.saveContent(fresh));
+        Assert.assertEquals(content.liveHtml(content.getContent(fresh.getId()), "", null), "");
+        Assert.assertTrue(content.deleteContent(fresh.getId()));
     }
 
     @Test

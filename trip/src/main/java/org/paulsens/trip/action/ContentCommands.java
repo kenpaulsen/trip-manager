@@ -18,6 +18,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
@@ -798,7 +799,11 @@ public class ContentCommands {
      * so no card shows an empty frame where its picture goes.
      */
     private static String sampleRenderStandard(final ContentTemplate template, final String title) {
-        final ContentTemplate lenient = withSamplePictures(template);
+        return ContentRenderer.render(withSamplePictures(template), sampleInstance(template, title));
+    }
+
+    /** A transient instance of a hand-written template (a section's or a group's) holding every prompt's sample. */
+    private static ContentInstance sampleInstance(final ContentTemplate template, final String title) {
         final ContentInstance sample = blank();
         sample.setTemplateId(template.getId());
         sample.setTemplateVersion(template.getVersion());
@@ -806,7 +811,7 @@ public class ContentCommands {
         for (final Placeholder ph : template.getPlaceholders()) {
             sample.getValues().put(ph.getName(), sampleValue(ph));
         }
-        return ContentRenderer.render(lenient, sample);
+        return sample;
     }
 
     private static String sampleValue(final Placeholder ph) {
@@ -852,13 +857,24 @@ public class ContentCommands {
      * A CONTAINER template as a filled-in section: its once-around wrapper and its row, exactly as the page
      * emits them ({@code ContentRenderer.containerBody} / {@code renderChildRow} / {@code fillContainerTokens}),
      * around up to {@link #SAMPLE_CHILDREN} sample items (fewer when {@code maxChildren} is lower) built on the
-     * first template the group admits. The group's title is the template's name; the items' titles come from
-     * {@link StarterTemplates#sampleChildTitles}, since a feature card or a question shows its title.
+     * first template the group admits. The group's title is the template's name and its own prompts hold their
+     * samples; the items' titles come from {@link StarterTemplates#sampleChildTitles}, since a feature card or a
+     * question shows its title.
      */
     String sampleRenderContainer(final ContentTemplate template, final Map<String, ContentTemplate> known) {
+        return renderGroupAroundSamples(template, sampleInstance(template, template.getName()), Set.of(), known);
+    }
+
+    /**
+     * The group {@code container} drawn around sample items: the picker's card ({@link #sampleRenderContainer})
+     * and the drawer's preview of a group being added ({@link #liveHtml}), which has no items of its own yet.
+     * {@code typed} names the picture prompts that keep their real type ({@link #withSamplePictures}).
+     */
+    private String renderGroupAroundSamples(final ContentTemplate template, final ContentInstance container,
+            final Set<String> typed, final Map<String, ContentTemplate> known) {
         final ContentRenderer.ContainerBody body = ContentRenderer.containerBody(template.getBody());
-        final ContentInstance container = blank();
-        container.setTitle(template.getName());
+        final Map<String, String> values = ContentRenderer.containerValues(
+                withSamplePictures(template, typed), container, UnaryOperator.identity());
         final ContentTemplate item = sampleItemTemplate(template, known);
         final boolean live = item != null && item.getKind() == TemplateKind.PROGRAMMATIC;
         final List<String> titles = StarterTemplates.sampleChildTitles(template.getId());
@@ -869,20 +885,21 @@ public class ContentCommands {
         if (!ContentRenderer.hasContainerTitleSlot(template.getBody())) {
             out.add(ContentRenderer.renderContainerTitle(container.getTitle()));
         }
-        out.add(ContentRenderer.fillContainerTokens(body.beforeAll(), container));
+        out.add(ContentRenderer.fillContainerTokens(body.beforeAll(), container, values));
         for (int index = 0; item != null && index < count; index++) {
             // A fixed id per place ({{child:id}} is an anchor in some rows): the same sample every time it is asked.
             final ContentInstance child = blank();
             child.setId("sample-" + (index + 1));
             child.setTitle(titles.get(index % titles.size()));
-            final ContentRenderer.ChildRow row = ContentRenderer.renderChildRow(body.row(), child, live, index);
-            out.add(ContentRenderer.fillContainerTokens(row.before(), container));
+            final ContentRenderer.ChildRow row =
+                    ContentRenderer.renderChildRow(body.row(), container, values, child, live, index);
+            out.add(row.before());
             out.add(SAMPLE_CHILD_OPEN);
             out.add(live ? sampleRender(item, known) : sampleRenderStandard(item, child.getTitle()));
             out.add(SAMPLE_CHILD_CLOSE);
-            out.add(ContentRenderer.fillContainerTokens(row.after(), container));
+            out.add(row.after());
         }
-        out.add(ContentRenderer.fillContainerTokens(body.afterAll(), container));
+        out.add(ContentRenderer.fillContainerTokens(body.afterAll(), container, values));
         return String.join("", out);
     }
 
@@ -893,10 +910,7 @@ public class ContentCommands {
      */
     private static ContentTemplate sampleItemTemplate(final ContentTemplate container,
             final Map<String, ContentTemplate> known) {
-        final List<String> allowed = container.getAllowedChildTemplateIds() == null
-                || container.getAllowedChildTemplateIds().isEmpty()
-                        ? List.of(StarterTemplates.TEXT_ONLY_ID) : container.getAllowedChildTemplateIds();
-        final List<ContentTemplate> candidates = allowed.stream()
+        final List<ContentTemplate> candidates = sampleItemIds(container).stream()
                 .map(known::get)
                 .filter(Objects::nonNull)
                 .filter(candidate -> candidate.getKind() != TemplateKind.CONTAINER)
@@ -905,6 +919,28 @@ public class ContentCommands {
                 .filter(candidate -> candidate.getKind() == TemplateKind.STANDARD)
                 .findFirst()
                 .orElse(candidates.isEmpty() ? null : candidates.getFirst());
+    }
+
+    /** The templates a group's sample items may be built on: its allow-list, or with none the plain text starter. */
+    private static List<String> sampleItemIds(final ContentTemplate container) {
+        return container.getAllowedChildTemplateIds() == null || container.getAllowedChildTemplateIds().isEmpty()
+                ? List.of(StarterTemplates.TEXT_ONLY_ID) : container.getAllowedChildTemplateIds();
+    }
+
+    /**
+     * {@link #knownTemplates} for the drawer's preview of a group being added, which redraws at every field
+     * change: only the templates its sample items could be built on, each a cached read. The picker's cards list
+     * the whole table instead, once, when the picker opens.
+     */
+    private static Map<String, ContentTemplate> sampleItemTemplates(final ContentTemplate container) {
+        final Map<String, ContentTemplate> known = new HashMap<>();
+        for (final String id : sampleItemIds(container)) {
+            final ContentTemplate item = currentTemplate(id, Cached.YES);
+            if (item != null) {
+                known.put(id, item);
+            }
+        }
+        return known;
     }
 
     /**
@@ -981,24 +1017,38 @@ public class ContentCommands {
      * drawer's comma-separated list) shows exactly what was typed, blank included; a value that is already there
      * always shows. Nothing here is stored: only typed values ever reach a save.
      *
+     * <p>A group being ADDED is drawn here too, since it has no items the page could draw: its wrapper and row
+     * around sample items, its own prompts filled the same way. "Hide example text" then shows its prompts
+     * exactly as typed; the items stay, or there would be no group to look at.
+     *
      * <p>"" whenever the page's own render is the right preview instead ({@code contentLeaf.xhtml} over
-     * {@link #liveInstance}): an item that already exists, the "Hide example text" switch ({@code plain}), and
-     * any kind but STANDARD.
+     * {@link #liveInstance}): an item that already exists (a group's own block stays as saved until Apply, since
+     * its items are components no string can redraw), a plain section with the "Hide example text" switch
+     * ({@code plain}), and a live type.
      */
     public String liveHtml(final ContentInstance working, final String touched, final String plain) {
-        final ContentTemplate template = showsExamples(working, plain) ? resolveTemplate(working) : null;
-        if (template == null || template.getKind() != TemplateKind.STANDARD) {
+        final ContentTemplate template = isNewContent(working) ? resolveTemplate(working) : null;
+        final boolean group = template != null && template.getKind() == TemplateKind.CONTAINER;
+        final boolean examples = hasNoText(plain);
+        if (template == null || !group && (!examples || template.getKind() != TemplateKind.STANDARD)) {
             return "";
         }
         final Set<String> typed = namesOf(touched);
         final ContentInstance filled = working.copy();
-        for (final Placeholder ph : template.getPlaceholders()) {
+        for (final Placeholder ph : examples ? template.getPlaceholders() : List.<Placeholder>of()) {
             if (isUntouched(filled, ph.getName(), typed)) {
                 filled.getValues().put(ph.getName(), sampleValue(ph));
             }
         }
+        if (group && examples && hasNoText(filled.getTitle())) {
+            // The picker's card titles a group with its template's name; the form starts from the same example.
+            filled.setTitle(template.getName());
+        }
+        // With examples hidden every picture prompt keeps its real type: nothing shown is a sample.
+        final Set<String> real = examples ? typed : namesOfPrompts(template);
         try {
-            return ContentRenderer.render(withSamplePictures(template, typed), filled);
+            return group ? renderGroupAroundSamples(template, filled, real, sampleItemTemplates(template))
+                    : ContentRenderer.render(withSamplePictures(template, real), filled);
         } catch (final RuntimeException ex) {
             log.warn("Unable to render the fill-in preview of template " + template.getId(), ex);
             return "";
@@ -1031,6 +1081,10 @@ public class ContentCommands {
             filled.setTitle(real.getTitle());
         }
         return filled;
+    }
+
+    private static Set<String> namesOfPrompts(final ContentTemplate template) {
+        return template.getPlaceholders().stream().map(Placeholder::getName).collect(Collectors.toSet());
     }
 
     private boolean showsExamples(final ContentInstance working, final String plain) {
@@ -1913,13 +1967,13 @@ public class ContentCommands {
      */
     public String childRowBefore(final ContentInstance container, final ContentInstance child,
             final int index) {
-        return ContentRenderer.fillContainerTokens(childRow(container, child, index).before(), container);
+        return childRow(container, child, index).before();
     }
 
     /** The markup a CONTAINER wraps AFTER one of its children; see {@link #childRowBefore}. */
     public String childRowAfter(final ContentInstance container, final ContentInstance child,
             final int index) {
-        return ContentRenderer.fillContainerTokens(childRow(container, child, index).after(), container);
+        return childRow(container, child, index).after();
     }
 
     /**
@@ -1937,7 +1991,8 @@ public class ContentCommands {
                 // A hidden document's File draws nothing; its row (a bullet, say) would be an empty one.
                 return new ContentRenderer.ChildRow("", "");
             }
-            return ContentRenderer.renderChildRow(containerBody(container).row(), child,
+            final ContainerRender render = containerRender(container);
+            return ContentRenderer.renderChildRow(render.body().row(), container, render.values(), child,
                     "PROGRAMMATIC".equals(getKind(child)), index);
         } catch (final RuntimeException ex) {
             // Same contract as render(): the page renders without the decoration rather than failing.
@@ -1948,25 +2003,53 @@ public class ContentCommands {
 
     /**
      * The markup a CONTAINER emits ONCE before all of its children -- the wrapper ({@code <ul>},
-     * {@code <table>}) that a per-child row cannot express. Empty unless the body delimits its row with
+     * {@code <table>}) a per-child row cannot express. "" unless the body delimits its row with
      * {@code {{children:start}}} / {@code {{children:end}}}.
      */
     public String childrenBefore(final ContentInstance container) {
-        return ContentRenderer.fillContainerTokens(containerBody(container).beforeAll(), container);
+        final ContainerRender render = containerRender(container);
+        return ContentRenderer.fillContainerTokens(render.body().beforeAll(), container, render.values());
     }
 
     /** The markup a CONTAINER emits ONCE after all of its children; see {@link #childrenBefore}. */
     public String childrenAfter(final ContentInstance container) {
-        return ContentRenderer.fillContainerTokens(containerBody(container).afterAll(), container);
+        final ContainerRender render = containerRender(container);
+        return ContentRenderer.fillContainerTokens(render.body().afterAll(), container, render.values());
     }
 
-    private ContentRenderer.ContainerBody containerBody(final ContentInstance container) {
+    /** A container's body as this instance renders it, with the instance's own fields already rendered. */
+    private record ContainerRender(ContentRenderer.ContainerBody body, Map<String, String> values) {
+    }
+
+    /**
+     * {@link #readContainerRender} once per request for what a container shows: the page asks for the wrapper
+     * twice and for the row twice per item, and a rich-text field would otherwise be cleaned at each ask. Keyed
+     * on the values too, because a working copy's id and version stand still while its values change.
+     */
+    private ContainerRender containerRender(final ContentInstance container) {
+        if (container == null) {
+            return new ContainerRender(ContentRenderer.containerBody(null), Map.of());
+        }
+        return RequestMemo.get("containerRender:" + container.getId() + ":" + container.getVersion() + ":"
+                + container.getTemplateVersion() + ":" + container.isStayOnLatest() + ":"
+                + container.getValues().hashCode(), () -> readContainerRender(container));
+    }
+
+    /**
+     * The body and the fields from ONE template resolution, so a Stay on Latest container never draws one
+     * version's wrapper around another version's fields; the fields are the values carried to that version
+     * ({@link #carriedTo}) and its links lead where a section's do ({@code TripPageCommands.contentLink}).
+     */
+    private ContainerRender readContainerRender(final ContentInstance container) {
         try {
-            final ContentTemplate template = container == null ? null : resolveTemplate(container);
-            return ContentRenderer.containerBody(template == null ? null : template.getBody());
+            final ContentTemplate template = resolveTemplate(container);
+            return new ContainerRender(ContentRenderer.containerBody(template == null ? null : template.getBody()),
+                    template == null ? Map.of() : ContentRenderer.containerValues(template,
+                            carriedTo(container, template), TripPageCommands::contentLink));
         } catch (final RuntimeException ex) {
+            // Same contract as render(): the page shows the built-in row rather than failing.
             log.error("Unable to read the container body of: " + container.getId(), ex);
-            return ContentRenderer.containerBody(null);
+            return new ContainerRender(ContentRenderer.containerBody(null), Map.of());
         }
     }
 

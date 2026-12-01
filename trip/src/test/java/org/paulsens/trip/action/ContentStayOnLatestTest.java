@@ -255,6 +255,34 @@ public class ContentStayOnLatestTest {
         Assert.assertEquals(content.childRowAfter(shown, child, 0), "</p>");
     }
 
+    /**
+     * A following group's own settings move with its template as a section's do: a renamed one is carried, a new
+     * one starts blank, and the wrapper is always filled from the version it was read with.
+     */
+    @Test
+    public void aStayOnLatestContainerCarriesItsOwnSettingsToTheNewVersion() {
+        final ContentCommands content = admin();
+        final String id = "sol-fielded-box";
+        Assert.assertTrue(DAO.getInstance().saveTemplate(new ContentTemplate(id, 0, "Box", null,
+                "<ul class=\"{{tone}}\">{{children:start}}<li>{{child}}</li>{{children:end}}</ul>",
+                List.of(text("tone", "Tone")), null, null, TemplateKind.CONTAINER, null, null, null), 5));
+        final ContentInstance box = content.createContent("page:sol-fielded-page", id);
+        box.getValues().put("tone", "dark");
+        Assert.assertTrue(content.retargetTemplateVersion(box, ContentCommands.STAY_ON_LATEST));
+        Assert.assertTrue(content.saveContent(box));
+
+        final ContentTemplate next = DAO.getInstance().getTemplate(id, 1, Cached.NO).orElseThrow();
+        next.setBody("<ol class=\"{{look}} {{size}}\">{{children:start}}<li>{{child}}</li>{{children:end}}</ol>");
+        next.setPlaceholders(List.of(text("look", "Tone"), text("size", "Size")));
+        Assert.assertTrue(DAO.getInstance().saveTemplate(next, 5));
+        final ContentInstance shown = onPage(content, "page:sol-fielded-page", box.getId());
+        Assert.assertEquals(content.childrenBefore(shown), "<ol class=\"dark \">",
+                "the same label carries the value to its new name; the new setting is blank");
+        Assert.assertEquals(content.childrenBefore(stored(box.getId())), "<ol class=\"dark \">",
+                "and a row read some other way is carried for the render, never written");
+        Assert.assertEquals(stored(box.getId()).getValues().get("tone"), "dark", "the stored row is untouched");
+    }
+
     private static void saveTemplateOf(final String orgId, final String id, final String body,
             final Placeholder... prompts) {
         final int current = DAO.getInstance().getTemplate(id, Cached.NO).map(ContentTemplate::getVersion).orElse(0);

@@ -21,6 +21,7 @@ import org.paulsens.trip.model.Language;
 import org.paulsens.trip.model.OptionChoice;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
+import org.paulsens.trip.model.Placeholder;
 import org.paulsens.trip.model.Registration;
 import org.paulsens.trip.model.RegistrationOption;
 import org.paulsens.trip.model.TemplateKind;
@@ -447,6 +448,27 @@ public class TripPageTest {
 
         assertEquals(TripPageCommands.contentLink(link, TripPageTest::failingLookup), link,
                 "a failed lookup keeps the stored link rather than blanking the section");
+    }
+
+    /** A group's own link is a section's link: a Register button in its body leaves for the provider too. */
+    @Test
+    public void aGroupsOwnRegisterLinkResolvesAsASectionsDoes() throws Exception {
+        final Trip external = pilgrimageTrip("External Trip Behind A Group", null);
+        external.setNonHostedTripUrl("https://example.com/group-reg");
+        assertTrue(dao.saveTrip(external));
+        assertTrue(dao.saveTemplate(new ContentTemplate("tp-link-band", 0, "Link band", null,
+                "{{children:start}}<li class=\"{{buttonUrl}}\">{{child}}</li>{{children:end}}"
+                        + "<a href=\"{{buttonUrl}}\">Go</a>",
+                List.of(new Placeholder("buttonUrl", Placeholder.Type.URL, "Link", null, false)), null, null,
+                TemplateKind.CONTAINER, null, null, null), 5));
+        final ContentInstance band = new ContentInstance("tp-link-band-1", "tp.link-page", "Band", "tp-link-band",
+                1, new HashMap<>(Map.of("buttonUrl", TripPageCommands.JOIN_URL + external.getId())), null, 0, 1,
+                null, null);
+        final ContentCommands content = new ContentCommands();
+        assertEquals(onSite(CFPW_SITE, () -> content.childrenAfter(band)),
+                "<a href=\"https://example.com/group-reg\">Go</a>");
+        assertEquals(onSite(CFPW_SITE, () -> content.childRowBefore(band, band, 0)),
+                "<li class=\"https://example.com/group-reg\">", "the row reads the same resolved link");
     }
 
     private static Optional<Trip> failingLookup(final String tripId) {

@@ -912,9 +912,11 @@ public class TemplateCommands {
      */
     private static String standardProblem(final ContentTemplate template) {
         final String body = HtmlCheck.templateProblem(template.getBody());
-        if (body != null) {
-            return body;
-        }
+        return body != null ? body : promptsProblem(template);
+    }
+
+    /** What is wrong with a template's own prompts, a hand-written section's and a group's alike; null when fine. */
+    private static String promptsProblem(final ContentTemplate template) {
         for (final Placeholder ph : template.getPlaceholders()) {
             if (ph.getType() == Placeholder.Type.CHOICE && ph.getOptions().isEmpty()) {
                 return Text.get("feedback.templateCommands.choiceNeedsOptions", ph.getName());
@@ -950,9 +952,14 @@ public class TemplateCommands {
                 return invalid;
             }
         }
-        // A container still has no placeholders of its own: it reads the CHILD's properties instead.
-        template.setPlaceholders(List.of());
-        return null;
+        // A group's own values are prompts like a section's, except that one name is its body's word for where
+        // an item goes. Trimmed here because this check runs before the names are normalized.
+        for (final Placeholder ph : template.getPlaceholders()) {
+            if (ph.getName() != null && ContentRenderer.CHILD_SLOT_NAME.equals(ph.getName().trim())) {
+                return Text.get("feedback.templateCommands.reservedName");
+            }
+        }
+        return promptsProblem(template);
     }
 
     private String normalizeProgrammatic(final ContentTemplate template) {
@@ -1243,7 +1250,9 @@ public class TemplateCommands {
         if (template == null) {
             return;
         }
-        final Set<String> present = ContentRenderer.tokenNames(template.getBody());
+        final Set<String> present = template.getKind() == TemplateKind.CONTAINER
+                ? ContentRenderer.containerTokenNames(template.getBody())
+                : ContentRenderer.tokenNames(template.getBody());
         final List<Placeholder> declared = template.getPlaceholders();
         for (final String name : present) {
             if (declared.stream().noneMatch(ph -> ph.getName().equals(name))) {
