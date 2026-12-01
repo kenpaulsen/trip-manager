@@ -607,7 +607,7 @@ public class AccountDeletionCommandsTest {
                 .people(ids)
                 .build();
         trip.setOrgId(org.getId().getValue());
-        Assert.assertTrue(dao.saveTrip(trip));
+        Assert.assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
         return trip;
     }
 

@@ -1285,10 +1285,13 @@ public class PaymentCommandsTest {
         return payment.getPaymentId();
     }
 
-    /** The id of a saved trip that belongs to no organization, as trips did before organizations existed. */
+    /**
+     * The id of a trip that belongs to no organization, as trips did before organizations existed. Never stored:
+     * a save without an organization is refused (2026-12-01), so it reads as an unknown trip.
+     */
     private static String tripWithNoOrganization() throws IOException {
         final Trip legacy = Trip.builder().id(UUID.randomUUID().toString()).title("Legacy").build();
-        assertTrue(DAO.getInstance().saveTrip(legacy));
+        assertFalse(DAO.getInstance().saveTrip(legacy), "a trip with no organization is refused");
         return legacy.getId();
     }
 

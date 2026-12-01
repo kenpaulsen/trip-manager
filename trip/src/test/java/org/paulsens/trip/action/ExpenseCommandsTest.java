@@ -87,7 +87,7 @@ public class ExpenseCommandsTest {
         final Trip trip = Trip.builder().id(UUID.randomUUID().toString()).title("Holy Angels")
                 .startDate(START).endDate(LocalDateTime.of(2026, 10, 5, 12, 0)).people(new ArrayList<>()).build();
         trip.setOrgId(orgId);
-        assertTrue(DAO.getInstance().saveTrip(trip));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         return trip;
     }
 
@@ -1002,7 +1002,7 @@ public class ExpenseCommandsTest {
         final Trip trip = newTrip();
         trip.setStartDate(null);
         trip.setEndDate(null);
-        assertTrue(DAO.getInstance().saveTrip(trip));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         final String id = trip.getId();
         assertEquals(admin.reportPage(id).getTripDates(), "");
         final MailCommands mail = Mockito.mock(MailCommands.class);
@@ -1172,7 +1172,7 @@ public class ExpenseCommandsTest {
         assertTrue(DAO.getInstance().savePerson(trinity));
         trip.getPeople().add(ken.getId());
         trip.getPeople().add(trinity.getId());
-        assertTrue(DAO.getInstance().saveTrip(trip));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         final List<Choice> who = admin.participantChoices(id);
         assertEquals(who.size(), 2);
         assertEquals(who.get(0).getLabel(), "Adams, Trinity", "sorted by last name");

@@ -78,7 +78,7 @@ public class BudgetCommandsTest {
         final Trip trip = Trip.builder().id(UUID.randomUUID().toString()).title("Budget trip")
                 .startDate(START).endDate(START.plusDays(10)).people(ids).build();
         trip.setOrgId(orgId);
-        assertTrue(DAO.getInstance().saveTrip(trip));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         return trip;
     }
 
@@ -253,7 +253,7 @@ public class BudgetCommandsTest {
         final Trip undated = Trip.builder().id(UUID.randomUUID().toString()).title("Undated").build();
         undated.setStartDate(null);
         undated.setOrgId(orgId);
-        assertTrue(DAO.getInstance().saveTrip(undated));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(undated)));
         assertEquals(admin.tripNights(undated.getId()), 0, "No dates, no nights");
     }
 
@@ -771,7 +771,7 @@ public class BudgetCommandsTest {
         final Trip foreign = Trip.builder().id(UUID.randomUUID().toString()).title("Foreign trip").startDate(START)
                 .endDate(START.plusDays(10)).build();
         foreign.setOrgId(other.getId().getValue());
-        assertTrue(DAO.getInstance().saveTrip(foreign));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(foreign)));
         assertTrue(admin.saveLine(foreign.getId(), line("SHARED", "GUIDE", "Foreign guide", 1.0, null)));
 
         final Trip target = newTrip(7);
@@ -808,7 +808,7 @@ public class BudgetCommandsTest {
         assertFalse(as(Person.Id.newInstance()).canClone(id));
 
         final Trip orgless = Trip.builder().id(UUID.randomUUID().toString()).title("Orgless").build();
-        assertTrue(DAO.getInstance().saveTrip(orgless));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(orgless)));
         assertTrue(admin.cloneChoices(orgless.getId()).isEmpty(), "no organization, nothing to clone from");
     }
 

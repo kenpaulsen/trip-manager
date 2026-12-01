@@ -38,6 +38,7 @@ import org.paulsens.trip.content.PageHtml;
 import org.paulsens.trip.content.PageVersions;
 import org.paulsens.trip.content.StarterTemplates;
 import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.dynamo.TripWindow;
 import org.paulsens.trip.i18n.Formats;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.AuditAction;
@@ -806,7 +807,8 @@ public class TripPageCommands {
         final ContentCommands content = new ContentCommands();
         final List<CloneSource> found = new ArrayList<>();
         try {
-            for (final Trip trip : DAO.getInstance().getRecentTrips(CLONE_WINDOW, Cached.YES)) {
+            for (final Trip trip : DAO.getInstance().listTrips(OrgSet.ofTrip(target, Caller.bound()),
+                    TripWindow.recent(CLONE_WINDOW), Cached.YES)) {
                 if (found.size() >= CLONE_MAX) {
                     break;
                 }

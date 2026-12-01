@@ -31,6 +31,7 @@ import org.paulsens.trip.action.BudgetViews.PayeeRow;
 import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.dynamo.TripWindow;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.Accommodation;
 import org.paulsens.trip.model.BudgetCategory;
@@ -502,7 +503,8 @@ public class BudgetCommands {
         if (trip == null || trip.getOrgId() == null || !canEditBudget(tripId)) {
             return choices;
         }
-        for (final Trip source : DAO.getInstance().getRecentTrips(CLONE_SCAN, Cached.YES)) {
+        for (final Trip source : DAO.getInstance().listTrips(OrgSet.ofTrip(trip, callerSource.get()),
+                TripWindow.recent(CLONE_SCAN), Cached.YES)) {
             if (cloneable(trip, source)) {
                 final TripBudget budget = DAO.getInstance().getTripBudget(source.getId(), Cached.YES).orElse(null);
                 if (budget != null && !budget.getLines().isEmpty()) {

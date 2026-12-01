@@ -13,6 +13,7 @@ import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import org.paulsens.trip.action.Caller;
 import org.paulsens.trip.action.PrivilegeCommands;
+import org.paulsens.trip.action.TenancyFixtures;
 import org.paulsens.trip.action.TestCallers;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.dynamo.DAO;
@@ -46,7 +47,7 @@ public class TripMoneyPdfServletTest {
         FakeData.initFakeData();
         final Trip trip = Trip.builder().id(UUID.randomUUID().toString()).title("Money \"PDF\" trip")
                 .startDate(LocalDateTime.of(2026, 9, 20, 8, 0)).people(new ArrayList<>()).build();
-        assertTrue(DAO.getInstance().saveTrip(trip));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         tripId = trip.getId();
     }
 

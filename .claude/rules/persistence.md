@@ -16,11 +16,12 @@ paths:
   thread to reach `DAO.getInstance()` decides the datastore for the whole JVM, and since every test runs local, a
   bug that makes local EASIER to enter turns every suite greener. Same family: any ThreadLocal read whose absence
   is treated as information; fix one, grep for the others.
-- Every scan-cached table must be registered in `InMemoryPersistence.TABLES`: in local mode on a real Valkey the
-  scan caches rebuild against the fake, and a missing table wipes its seeded rows (`ScanCachedDAOTest` fails on a
-  gap). For tables the fake does NOT back (trips, registrations, todo_items, person_data...) the CACHE is the local
-  store: a delete sweep must enumerate through the cached read path AS WELL AS the raw query/scan, or it deletes
-  nothing locally. `trip_events` carry no tripId: delete them via `Trip.getTripEventIds()` BEFORE the trip row.
+- Every table a cache rebuild reconciles against a scan (each `PartitionScanCache`, and the trips' `TripIndex`)
+  must be registered in `InMemoryPersistence.TABLES`: in local mode on a real Valkey those caches rebuild against
+  the fake, and a missing table wipes its seeded rows (`ScanCachedDAOTest` fails on a gap). For tables the fake
+  does NOT back (registrations, todo_items, person_data...) the CACHE is the local store: a delete sweep must
+  enumerate through the cached read path AS WELL AS the raw query/scan, or it deletes nothing locally.
+  `trip_events` carry no tripId: delete them via `Trip.getTripEventIds()` BEFORE the trip row.
 - Every `DAO` read takes a mandatory `Cached` flag. Anything SAVED wholesale (edit pages, read-modify-write) is
   seeded `Cached.NO` through the ForEdit variants (`getTripForEdit`, `getPersonForEdit`, `getSubjectForEdit`);
   display getters stay YES (`ForEditReadsTest`). Near-cache settings are never read on the cache read path
@@ -60,6 +61,9 @@ paths:
   request path), `InMemoryCacheClient` (local), `NoopCacheClient` (off), with `NearCacheClient` (in-JVM
   heap for `Cached.YES` reads) decorating the production client. Each DAO uses a typed cache on top
   (`PointCache`, `PartitionCache`, `PartitionScanCache`, `AdjacencyCache`, plus `SearchIndex`/`TripIndex`).
+  `TripIndex` is PER ORGANIZATION (`t1:o:{orgId}:idx:*`, one marker, an orgs set): a trip list is read only through
+  `DAO.listTrips`/`listTripsForPerson` over an `OrgSet`, never a site-wide list filtered by `getOrgId()`
+  (`ArchitectureTest`); `TripDAO.saveTrip` refuses a blank org and a roster that gains a non-member.
   Freshness: every cached value carries its loaded-at stamp (`PointCache` envelope `"<epoch>|<json>"`,
   in-hash `__loaded_at__`, index markers) -- staleness is decided INLINE, and only a stale hit schedules a
   background refresh through the shared `Revalidator` (dedup → `RefreshPermits` → lock → reload; gates

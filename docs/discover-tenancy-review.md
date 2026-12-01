@@ -123,8 +123,9 @@ widenings, each kept to what an organization's site already shows an anonymous v
   list only, and readable by id (it was a 404). Precedent: the website shows ended trips' albums
   (`ListingScope.albumAcrossOrgs` already dropped the dates for that reason, "The leak this change closed"), and
   its trip pages stay up after a trip ends. The index reads the `DiscoverIndex.ENDED_WINDOW` (300) most recently
-  ended trips of the platform, so a trip older than those is no longer in the past list: a bound on the rebuild's
-  cost, not a rule.
+  ended trips across every organization (`OrgSet.all(SystemAuthority.discover())`, the allow-listed read across
+  every organization, since trips are listed per organization, 2026-12-01), so a trip older than those is not in
+  the past list: a bound on the rebuild's cost, not a rule.
 - **`photoCount`** on every `DiscoverTrip` (the table above).
 - **The public album**, `GET /api/discover/trips/{id}/photos`: the chat album rows a public page shows
   (`MediaCommands.getVisibleInSlot`: hidden rows never), which is exactly what the website's anonymous album

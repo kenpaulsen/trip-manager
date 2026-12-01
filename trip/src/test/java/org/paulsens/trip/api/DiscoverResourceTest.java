@@ -13,6 +13,7 @@ import org.mockito.Mockito;
 import org.paulsens.trip.action.BrandCommands;
 import org.paulsens.trip.action.BrandingPhotos;
 import org.paulsens.trip.action.MediaCommands;
+import org.paulsens.trip.action.TenancyFixtures;
 import org.paulsens.trip.action.TripPictureCommands;
 import org.paulsens.trip.api.dto.DiscoverFacetDto;
 import org.paulsens.trip.api.dto.DiscoverListDto;
@@ -109,7 +110,12 @@ public class DiscoverResourceTest extends ResourceTestSupport {
         trip.setOrgId(orgId);
         trip.setDestination(destination);
         trip.setCountry(country);
-        Assert.assertTrue(DAO.getInstance().saveTrip(trip));
+        if (orgId == null || orgId.isBlank()) {
+            // A trip with no organization is never stored (2026-12-01): Discover cannot meet one.
+            Assert.assertFalse(DAO.getInstance().saveTrip(trip), "a trip with no organization is refused");
+            return trip;
+        }
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         CREATED.add(trip);
         return trip;
     }

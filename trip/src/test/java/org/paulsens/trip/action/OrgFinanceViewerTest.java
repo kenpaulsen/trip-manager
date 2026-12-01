@@ -141,11 +141,8 @@ public class OrgFinanceViewerTest {
         assertFalse(new TransactionsCommands(() -> null).seesMoney(ourTrip.getId()));
 
         final Trip orgless = Trip.builder().id(UUID.randomUUID().toString()).title("No org").build();
-        assertTrue(DAO.getInstance().saveTrip(orgless));
-        assertFalse(gate(viewer).seesMoney(orgless.getId()), "no organization, no organization's finance viewers");
-        assertTrue(gate(holding(PrivilegeCommands.TRIP_FIN_VIEW, orgless.getId())).seesMoney(orgless.getId()),
-                "its own finance viewer is a role on the trip, which needs no organization");
-        assertTrue(siteAdmin().seesMoney(orgless.getId()));
+        assertFalse(DAO.getInstance().saveTrip(orgless), "a trip with no organization is never stored (2026-12-01)");
+        assertFalse(gate(viewer).seesMoney(orgless.getId()), "so it reads as an unknown trip");
 
         final Caller mine = TenancyFixtures.callerFor(viewer);
         assertFalse(TripFinanceGate.seesMoney(null, ourTrip));

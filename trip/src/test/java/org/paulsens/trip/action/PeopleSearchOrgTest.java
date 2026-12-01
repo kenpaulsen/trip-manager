@@ -137,7 +137,7 @@ public class PeopleSearchOrgTest {
         if (org != null) {
             trip.setOrgId(org.getId().getValue());
         }
-        assertTrue(DAO.getInstance().saveTrip(trip));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         return trip.getId();
     }
 

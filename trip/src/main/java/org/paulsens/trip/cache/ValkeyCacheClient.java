@@ -23,6 +23,7 @@ import io.lettuce.core.pubsub.StatefulRedisPubSubConnection;
 import java.time.Duration;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -273,6 +274,26 @@ public final class ValkeyCacheClient implements CacheClient {
                 ? commands().zrevrangebyscore(key, range, lim)
                 : commands().zrangebyscore(key, range, lim);
         return await((reverse ? "ZREVRANGEBYSCORE " : "ZRANGEBYSCORE ") + key, future, Function.identity(), List.of());
+    }
+
+    @Override
+    public Map<String, Double> getScoredRange(
+            final String key, final double minScore, final double maxScore, final boolean reverse, final int limit) {
+        final Range<Double> range = Range.from(scoreBoundary(minScore, true), scoreBoundary(maxScore, false));
+        final Limit lim = (limit > 0) ? Limit.create(0, limit) : Limit.unlimited();
+        final RedisFuture<List<ScoredValue<String>>> future = reverse
+                ? commands().zrevrangebyscoreWithScores(key, range, lim)
+                : commands().zrangebyscoreWithScores(key, range, lim);
+        return await((reverse ? "ZREVRANGEBYSCORE " : "ZRANGEBYSCORE ") + key + " WITHSCORES", future,
+                ValkeyCacheClient::scoredMap, Map.of());
+    }
+
+    private static Map<String, Double> scoredMap(final List<ScoredValue<String>> values) {
+        final Map<String, Double> out = new LinkedHashMap<>();
+        for (final ScoredValue<String> value : values) {
+            out.put(value.getValue(), value.getScore());
+        }
+        return out;
     }
 
     private static Range.Boundary<Double> scoreBoundary(final double score, final boolean lower) {

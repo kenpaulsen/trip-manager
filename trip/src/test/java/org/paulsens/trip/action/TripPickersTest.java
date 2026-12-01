@@ -41,7 +41,8 @@ public class TripPickersTest {
         FakeData.addFakeData();
         final Organization other = Organization.builder().name("Picker other org " + RandomData.genAlpha(6)).build();
         Assert.assertTrue(DAO.getInstance().saveOrganization(other));
-        traveler = Person.Id.newInstance();
+        // Saved: a person's own trips are read from their organizations, which a bare id has none of.
+        traveler = org.paulsens.trip.util.TestPeople.savedPerson("picker").getId();
         ownTrip = saveTrip("Picker own trip", FakeData.CFPW_ORG_ID, 2098);
         otherOrgTrip = saveTrip("Picker other trip", other.getId().getValue(), 2099);
         finAdmin = Person.Id.newInstance();
@@ -57,7 +58,7 @@ public class TripPickersTest {
                 .people(new ArrayList<>(List.of(traveler)))
                 .build();
         trip.setOrgId(orgId);
-        Assert.assertTrue(DAO.getInstance().saveTrip(trip));
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         return trip;
     }
 
@@ -154,7 +155,7 @@ public class TripPickersTest {
                 .startDate(LocalDateTime.of(2001, 1, 1, 9, 0))
                 .endDate(LocalDateTime.of(2001, 1, 2, 17, 0))
                 .build();
-        Assert.assertTrue(DAO.getInstance().saveTrip(old));
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(old)));
         final String oldId = old.getId();
         final TripCommands admin = as(TestCallers.siteAdmin());
         final List<String> recent = ids(onShared(() -> admin.getRecentTripsFor(FIN_ADMIN, 1)));
@@ -222,7 +223,7 @@ public class TripPickersTest {
                 .endDate(LocalDateTime.of(2001, 2, 2, 17, 0))
                 .build();
         left.setOrgId(FakeData.CFPW_ORG_ID);
-        Assert.assertTrue(DAO.getInstance().saveTrip(left));
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(left)));
         final TripCommands admin = as(TestCallers.siteAdmin());
         final List<String> own = ids(onShared(() -> admin.getTripsForUser(traveler)));
         Assert.assertTrue(own.contains(ownTrip.getId()));

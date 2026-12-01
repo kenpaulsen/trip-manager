@@ -61,7 +61,8 @@ public class TripsInPeopleReachTest {
         final Organization own = saveOrg("Reach own");
         other = saveOrg("Reach other");
         final Organization managed = saveOrg("Reach managed");
-        subject = Person.Id.newInstance();
+        // Saved: a person's own trips are read from their organizations, which a bare id has none of.
+        subject = savePerson("Subject");
         ownOlder = saveTrip("Reach own older", own.getId().getValue(), 2900);
         ownNewer = saveTrip("Reach own newer", own.getId().getValue(), 2901, subject);
         otherOrgTrip = saveTrip("Reach other", other.getId().getValue(), 2902, subject);
@@ -106,7 +107,7 @@ public class TripsInPeopleReachTest {
                 .people(new ArrayList<>(List.of(people)))
                 .build();
         trip.setOrgId(orgId);
-        Assert.assertTrue(DAO.getInstance().saveTrip(trip));
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         return trip;
     }
 
@@ -305,25 +306,5 @@ public class TripsInPeopleReachTest {
                 List.of(longest.getId(), late.getId()));
         Assert.assertEquals(ids(on(SHARED, () -> admin.getTripsForOrg(orgId, 3))),
                 List.of(longest.getId(), early.getId(), late.getId()), "under the cap: all, by start");
-    }
-
-    /**
-     * A trip with no end date is ongoing: it ranks as ending LAST, as the recency index scores it, so the cap never
-     * drops it first. (Not saved: an undated trip would lead every recent-trips window of the rest of the suite.)
-     */
-    @Test
-    public void theCapKeepsAnUndatedTrip() {
-        final Trip early = Trip.builder().startDate(LocalDateTime.of(2800, 2, 1, 9, 0))
-                .endDate(LocalDateTime.of(2800, 3, 1, 17, 0)).build();
-        final Trip undated = Trip.builder().startDate(LocalDateTime.of(2800, 4, 1, 9, 0)).build();
-        undated.setEndDate(null);       // the builder defaults one; a stored trip may still have none
-        final Trip late = Trip.builder().startDate(LocalDateTime.of(2800, 6, 1, 9, 0))
-                .endDate(LocalDateTime.of(2800, 7, 1, 17, 0)).build();
-        final List<Trip> byStart = List.of(early, undated, late);
-        Assert.assertEquals(ids(TripCommands.latestEnding(byStart, 1)), List.of(undated.getId()),
-                "the undated trip outranks every dated one");
-        Assert.assertEquals(ids(TripCommands.latestEnding(byStart, 2)), List.of(undated.getId(), late.getId()),
-                "then the latest-ending, in display order");
-        Assert.assertEquals(TripCommands.latestEnding(byStart, 0), byStart, "no cap: all of them");
     }
 }

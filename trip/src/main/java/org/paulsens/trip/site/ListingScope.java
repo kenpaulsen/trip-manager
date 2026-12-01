@@ -29,7 +29,8 @@ import org.paulsens.trip.model.Trip;
  *       shared site shows the orgs that have NO site of their own (today's tenants), so a newly-hosted
  *       org is kept off the shared sites until a site admin adds it -- with no data migration. The ORG
  *       side is {@link Organization#allowsSharedSites()}: an org that opted out never appears, whatever
- *       the site picked. Org-less content stays listed, as it always was.</li>
+ *       the site picked. Org-less content stays listed, as it always was (a legacy ledger row; every TRIP has an
+ *       organization since 2026-12-01).</li>
  * </ul>
  * {@link #reaches} is the same rule asked of a single PAGE rather than a listing (a trip's contacts page, a
  * chat, a ledger row): what a site does not list, it does not serve either. Reads go through the cached org
@@ -93,9 +94,8 @@ public final class ListingScope {
      * checkbox shows it), and it has not ended: its end date, else its start date, is {@code today} or later.
      *
      * <p>A trip with no organization (a legacy row) or one naming an organization that cannot be read is NOT
-     * discoverable: there is no organization to consent, to name on the card, or to join. That is the reverse
-     * of {@link #shows}, where org-less content keeps listing on the shared sites it always listed on. A trip
-     * with no dates at all is not discoverable either: it can be neither sorted nor called upcoming.
+     * discoverable: there is no organization to consent, to name on the card, or to join. A trip with no dates
+     * at all is not discoverable either: it can be neither sorted nor called upcoming.
      *
      * <p>Static and pure on purpose: it never asks which site the request is for
      * ({@code SiteContext.reachesEverything()} above all), so no host can widen it. A caller on an
@@ -172,7 +172,7 @@ public final class ListingScope {
      * THE rule for a signed-in caller on the product's own host ({@code SiteContext.reachesEverything()}), where
      * {@link #shows} admits every organization: whether {@code trip}'s entry in the OPEN LISTING may be shown to
      * a caller who belongs to {@code callerOrgIds}. It may when it is not crossing an organization for them (a
-     * legacy trip with none, or a trip of an organization they belong to), or when the trip may cross
+     * trip of an organization they belong to), or when the trip may cross
      * organizations for anyone ({@link #discoverable}). A caller's own right to read the trip (its roster, a role
      * on it) is the resource's to add on top.
      *
@@ -193,9 +193,12 @@ public final class ListingScope {
         return !crossesAnOrgFor(trip, callerOrgIds) || sharedAcrossOrgsNow(trip);
     }
 
-    /** Whether showing {@code trip} to a member of {@code callerOrgIds} crosses an organization at all. */
+    /**
+     * Whether showing {@code trip} to a member of {@code callerOrgIds} crosses an organization. A trip with no
+     * organization belongs to nobody the caller is in, so it crosses (and {@link #discoverable} refuses it).
+     */
     private static boolean crossesAnOrgFor(final Trip trip, final Collection<String> callerOrgIds) {
-        return hasOrg(trip) && !callerOrgIds.contains(trip.getOrgId());
+        return !hasOrg(trip) || !callerOrgIds.contains(trip.getOrgId());
     }
 
     /** The stored comma-separated org ids as a list; null/blank = no list (the MULTI_CHOICE stored form). */
@@ -263,7 +266,8 @@ public final class ListingScope {
      * site: {@code SiteContext.admits(org) && shows(org)}, so an org's own site reaches only its own, and
      * a shared site reaches a hosted org only while that shared page's sections curate it (any section's
      * {@code includeOrgs} pick, the org still allowing shared sites); orgs without a site of their own and
-     * org-less legacy content stay reachable on the shared sites as they always were. What the site does
+     * org-less legacy content (a ledger row; no trip has none since 2026-12-01) stay reachable on the shared
+     * sites as they always were. What the site does
      * not reach behaves exactly like something that does not exist (a blank bean answer, a REST 404).
      *
      * <p>Off a bound request ({@link SiteContext#isBound()} false: the system context of mail, digests and

@@ -7,6 +7,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import org.paulsens.trip.action.ConfigCommands;
+import org.paulsens.trip.action.TenancyFixtures;
 import org.paulsens.trip.chat.ChatNotification;
 import org.paulsens.trip.chat.ChatNotifier;
 import org.paulsens.trip.config.KnownSettings;
@@ -45,8 +46,8 @@ public class PushChatNotifierTest {
         author = person("Author");
         fan = person("Fan");
         quiet = person("Quiet");
-        Assert.assertTrue(DAO.getInstance().saveTrip(Trip.builder().id(tripId).title("Rome 2027")
-                .people(new ArrayList<>(List.of(author, fan, quiet))).build()));
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(Trip.builder().id(tripId)
+                .title("Rome 2027").people(new ArrayList<>(List.of(author, fan, quiet))).build())));
         final ChatChannel.Id home = ChatChannel.Id.forTrip(tripId);
         final ChatMembership fanRow = ChatMembership.joining(home, fan, Instant.now());
         Assert.assertTrue(DAO.getInstance().saveChatMembership(

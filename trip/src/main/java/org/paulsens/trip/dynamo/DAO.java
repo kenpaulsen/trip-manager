@@ -15,6 +15,7 @@ import java.util.Set;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.action.ChatPhotos;
+import org.paulsens.trip.action.OrgSet;
 import org.paulsens.trip.cache.CacheClient;
 import org.paulsens.trip.cache.CacheConfig;
 import org.paulsens.trip.cache.CacheInvalidation;
@@ -143,7 +144,9 @@ public final class DAO {
         // No cacheClient: payment rows authorize captures and steer money; a stale read double-charges.
         this.paymentDao = new PaymentDAO(mapper, persistence);
         this.tripEventDao = new TripEventDAO(mapper, persistence, cacheClient);
-        this.tripDao = new TripDAO(mapper, persistence, tripEventDao, cacheClient);
+        // Membership read past the near cache: the roster rule judges a save made right after its membership write.
+        this.tripDao = new TripDAO(mapper, persistence, tripEventDao, cacheClient,
+                (orgId, personId) -> orgMemberDao.getMember(Organization.Id.from(orgId), personId).isPresent());
         this.regDao = new RegistrationDAO(mapper, persistence, cacheClient);
         this.txDao = new TransactionDAO(mapper, persistence, cacheClient);
         this.credDao = new CredentialsDAO(persistence, personDao, createPasswordHasher());
@@ -553,17 +556,21 @@ public final class DAO {
     public Optional<Trip> getTrip(final String id, final Cached cached) {
         return NearCacheContext.call(cached, () -> tripDao.getTrip(id));
     }
-    public List<Trip> getActiveTrips(final LocalDateTime cutoff, final Cached cached) {
-        return NearCacheContext.call(cached, () -> tripDao.getActiveTrips(cutoff));
+    /**
+     * THE way to list trips: the {@code window}'s trips of the organizations {@code orgs} names, which the caller
+     * proved its right to when it built them ({@link OrgSet}). There is no site-wide list (owner, 2026-12-01).
+     */
+    public List<Trip> listTrips(final OrgSet orgs, final TripWindow window, final Cached cached) {
+        return orgs.isEmpty() ? List.of() : NearCacheContext.call(cached, () -> tripDao.listTrips(orgs.ids(), window));
     }
-    public List<Trip> getInactiveTrips(final LocalDateTime cutoff, final int limit, final Cached cached) {
-        return NearCacheContext.call(cached, () -> tripDao.getInactiveTrips(cutoff, limit));
+    /** For the health page: the trip lists are loaded, or one rebuild of them succeeds (a failure throws). */
+    public boolean tripListsReady() {
+        return tripDao.tripListsReady();
     }
-    public List<Trip> getRecentTrips(final int limit, final Cached cached) {
-        return NearCacheContext.call(cached, () -> tripDao.getRecentTrips(limit));
-    }
-    public List<Trip> getTripsForUser(final Person.Id userId, final Cached cached) {
-        return NearCacheContext.call(cached, () -> tripDao.getTripsForUser(userId));
+    /** The trips of {@code orgs} whose roster holds {@code person}, in display order. */
+    public List<Trip> listTripsForPerson(final OrgSet orgs, final Person.Id person, final Cached cached) {
+        return orgs.isEmpty() ? List.of()
+                : NearCacheContext.call(cached, () -> tripDao.listTripsForPerson(orgs.ids(), person));
     }
     /** Hard delete. Orchestrated by {@code TripDeleteCommands} -- dependent rows must already be gone. */
     public Boolean deleteTrip(final Trip trip) {
@@ -1170,7 +1177,8 @@ public final class DAO {
 
     private List<String> clearTripScope() {
         tripDao.clearCache();
-        return List.of(CacheKeys.TRIP_PREFIX, CacheKeys.TRIPS_BY_DATE, CacheKeys.TRIPS_BY_PERSON);
+        return List.of(CacheKeys.TRIP_PREFIX, CacheKeys.ORG_TRIPS_PREFIX, CacheKeys.ORG_TRIPS_ORGS,
+                CacheKeys.ORG_TRIPS_LOADED);
     }
 
     private List<String> clearTripEventScope() {

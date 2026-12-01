@@ -4,7 +4,6 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
-import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.chat.ChatAttachment;
 import org.paulsens.trip.model.chat.ChatChannel;
 import org.paulsens.trip.model.chat.ChatForwardRef;
@@ -117,22 +116,6 @@ public class ModelTailsTest {
         Assert.assertTrue(event.leaveTripEvent(who));
         Assert.assertFalse(event.leaveTripEvent(who));
         Assert.assertFalse(event.tripEventTypes().isEmpty());
-    }
-
-    // --- Person: trip lookups via the DAO ---
-
-    @Test
-    public void aPersonsTripsComeFromTheStore() throws Exception {
-        final Person person = new Person();
-        person.setFirst("Tail");
-        person.setLast("Model");
-        Assert.assertTrue(DAO.getInstance().savePerson(person));
-        final Trip trip = Trip.builder().id("person-trips-" + System.nanoTime()).title("Rome")
-                .startDate(LocalDateTime.now()).endDate(LocalDateTime.now().plusDays(3))
-                .people(List.of(person.getId())).build();
-        Assert.assertTrue(DAO.getInstance().saveTrip(trip));
-
-        Assert.assertTrue(person.getTripIds().contains(trip.getId()));
     }
 
     // --- ChatChannel / ChatMembership: the with* copies ---

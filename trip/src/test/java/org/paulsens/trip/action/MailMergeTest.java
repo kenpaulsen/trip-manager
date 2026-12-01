@@ -40,7 +40,7 @@ public class MailMergeTest {
                 .endDate(java.time.LocalDateTime.now().plusDays(40))
                 .people(List.of(traveler.getId())).build();
         owned.setOrgId(dao.getTrip(FakeData.FAKE_TRIP_ID, Cached.NO).orElseThrow().getOrgId());
-        Assert.assertTrue(dao.saveTrip(owned));
+        Assert.assertTrue(dao.saveTrip(TenancyFixtures.tenanted(owned)));
         trip = owned.getId();
         Assert.assertTrue(new RegistrationCommands(this::siteAdmin).saveRoom(trip, traveler.getId(), "301"));
     }

@@ -13,14 +13,11 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
-import java.util.stream.Collectors;
 import lombok.AccessLevel;
 import lombok.Builder;
 import lombok.Data;
 import lombok.Setter;
 import lombok.Value;
-import org.paulsens.trip.cache.Cached;
-import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.util.Util;
 
 @Data
@@ -155,26 +152,6 @@ public final class Person implements Serializable, Comparable<Person> {
     @JsonIgnore
     public String getPreferredName() {
         return nickname == null || nickname.isBlank() ? first : nickname;
-    }
-
-    /**
-     * Get the trips that contain this user.
-     * @return List of trips the user has joined.
-     */
-    @JsonIgnore
-    public List<Trip> getTrips() {
-        try {
-            return DAO.getInstance().getTripsForUser(getId(), Cached.YES);
-        } catch (final RuntimeException ex) {
-            return new ArrayList<>();
-        }
-    }
-
-    @JsonIgnore
-    public List<String> getTripIds() {
-        return getTrips().stream()
-                .map(Trip::getId)
-                .collect(Collectors.toList());
     }
 
     public void setPrivacy(final PrivacySettings privacy) {

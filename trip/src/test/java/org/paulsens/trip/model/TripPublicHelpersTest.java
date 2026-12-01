@@ -56,20 +56,18 @@ public class TripPublicHelpersTest {
     }
 
     @Test
-    public void cfpwFallsBackToTheProviderStringForOrglessLegacyRows() {
-        // No orgId on any of these, so isCfpw exercises the legacy provider-string fallback; the org-keyed
-        // primary path (including a provider re-synced to a full org name) is pinned in TripCommandsTest.
+    public void cfpwIsDecidedByTheOrganizationAloneNeverTheProviderString() {
+        // Every trip has an organization since 2026-12-01, so the provider string is display text only; the
+        // org-keyed path (including a provider re-synced to a full org name) is pinned in TripCommandsTest.
         Assert.assertFalse(titled("t").isCfpw());
         final Trip cfpw = titled("t");
         cfpw.setProvider("cfpw");
-        Assert.assertTrue(cfpw.isCfpw());
-        cfpw.setProvider("Queen of Peace Centre");
-        Assert.assertFalse(cfpw.isCfpw());
-        // An orgId that resolves to nothing (deleted or unseeded org) also folds to the fallback.
+        Assert.assertFalse(cfpw.isCfpw(), "no organization: not CFPW's, whatever the provider says");
+        // An orgId that resolves to nothing (deleted or unseeded org) is not CFPW's either.
         final Trip ghostOrg = titled("t");
         ghostOrg.setOrgId("no-such-org");
         ghostOrg.setProvider("CFPW");
-        Assert.assertTrue(ghostOrg.isCfpw());
+        Assert.assertFalse(ghostOrg.isCfpw());
     }
 
     @Test

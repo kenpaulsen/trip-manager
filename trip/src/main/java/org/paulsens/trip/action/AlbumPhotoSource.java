@@ -13,6 +13,7 @@ import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.dynamo.TripWindow;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.MediaItem;
 import org.paulsens.trip.model.Trip;
@@ -49,8 +50,9 @@ import org.paulsens.trip.site.ListingScope;
 public class AlbumPhotoSource {
 
     /**
-     * How many of the most recent trips are looked through for albums, beside the caller's own
-     * ({@link #candidateTrips}). The window is the whole store's, not one organization's.
+     * How many of the most recent trips of the organizations in reach are looked through for albums, beside the
+     * caller's own ({@link #candidateTrips}). One window across those organizations, not one each: on a shared host
+     * a busy organization can crowd another's older trips out, which the caller's own trips do not depend on.
      */
     static final int TRIP_WINDOW = 400;
 
@@ -205,7 +207,7 @@ public class AlbumPhotoSource {
         if (scope.current() != null && mayOpen(caller, scope.current())) {
             albums.add(albumOf(scope.current(), true, rows));
         }
-        candidateTrips(caller).stream()
+        candidateTrips(caller, orgsOf(scope, caller)).stream()
                 .filter(trip -> !scope.isCurrent(trip))
                 .filter(trip -> admits(scope, trip) && mayOpen(caller, trip))
                 .sorted(Comparator.comparing(Trip::getStartDate, Comparator.nullsLast(Comparator.reverseOrder())))
@@ -359,17 +361,30 @@ public class AlbumPhotoSource {
     }
 
     /**
-     * Seam: the trips looked through for albums, each once. Every trip the caller was ever on (the roster's
-     * reverse index, so a member's albums are found however old the trip), then the store's most recent trips,
-     * which is where a manager or a viewer who never traveled finds theirs. There is no index of trips by
-     * organization, so the second list is a window, and the rules above do the filtering.
+     * The organizations a scope looks through: its own organization (to someone who works in it), this site's, or
+     * for a host that belongs to no organization, the caller's own (a site admin's: also every org this site
+     * reaches). Which of their albums are offered is still the rules above.
      */
-    protected List<Trip> candidateTrips(final Caller caller) {
+    private static OrgSet orgsOf(final Scope scope, final Caller caller) {
+        return switch (scope.reach()) {
+            case ORG -> OrgSet.one(scope.orgId(), caller, OrgSet.Need.MEMBER);
+            case SITE -> OrgSet.reachableHere();
+            case ANY -> caller.isSiteAdmin() ? OrgSet.reachableHere().union(OrgSet.ofPerson(caller.personId(), caller))
+                    : OrgSet.ofPerson(caller.personId(), caller);
+        };
+    }
+
+    /**
+     * Seam: the trips of {@code orgs} looked through for albums, each once. Every one the caller was ever on (their
+     * person index, so a member's albums are found however old the trip), then each organization's most recent
+     * trips, which is where a manager or a viewer who never traveled finds theirs.
+     */
+    protected List<Trip> candidateTrips(final Caller caller, final OrgSet orgs) {
         final Map<String, Trip> byId = new LinkedHashMap<>();
         try {
-            DAO.getInstance().getTripsForUser(caller.personId(), Cached.YES)
+            DAO.getInstance().listTripsForPerson(orgs, caller.personId(), Cached.YES)
                     .forEach(trip -> byId.putIfAbsent(trip.getId(), trip));
-            DAO.getInstance().getRecentTrips(TRIP_WINDOW, Cached.YES)
+            DAO.getInstance().listTrips(orgs, TripWindow.recent(TRIP_WINDOW), Cached.YES)
                     .forEach(trip -> byId.putIfAbsent(trip.getId(), trip));
         } catch (final RuntimeException ex) {
             // The dialog must still open with the trip's own album if a listing is unavailable.

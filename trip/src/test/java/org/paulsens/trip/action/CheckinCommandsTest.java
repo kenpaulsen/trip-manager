@@ -64,7 +64,7 @@ public class CheckinCommandsTest {
                 .regOptions(new ArrayList<>(List.of(admission, shirt, diet, hidden))).people(new ArrayList<>())
                 .build();
         trip.setOrgId(FakeData.CFPW_ORG_ID);
-        assertTrue(DAO.getInstance().saveTrip(trip));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         return trip;
     }
 
@@ -152,7 +152,7 @@ public class CheckinCommandsTest {
     public void staffTripsListsExplicitCheckinStaffOnly() throws IOException {
         final Trip trip = Trip.builder().id(UUID.randomUUID().toString()).title("Staffed")
                 .startDate(LocalDateTime.now().plusDays(5)).endDate(LocalDateTime.now().plusDays(7)).build();
-        assertTrue(DAO.getInstance().saveTrip(trip));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         final Person.Id staff = grant(PrivilegeCommands.CHECKIN_STAFF, trip.getId());
 
         final Trip other = newTrip();

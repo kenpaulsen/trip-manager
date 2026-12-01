@@ -326,7 +326,7 @@ public class RegistrationDraftTest {
                 .startDate(LocalDateTime.now().minusDays(1)).endDate(LocalDateTime.now().plusDays(5))
                 .people(new java.util.ArrayList<>(List.of(me.getId())))
                 .build();
-        assertTrue(dao.saveTrip(trip));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
 
         final Map<String, Object> sel = new HashMap<>();
         sel.put(key(me), Boolean.TRUE);
@@ -360,7 +360,7 @@ public class RegistrationDraftTest {
         final Trip trip = Trip.builder().id(UUID.randomUUID().toString()).title("Draft Trip")
                 .startDate(LocalDateTime.now().plusDays(30)).endDate(LocalDateTime.now().plusDays(40))
                 .build();
-        assertTrue(dao.saveTrip(trip));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
         return trip;
     }
 
@@ -370,7 +370,7 @@ public class RegistrationDraftTest {
                 .regOptions(new java.util.ArrayList<>(List.of(
                         new org.paulsens.trip.model.RegistrationOption(1, "Seat", "Seat preference", true))))
                 .build();
-        assertTrue(dao.saveTrip(trip));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
         return trip;
     }
 

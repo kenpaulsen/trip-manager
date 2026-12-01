@@ -195,6 +195,22 @@ has a row while that row is on the trip's books (`TransactionsCommands.mayKeepIn
 the trip's org (site admins included, the `grantOrgPrivilege` stance); revokes stay open so a departed member's stale
 role remains removable. Org-less trips are site-admin-only and keep the global search.
 
+**Trips are listed by organization** (owner, 2026-12-01; `docs/caching.md`, "The trip lists, per organization").
+There is no site-wide trip list. `DAO.listTrips` and `DAO.listTripsForPerson` take an `OrgSet`, which only a
+factory that checks the caller builds: `OrgSet.one(orgId, caller, Need)` (the org's Trips page, its waivers, mail
+merge, member removal, its media library's "used by"), `OrgSet.ofTrip` (a trip's own editors' copy menus and the
+budget's clone list, each still checking every source trip), `OrgSet.ofPerson` (a person's own trips: whole for
+themselves, their household and a site admin, only the orgs whose hub or people pages a staff caller may open),
+`OrgSet.reachableHere` (the menus, the public listings, REST `GET /api/trips`) and `OrgSet.peopleReach` (the admin
+people pages). Every organization at once is `OrgSet.all(SystemAuthority)`, allow-listed in `ArchitectureTest`:
+the chat digest and reminder schedulers, Discover, account deletion and the migration CLIs. A list is exact per org:
+an org's older trips are never crowded out by another org's newer ones, as the old site-wide 400 to 1000 trip
+windows did. Two rules hold on every trip save (`TripDAO.saveTrip`): a trip has an organization, and a person on its
+roster is a member of it (`org_members`); the roster-adding paths (registration, checkout, the admin's Confirm, the
+conference import) make the person a member first. A move to another org needs an admin of both orgs, from the
+editor as from REST, and takes the roster along: everyone on it who is not yet a member of the new org joins it
+(`TripMoveJoins`, owner 2026-12-01).
+
 **Trip pickers are tenancy-bound too** (2026-11-14). A trip menu lists `TripCommands.getRecentTripsFor(privilege,
 n)`, never the unfiltered `getRecentTrips(n)`: a site admin, and a GLOBAL holder of a global base (`privilegeAdmin`),
 get every trip the host reaches; anyone else only the recent trips on which they hold the trip-scoped `privilege`,
@@ -230,12 +246,11 @@ and these lists are what keep that organization's data out of view. Every list b
 The reach is built once per request and viewer (`PeopleReach.of` memoizes it in the Faces request map), since the
 People page asks for it on every row and each build walks every organization.
 
-The Registrations list and the org Trips page (`getTripsForOrg`) cut their organization filter from one over-sized
-recent window (`TripCommands.tenantFilterWindow`, 4x the cap), so other tenants' trips do not push the viewer's own
-out of it; both keep the latest-ending trips under their cap, an undated (ongoing) trip ranking as ending last, as
-the recency index scores it. `medjugorje/webtest/.../TripPickerPolicyIT` fails a page that calls
-`trip.getRecentTrips(` outside its shrink-only allow-list (the health probe's count), and an `admin/` page that
-calls `trip.getTripsForUser(`.
+The Registrations list and the org Trips page (`getTripsForOrg`) read the organization's own trip index
+(`DAO.listTrips` over `OrgSet.one`), so other tenants' trips never push the viewer's own out; both keep the
+latest-ending trips under their cap, an undated (ongoing) trip ranking as ending last, as the index scores it.
+`medjugorje/webtest/.../TripPickerPolicyIT` fails a page that calls `trip.getRecentTrips(` (its allow-list is now
+empty: the health probe asks `trip.tripListsReady()`), and an `admin/` page that calls `trip.getTripsForUser(`.
 
 `registrationAdmin@trip` (display name "Registration Admin") opens the trip's Registrations tab and the
 whole `admin/tripRegistrations.jsf` page -- approve, move, rooms, approval mail -- for non-site-admins
@@ -585,8 +600,9 @@ no script, no DNS step, no deploy (wildcard DNS and the wildcard certificate alr
   `id.equals` proof fails as for a bad id), `BaseResource.findTrip` and every REST route through it 404,
   `ChatCommands.canParticipate`/`readDenial` refuse (`NOT_A_TRIP_MEMBER`, page, feed and long poll alike),
   and every trip LIST on `TripCommands` (`getTripsForUser`, `getRecentTrips`, `getActiveTrips`,
-  `getInactiveTrips`, `recentTripsFor`) and `OrgCommands.mailableTrips` is narrowed, so pickers never offer
-  what the page would then answer blank. The "current trip" behind `/account.jsf` → `tripContacts.jsf`
+  `getInactiveTrips`, `recentTripsFor`) and `OrgCommands.mailableTrips` reads only the organizations the site
+  reaches (`OrgSet.reachableHere`, "Trips are listed by organization" below), so pickers never offer what the
+  page would then answer blank. The "current trip" behind `/account.jsf` → `tripContacts.jsf`
   (`getTripForUser`, asked with no id) therefore picks among the trips the site lists (on an org host, that
   org's) -- while an explicit `?trip=` the host does not reach is refused outright, never swapped -- and the
   continue-registration banner hides for a trip the host does not serve. **Off a bound request** --

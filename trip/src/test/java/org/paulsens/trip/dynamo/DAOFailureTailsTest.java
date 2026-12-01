@@ -179,17 +179,18 @@ public class DAOFailureTailsTest {
                 () -> chat.getMembership(org.paulsens.trip.model.chat.ChatChannel.Id.from("trip:tails"),
                         Person.Id.from("p")));
         final TripDAO trips = new TripDAO(mapper, DynamoLocal.persistence(),
-                new TripEventDAO(mapper, DynamoLocal.persistence()), broken);
+                new TripEventDAO(mapper, DynamoLocal.persistence()), broken, (orgId, personId) -> true);
+        final java.util.Set<String> org = java.util.Set.of("org-tails");
         Assert.assertThrows(RuntimeException.class,
                 () -> trips.getTrip("t-tails"));
         Assert.assertThrows(RuntimeException.class,
-                () -> trips.getActiveTrips(java.time.LocalDateTime.now()));
+                () -> trips.listTrips(org, TripWindow.active(java.time.LocalDateTime.now())));
         Assert.assertThrows(RuntimeException.class,
-                () -> trips.getInactiveTrips(java.time.LocalDateTime.now(), 5));
+                () -> trips.listTrips(org, TripWindow.inactive(java.time.LocalDateTime.now(), 5)));
         Assert.assertThrows(RuntimeException.class,
-                () -> trips.getRecentTrips(5));
+                () -> trips.listTrips(org, TripWindow.recent(5)));
         Assert.assertThrows(RuntimeException.class,
-                () -> trips.getTripsForUser(Person.Id.from("u")));
+                () -> trips.listTripsForPerson(org, Person.Id.from("u")));
     }
 
     /** Null-input saves are refused with false, and a refused message write degrades to empty, not a 500. */

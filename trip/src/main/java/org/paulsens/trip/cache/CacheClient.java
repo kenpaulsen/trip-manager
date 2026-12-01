@@ -75,6 +75,14 @@ public interface CacheClient {
     List<String> getRangeByScore(
             String key, double minScore, double maxScore, boolean reverse, int limit);
 
+    /**
+     * {@link #getRangeByScore} with each member's score (ZRANGEBYSCORE WITHSCORES): an insertion-ordered map in
+     * the same order. What a merge across several sorted sets orders by, and what a rebuild's compare-and-set
+     * compares by value (a member's presence alone cannot show that its score changed). Empty on miss or error.
+     */
+    Map<String, Double> getScoredRange(
+            String key, double minScore, double maxScore, boolean reverse, int limit);
+
     /** Removes one member from a set. */
     boolean removeSetMember(String key, String member);
 

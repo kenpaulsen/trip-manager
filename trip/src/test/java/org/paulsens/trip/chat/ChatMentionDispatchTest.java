@@ -7,6 +7,7 @@ import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.paulsens.trip.action.PersonCommands;
+import org.paulsens.trip.action.TenancyFixtures;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
@@ -128,7 +129,7 @@ public class ChatMentionDispatchTest {
 
     private Trip trip(final String tripId, final Person.Id... people) throws java.io.IOException {
         final Trip built = Trip.builder().id(tripId).title("Rome 2027").people(List.of(people)).build();
-        Assert.assertTrue(DAO.getInstance().saveTrip(built));
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(built)));
         return built;
     }
 

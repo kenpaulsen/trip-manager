@@ -55,8 +55,8 @@ public class TripCommandsTest {
         mine.setOrgId(orgId);
         final Trip other = Trip.builder().title("Other Trip " + orgId).build();
         other.setOrgId(java.util.UUID.randomUUID().toString());
-        assertTrue(org.paulsens.trip.dynamo.DAO.getInstance().saveTrip(mine));
-        assertTrue(org.paulsens.trip.dynamo.DAO.getInstance().saveTrip(other));
+        assertTrue(org.paulsens.trip.dynamo.DAO.getInstance().saveTrip(TenancyFixtures.tenanted(mine)));
+        assertTrue(org.paulsens.trip.dynamo.DAO.getInstance().saveTrip(TenancyFixtures.tenanted(other)));
 
         final List<String> ids = asSiteAdmin().getTripsForOrg(orgId, 100).stream().map(Trip::getId).toList();
         assertTrue(ids.contains(mine.getId()));
@@ -105,7 +105,7 @@ public class TripCommandsTest {
                 .getTrip(trip.getId(), org.paulsens.trip.cache.Cached.NO).orElseThrow();
         uploaded.getPictures().add(new org.paulsens.trip.model.TripPicture("tripPictures/x/1", null, 960, 640,
                 "#102030"));
-        assertTrue(org.paulsens.trip.dynamo.DAO.getInstance().saveTrip(uploaded));
+        assertTrue(org.paulsens.trip.dynamo.DAO.getInstance().saveTrip(TenancyFixtures.tenanted(uploaded)));
 
         staleCopy.setDestination("  Assisi, Italy  ");
         staleCopy.setCountry("it");
@@ -140,7 +140,8 @@ public class TripCommandsTest {
     /** A stored trip may lack a start date; a list sorted on it must put that trip last, not throw. */
     @Test
     public void aPastTripWithNoStartDateSortsLastInsteadOfFailingTheList() throws java.io.IOException {
-        final Person.Id who = Person.Id.newInstance();
+        // A saved person: their trips are read from their own organizations, which a bare id has none of.
+        final Person.Id who = org.paulsens.trip.util.TestPeople.savedPerson("past").getId();
         final java.time.LocalDateTime now = java.time.LocalDateTime.now();
         final Trip older = pastTrip(who, now.minusDays(40), now.minusDays(30));
         final Trip undated = pastTrip(who, null, now.minusDays(5));
@@ -163,7 +164,7 @@ public class TripCommandsTest {
         trip.setOrgId(FakeData.CFPW_ORG_ID);
         trip.setStartDate(start);
         trip.setEndDate(end);
-        assertTrue(org.paulsens.trip.dynamo.DAO.getInstance().saveTrip(trip));
+        assertTrue(org.paulsens.trip.dynamo.DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         return trip;
     }
 
@@ -480,7 +481,8 @@ public class TripCommandsTest {
         legacy.setOrgId(FakeData.CFPW_ORG_ID);
         legacy.setFlyerUrl("www.example.org/2026 Holy Angels.pdf");
         legacy.setNonHostedTripUrl("example.org/register");
-        assertTrue(org.paulsens.trip.dynamo.DAO.getInstance().saveTrip(legacy), "Stored as the old editor allowed");
+        assertTrue(org.paulsens.trip.dynamo.DAO.getInstance().saveTrip(TenancyFixtures.tenanted(legacy)),
+                "Stored as the old editor allowed");
 
         final Trip copy = org.paulsens.trip.dynamo.DAO.getInstance()
                 .getTrip(legacy.getId(), org.paulsens.trip.cache.Cached.NO).orElseThrow();
@@ -505,7 +507,7 @@ public class TripCommandsTest {
         final Trip legacy = Trip.builder().title("Unreadable " + java.util.UUID.randomUUID()).build();
         legacy.setOrgId(FakeData.CFPW_ORG_ID);
         legacy.setFlyerUrl("www.example.org/legacy.pdf");
-        assertTrue(org.paulsens.trip.dynamo.DAO.getInstance().saveTrip(legacy));
+        assertTrue(org.paulsens.trip.dynamo.DAO.getInstance().saveTrip(TenancyFixtures.tenanted(legacy)));
         final TripCommands blind = new TripCommands(() -> new OrgCommands(() -> new Caller(Person.Id.from("admin"),
                 true, org.paulsens.trip.audit.AuditActor.system(), new PrivilegeCommands()))) {
             @Override
@@ -532,7 +534,7 @@ public class TripCommandsTest {
         final TripPicture stored = new TripPicture("tripPictures/fresh/1", null, 960, 640, "#102030");
         final TripPicture sent = new TripPicture("tripPictures/fresh/sent", null, 960, 640, "#203040");
         trip.getPictures().add(stored);
-        assertTrue(dao.saveTrip(trip));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
 
         final Trip copy = dao.getTrip(trip.getId(), Cached.NO).orElseThrow();
         copy.getPictures().clear();

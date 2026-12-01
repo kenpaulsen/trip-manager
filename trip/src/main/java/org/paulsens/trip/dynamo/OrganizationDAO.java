@@ -35,12 +35,15 @@ public class OrganizationDAO {
     private final JsonRows rows;
     private final Persistence persistence;
     private final PartitionScanCache<Organization> cache;
+    /** False in local mode, where the cache never rebuilds and so may hold only the rows saved since a clear. */
+    private final boolean rebuilds;
 
     protected OrganizationDAO(final ObjectMapper mapper, final Persistence persistence,
             final CacheClient cacheClient) {
         this.mapper = mapper;
         this.rows = new JsonRows(mapper);
         this.persistence = persistence;
+        this.rebuilds = CacheSupport.softRevalidateEnabled(cacheClient);
         this.cache = PartitionScanCache.<Organization>builder()
                 .cache(cacheClient)
                 .keyPrefix(CacheKeys.ORG_PREFIX)
@@ -92,8 +95,16 @@ public class OrganizationDAO {
         return cache.getOne(CacheKeys.ORG_PARTITION, id.getValue(), () -> pointReadOrganization(id));
     }
 
-    /** Every organization, unsorted -- the command layer orders for display. */
+    /**
+     * Every organization, unsorted (the command layer orders for display). Callers need the WHOLE registry (a
+     * trip list across every organization reads each one's keys), so where the cache cannot rebuild itself and
+     * is not marked complete (local mode after a cache clear, which a later save refills with that one row) the
+     * table is read instead ({@code isAuthoritative}).
+     */
     protected List<Organization> getOrganizations() {
+        if (!rebuilds && !cache.isAuthoritative()) {
+            return loadAllOrganizations();
+        }
         return cache.getPartition(CacheKeys.ORG_PARTITION);
     }
 

@@ -54,7 +54,7 @@ public class ModerationCommandsTest {
                 .endDate(LocalDateTime.now().plusDays(7))
                 .people(new ArrayList<>(List.of(author.getId(), reporter.getId())))
                 .build();
-        Assert.assertTrue(DAO.getInstance().saveTrip(trip));
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         chat = new ChatCommands(new ChatRateLimiter(new InMemoryCacheClient()));
         mail = Mockito.mock(MailCommands.class);
         photoChat = Mockito.mock(PhotoChatCommands.class);
@@ -172,7 +172,7 @@ public class ModerationCommandsTest {
                 .openToPublic(true).startDate(LocalDateTime.now().minusDays(20))
                 .endDate(LocalDateTime.now().minusDays(10)).people(new ArrayList<>(List.of(author.getId()))).build();
         listed.setOrgId(orgId);
-        Assert.assertTrue(DAO.getInstance().saveTrip(listed));
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(listed)));
         final String visible = "chat/" + listed.getId() + "/visible.jpg";
         final String hidden = "chat/" + listed.getId() + "/hidden.jpg";
         for (final String key : List.of(visible, hidden)) {

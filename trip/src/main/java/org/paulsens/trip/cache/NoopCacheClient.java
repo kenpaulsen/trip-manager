@@ -92,6 +92,12 @@ public final class NoopCacheClient implements CacheClient {
     }
 
     @Override
+    public Map<String, Double> getScoredRange(
+            final String key, final double minScore, final double maxScore, final boolean reverse, final int limit) {
+        return Map.of();
+    }
+
+    @Override
     public Set<String> getSetMembers(final String key) {
         return Set.of();
     }

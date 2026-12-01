@@ -393,7 +393,8 @@ public class ListingScopeTest {
         Assert.assertFalse(ListingScope.albumAcrossOrgs(overOptedOut, Set.of()), "never without the org's consent");
         Assert.assertFalse(ListingScope.sharedAcrossOrgsNow(overOptedOut));
         Assert.assertTrue(ListingScope.albumAcrossOrgs(overOptedOut, Set.of(optedOutOrg)), "its own member");
-        Assert.assertTrue(ListingScope.albumAcrossOrgs(orgless, Set.of()), "a legacy trip crosses no org");
+        Assert.assertFalse(ListingScope.albumAcrossOrgs(orgless, Set.of()),
+                "a trip with no organization belongs to nobody the caller is in, and has no consent to give");
         Assert.assertFalse(ListingScope.sharedAcrossOrgsNow(orgless));
         Assert.assertFalse(ListingScope.sharedAcrossOrgsNow(null));
     }
@@ -438,7 +439,8 @@ public class ListingScopeTest {
         Assert.assertFalse(ListingScope.listedAcrossOrgs(optedOut, List.of("some-other-org")));
         Assert.assertTrue(ListingScope.listedAcrossOrgs(optedOut, List.of(optedOutOrg)), "its own member");
         Assert.assertTrue(ListingScope.listedAcrossOrgs(allowed, List.of()), "discoverable: anyone");
-        Assert.assertTrue(ListingScope.listedAcrossOrgs(orgless, List.of()), "no organization: no tenancy to keep");
+        Assert.assertFalse(ListingScope.listedAcrossOrgs(orgless, List.of()),
+                "no organization: nobody's to show (every trip has one since 2026-12-01)");
         Assert.assertFalse(ListingScope.listedAcrossOrgs(ended, List.of()), "ended: not discoverable any more");
         Assert.assertTrue(ListingScope.listedAcrossOrgs(ended, List.of(allowed.getOrgId())), "but still its members'");
     }

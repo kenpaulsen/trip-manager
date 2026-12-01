@@ -198,11 +198,10 @@ public final class Trip implements Serializable {
     @Getter(AccessLevel.NONE)
     private List<String> tags;
     /**
-     * The {@link Organization} (tenancy boundary) offering this trip; null on legacy rows until the org
-     * migration backfills. While both exist, {@link #provider} is a denormalized DISPLAY string synced from
+     * The {@link Organization} (tenancy boundary) offering this trip: required, a save without one is refused
+     * ({@code TripDAO.saveTrip}, 2026-12-01). {@link #provider} is a denormalized DISPLAY string synced from
      * the org's name on save ({@code TripCommands.saveTrip}) for the public renderers
-     * ({@code pilgrimageRow.xhtml}); {@link #isCfpw()} keys on the org itself and only falls back to
-     * provider for org-less legacy rows.
+     * ({@code pilgrimageRow.xhtml}); {@link #isCfpw()} keys on the org itself.
      */
     @JsonProperty("orgId")
     private String orgId;
@@ -804,16 +803,14 @@ public final class Trip implements Serializable {
      * owning org's {@link Organization#getShortName() short name}, never by {@link #provider}: provider is a
      * display string re-synced from the org's full NAME on every save, and the production CFPW org is named
      * "Center for Peace West" -- keying recognition on provider silently dropped a trip from the CFPW badge
-     * and sidebar the first time it was re-saved after the org migration (2026-08). The provider compare
-     * remains only as the fallback for legacy rows that predate {@link #orgId}.
+     * and sidebar the first time it was re-saved after the org migration (2026-08). Every trip has an
+     * organization since 2026-12-01 ({@code TripDAO.saveTrip}), so there is no provider fallback any more: a trip
+     * whose organization cannot be read is not CFPW's.
      */
     @JsonIgnore
     public boolean isCfpw() {
         final Organization owner = getOrganization();
-        if (owner != null) {
-            return "CFPW".equalsIgnoreCase(owner.getShortName());
-        }
-        return "CFPW".equalsIgnoreCase(provider);
+        return owner != null && "CFPW".equalsIgnoreCase(owner.getShortName());
     }
 
     /** Whether this is an externally-hosted pilgrimage: registration happens at {@link #nonHostedTripUrl}. */

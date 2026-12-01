@@ -14,6 +14,7 @@ import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.CacheClient;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.dynamo.TripWindow;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.chat.ChatChannel;
@@ -283,7 +284,7 @@ public class ChatDigestSenderTest {
 
     @Test
     public void nobodyIsACandidateWhenThereAreNoTrips() {
-        Mockito.when(dao.getActiveTrips(ArgumentMatchers.any(), ArgumentMatchers.eq(Cached.NO)))
+        Mockito.when(dao.listTrips(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.eq(Cached.NO)))
                 .thenReturn(List.of());
 
         Assert.assertTrue(sender.candidates(Instant.now()).isEmpty());
@@ -298,15 +299,15 @@ public class ChatDigestSenderTest {
      */
     @Test
     public void theTripLookbackReachesWellPastTheEndOfATrip() {
-        Mockito.when(dao.getActiveTrips(ArgumentMatchers.any(), ArgumentMatchers.eq(Cached.NO)))
+        Mockito.when(dao.listTrips(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.eq(Cached.NO)))
                 .thenReturn(List.of());
 
         sender.candidates(Instant.now());
 
-        final org.mockito.ArgumentCaptor<LocalDateTime> cutoff =
-                org.mockito.ArgumentCaptor.forClass(LocalDateTime.class);
-        Mockito.verify(dao).getActiveTrips(cutoff.capture(), ArgumentMatchers.eq(Cached.NO));
-        Assert.assertTrue(cutoff.getValue().isBefore(LocalDateTime.now().minusDays(300)),
+        final org.mockito.ArgumentCaptor<TripWindow> window = org.mockito.ArgumentCaptor.forClass(TripWindow.class);
+        Mockito.verify(dao).listTrips(ArgumentMatchers.any(), window.capture(), ArgumentMatchers.eq(Cached.NO));
+        Assert.assertEquals(window.getValue().kind(), TripWindow.Kind.ACTIVE);
+        Assert.assertTrue(window.getValue().cutoff().isBefore(LocalDateTime.now().minusDays(300)),
                 "the cutoff must reach past any archiveAfterTripEndDays setting");
     }
 
@@ -333,7 +334,7 @@ public class ChatDigestSenderTest {
     }
 
     private void tripPipeline(final Trip trip, final ChatChannel chan, final ChatMembership member) {
-        Mockito.when(dao.getActiveTrips(ArgumentMatchers.any(), ArgumentMatchers.eq(Cached.NO)))
+        Mockito.when(dao.listTrips(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.eq(Cached.NO)))
                 .thenReturn(List.of(trip));
         Mockito.when(dao.getChatChannel(ArgumentMatchers.any(), ArgumentMatchers.eq(Cached.NO)))
                 .thenReturn(Optional.ofNullable(chan));

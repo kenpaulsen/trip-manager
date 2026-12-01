@@ -14,6 +14,7 @@ import org.paulsens.trip.action.ExpenseViews;
 import org.paulsens.trip.action.PersonCommands;
 import org.paulsens.trip.action.PhotoUploadBean;
 import org.paulsens.trip.action.PrivilegeCommands;
+import org.paulsens.trip.action.TenancyFixtures;
 import org.paulsens.trip.action.TransactionsCommands;
 import org.paulsens.trip.action.TripCommands;
 import org.paulsens.trip.cache.Cached;
@@ -46,7 +47,7 @@ public class ExpenseReportResourceTest extends ResourceTestSupport {
         FakeData.addFakeData();
         trip = Trip.builder().id(UUID.randomUUID().toString()).title("Api expense trip")
                 .startDate(LocalDateTime.of(2026, 9, 20, 8, 0)).build();
-        assertTrue(DAO.getInstance().saveTrip(trip));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
     }
 
     @BeforeMethod
@@ -117,7 +118,7 @@ public class ExpenseReportResourceTest extends ResourceTestSupport {
         final Person giver = Person.builder().first("Pat").last("Giver").build();
         assertTrue(DAO.getInstance().savePerson(giver));
         trip.getPeople().add(giver.getId());
-        assertTrue(DAO.getInstance().saveTrip(trip));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         final Response given = resource.createAdvance(trip.getId(), CSRF_OK, Map.of("type", "PARTICIPANT",
                 "amount", 40, "personIds", List.of(giver.getId().getValue()), "recordTransaction", true));
         assertOk(given);
@@ -135,7 +136,7 @@ public class ExpenseReportResourceTest extends ResourceTestSupport {
         final ExpenseReportResource api = resource(new ExpenseReportResource());
         final Trip own = Trip.builder().id(UUID.randomUUID().toString()).title("Rotate report")
                 .startDate(LocalDateTime.of(2026, 9, 20, 8, 0)).build();
-        assertTrue(DAO.getInstance().saveTrip(own));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(own)));
         final String id = own.getId();
         final byte[] photo = org.paulsens.trip.media.PhotoFixtures.jpeg(900, 600);
         final String receiptId = (String) ((Map<String, Object>) api.uploadReceipt(id, CSRF_OK, null, null,
@@ -181,7 +182,7 @@ public class ExpenseReportResourceTest extends ResourceTestSupport {
         signedInAsSiteAdmin(Person.Id.newInstance());
         final Trip own = Trip.builder().id(UUID.randomUUID().toString()).title("Rotate fail")
                 .startDate(LocalDateTime.of(2026, 9, 20, 8, 0)).build();
-        assertTrue(DAO.getInstance().saveTrip(own));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(own)));
         final org.paulsens.trip.model.MediaItem gone = new org.paulsens.trip.model.MediaItem(
                 UUID.randomUUID().toString(), "receipts/" + own.getId() + "/gone.jpg", "gone", null, "image/jpeg", 3,
                 org.paulsens.trip.action.ExpenseReceipts.slotFor(own.getId()), 0, LocalDateTime.now(), null, null,
@@ -198,7 +199,7 @@ public class ExpenseReportResourceTest extends ResourceTestSupport {
         final ExpenseReportResource api = resource(new ExpenseReportResource());
         final Trip own = Trip.builder().id(UUID.randomUUID().toString()).title("Wire report")
                 .startDate(LocalDateTime.of(2026, 9, 20, 8, 0)).build();
-        assertTrue(DAO.getInstance().saveTrip(own));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(own)));
         final String id = own.getId();
 
         assertError(api.submit(id, CSRF_OK), 400, ApiErrors.VALIDATION_FAILED);

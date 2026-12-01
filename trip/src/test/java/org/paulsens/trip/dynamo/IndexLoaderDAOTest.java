@@ -62,15 +62,16 @@ public class IndexLoaderDAOTest {
     public void aColdTripListingIsBuiltByScanningTheTable() throws Exception {
         final String tripId = "idx-trip-" + RandomData.genAlpha(8);
         final TripEventDAO events = new TripEventDAO(mapper, DynamoLocal.persistence());
-        final TripDAO writer = new TripDAO(mapper, DynamoLocal.persistence(), events);
-        final Trip trip = Trip.builder().id(tripId).title("Idx")
+        final TripDAO writer = new TripDAO(mapper, DynamoLocal.persistence(), events, (orgId, personId) -> true);
+        final Trip trip = Trip.builder().id(tripId).orgId("idx-org").title("Idx")
                 .startDate(LocalDateTime.now()).endDate(LocalDateTime.now().plusDays(3))
                 .people(List.of(Person.Id.from("idx-member"))).build();
         Assert.assertTrue(writer.saveTrip(trip));
 
-        final TripDAO reader = new TripDAO(mapper, DynamoLocal.persistence(), events, valkeyLike());
+        final TripDAO reader = new TripDAO(mapper, DynamoLocal.persistence(), events, valkeyLike(),
+                (orgId, personId) -> true);
 
-        Assert.assertTrue(reader.getRecentTrips(1_000).stream()
+        Assert.assertTrue(reader.listTrips(java.util.Set.of("idx-org"), TripWindow.recent(1_000)).stream()
                         .anyMatch(t -> tripId.equals(t.getId())),
                 "the cold listing must scan-build the trip index");
     }

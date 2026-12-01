@@ -77,6 +77,10 @@ public class InMemoryPersistence implements Persistence {
             // (pipeline run f3752b04). ScanCachedDAOTest fails for any scan-cached table missing here: it reads
             // through every DAO holding a PartitionScanCache, and counts them so that a new one cannot be left out.
             Map.entry(PrivilegesDAO.PRIVILEGE_TABLE, new TableKeys(PrivilegesDAO.NAME, null)),
+            // Trips too, since their lists are per-organization keys a rebuild reconciles against a scan
+            // (TripIndex): unregistered, the scan came back empty and the first rebuild on a real Valkey removed
+            // every listed trip (the container webtests, 2026-12-01).
+            Map.entry(TripDAO.TRIP_TABLE, new TableKeys("id", null)),
             Map.entry(ConfigDAO.CONFIG_TABLE, new TableKeys(ConfigDAO.NAME, null)),
             // Auth tokens (remember-me, API refresh/access) work fully in local mode (the webtest deletes
             // JSESSIONID and expects the cookie to restore the session), so the token rows need a real fake

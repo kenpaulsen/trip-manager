@@ -29,6 +29,7 @@ import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.content.ContentRenderer;
 import org.paulsens.trip.content.PageHtml;
 import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.dynamo.TripWindow;
 import org.paulsens.trip.i18n.Formats;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.BindingType;
@@ -48,6 +49,7 @@ import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.model.TripPageOptions;
 import org.paulsens.trip.site.ListingScope;
 import org.paulsens.trip.site.SiteContext;
+import org.paulsens.trip.util.PersonNames;
 import org.paulsens.trip.util.RichText;
 import org.paulsens.trip.util.Util;
 
@@ -73,9 +75,6 @@ public class TripCommands {
     public static final String ANY_LANGUAGE = "Any";
     /** How long a finished pilgrimage stays on the public landing page (user-set product rule). */
     private static final int PUBLIC_PAST_DAYS = 7;
-
-    /** How many times its cap an organization-filtered recent list fetches: {@link #tenantFilterWindow}. */
-    private static final int TENANT_FILTER_OVER_FETCH = 4;
 
     /**
      * Trips newest first, one with no start date LAST (as {@code TripDAO.TRIP_ORDER} puts it): a stored trip
@@ -204,20 +203,15 @@ public class TripCommands {
 
     /**
      * The org's {@code limit} latest-ending trips, in display order (by start), for its Trips page. View-gated
-     * like the page itself. Cut from the over-sized {@link #tenantFilterWindow}, and the cap keeps the
-     * latest-ending trips of that window (a plain {@code limit} on the start-ordered list kept the earliest).
-     * Legacy trips with no orgId never appear here (expected).
+     * like the page itself ({@link OrgSet.Need#VIEW_TRIPS}), and exact: read from the org's own index, so another
+     * organization's trips can neither crowd it nor appear in it.
      */
     public List<Trip> getTripsForOrg(final String orgId, final int limit) {
-        if (orgId == null || orgId.isBlank() || !orgSource.get().canViewOrgTrips(orgId)) {
-            return Collections.emptyList();
-        }
         // Deliberately NOT site-gated: the org's own trips page is keyed and gated by the org, and a site
         // admin opens it from the shared host's Organizations page; the page links each trip to the host
         // that reaches it (SiteCommands.hostFor) rather than this list going empty there.
-        return latestEnding(tenantFilterWindow(limit).stream()
-                .filter(trip -> orgId.equals(trip.getOrgId()))
-                .toList(), limit);
+        return listed(() -> OrgSet.one(orgId, orgSource.get(), OrgSet.Need.VIEW_TRIPS),
+                TripWindow.recent(limit));
     }
 
     /** Trip count for the org hub's card. Same gate as {@link #getTripsForOrg}. */
@@ -308,9 +302,23 @@ public class TripCommands {
             PageFeedback.warn(Text.get("feedback.tripCommands.moveUnchecked"));
             return false;
         }
+        if (!mayMoveBetweenOrgs(trip, judged, org)) {
+            PageFeedback.warn(Text.get("feedback.tripCommands.moveNeedsBothAdmins"));
+            return false;
+        }
         final LedgerMove ledgerMove = ledgerMoveOf(trip, judged, before.readable(), org);
         if (ledgerMove != null && ledgerMove.refused()) {
             PageFeedback.warn(Text.get("feedback.tripCommands.ledgerMoveRefused"));
+            return false;
+        }
+        // Last check before the write, so a refusal above never leaves anyone joined to an org the trip is not in;
+        // a join or trip write that fails after it takes back the joins it made.
+        final OrgCommands joiner = !changesOrg(trip, judged) ? null : (org == null) ? orgSource.get() : org;
+        final TripMoveJoins.Result joins = (joiner == null)
+                ? TripMoveJoins.Result.NONE : TripMoveJoins.joinRoster(trip, joiner);
+        if (joins.failed() != null) {
+            TripMoveJoins.undo(joiner, trip, joins.joined());
+            PageFeedback.warn(Text.get("feedback.tripCommands.moveJoinFailed", displayName(joins.failed())));
             return false;
         }
         // The marker is this method's alone: a moving trip carries it into the trip write (so a re-stamp that
@@ -330,6 +338,11 @@ public class TripCommands {
         final boolean tripSaved = PageSaves.saveOrGrowl(() -> DAO.getInstance().saveTrip(sortTripPeople(trip)),
                 () -> Text.get("feedback.tripCommands.errorSaving", trip.getId(), trip.getTitle()),
                 () -> Text.get("feedback.tripCommands.unableToSave", trip.getId(), trip.getTitle()), "trip");
+        // A false can come after the row was written (a failed index or event write): the joins then stay, or the
+        // trip's new org would hold travelers who are not its members.
+        if (TripMoveJoins.undoes(tripSaved, joins, trip)) {
+            TripMoveJoins.undo(joiner, trip, joins.joined());
+        }
         boolean result = tripSaved;
         if (tripSaved && ledgerMove != null) {
             result = ledgerMove.rowKeys().isEmpty() || restampLedger(trip, ledgerMove);
@@ -350,6 +363,46 @@ public class TripCommands {
             }
         }
         return result;
+    }
+
+    /**
+     * Whether this save may move the trip to another organization: always when it does not move it, else only for
+     * someone who manages BOTH organizations (a site admin does). The trip's organization is the tenancy boundary
+     * its roster, pages and books live inside, so a trip manager, or an admin of one side only, may not carry it
+     * across. REST asks the same before it gets here; the editor's organization field used to ask nothing. A legacy
+     * trip's first organization is a site administrator's to give, as over REST: it joins the whole roster.
+     */
+    private boolean mayMoveBetweenOrgs(final Trip trip, final Trip stored, final OrgCommands org) {
+        final boolean firstOrg = changesOrg(trip, stored) && Util.blankToNull(stored.getOrgId()) == null;
+        if (!movesOrg(trip, stored) && !firstOrg) {
+            return true;
+        }
+        final OrgCommands judge = (org == null) ? orgSource.get() : org;
+        if (firstOrg) {
+            return judge.isSiteAdmin();
+        }
+        return judge.canManageOrg(stored.getOrgId()) && judge.canManageOrg(trip.getOrgId());
+    }
+
+    /** Whether saving {@code trip} over {@code stored} moves it from one organization to another. */
+    private static boolean movesOrg(final Trip trip, final Trip stored) {
+        return stored != null && stored.getOrgId() != null && !stored.getOrgId().isBlank()
+                && !stored.getOrgId().equals(trip.getOrgId());
+    }
+
+    /**
+     * Whether saving {@code trip} over {@code stored} gives it an organization other than the stored one,
+     * including a legacy row's first: the case in which {@code TripDAO} judges the whole roster, not only who
+     * the save adds. Unlike {@link #movesOrg}, a stored row with no organization counts.
+     */
+    static boolean changesOrg(final Trip trip, final Trip stored) {
+        return stored != null
+                && !Objects.equals(Util.blankToNull(stored.getOrgId()), Util.blankToNull(trip.getOrgId()));
+    }
+
+    /** A person's display name for a message, or the bare id when they cannot be read. */
+    private static String displayName(final Person.Id id) {
+        return DAO.getInstance().getPerson(id, Cached.YES).map(PersonNames::display).orElse(id.getValue());
     }
 
     /**
@@ -1170,18 +1223,43 @@ public class TripCommands {
         return trip;
     }
 
-    /** The active trips this site reaches ({@link #reachesHere}). */
-    public List<Trip> getActiveTrips(final int pastDaysToCountAsActive) {
-        return here(activeTripsAnywhere(pastDaysToCountAsActive));
+    /**
+     * The health page's probe ({@code health.xhtml}): whether the trip lists are loaded in the shared cache, or one
+     * rebuild of them from the table succeeds. Never swallowed: a failure must fail the probe. It lists no trip, so
+     * it does not depend on which organizations the probe's host reaches.
+     */
+    public boolean tripListsReady() {
+        return DAO.getInstance().tripListsReady();
     }
 
-    /** Every active trip regardless of site: the raw index the site-scoped listings narrow themselves. */
-    private List<Trip> activeTripsAnywhere(final int pastDaysToCountAsActive) {
+    /** The active trips of the organizations this site reaches ({@link OrgSet#reachableHere}). */
+    public List<Trip> getActiveTrips(final int pastDaysToCountAsActive) {
+        return listed(OrgSet::reachableHere,
+                TripWindow.active(LocalDateTime.now().minus(pastDaysToCountAsActive, DAYS)));
+    }
+
+    /**
+     * {@code window}'s trips of {@code orgs}, cached; empty (logged) when the read fails, so a page that lists
+     * trips still renders.
+     */
+    private static List<Trip> listed(final Supplier<OrgSet> orgs, final TripWindow window) {
         try {
-            return DAO.getInstance().getActiveTrips(LocalDateTime.now().minus(pastDaysToCountAsActive, DAYS),
-                    Cached.YES);
+            return DAO.getInstance().listTrips(orgs.get(), window, Cached.YES);
         } catch (final RuntimeException ex) {
-            log.error("Failed to get active trips!", ex);
+            log.error("Failed to list trips", ex);
+            return Collections.emptyList();
+        }
+    }
+
+    /**
+     * {@code person}'s trips among {@code orgs}, cached; empty (logged) when the read fails. The set is built
+     * inside the guard: building it reads the organization registry, which can fail too.
+     */
+    private static List<Trip> listedFor(final Supplier<OrgSet> orgs, final Person.Id person) {
+        try {
+            return DAO.getInstance().listTripsForPerson(orgs.get(), person, Cached.YES);
+        } catch (final RuntimeException ex) {
+            log.error("Failed to list the trips of a person", ex);
             return Collections.emptyList();
         }
     }
@@ -1194,7 +1272,7 @@ public class TripCommands {
     public List<Trip> getMenuTrips(final int pastDaysToCountAsActive, final Person.Id userId,
             final boolean showAll) {
         final ListingScope scope = ListingScope.forSite();
-        return activeTripsAnywhere(pastDaysToCountAsActive).stream()
+        return getActiveTrips(pastDaysToCountAsActive).stream()
                 .filter(trip -> listsInMenu(trip, scope))
                 .toList();
     }
@@ -1400,9 +1478,9 @@ public class TripCommands {
         return publicTripsAnywhere().stream().filter(trip -> scope.listsSiteWide(trip.getOrgId())).toList();
     }
 
-    /** Every publicly-listed trip regardless of site: the raw index the site-scoped views narrow. */
+    /** Every publicly-listed trip of the orgs this site reaches: what the site-scoped views narrow further. */
     private List<Trip> publicTripsAnywhere() {
-        return activeTripsAnywhere(PUBLIC_PAST_DAYS).stream()
+        return getActiveTrips(PUBLIC_PAST_DAYS).stream()
                 .filter(trip -> Boolean.TRUE.equals(trip.getOpenToPublic()))
                 .sorted(Comparator.comparing(Trip::getStartDate,
                         Comparator.nullsLast(Comparator.naturalOrder())))
@@ -1618,13 +1696,14 @@ public class TripCommands {
      * first. Read only once the dialog has been opened ({@code viewScope.cloneOptsOpened}).
      */
     public List<RegOptionSource> regOptionSources(final Trip target) {
-        if (target == null || target.getOrgId() == null) {
+        if (target == null) {
             return List.of();
         }
         final Caller caller = callerSource.get();
         final List<RegOptionSource> found = new ArrayList<>();
         try {
-            for (final Trip trip : DAO.getInstance().getRecentTrips(OPTION_CLONE_WINDOW, Cached.YES)) {
+            for (final Trip trip : DAO.getInstance().listTrips(OrgSet.ofTrip(target, caller),
+                    TripWindow.recent(OPTION_CLONE_WINDOW), Cached.YES)) {
                 if (found.size() >= OPTION_CLONE_MAX) {
                     break;
                 }
@@ -1853,12 +1932,7 @@ public class TripCommands {
             final Person.Id userId, final boolean isAdmin, final int pastDaysStillActive, final int limit) {
         final LocalDateTime cutoff = LocalDateTime.now().minus(pastDaysStillActive, DAYS);
         if (isAdmin) {
-            try {
-                return here(DAO.getInstance().getInactiveTrips(cutoff, limit, Cached.YES));
-            } catch (final RuntimeException ex) {
-                log.error("Failed to get inactive trips!", ex);
-                return Collections.emptyList();
-            }
+            return listed(OrgSet::reachableHere, TripWindow.inactive(cutoff, limit));
         }
         return getTripsForUser(userId).stream()
                 .filter(trip -> trip.getEndDate() != null && trip.getEndDate().isBefore(cutoff))
@@ -1872,7 +1946,7 @@ public class TripCommands {
      * scan. Callers (e.g. XHTML dropdowns) pass the cap so it is configurable without a code change.
      */
     public List<Trip> getRecentTrips(final int limit) {
-        return here(recentTripsAnywhere(limit));
+        return listed(OrgSet::reachableHere, TripWindow.recent(limit));
     }
 
     /**
@@ -1969,8 +2043,8 @@ public class TripCommands {
      * those they manage or hold {@code peopleAdmin} in), in display order; a site admin gets {@link
      * #getRecentTrips}. For the admin person page's Registrations list, whose gate is per subject: an org's people
      * admin opening a member who also belongs to another organization read the titles of that organization's trips
-     * (owner decision 2026-11-14). Cut from {@link #tenantFilterWindow} like {@link #getTripsForOrg}, and
-     * site-gated like every list here. Nobody signed in, or a viewer with no such organization, gets nothing.
+     * (owner decision 2026-11-14). Read from those organizations' own indexes, exact like {@link #getTripsForOrg},
+     * and site-gated like every list here. Nobody signed in, or a viewer with no such organization, gets nothing.
      */
     public List<Trip> getRecentTripsInPeopleReach(final int limit) {
         final PeopleReach reach = PeopleReach.of(orgSource.get());
@@ -1980,9 +2054,8 @@ public class TripCommands {
         if (reach.isNone()) {
             return List.of();
         }
-        return latestEnding(here(tenantFilterWindow(limit)).stream()
-                .filter(trip -> reach.admits(trip.getOrgId()))
-                .toList(), limit);
+        return listed(() -> OrgSet.peopleReach(orgSource.get()).intersect(OrgSet.reachableHere()),
+                TripWindow.recent(limit));
     }
 
     /**
@@ -1995,7 +2068,9 @@ public class TripCommands {
      * whose link would open blank on this host, is not listed either. A null id (an empty page row) gets nothing.
      */
     public List<Trip> getTripsForUserInPeopleReach(final Person.Id userId) {
-        return here(getTripsForUserInPeopleReachOnAnySite(userId));
+        return userId == null ? List.of()
+                : listedFor(() -> OrgSet.peopleReach(orgSource.get()).intersect(OrgSet.reachableHere()),
+                        userId);
     }
 
     /**
@@ -2010,33 +2085,12 @@ public class TripCommands {
         if (userId == null) {
             return List.of();
         }
-        final PeopleReach reach = PeopleReach.of(orgSource.get());
-        return reach.isNone() ? List.of() : reach.filter(everyTripForUser(userId), Trip::getOrgId);
+        return listedFor(() -> OrgSet.peopleReach(orgSource.get()), userId);
     }
 
     /** Whether this request's site serves pages about {@code trip} ({@link #reachesHere}), for a page's links. */
     public boolean reachesThisSite(final Trip trip) {
         return trip != null && reachesHere(trip);
-    }
-
-    /**
-     * The {@code limit} trips that end last, kept in the list's display order (non-positive: all of them). The
-     * recency fetch arrives sorted by START date, so a plain {@code limit} would keep the earliest-starting
-     * trips of the over-fetched window rather than the most recent. A trip with no end date ranks as ending
-     * LAST (ongoing), as the recency index scores it ({@code TripDAO.NO_END_DATE}), so the cap never drops it
-     * first. Package-private for its test.
-     */
-    static List<Trip> latestEnding(final List<Trip> trips, final int limit) {
-        if (limit <= 0 || trips.size() <= limit) {
-            return trips;
-        }
-        final Set<String> kept = trips.stream()
-                .sorted(Comparator.comparing(Trip::getEndDate,
-                        Comparator.nullsLast(Comparator.<LocalDateTime>naturalOrder())).reversed())
-                .limit(limit)
-                .map(Trip::getId)
-                .collect(Collectors.toSet());
-        return trips.stream().filter(trip -> kept.contains(trip.getId())).toList();
     }
 
     /**
@@ -2052,26 +2106,6 @@ public class TripCommands {
     private static boolean holdsOnTrip(final Caller caller, final String privilege, final String tripId) {
         return privilege != null && PrivilegeCommands.TRIP_SCOPED_BASES.contains(privilege)
                 && caller.has(privilege, tripId);
-    }
-
-    /**
-     * The recent window an organization-filtered list is cut from: {@link #TENANT_FILTER_OVER_FETCH} times its
-     * {@code limit} (non-positive: every trip), before the site gate. The organization filter runs AFTER the
-     * recency index's cap, so a window of only {@code limit} would let one busy tenant's newer trips crowd
-     * another tenant's out of its own list.
-     */
-    private List<Trip> tenantFilterWindow(final int limit) {
-        return recentTripsAnywhere(limit * TENANT_FILTER_OVER_FETCH);
-    }
-
-    /** {@link #getRecentTrips} before the site gate -- for the org-keyed reads, which bound themselves. */
-    private List<Trip> recentTripsAnywhere(final int limit) {
-        try {
-            return DAO.getInstance().getRecentTrips(limit, Cached.YES);
-        } catch (final RuntimeException ex) {
-            log.error("Failed to get recent trips!", ex);
-            return Collections.emptyList();
-        }
     }
 
     /**
@@ -2120,11 +2154,6 @@ public class TripCommands {
 
     private static Trip hereOrBlank(final Trip trip) {
         return trip == null || !reachesHere(trip) ? Trip.builder().build() : trip;
-    }
-
-    /** {@code trips} narrowed to what this site reaches. */
-    private static List<Trip> here(final List<Trip> trips) {
-        return trips.stream().filter(TripCommands::reachesHere).toList();
     }
 
     public Trip getBoundTrip(final String id, final String bindingType) {
@@ -2289,18 +2318,25 @@ public class TripCommands {
                 .toList();
     }
 
+    /**
+     * The trips whose roster holds this person, among the organizations this site reaches and that the signed-in
+     * caller may read this person's trips in ({@link OrgSet#ofPerson}: all of the person's own for themselves,
+     * their household and a site admin; an org's staff only that org's).
+     */
     public List<Trip> getTripsForUser(final Person.Id userId) {
-        return here(everyTripForUser(userId));
+        return userId == null ? List.of()
+                : listedFor(() -> OrgSet.ofPerson(userId, listCaller()).intersect(OrgSet.reachableHere()),
+                        userId);
     }
 
-    /** The trips whose roster holds this person, on every site; empty (logged) when the read fails. */
-    private static List<Trip> everyTripForUser(final Person.Id userId) {
-        try {
-            return DAO.getInstance().getTripsForUser(userId, Cached.YES);
-        } catch (final RuntimeException ex) {
-            log.error("Failed to get trips for user!", ex);
-            return Collections.emptyList();
-        }
+    /**
+     * Who is reading a person's trips: this bean's caller, or off a Faces request (a REST call, session or bearer,
+     * where {@code Caller.current()} finds nobody) the caller the request itself is bound to. Never a CDI lookup,
+     * so a list read works wherever this bean is constructed.
+     */
+    private Caller listCaller() {
+        final Caller own = callerSource.get();
+        return (own != null && own.isAuthenticated()) ? own : Caller.bound();
     }
 
     public TripEvent getTripEvent(final String eventId) {

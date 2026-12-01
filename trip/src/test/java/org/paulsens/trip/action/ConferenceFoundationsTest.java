@@ -83,7 +83,7 @@ public class ConferenceFoundationsTest {
                 .regOptions(List.of(admission(), new RegistrationOption(9, "Hidden but required", "", false,
                         RegistrationOption.QuestionType.TEXT, true, null)))
                 .build();
-        assertTrue(dao.saveTrip(trip));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
 
         final Registration blank = new Registration(trip.getId(), me.getId());
         assertEquals(RegistrationCommands.missingAnswers(trip, blank), List.of("Admission"),
@@ -117,7 +117,7 @@ public class ConferenceFoundationsTest {
                 .startDate(LocalDateTime.now().plusDays(30)).endDate(LocalDateTime.now().plusDays(32))
                 .regOptions(List.of(paid, new RegistrationOption(2, "Diet", "", true))).build();
         trip.getCheckout().setOn(true);
-        assertTrue(dao.saveTrip(trip));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
         final RegistrationCommands commands = new RegistrationCommands(() -> callerFor(me));
         final String pid = me.getId().getValue();
 

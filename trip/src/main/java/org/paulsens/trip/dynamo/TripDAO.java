@@ -5,12 +5,16 @@ import java.io.IOException;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiPredicate;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.cache.CacheClient;
@@ -24,15 +28,20 @@ import org.paulsens.trip.model.Trip;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 
 /**
- * Trips are point entries: {@link #getTrip(String)} is a point read (cached). List queries -- active/inactive
- * menu, admin "all trips", and per-user trips -- are served by {@link TripIndex} (a date-scored sorted set plus a
- * person&rarr;trip reverse set), so there is no whole-table scan on the request path.
+ * Trips are point entries: {@link #getTrip(String)} is a point read (cached). Lists are served PER ORGANIZATION by
+ * {@link TripIndex} (a date-scored sorted set plus a person&rarr;trip set for each org), so there is no whole-table
+ * scan on the request path and no list that is not named by its organizations.
+ *
+ * <p>Two rules hold on every save, whoever the writer (owner, 2026-12-01): a trip belongs to an organization, and
+ * a person on its roster is a member of that organization ({@code org_members}). The roster-adding paths make the
+ * person a member first; a save that would put a non-member on the roster is refused.
  */
 @Slf4j
 public class TripDAO {
     private static final String ID = "id";
     private static final String CONTENT = "content";
-    private static final String TRIP_TABLE = "trips";
+    /** Package-visible so {@link InMemoryPersistence} can register the table for local mode. */
+    static final String TRIP_TABLE = "trips";
     /**
      * Display order for resolved trip lists (matches the pre-index whole-table cache ordering). A stored trip
      * may lack a start date, and sorts LAST rather than throwing: one undated row otherwise failed every list
@@ -51,20 +60,25 @@ public class TripDAO {
     private final CacheClient cacheClient;
     private final PointCache<Trip> cache;
     private final TripIndex index;
+    /** Whether a person is a member of an org: {@code org_members}, the membership source of truth. */
+    private final BiPredicate<String, Person.Id> isMember;
 
     protected TripDAO(
             final ObjectMapper mapper,
             final Persistence persistence,
-            final TripEventDAO tripEventDao) {
-        this(mapper, persistence, tripEventDao, new InMemoryCacheClient());
+            final TripEventDAO tripEventDao,
+            final BiPredicate<String, Person.Id> isMember) {
+        this(mapper, persistence, tripEventDao, new InMemoryCacheClient(), isMember);
     }
 
     protected TripDAO(
             final ObjectMapper mapper,
             final Persistence persistence,
             final TripEventDAO tripEventDao,
-            final CacheClient cacheClient) {
+            final CacheClient cacheClient,
+            final BiPredicate<String, Person.Id> isMember) {
         this.mapper = mapper;
+        this.isMember = isMember;
         this.rows = new JsonRows(mapper);
         this.persistence = persistence;
         this.tripEventDao = tripEventDao;
@@ -83,19 +97,49 @@ public class TripDAO {
                 .build();
     }
 
+    /**
+     * Saves the trip and its events. Refused (false, logged) for a trip with no organization, and for one whose
+     * roster would gain a person who is not a member of the trip's organization: every person this save adds, or
+     * the whole roster when the trip moves to another organization. A roster entry that was already there is not
+     * re-judged, so taking someone OFF a trip never fails on another traveler.
+     */
     protected Boolean saveTrip(final Trip trip) throws IOException {
+        if (trip.getOrgId() == null || trip.getOrgId().isBlank()) {
+            log.error("Refused to save trip {}: it has no organization", trip.getId());
+            return false;
+        }
         final Map<String, AttributeValue> map = new HashMap<>();
         map.put(ID, persistence.toStrAttr(trip.getId()));
         map.put(CONTENT, persistence.toStrAttr(mapper.writeValueAsString(trip)));
         // NOTE: trip + events are N independent putItems -- not atomic. Consciously unchanged by the cache port.
         try {
-            final boolean savedEvents = tripEventDao.saveAllTripEvents(trip);
-            // Fetch the prior version first so the index can diff the membership list (drop removed people).
+            // The stored version first: the index diffs the roster against it (and sees a move in its org), and
+            // the roster rule judges only what this save adds.
             final Trip prev = getTrip(trip.getId()).orElse(null);
+            final List<Person.Id> outsiders = nonMembersAdded(prev, trip);
+            if (!outsiders.isEmpty()) {
+                log.error("Refused to save trip {}: {} on its roster not a member of organization {}",
+                        trip.getId(), outsiders.size() == 1 ? "1 person is" : outsiders.size() + " people are",
+                        trip.getOrgId());
+                return false;
+            }
+            final boolean savedEvents = tripEventDao.saveAllTripEvents(trip);
             return putTripItem(map, prev, trip) && savedEvents;
         } catch (final RuntimeException ex) {
             return logSaveTripFailure(ex);
         }
+    }
+
+    /** The people this save puts on the roster (all of them on a move) who are not members of the trip's org. */
+    private List<Person.Id> nonMembersAdded(final Trip prev, final Trip trip) {
+        final Set<Person.Id> judged = new LinkedHashSet<>(trip.getPeople());
+        if (prev != null && Objects.equals(prev.getOrgId(), trip.getOrgId())) {
+            judged.removeAll(prev.getPeople());
+        }
+        return judged.stream()
+                .filter(Objects::nonNull)
+                .filter(person -> !isMember.test(trip.getOrgId(), person))
+                .toList();
     }
 
     private boolean putTripItem(
@@ -119,27 +163,30 @@ public class TripDAO {
         return cache.get(id, this::loadTripById);
     }
 
-    /** Active trips (endDate at/after {@code cutoff}), in display order. */
-    protected List<Trip> getActiveTrips(final LocalDateTime cutoff) {
-        return resolveTrips(index.activeTripIds(toEpochMillis(cutoff), 0), true);
+    /**
+     * The window's trips of these organizations: recent and active in display order, inactive newest first. Each
+     * org's window is exact, so the list never depends on the rest of the site.
+     */
+    protected List<Trip> listTrips(final Collection<String> orgIds, final TripWindow window) {
+        final List<String> ids = switch (window.kind()) {
+            case RECENT -> index.allTripIds(orgIds, window.limit());
+            case ACTIVE -> index.activeTripIds(orgIds, toEpochMillis(window.cutoff()), 0);
+            case INACTIVE -> index.inactiveTripIds(orgIds, toEpochMillis(window.cutoff()), window.limit());
+        };
+        return resolveTrips(ids, orgIds, window.kind() != TripWindow.Kind.INACTIVE);
     }
 
-    /** Up to {@code limit} most-recent inactive trips (endDate before {@code cutoff}), newest first. */
-    protected List<Trip> getInactiveTrips(final LocalDateTime cutoff, final int limit) {
-        return resolveTrips(index.inactiveTripIds(toEpochMillis(cutoff), limit), false);
+    /** Whether the trip lists are loaded, rebuilding them once if not ({@link TripIndex#ensureLoaded}). */
+    protected boolean tripListsReady() {
+        return index.ensureLoaded();
     }
 
-    /** The {@code limit} most-recently-ending trips (admin pickers), in display order; non-positive = no cap. */
-    protected List<Trip> getRecentTrips(final int limit) {
-        return resolveTrips(index.allTripIds(limit), true);
-    }
-
-    /** Trips the user is a member of, in display order. */
-    protected List<Trip> getTripsForUser(final Person.Id userId) {
-        if (userId == null) {
+    /** These organizations' trips whose roster holds {@code person}, in display order. */
+    protected List<Trip> listTripsForPerson(final Collection<String> orgIds, final Person.Id person) {
+        if (person == null) {
             return List.of();
         }
-        return resolveTrips(index.tripIdsForUser(userId.getValue(), 0), true);
+        return resolveTrips(index.tripIdsForUser(orgIds, person.getValue()), orgIds, true);
     }
 
     /**
@@ -167,12 +214,18 @@ public class TripDAO {
         return index.update(prevEntry, entryOf(trip), false);
     }
 
-    // Sequential point reads: each is a cache hit in the common case, and page renders that need many
-    // trips resolve them from one request thread -- the Phase 7 structured-concurrency pass may re-fan-out.
-    private List<Trip> resolveTrips(final List<String> ids, final boolean displayOrder) {
+    /**
+     * Sequential point reads: each is a cache hit in the common case, and page renders that need many trips resolve
+     * them from one request thread. A trip whose stored organization is not one of {@code orgIds} is dropped: an
+     * index entry can trail a direct database edit that moved the trip, and the boundary must hold even then.
+     */
+    private List<Trip> resolveTrips(final List<String> ids, final Collection<String> orgIds,
+            final boolean displayOrder) {
         final List<Trip> trips = new ArrayList<>();
         for (final String id : ids) {
-            cache.get(id, this::loadTripById).ifPresent(trips::add);
+            cache.get(id, this::loadTripById)
+                    .filter(trip -> trip.getOrgId() != null && orgIds.contains(trip.getOrgId()))
+                    .ifPresent(trips::add);
         }
         if (displayOrder) {
             trips.sort(TRIP_ORDER);
@@ -185,18 +238,19 @@ public class TripDAO {
         return rows.get(persistence, TRIP_TABLE, key, Trip.class);
     }
 
+    /**
+     * Every trip's index entry, from a STRONGLY consistent scan (docs/caching.md): a rebuild removes what its scan
+     * does not return, so a trip saved just before an eventually consistent scan could vanish from its org's lists.
+     */
     private List<TripIndex.Entry> loadAllEntries() {
-        return persistence.scanAll(b -> b.consistentRead(false).limit(1000).tableName(TRIP_TABLE).build())
-                .stream()
-                .map(it -> rows.parseItem(Trip.class, it))
-                .filter(trip -> trip != null)
+        return rows.scanAll(persistence, TRIP_TABLE, Trip.class).stream()
                 .map(TripDAO::entryOf)
                 .toList();
     }
 
     private static TripIndex.Entry entryOf(final Trip trip) {
         final Set<String> userIds = trip.getPeople().stream().map(Person.Id::getValue).collect(Collectors.toSet());
-        return new TripIndex.Entry(trip.getId(), toEpochMillis(trip.getEndDate()), userIds);
+        return new TripIndex.Entry(trip.getId(), trip.getOrgId(), toEpochMillis(trip.getEndDate()), userIds);
     }
 
     private static long toEpochMillis(final LocalDateTime dateTime) {

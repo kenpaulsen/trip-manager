@@ -48,7 +48,7 @@ public class ChatRosterTest {
                 .endDate(LocalDateTime.now().plusDays(7))
                 .people(new ArrayList<>(List.of(member)))
                 .build();
-        Assert.assertTrue(DAO.getInstance().saveTrip(trip), "test setup: save the trip");
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)), "test setup: save the trip");
     }
 
     private static String uniqueEmail(final String who) {

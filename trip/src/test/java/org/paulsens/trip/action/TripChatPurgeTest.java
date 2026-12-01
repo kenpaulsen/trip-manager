@@ -42,7 +42,7 @@ public class TripChatPurgeTest {
                 .endDate(LocalDateTime.now().plusDays(7))
                 .people(new ArrayList<>(List.of(rosterMember)))
                 .build();
-        Assert.assertTrue(DAO.getInstance().saveTrip(trip));
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         chat = new ChatCommands(new ChatRateLimiter(new InMemoryCacheClient()));
         actor = new AuditActor("purgetest@test", rosterMember.getValue());
     }

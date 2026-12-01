@@ -175,7 +175,12 @@ public class TripStaffCommandsTest {
     private static Trip savedTrip(final String orgId) throws IOException {
         final Trip saved = Trip.builder().title("Staff Trip " + unique()).build();
         saved.setOrgId(orgId);
-        assertTrue(DAO.getInstance().saveTrip(saved));
+        if (orgId == null || orgId.isBlank()) {
+            // Never stored: a save without an organization is refused (2026-12-01).
+            assertFalse(DAO.getInstance().saveTrip(saved), "a trip with no organization is refused");
+        } else {
+            assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(saved)));
+        }
         return saved;
     }
 

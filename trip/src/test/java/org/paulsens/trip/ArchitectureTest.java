@@ -152,6 +152,113 @@ public class ArchitectureTest {
                 definitions.toString());
     }
 
+    /**
+     * The files allowed to read EVERY organization's trips at once ({@code OrgSet.all} under a
+     * {@code SystemAuthority}; owner, 2026-12-01): the schedulers, Discover, account deletion and the migration
+     * CLIs, plus the two classes that define the rule. A new cross-org reader needs a deliberate entry here.
+     */
+    private static final List<String> CROSS_ORG_READERS = List.of(
+            "action/OrgSet.java",
+            "action/SystemAuthority.java",
+            "action/AccountDeletionCommands.java",
+            // A manager's delete of a family member is account deletion too: its guard must see every trip.
+            "action/FamilyCommands.java",
+            "chat/ChatDigestSender.java",
+            "reminder/ReminderScheduler.java",
+            "site/DiscoverIndex.java",
+            "migrate/HtmlCleanCli.java",
+            "migrate/NoteElFlattenCli.java");
+
+    /** Every spelling that reaches every organization: the set itself and each way to the authority it needs. */
+    private static final List<String> CROSS_ORG_NEEDLES = List.of("OrgSet.all(", "SystemAuthority.background(",
+            "SystemAuthority.discover(", "SystemAuthority.accountDeletion(", "SystemAuthority.siteAdmin(",
+            "OrgSet::all");
+
+    @Test
+    public void everyReadAcrossEveryOrganizationIsAllowListed() throws IOException {
+        final List<String> offenders = new ArrayList<>();
+        for (final Path source : mainSources()) {
+            final String path = source.toString().replace('\\', '/');
+            if (CROSS_ORG_READERS.stream().anyMatch(path::endsWith)) {
+                continue;
+            }
+            for (final String needle : CROSS_ORG_NEEDLES) {
+                offenders.addAll(linesMatching(source, needle));
+            }
+        }
+        Assert.assertEquals(offenders, List.of(), "a read of every organization's trips is the allow-listed "
+                + "exception (CROSS_ORG_READERS); list by OrgSet.one, ofTrip, ofPerson or reachableHere instead");
+    }
+
+    /** A stream filter keeping one organization's trips: {@code .filter(t -> o.equals(t.getOrgId()))}. */
+    private static final Pattern TRIP_LIST_ORG_FILTER = Pattern.compile(
+            "\\.filter\\(\\s*\\(?\\s*(?:final\\s+Trip\\s+)?(\\w+)\\s*\\)?\\s*->[^;]*"
+            + "(?:\\.equals\\(\\s*\\1\\.getOrgId\\(\\)\\s*\\)|\\b\\1\\.getOrgId\\(\\)\\.equals\\()");
+
+    /**
+     * A trip list filtered by its organization after the fact is the pattern this replaced (a site-wide window
+     * filtered in memory, which dropped an org's older trips and leaked whenever a reader forgot the filter). A
+     * list names its organizations ({@code DAO.listTrips} over an {@code OrgSet}); a per-trip check of one trip
+     * against another (the copy menus' "same organization") is not a list filter and is not matched.
+     */
+    @Test
+    public void noTripListIsFilteredByOrganizationInMemory() throws IOException {
+        final Pattern looped = Pattern.compile("for \\(final Trip (\\w+) : [^)]*\\)\\s*\\{\\s*if \\([^{]*"
+                + "(?:\\.equals\\(\\s*\\1\\.getOrgId\\(\\)\\s*\\)|\\b\\1\\.getOrgId\\(\\)\\.equals\\()");
+        final List<String> offenders = new ArrayList<>();
+        for (final Path source : mainSources()) {
+            final String code = codeOf(source);
+            for (final Pattern pattern : List.of(TRIP_LIST_ORG_FILTER, looped)) {
+                final Matcher hit = pattern.matcher(code);
+                while (hit.find()) {
+                    offenders.add(source + ": " + hit.group());
+                }
+            }
+        }
+        Assert.assertEquals(offenders, List.of(), "list trips through DAO.listTrips over an OrgSet, never a wider "
+                + "list filtered by getOrgId()");
+    }
+
+    @Test
+    public void theFilterPatternSeesTheOldShapes() {
+        Assert.assertTrue(TRIP_LIST_ORG_FILTER.matcher(".filter(trip -> orgId.equals(trip.getOrgId()))").find());
+        Assert.assertTrue(TRIP_LIST_ORG_FILTER.matcher(".filter(t -> t.getOrgId().equals(org))").find());
+        Assert.assertFalse(TRIP_LIST_ORG_FILTER.matcher(".filter(item -> Objects.equals(item.getOrgId(), o))").find(),
+                "a media item is not a trip list, and Objects.equals is not the shape");
+    }
+
+    /**
+     * {@code OrgSet} has no public constructor: the only way to name organizations to a trip list is a factory
+     * that checks the caller's authority first. {@code SystemAuthority} likewise.
+     */
+    @Test
+    public void anOrgSetIsOnlyEverBuiltByAPermissionCheckedFactory() throws Exception {
+        for (final Class<?> type : List.of(Class.forName("org.paulsens.trip.action.OrgSet"),
+                Class.forName("org.paulsens.trip.action.SystemAuthority"))) {
+            Assert.assertEquals(type.getConstructors().length, 0, type.getSimpleName() + ": no public constructor");
+            for (final java.lang.reflect.Constructor<?> ctor : type.getDeclaredConstructors()) {
+                Assert.assertTrue(java.lang.reflect.Modifier.isPrivate(ctor.getModifiers()),
+                        type.getSimpleName() + " constructors are private: " + ctor);
+            }
+        }
+    }
+
+    /** There is no site-wide trip list left: every DAO method that answers trips takes an OrgSet. */
+    @Test
+    public void everyDaoTripListTakesAnOrgSet() throws Exception {
+        final Class<?> orgSet = Class.forName("org.paulsens.trip.action.OrgSet");
+        int lists = 0;
+        for (final java.lang.reflect.Method method : Class.forName("org.paulsens.trip.dynamo.DAO").getMethods()) {
+            if (method.getReturnType() == List.class && method.getGenericReturnType().getTypeName()
+                    .equals("java.util.List<org.paulsens.trip.model.Trip>")) {
+                lists++;
+                Assert.assertTrue(List.of(method.getParameterTypes()).contains(orgSet),
+                        method.getName() + " lists trips without naming its organizations");
+            }
+        }
+        Assert.assertEquals(lists, 2, "listTrips and listTripsForPerson");
+    }
+
     /** The one file that may spell "trim, then null when blank": the rule's own home. */
     private static final String TRIM_TO_NULL_HOME = "util/Util.java";
 

@@ -76,8 +76,9 @@ LAST so a crash mid-cascade leaves a findable trip, and a re-run finishes the jo
    messages AND their send history (`trip_reminders`, the whole partition) go with the trip
    (`DAO.deleteRemindersForTrip`): no mail can follow a deleted trip, and the record of who was mailed is not
    kept past it (`docs/reminders.md`).
-8. **The trip row** -- `TripDAO.deleteTrip`: the item, its point-cache entry, and both `TripIndex` sorted
-   sets (`idx:trips`, `idx:person_trips` -- the previously dead `removed` branch of `TripIndex.update`).
+8. **The trip row** -- `TripDAO.deleteTrip`: the item, its point-cache entry, and its org's two `TripIndex`
+   sorted sets (`t1:o:{orgId}:idx:trips` and `:idx:person_trips`, the `removed` branch of `TripIndex.update`;
+   the org leaves the orgs set with its last trip, `docs/caching.md`).
 
 Audited as `AuditAction.TRIP_DELETE` (success with a per-table tally; refusals and failures as FAILURE).
 The `audit` rows targeting the trip are the one reference that stays -- append-only by IAM and by design,

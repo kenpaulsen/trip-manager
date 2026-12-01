@@ -852,7 +852,7 @@ public class OrgCommandsTest {
         final org.paulsens.trip.model.Trip trip = org.paulsens.trip.model.Trip.builder()
                 .id(java.util.UUID.randomUUID().toString()).title("Roles " + unique()).build();
         trip.setOrgId(owner.getId().getValue());
-        assertTrue(dao.saveTrip(trip));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
         return trip;
     }
 
@@ -1181,7 +1181,7 @@ public class OrgCommandsTest {
         final org.paulsens.trip.model.Trip trip = org.paulsens.trip.model.Trip.builder()
                 .title("Acme Trip " + unique()).build();
         trip.setOrgId(orgId);
-        assertTrue(dao.saveTrip(trip));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
         assertEquals(cmds.grantableTripBases(trip), List.of(PrivilegeCommands.TRIP_MGR));
         assertEquals(admin().grantableTripBases(trip), PrivilegeCommands.TRIP_SCOPED_BASES,
                 "Site admins are unfiltered");
@@ -1235,7 +1235,7 @@ public class OrgCommandsTest {
         final org.paulsens.trip.model.Trip trip = org.paulsens.trip.model.Trip.builder()
                 .title("Role Trip " + unique()).build();
         trip.setOrgId(orgId);
-        assertTrue(dao.saveTrip(trip));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
 
         assertTrue(realPrivs(orgAdmin).setTripRole(trip.getId(), manager.getId(),
                 PrivilegeCommands.TRIP_MGR, true), "An org admin assigns trip roles on their org's trips");
@@ -1254,7 +1254,7 @@ public class OrgCommandsTest {
         final org.paulsens.trip.model.Trip demo = org.paulsens.trip.model.Trip.builder().id("demo-" + unique())
                 .title("Demo " + unique()).build();
         demo.setOrgId(orgId);
-        assertTrue(dao.saveTrip(demo));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(demo)));
         assertFalse(admin().setTripRole(demo.getId(), manager.getId(), PrivilegeCommands.TRIP_FIN_ADMIN, true),
                 "a non-UUID trip id is refused, not thrown");
         assertTrue(realPrivs(orgAdmin).setTripRole(trip.getId(), manager.getId(),
@@ -1273,7 +1273,7 @@ public class OrgCommandsTest {
         final org.paulsens.trip.model.Trip trip = org.paulsens.trip.model.Trip.builder()
                 .title("Roster Trip " + unique()).build();
         trip.setOrgId(orgId);
-        assertTrue(dao.saveTrip(trip));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
         final OrgCommands cmds = realPrivs(orgAdmin);
 
         assertEquals(cmds.heldTripRoles(trip, manager.getId()), List.of(), "Nothing held yet");
@@ -1321,7 +1321,7 @@ public class OrgCommandsTest {
                 .title("Kind Trip " + unique()).build();
         trip.setOrgId(orgId);
         trip.setKind(org.paulsens.trip.model.TripKind.CONFERENCE);
-        assertTrue(dao.saveTrip(trip));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
         final OrgCommands cmds = realPrivs(orgAdmin);
 
         assertTrue(offers(cmds.tripRoleDefs(trip)), "A conference's Add Manager menu offers it");
@@ -1329,7 +1329,7 @@ public class OrgCommandsTest {
         assertTrue(cmds.setTripRole(trip.getId(), staff.getId(), PrivilegeCommands.CHECKIN_STAFF, true));
 
         trip.setKind(org.paulsens.trip.model.TripKind.PILGRIMAGE);
-        assertTrue(dao.saveTrip(trip));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
         assertFalse(offers(cmds.tripRoleDefs(trip)), "A pilgrimage's Add Manager menu does not");
         assertFalse(offers(admin().tripRoleDefs(trip)), "Not even for a site admin");
         final List<java.util.Map<String, String>> held = cmds.heldTripRoles(trip, staff.getId());
@@ -1369,7 +1369,7 @@ public class OrgCommandsTest {
         final org.paulsens.trip.model.Trip trip = org.paulsens.trip.model.Trip.builder()
                 .title("Picker Trip " + unique()).build();
         trip.setOrgId(orgId);
-        assertTrue(dao.saveTrip(trip));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
 
         final OrgCommands onPage = realPrivsOnPage(orgAdmin, trip);
         final List<Person> everyone = onPage.completeTripManagerCandidates("");
@@ -1403,17 +1403,11 @@ public class OrgCommandsTest {
         assertTrue(realPrivs(orgAdmin).setTripRole(trip.getId(), member.getId(),
                 PrivilegeCommands.TRIP_MGR, false), "A departed member's stale role is still removable");
 
-        // An org-less trip has no boundary: it is site-admin territory (grantableTripBases), and only
-        // there does the picker still search globally.
+        // There is no org-less trip to be site-admin territory any more: a save without an organization is
+        // refused (2026-12-01), whoever saves it.
         final org.paulsens.trip.model.Trip orgless = org.paulsens.trip.model.Trip.builder()
                 .title("Orgless Trip " + unique()).build();
-        assertTrue(dao.saveTrip(orgless));
-        assertTrue(listed(adminOnPage(orgless).completeTripManagerCandidates(outsider.getLast()),
-                outsider), "Site admins on an org-less trip fall back to the global search");
-        assertEquals(realPrivsOnPage(orgAdmin, orgless).completeTripManagerCandidates("").size(), 0,
-                "A non-site-admin cannot manage an org-less trip, so no candidates either");
-        assertTrue(admin().setTripRole(orgless.getId(), outsider.getId(),
-                PrivilegeCommands.TRIP_MGR, true), "No org, no membership requirement");
+        assertFalse(dao.saveTrip(orgless), "every trip belongs to an organization");
     }
 
     @Test
@@ -1432,14 +1426,14 @@ public class OrgCommandsTest {
                 .title("Removal Trip " + unique()).people(new java.util.ArrayList<>(List.of(member.getId())))
                 .build();
         acmeTrip.setOrgId(orgId);
-        assertTrue(dao.saveTrip(acmeTrip));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(acmeTrip)));
 
         assertTrue(realPrivs(orgAdmin).isOnAnyOrgTrip(orgId, member.getId()));
         assertFalse(realPrivs(orgAdmin).removeMember(orgId, member.getId()),
                 "A member on an org trip cannot be removed from the org");
 
         acmeTrip.getPeople().remove(member.getId());
-        assertTrue(dao.saveTrip(acmeTrip));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(acmeTrip)));
         assertFalse(realPrivs(orgAdmin).isOnAnyOrgTrip(orgId, member.getId()),
                 "An unrelated org's trips never block");
         assertTrue(realPrivs(orgAdmin).removeMember(orgId, member.getId()));
@@ -1467,7 +1461,7 @@ public class OrgCommandsTest {
                 .title("Mail Trip " + unique())
                 .people(new java.util.ArrayList<>(List.of(outsider.getId()))).build();
         acmeTrip.setOrgId(orgId);
-        assertTrue(dao.saveTrip(acmeTrip));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(acmeTrip)));
 
         final OrgCommands asSender = realPrivs(sender);
         assertTrue(asSender.canMail());

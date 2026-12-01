@@ -60,7 +60,9 @@ public class LedgerWriteInvariantsTest {
 
     private static Trip orglessTrip() throws IOException {
         final Trip trip = Trip.builder().id(UUID.randomUUID().toString()).title("No org").build();
-        Assert.assertTrue(DAO.getInstance().saveTrip(trip));
+        // Never stored: every trip has an organization (TripDAO refuses one without, 2026-12-01). A legacy row
+        // written behind the app reads exactly like this unknown id.
+        Assert.assertFalse(DAO.getInstance().saveTrip(trip), "a trip with no organization is refused");
         return trip;
     }
 

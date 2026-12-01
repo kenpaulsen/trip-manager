@@ -25,6 +25,7 @@ import org.paulsens.trip.content.OrgPageBootstrap;
 import org.paulsens.trip.content.StarterTemplates;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.PersonMatch;
+import org.paulsens.trip.dynamo.TripWindow;
 import org.paulsens.trip.i18n.ReaderLanguage;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.AuditAction;
@@ -47,7 +48,6 @@ import org.paulsens.trip.pay.StripeDomains;
 import org.paulsens.trip.security.ProcessorSecrets;
 import org.paulsens.trip.site.CustomDomains;
 import org.paulsens.trip.site.DomainProbe;
-import org.paulsens.trip.site.ListingScope;
 import org.paulsens.trip.site.SiteContext;
 import org.paulsens.trip.site.SiteUrls;
 import org.paulsens.trip.util.EmailAddresses;
@@ -74,6 +74,9 @@ import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedExce
 @Named("org")
 @ApplicationScoped
 public class OrgCommands {
+    /** How many of an org's latest trips bound an emailAdmin's recipients beside its members. */
+    private static final int MAIL_TRIP_WINDOW = 400;
+
     private final Supplier<Caller> callerSource;
     private final Supplier<MailCommands> mailSource;
     private final Supplier<SupportChatCommands> supportSource;
@@ -501,7 +504,7 @@ public class OrgCommands {
      *            the self-join paths pass the event that granted it, so a roster reviewer can tell a
      *            sign-up or a trip registration from an admin's add.
      */
-    private boolean writeMembership(final String orgId, final Person.Id personId, final String how) {
+    boolean writeMembership(final String orgId, final Person.Id personId, final String how) {
         final Caller current = caller();
         final Organization org = findOrganization(orgId);
         final Person person = DAO.getInstance().getPerson(personId, Cached.NO).orElse(null);
@@ -509,6 +512,9 @@ public class OrgCommands {
             return fail(Text.get("feedback.orgCommands.addFailed"), Text.get("feedback.orgCommands.unknownPerson"));
         }
         if (DAO.getInstance().getOrgMember(org.getId(), personId, Cached.NO).isPresent()) {
+            // Already a member: still make sure the person's own edge says so, since a person's trips are read
+            // from their orgIds (OrgSet.ofPerson) and a row with no edge would hide them.
+            ensureOrgEdge(person, org);
             return true;
         }
         try {
@@ -521,13 +527,18 @@ public class OrgCommands {
             return fail(Text.get("feedback.orgCommands.addFailed"),
                     Text.get("feedback.orgCommands.membershipFailed", ex.getMessage()));
         }
+        ensureOrgEdge(person, org);
+        audit(current, org, "Added " + describe(person) + " to organization '" + org.getName() + "'"
+                + (how == null ? "" : " (" + how + ")"));
+        return true;
+    }
+
+    /** The derived {@code Person.orgIds} edge of a membership, written when it is missing. */
+    private void ensureOrgEdge(final Person person, final Organization org) {
         if (!person.getOrgIds().contains(org.getId())) {
             person.getOrgIds().add(org.getId());
             savePersonOrWarn(person);
         }
-        audit(current, org, "Added " + describe(person) + " to organization '" + org.getName() + "'"
-                + (how == null ? "" : " (" + how + ")"));
-        return true;
     }
 
     /**
@@ -624,10 +635,9 @@ public class OrgCommands {
         final String orgId = org.getId().getValue();
         // Fresh, like every sweep that takes a person's standing away (AccountDeletionCommands.leaveTrips): a trip
         // this JVM's near cache has not heard of yet would otherwise keep the role this exists to strip.
-        for (final Trip trip : DAO.getInstance().getRecentTrips(0, Cached.NO)) {
-            if (orgId.equals(trip.getOrgId())) {
-                revokeTripRolesOn(priv, trip, personId);
-            }
+        for (final Trip trip : DAO.getInstance().listTrips(OrgSet.one(orgId, this, OrgSet.Need.MANAGE),
+                TripWindow.recent(0), Cached.NO)) {
+            revokeTripRolesOn(priv, trip, personId);
         }
     }
 
@@ -1508,11 +1518,12 @@ public class OrgCommands {
         }
         // Site-gated like every trip picker: the merge page resolves its pick through TripCommands.getTrip,
         // which answers blank for a trip this host does not reach (a hosted org's roster is mailed from
-        // the org's own host).
-        final List<Trip> recent = DAO.getInstance().getRecentTrips(limit, Cached.YES).stream()
-                .filter(trip -> ListingScope.reachable(trip.getOrgId()))
-                .toList();
-        if (caller().isSiteAdmin()) {
+        // the org's own host). Read from the orgs the caller may mail only, so each one's window is exact.
+        final Caller current = caller();
+        final OrgSet mailable = current.isSiteAdmin() ? OrgSet.reachableHere()
+                : OrgSet.reachableHere().filter(orgId -> OrgSet.Need.MAIL.allows(this, current, orgId));
+        final List<Trip> recent = DAO.getInstance().listTrips(mailable, TripWindow.recent(limit), Cached.YES);
+        if (current.isSiteAdmin()) {
             return recent;
         }
         return recent.stream().filter(trip -> canMailTrip(trip.getId())).toList();
@@ -2069,10 +2080,10 @@ public class OrgCommands {
         return mailAddr().composeFromAddress(name, local, domain, mergeMailDomains());
     }
 
+    /** The org's {@link #MAIL_TRIP_WINDOW} latest-ending trips, whose rosters an emailAdmin there may mail. */
     private List<Trip> orgTrips(final String orgId) {
-        return DAO.getInstance().getRecentTrips(400, Cached.YES).stream()
-                .filter(trip -> orgId.equals(trip.getOrgId()))
-                .toList();
+        return DAO.getInstance().listTrips(OrgSet.one(orgId, this, OrgSet.Need.MAIL),
+                TripWindow.recent(MAIL_TRIP_WINDOW), Cached.YES);
     }
 
     private static void addEmail(final java.util.Set<String> allowed, final String email) {
@@ -2144,8 +2155,9 @@ public class OrgCommands {
         if (orgId == null || orgId.isBlank() || personId == null) {
             return false;
         }
-        return DAO.getInstance().getTripsForUser(personId, Cached.YES).stream()
-                .anyMatch(trip -> orgId.equals(trip.getOrgId()));
+        // The org's own person index: one range read. Asked by an org manager (removeMember), the Need here.
+        return !DAO.getInstance().listTripsForPerson(OrgSet.one(orgId, this, OrgSet.Need.MANAGE), personId,
+                Cached.YES).isEmpty();
     }
 
     /**
@@ -2922,7 +2934,7 @@ public class OrgCommands {
         }
     }
 
-    private void savePersonOrWarn(final Person person) {
+    void savePersonOrWarn(final Person person) {
         if (!PersonCommands.getPersonCommands().savePerson(person)) {
             // The membership row (source of truth) is already written; resync heals the derived list later.
             log.warn("Org membership saved but Person.orgIds sync failed for {}", person.getId());
@@ -2953,11 +2965,11 @@ public class OrgCommands {
         return haystack != null && haystack.toLowerCase(Locale.ROOT).contains(lowerNeedle);
     }
 
-    private static String describe(final Person person) {
+    static String describe(final Person person) {
         return PersonNames.display(person) + " (" + person.getId().getValue() + ")";
     }
 
-    private boolean fail(final String summary, final String detail) {
+    boolean fail(final String summary, final String detail) {
         return PageFeedback.refuse(summary, detail);
     }
 

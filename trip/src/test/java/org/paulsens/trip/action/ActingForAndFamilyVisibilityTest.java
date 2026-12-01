@@ -99,7 +99,7 @@ public class ActingForAndFamilyVisibilityTest {
         final Trip trip = Trip.builder().id("fam-vis-" + RandomData.genAlpha(8)).title("Kid Trip")
                 .startDate(LocalDateTime.now().minusDays(2)).endDate(LocalDateTime.now().plusDays(8))
                 .people(List.of(kid.getId())).build();
-        assertTrue(dao.saveTrip(trip));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
 
         final ChatCommands chat = new ChatCommands();
         assertTrue(chat.isTripMember(trip.getId(), kid.getId()), "The kid is a plain roster member");
@@ -145,7 +145,7 @@ public class ActingForAndFamilyVisibilityTest {
         final Trip trip = Trip.builder().id("fam-tabs-" + RandomData.genAlpha(8)).title("Manager's Trip")
                 .startDate(LocalDateTime.now().minusDays(2)).endDate(LocalDateTime.now().plusDays(8))
                 .people(List.of(manager.getId())).build();
-        assertTrue(dao.saveTrip(trip));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
 
         assertTrue(new ChatCommands().isTripMember(trip.getId(), member.getId()),
                 "the chat's family rule still admits the member");

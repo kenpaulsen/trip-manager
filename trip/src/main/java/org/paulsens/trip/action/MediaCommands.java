@@ -26,6 +26,7 @@ import org.paulsens.trip.audit.AuditEventBuilder;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.dynamo.TripWindow;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.media.UploadType;
 import org.paulsens.trip.model.AuditAction;
@@ -413,7 +414,8 @@ public class MediaCommands {
     private List<TripAlbum> getHomeAlbums(final int windowDays, final int minPhotos, final ListingScope scope) {
         final LocalDateTime now = LocalDateTime.now();
         try {
-            return DAO.getInstance().getActiveTrips(now.minusDays(windowDays), Cached.YES).stream()
+            return DAO.getInstance().listTrips(OrgSet.reachableHere(), TripWindow.active(now.minusDays(windowDays)),
+                    Cached.YES).stream()
                     .filter(trip -> Boolean.TRUE.equals(trip.getOpenToPublic()))
                     .filter(trip -> scope.listsSiteWide(trip.getOrgId()))
                     .filter(trip -> trip.getStartDate() != null && !trip.getStartDate().isAfter(now))

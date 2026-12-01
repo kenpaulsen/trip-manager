@@ -293,13 +293,13 @@ public class MailAddressCommandsTest {
         assertNotNull(org);
         final Trip trip = savedTrip();
         trip.setOrgId(org.getId().getValue());
-        assertTrue(DAO.getInstance().saveTrip(trip));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         return trip;
     }
 
     private Trip savedTrip() throws IOException {
         final Trip trip = Trip.builder().title("Addr Trip " + unique()).build();
-        assertTrue(DAO.getInstance().saveTrip(trip));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         return trip;
     }
 

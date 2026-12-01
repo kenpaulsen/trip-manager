@@ -958,6 +958,13 @@ public class RegistrationCommands {
             PageFeedback.warn(Text.get("feedback.registrationCommands.lacksPermission", reg.getUserId().getValue()));
             return false;
         }
+        // On a roster means a member of the trip's organization (owner, 2026-12-01; TripDAO refuses anyone else):
+        // the same join filing the registration made, made again here, since an admin may confirm a row nobody
+        // filed through the join page, or one filed before the trip moved to its organization.
+        if (!orgSource.get().joinOnRegistration(trip, reg.getUserId())) {
+            PageFeedback.warn(Text.get("feedback.registrationCommands.notMadeMember"));
+            return false;
+        }
         final Registration confirmed = withTicket(reg.withStatus(Registration.Status.CONFIRMED));
         trip.getPeople().add(reg.getUserId());
         if (!saveRegistration(confirmed)) {

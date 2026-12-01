@@ -234,7 +234,13 @@ public class HotelUsageTest {
         final Trip trip = Trip.builder().id(UUID.randomUUID().toString()).title("Usage trip " + LodgingFixtures.next())
                 .startDate(CHECK_IN).endDate(CHECK_OUT).build();
         trip.setOrgId(tripOrgId);
-        assertTrue(DAO.getInstance().saveTrip(trip));
+        if (tripOrgId == null || tripOrgId.isBlank()) {
+            // Never stored: every trip has an organization (TripDAO refuses one without), but a row written behind
+            // the app's back still reaches HotelUsage, which must not fail over it.
+            assertFalse(DAO.getInstance().saveTrip(trip), "a trip with no organization is refused");
+        } else {
+            assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
+        }
         return trip;
     }
 

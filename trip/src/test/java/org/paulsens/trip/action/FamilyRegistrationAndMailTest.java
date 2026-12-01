@@ -50,7 +50,7 @@ public class FamilyRegistrationAndMailTest {
         final Person newcomer = savedPerson("new");
         final Trip trip = savedTrip();
         trip.getPeople().add(member.getId());
-        assertTrue(dao.saveTrip(trip));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
 
         assertEquals(RegistrationCommands.initialStatus(trip, member.getId()), Registration.Status.CONFIRMED);
         assertEquals(RegistrationCommands.initialStatus(trip, newcomer.getId()), Registration.Status.PENDING);
@@ -130,7 +130,7 @@ public class FamilyRegistrationAndMailTest {
         final Trip started = Trip.builder().id(UUID.randomUUID().toString()).title("Started")
                 .startDate(LocalDateTime.now().minusDays(1)).endDate(LocalDateTime.now().plusDays(5))
                 .build();
-        assertTrue(dao.saveTrip(started));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(started)));
         final Map<String, Registration> regs2 = new HashMap<>();
         final Map<String, Object> selected2 = new HashMap<>();
         regs2.put(kid.getId().getValue(), new Registration(started.getId(), kid.getId()));
@@ -327,7 +327,7 @@ public class FamilyRegistrationAndMailTest {
         final Trip trip = savedTrip();
         final Trip started = Trip.builder().id(UUID.randomUUID().toString()).title("Started")
                 .startDate(LocalDateTime.now().minusDays(1)).endDate(LocalDateTime.now().plusDays(4)).build();
-        assertTrue(dao.saveTrip(started));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(started)));
 
         final Map<String, Registration> regs = new HashMap<>();
         final Map<String, Object> selected = new HashMap<>();
@@ -390,7 +390,7 @@ public class FamilyRegistrationAndMailTest {
                 ArgumentMatchers.isNull(), ArgumentMatchers.eq("New Registration - Party Trip"),
                 ArgumentMatchers.contains(kid.getPreferredName()), ArgumentMatchers.any());
         org.mockito.Mockito.verify(mail).sendManagedTemplateForOrg(ArgumentMatchers.eq("registration-received"),
-                ArgumentMatchers.eq(""), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.eq(trip.getOrgId()), ArgumentMatchers.any(), ArgumentMatchers.any(),
                 ArgumentMatchers.eq(owner.getEmail()), ArgumentMatchers.eq("from@example.com"),
                 ArgumentMatchers.eq("reply@example.com"), ArgumentMatchers.isNull(),
                 ArgumentMatchers.any());
@@ -417,7 +417,7 @@ public class FamilyRegistrationAndMailTest {
         final Trip trip = Trip.builder().id(UUID.randomUUID().toString()).title("Party Trip")
                 .startDate(LocalDateTime.now().plusDays(30)).endDate(LocalDateTime.now().plusDays(40))
                 .build();
-        assertTrue(dao.saveTrip(trip));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
         return trip;
     }
 

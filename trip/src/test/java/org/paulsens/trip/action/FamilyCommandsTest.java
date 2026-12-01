@@ -186,7 +186,7 @@ public class FamilyCommandsTest {
         final Trip trip = Trip.builder().id("fam-trip-" + unique()).title("Fam Trip")
                 .startDate(LocalDateTime.now().plusDays(30)).endDate(LocalDateTime.now().plusDays(40))
                 .people(List.of(onTrip.getId())).build();
-        assertTrue(dao.saveTrip(trip));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
         assertTrue(dao.saveTransaction(new Transaction(hasTx.getId(), "grp-" + unique(),
                 Transaction.Type.Shared)));
 
@@ -753,7 +753,7 @@ public class FamilyCommandsTest {
         final Trip trip = Trip.builder().id("fam-trip-" + unique()).title("Fam Trip")
                 .startDate(LocalDateTime.now().plusDays(30)).endDate(LocalDateTime.now().plusDays(40))
                 .people(List.of(kid.getId())).build();
-        assertTrue(dao.saveTrip(trip));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
         final FamilyCommands.FamilyResult blocked = commands.deleteFamilyMemberOutcome(kid.getId());
         assertEquals(blocked.code(), FamilyCommands.FamilyResult.HAS_HISTORY);
         assertEquals(blocked.message(), "Cannot delete: " + commands.deleteBlockReason(kid.getId()),

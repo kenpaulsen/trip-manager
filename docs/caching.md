@@ -170,6 +170,52 @@ bounded (16 at once). Measured 2026-11-24 on a local 3-shard cluster (180 ids): 
 GETs 0.9 ms, one MGET 1.0 ms -- the cluster client splits an MGET into one command per hash slot anyway, so it buys
 nothing, and no single command came near the 10 ms slow-log threshold (server-side max 113 us).
 
+## The trip lists, per organization
+
+Every trip list is read from `TripIndex`, kept PER ORGANIZATION (owner, 2026-12-01: "this data should be stored
+by org"). The `trips` table is unchanged (PK `id`); the boundary is in the cache keys every list reads:
+
+| Key | Shape |
+|---|---|
+| `t1:o:{orgId}:idx:trips` | ZSET tripId, score = end date epoch millis (no end date = far future) |
+| `t1:o:{orgId}:idx:person_trips` | lex ZSET `personId|tripId` |
+| `t1:idx:orgtrips:orgs` | SET of every org that has index keys, plus one epoch member (the drop detector) |
+| `t1:idx:orgtrips:loaded` | the ONE loaded marker for every org |
+
+- **The only way to list trips** is `DAO.listTrips(OrgSet, TripWindow, Cached)` and
+  `DAO.listTripsForPerson(OrgSet, Person.Id, Cached)`. `OrgSet` (in `action/`) has no public constructor: its
+  factories check the caller first (`one(org, caller, Need)`, `ofTrip`, `ofPerson`, `reachableHere`, `all` under a
+  `SystemAuthority`). A read across several orgs reads each org's key and merges by end date; each org gives at
+  most the window's limit, so the answer is exact and does not grow with the site. Resolving ids drops any trip
+  whose stored org is not one the set names, so a stale entry can never leak across orgs.
+- **Why the orgs set is required.** Under one marker, an org with no trips has no keys and must read as empty.
+  But one org's key can also go on its own (eviction, `GC_TTL`, a hand clear). A missing key is trusted as empty
+  only for an org the set does not name; for one it names, the read rebuilds, as a missing marker does. Every org
+  key keeps a sentinel member, so "present but empty" is never mistaken for lost, and an org whose last trip
+  leaves is taken out of the set (only while its key is still there).
+- **Rebuild.** A missing marker or a lost key is answered from ONE strongly consistent scan (`JsonRows.scanAll`),
+  grouped by org, and written back under the refresh lock. Past `INDEX_SOFT_TTL` the same scan runs in the
+  background. Both are the compare-and-set above (scores compared by value: `CacheClient.getScoredRange`), with the
+  epoch member telling a drop from a removal; a trip the scan finds in org B that the snapshot holds in org A is a
+  move seen by the rebuild. A row with no organization is skipped and logged at ERROR: it is listed nowhere.
+- **Write-through** (`TripIndex.update`) sees a move from the stored row's org (`TripDAO.saveTrip` reads it before
+  it writes): out of the old org's two keys, into the new org's. A failed write is logged at WARN and healed by the
+  next rebuild. `TripDAO.saveTrip` refuses a trip with no organization, and one whose roster GAINS a person who is
+  not a member of the trip's org (`org_members`; the whole roster on a move), since `OrgSet.ofPerson` reads a
+  person's trips from their own orgs. `TripCommands.saveTrip` (the editor and REST) therefore joins the roster to
+  the new org before a move's write (owner, 2026-12-01). Every save re-adds the whole roster to the person index,
+  so an entry lost since the last save (a local-mode cache clear, where nothing rebuilds) comes back.
+- **Invalidation**: the `TRIP` scope clears `t1:trip:`, every `t1:o:` key, the orgs set and the marker. There is
+  no per-org clear: with one marker, a partial clear would read as "loaded and empty". The index range reads stay
+  off the near cache.
+- **Health**: `health.xhtml` asks `trip.tripListsReady()` (the marker, or one rebuild), never a list.
+- **Deploying it (and rolling back)**: the old build writes only the retired site-wide keys and the new one only
+  the per-org keys, so during the blue/green overlap a save on the old task misses the index the new task already
+  built (and the reverse after a rollback). Once traffic has shifted, and again after any rollback, clear the
+  `TRIP` scope (admin Settings, "Clear caches"); the next read rebuilds from the table.
+- **Local mode** fills by write-through only (`FakeData` seeds through `DAO.saveTrip`, orgs and memberships
+  first), and never rebuilds.
+
 ## The bulkhead
 
 `ValkeyCacheClient` holds **two** Lettuce clients over the same URI: the foreground connection
@@ -204,11 +250,13 @@ session login is the only auth mechanism the API has today.
   (`CacheSupport`) because a rebuild against empty `FakeData` loaders would wipe seeded data.
 - Local mode on a REAL Valkey (`trip.cache.local.useConfigured`, the pipeline's integration test) keeps
   `softRevalidate` ON, so the scan caches rebuild against `InMemoryPersistence`, and a rebuild removes what its
-  scan does not return. Every table behind a `PartitionScanCache` must therefore be registered in
-  `InMemoryPersistence.TABLES`: privileges and config were not, every scan of them came back empty, and the
-  first full read removed every seeded role (pipeline run f3752b04, 2026-11-13). `ScanCachedDAOTest` fails for
-  any scan-cached table missing from `TABLES`: it reads through every DAO that holds a `PartitionScanCache`, and
-  fails as well when a DAO in `org.paulsens.trip.dynamo` holds one that it does not read through.
+  scan does not return. Every table a rebuild reconciles against a scan (each `PartitionScanCache`, and the
+  trips' `TripIndex`) must therefore be registered in `InMemoryPersistence.TABLES`: privileges and config were
+  not, every scan of them came back empty, and the first full read removed every seeded role (pipeline run
+  f3752b04, 2026-11-13); trips were not either, and the first trip-list read unlisted every seeded trip.
+  `ScanCachedDAOTest` fails for any such table missing from `TABLES`: it reads through every DAO that holds a
+  `PartitionScanCache` or a `TripIndex`, and fails as well when a DAO in `org.paulsens.trip.dynamo` holds one that
+  it does not read through.
 - The near cache is deliberately NOT wrapped around `InMemoryCacheClient`.
 - Pub/sub works in-process; the invalidation broadcast is a no-op with one JVM (and skipped via the
   per-JVM origin id anyway). `DAO.invalidate` still clears, so the endpoint behaves.

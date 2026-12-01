@@ -19,11 +19,14 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.action.IsoCountries;
+import org.paulsens.trip.action.OrgSet;
+import org.paulsens.trip.action.SystemAuthority;
 import org.paulsens.trip.api.dto.DiscoverTripDto;
 import org.paulsens.trip.api.dto.MediaItemDto;
 import org.paulsens.trip.api.mapper.DiscoverTripMapper;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.dynamo.TripWindow;
 import org.paulsens.trip.model.Language;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Trip;
@@ -254,8 +257,13 @@ public final class DiscoverIndex {
      */
     private static List<Trip> candidateTrips() {
         final LocalDateTime today = LocalDate.now().atStartOfDay();
-        final List<Trip> trips = new ArrayList<>(DAO.getInstance().getActiveTrips(today, Cached.YES));
-        trips.addAll(DAO.getInstance().getInactiveTrips(today, ENDED_WINDOW, Cached.YES));
+        // Every organization, under Discover's own authority (docs/discover-tenancy-review.md): the one listing
+        // that crosses organizations on purpose, and ListingScope.discoverable decides per trip below. Two range
+        // reads per organization, each exact.
+        final OrgSet everyOrg = OrgSet.all(SystemAuthority.discover());
+        final List<Trip> trips = new ArrayList<>(DAO.getInstance().listTrips(everyOrg, TripWindow.active(today),
+                Cached.YES));
+        trips.addAll(DAO.getInstance().listTrips(everyOrg, TripWindow.inactive(today, ENDED_WINDOW), Cached.YES));
         return trips;
     }
 

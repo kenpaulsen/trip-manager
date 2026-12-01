@@ -40,7 +40,7 @@ public class ChatAlbumAccessTest {
         trip = Trip.builder().id(UUID.randomUUID().toString()).title("Album access")
                 .people(new ArrayList<>(List.of(TRAVELER))).build();
         trip.setOpenToPublic(false);
-        Assert.assertTrue(DAO.getInstance().saveTrip(trip));
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
     }
 
     private MediaItem row(final String name, final long minutesAgo, final boolean hidden) {

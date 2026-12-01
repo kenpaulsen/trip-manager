@@ -20,6 +20,7 @@ import org.paulsens.trip.content.OrgPageBootstrap;
 import org.paulsens.trip.content.PageVersions;
 import org.paulsens.trip.content.V2PageBootstrap;
 import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.dynamo.TripWindow;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.Config;
 import org.paulsens.trip.model.MediaItem;
@@ -262,10 +263,11 @@ public class PageStylesheets {
             }
             return pages;
         }
-        final List<Trip> trips = fresh ? DAO.getInstance().getRecentTrips(0, Cached.NO)
-                : DAO.getInstance().getRecentTrips(TRIP_WINDOW, Cached.YES);
+        final OrgSet itsOrg = OrgSet.one(org, orgs, OrgSet.Need.MEDIA);
+        final List<Trip> trips = fresh ? DAO.getInstance().listTrips(itsOrg, TripWindow.recent(0), Cached.NO)
+                : DAO.getInstance().listTrips(itsOrg, TripWindow.recent(TRIP_WINDOW), Cached.YES);
         for (final Trip trip : trips) {
-            if (org.equals(trip.getOrgId()) && trip.pageOrNull() != null
+            if (trip.pageOrNull() != null
                     && names(item, trip.pageOrNull().getStylesheetUrl())) {
                 pages.add(trip.getTitle());
             }

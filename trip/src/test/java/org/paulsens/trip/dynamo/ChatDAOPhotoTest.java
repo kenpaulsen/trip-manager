@@ -6,6 +6,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import org.paulsens.trip.action.TenancyFixtures;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.chat.ChatNudgeRegistry;
 import org.paulsens.trip.model.Person;
@@ -291,7 +292,7 @@ public class ChatDAOPhotoTest {
                 .endDate(LocalDateTime.now().plusDays(7))
                 .people(new ArrayList<>(List.of(ANN, BOB)))
                 .build();
-        Assert.assertTrue(dao.saveTrip(trip));
+        Assert.assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
         return tripId;
     }
 

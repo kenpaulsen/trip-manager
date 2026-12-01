@@ -91,6 +91,12 @@ abstract class ForwardingCacheClient implements CacheClient {
     }
 
     @Override
+    public Map<String, Double> getScoredRange(
+            final String key, final double minScore, final double maxScore, final boolean reverse, final int limit) {
+        return delegate.getScoredRange(key, minScore, maxScore, reverse, limit);
+    }
+
+    @Override
     public boolean removeSetMember(final String key, final String member) {
         return delegate.removeSetMember(key, member);
     }

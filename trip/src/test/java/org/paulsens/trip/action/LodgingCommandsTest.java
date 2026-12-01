@@ -84,7 +84,7 @@ public class LodgingCommandsTest {
                 .startDate(CHECK_IN).endDate(CHECK_OUT.plusDays(2))
                 .people(new ArrayList<>(List.of(ada.getId(), bob.getId(), cy.getId()))).build();
         trip.setOrgId(orgId);
-        assertTrue(DAO.getInstance().saveTrip(trip));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
     }
 
     // ------------------------------------------------------------------ gates
@@ -113,7 +113,7 @@ public class LodgingCommandsTest {
         assertFalse(scoped.isGlobalLodgingAdmin());
         final Trip elsewhere = Trip.builder().title("Elsewhere").build();
         elsewhere.setOrgId(Organization.Id.newInstance().getValue());
-        assertTrue(DAO.getInstance().saveTrip(elsewhere));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(elsewhere)));
         assertFalse(scoped.canManageTripLodging(elsewhere.getId()), "...but not another org's trip");
 
         final Person manager = savedGuest("Mgr");
@@ -862,7 +862,7 @@ public class LodgingCommandsTest {
         // An offer may point at a non-LODGING event (warned, allowed).
         final Trip edit = DAO.getInstance().getTrip(trip.getId(), Cached.NO).orElseThrow();
         final String busId = edit.addTripEvent(TripEvent.Type.GROUND, "Bus", "", CHECK_IN, CHECK_IN.plusHours(2));
-        assertTrue(DAO.getInstance().saveTrip(edit));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(edit)));
         final OfferForm onBus = admin.offerFormFor(trip.getId(), null);
         onBus.setName("On the bus");
         onBus.setAccommodationId(stay.accId());
@@ -885,7 +885,7 @@ public class LodgingCommandsTest {
         final Trip theirs = Trip.builder().id(java.util.UUID.randomUUID().toString()).title("Theirs")
                 .startDate(CHECK_IN).endDate(CHECK_OUT).people(new ArrayList<>(List.of(bob.getId()))).build();
         theirs.setOrgId(other.getId().getValue());
-        assertTrue(DAO.getInstance().saveTrip(theirs));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(theirs)));
         final OfferForm theirOffer = admin.offerFormFor(theirs.getId(), null);
         theirOffer.setName("Their double");
         theirOffer.setAccommodationId(sharedId);
@@ -1153,7 +1153,7 @@ public class LodgingCommandsTest {
                 .startDate(CHECK_IN).endDate(CHECK_OUT.plusDays(2))
                 .people(new ArrayList<>(List.of(guest.getId(), mate.getId()))).build();
         hotelTrip.setOrgId(orgId);
-        assertTrue(DAO.getInstance().saveTrip(hotelTrip));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(hotelTrip)));
         final Stay stay = stay(true, hotelTrip);
         final Person hotelier = savedGuest("Hotelier");
         LodgingFixtures.makeOperator(hotelier, stay.accId());
@@ -1167,7 +1167,7 @@ public class LodgingCommandsTest {
         final Trip other = Trip.builder().id(java.util.UUID.randomUUID().toString()).title("Not theirs")
                 .startDate(CHECK_IN).endDate(CHECK_OUT).build();
         other.setOrgId(orgId);
-        assertTrue(DAO.getInstance().saveTrip(other));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(other)));
         assertFalse(hotel.canAssignRooms(other.getId()), "their hotel is not in play on that trip");
         assertFalse(hotel.canAssignAt(other.getId(), stay.accId()));
 
@@ -1320,14 +1320,14 @@ public class LodgingCommandsTest {
                 .startDate(CHECK_IN).endDate(CHECK_OUT.plusDays(2))
                 .people(new ArrayList<>(List.of(rey.getId()))).build();
         own.setOrgId(orgId);
-        assertTrue(DAO.getInstance().saveTrip(own));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(own)));
         final Stay stay = stay(true, own);
 
         // Her flight lands the day after the group checks in, so it falls INSIDE the hotel event.
         final Trip saved = DAO.getInstance().getTrip(own.getId(), Cached.NO).orElseThrow();
         final String flightId = saved.addTripEvent(TripEvent.Type.FLIGHT, "Late flight", "",
                 CHECK_IN.plusDays(1).minusHours(3), CHECK_IN.plusDays(1).minusHours(1));
-        assertTrue(DAO.getInstance().saveTrip(saved));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(saved)));
         final TripCommands trips = new TripCommands();
         assertTrue(trips.updateEventParticipants(DAO.getInstance().getTrip(own.getId(), Cached.NO).orElseThrow(),
                 flightId, List.of(rey.getId()), List.of()));
@@ -1363,7 +1363,7 @@ public class LodgingCommandsTest {
                 .regOptions(List.of(new RegistrationOption(1, "Diet & <img src=x onerror=alert(1)>", "", true)))
                 .build();
         own.setOrgId(orgId);
-        assertTrue(DAO.getInstance().saveTrip(own));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(own)));
         final Registration reg = new Registration(own.getId(), pat.getId());
         reg.getOptions().put("1", "<i>None</i>");
         assertTrue(saveRegistration(reg));
@@ -1396,7 +1396,7 @@ public class LodgingCommandsTest {
                         new RegistrationOption(4, "Shirt size", "", true)))
                 .build();
         own.setOrgId(orgId);
-        assertTrue(DAO.getInstance().saveTrip(own));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(own)));
         final Stay stay = stay(true, own);
         final Registration reg = new Registration(own.getId(), pat.getId());
         reg.getOptions().put("1", "Vegetarian");
@@ -1493,7 +1493,7 @@ public class LodgingCommandsTest {
         final Person newcomer = savedGuest("Hana");
         final Trip roster = DAO.getInstance().getTrip(own.getId(), Cached.NO).orElseThrow();
         roster.getPeople().add(newcomer.getId());
-        assertTrue(DAO.getInstance().saveTrip(roster));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(roster)));
         final PlacementForm form = admin.placementFormFor(own.getId(), stay.accId(), newcomer.getId().getValue(),
                 stay.r102());
         assertNull(form.getOfferId(), "two options: the dialog makes you choose");
@@ -1876,7 +1876,7 @@ public class LodgingCommandsTest {
         final Person third = savedGuest("Wren");
         final Trip roster = DAO.getInstance().getTrip(ours.getId(), Cached.NO).orElseThrow();
         roster.getPeople().add(third.getId());
-        assertTrue(DAO.getInstance().saveTrip(roster));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(roster)));
         assertEquals(admin.createReservations(ours.getId(), form(ours, stay, third, CHECK_IN, CHECK_OUT)), 1);
         final Reservation thirdRes = admin.activeReservationsFor(ours.getId(), third.getId()).get(0);
         final AssignOutcome over = admin.assignRoom(ours.getId(), thirdRes.getId().getValue(), stay.r101(),

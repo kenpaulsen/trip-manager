@@ -13,6 +13,7 @@ import org.mockito.Mockito;
 import org.paulsens.trip.action.Caller;
 import org.paulsens.trip.action.ExpenseReceipts;
 import org.paulsens.trip.action.PrivilegeCommands;
+import org.paulsens.trip.action.TenancyFixtures;
 import org.paulsens.trip.action.TestCallers;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.Cached;
@@ -53,7 +54,7 @@ public class ExpenseReceiptServletTest {
         FakeData.initFakeData();
         final Trip trip = Trip.builder().id(UUID.randomUUID().toString()).title("Receipts")
                 .startDate(LocalDateTime.of(2026, 9, 20, 8, 0)).people(new ArrayList<>()).build();
-        assertTrue(DAO.getInstance().saveTrip(trip));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         tripId = trip.getId();
         final ExpenseReceipts receipts = new ExpenseReceipts(TestCallers::siteAdmin);
         pdfId = receipts.store(tripId, null, PDF, "Cash advance \"slip\".pdf").mediaId();

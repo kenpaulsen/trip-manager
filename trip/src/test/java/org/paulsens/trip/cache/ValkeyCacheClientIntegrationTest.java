@@ -206,33 +206,59 @@ public class ValkeyCacheClientIntegrationTest {
     }
 
     @Test
-    public void tripIndexBuildsFromScanThenServesAndReconciles() {
+    public void scoredRangeCarriesTheScoresInOrder() {
+        final String key = "t1:test:scored:" + System.nanoTime();
+        assertTrue(client.addScoredEntries(key, Map.of("a", 300.0d, "b", 100.0d, "c", 200.0d)));
+        assertEquals(new java.util.ArrayList<>(client.getScoredRange(key, Double.NEGATIVE_INFINITY,
+                Double.POSITIVE_INFINITY, false, 0).entrySet()),
+                List.of(Map.entry("b", 100.0d), Map.entry("c", 200.0d), Map.entry("a", 300.0d)));
+        assertEquals(List.copyOf(client.getScoredRange(key, 150.0d, Double.POSITIVE_INFINITY, true, 1).keySet()),
+                List.of("a"));
+        assertTrue(client.getScoredRange(key + ":missing", 0, 1, false, 0).isEmpty());
+        client.removeKey(key);
+    }
+
+    @Test
+    public void tripIndexBuildsFromScanThenServesAndReconcilesPerOrg() {
         final long now = System.currentTimeMillis();
         final long day = 86_400_000L;
-        // u1 on both trips; u2 only on the past trip.
+        final String orgA = "it-org-a-" + System.nanoTime();
+        final String orgB = "it-org-b-" + System.nanoTime();
+        // u1 on both of A's trips; u2 only on the past one; B holds one trip of u1's.
         final List<TripIndex.Entry> live = new java.util.ArrayList<>(List.of(
-                new TripIndex.Entry("future", now + 10 * day, Set.of("u1")),
-                new TripIndex.Entry("past", now - 10 * day, Set.of("u1", "u2"))));
+                new TripIndex.Entry("future", orgA, now + 10 * day, Set.of("u1")),
+                new TripIndex.Entry("past", orgA, now - 10 * day, Set.of("u1", "u2")),
+                new TripIndex.Entry("other", orgB, now + 5 * day, Set.of("u1"))));
         final AtomicInteger scans = new AtomicInteger();
         final TripIndex index = TripIndex.builder()
                 .cache(client)
                 .softTtl(Duration.ofHours(24))
                 .loader(CountingLoaders.supplier(scans, () -> List.copyOf(live)))
                 .build();
+        index.invalidate();
         // Cold: first query builds from the "scan" and answers.
-        assertEquals(index.activeTripIds(now, 0), List.of("future"));
+        assertEquals(index.activeTripIds(List.of(orgA), now, 0), List.of("future"));
         assertEquals(scans.get(), 1, "cold query builds once");
-        assertEquals(index.inactiveTripIds(now, 0), List.of("past"));
-        assertEquals(index.allTripIds(0), List.of("future", "past"));
+        assertEquals(index.inactiveTripIds(List.of(orgA), now, 0), List.of("past"));
+        assertEquals(index.allTripIds(List.of(orgA), 0), List.of("future", "past"));
+        assertEquals(index.allTripIds(List.of(orgA, orgB), 0), List.of("future", "other", "past"));
         assertEquals(scans.get(), 1, "subsequent queries served from the built index, no re-scan");
-        // Reverse index
-        assertEquals(Set.copyOf(index.tripIdsForUser("u1", 0)), Set.of("future", "past"));
-        assertEquals(index.tripIdsForUser("u2", 0), List.of("past"));
-        // Write-through: drop u2 from "past"; reverse index reflects it without a rebuild.
-        index.update(new TripIndex.Entry("past", now - 10 * day, Set.of("u1", "u2")),
-                new TripIndex.Entry("past", now - 10 * day, Set.of("u1")), false);
-        assertEquals(index.tripIdsForUser("u2", 0), List.of());
-        assertEquals(index.tripIdsForUser("u1", 0).size(), 2);
+        assertEquals(Set.copyOf(index.tripIdsForUser(List.of(orgA), "u1")), Set.of("future", "past"));
+        assertEquals(index.tripIdsForUser(List.of(orgB), "u1"), List.of("other"));
+        // Write-through: drop u2 from "past"; the person index reflects it without a rebuild.
+        index.update(new TripIndex.Entry("past", orgA, now - 10 * day, Set.of("u1", "u2")),
+                new TripIndex.Entry("past", orgA, now - 10 * day, Set.of("u1")), false);
+        assertEquals(index.tripIdsForUser(List.of(orgA), "u2"), List.of());
+        // A move: "future" from A to B.
+        index.update(new TripIndex.Entry("future", orgA, now + 10 * day, Set.of("u1")),
+                new TripIndex.Entry("future", orgB, now + 10 * day, Set.of("u1")), false);
+        assertEquals(index.allTripIds(List.of(orgA), 0), List.of("past"));
+        assertEquals(Set.copyOf(index.tripIdsForUser(List.of(orgB), "u1")), Set.of("future", "other"));
+        // A lost key whose org the set still names is rebuilt, never read as empty.
+        client.removeKey(CacheKeys.orgTripsByDate(orgB));
+        live.set(0, new TripIndex.Entry("future", orgB, now + 10 * day, Set.of("u1")));
+        assertEquals(index.allTripIds(List.of(orgB), 0), List.of("future", "other"));
+        assertEquals(scans.get(), 2, "the lost key costs one rebuild");
         index.invalidate();
     }
 

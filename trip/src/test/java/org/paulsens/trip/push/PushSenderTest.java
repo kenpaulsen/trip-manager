@@ -13,6 +13,7 @@ import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import org.paulsens.trip.action.ChatCommands;
 import org.paulsens.trip.action.ConfigCommands;
+import org.paulsens.trip.action.TenancyFixtures;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.CacheClient;
 import org.paulsens.trip.cache.CacheKeys;
@@ -260,7 +261,7 @@ public class PushSenderTest {
                 .endDate(LocalDateTime.now().plusDays(14))
                 .people(new ArrayList<>(List.of(people)))
                 .build();
-        Assert.assertTrue(DAO.getInstance().saveTrip(trip));
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         return trip.getId();
     }
 

@@ -14,6 +14,7 @@ import org.mockito.Mockito;
 import org.paulsens.trip.cache.CacheClient;
 import org.paulsens.trip.cache.InMemoryCacheClient;
 import org.paulsens.trip.cache.PartitionScanCache;
+import org.paulsens.trip.cache.TripIndex;
 import org.paulsens.trip.model.Config;
 import org.paulsens.trip.model.MediaItem;
 import org.paulsens.trip.model.Privilege;
@@ -51,7 +52,7 @@ public class ScanCachedDAOTest {
 
     /**
      * A rebuild removes a cached row its scan does not return, so the scan has to see a row written a moment
-     * ago: all seven loaders behind a scan cache ask for a strongly consistent scan. The engines the tests
+     * ago: all eight loaders behind a scan cache ask for a strongly consistent scan. The engines the tests
      * run on are always consistent, so only the requests can show it.
      */
     @Test
@@ -60,7 +61,8 @@ public class ScanCachedDAOTest {
 
         Assert.assertEquals(scans.stream().map(ScanRequest::tableName).toList(),
                 List.of("privs", "config", MediaDAO.MEDIA_TABLE, TemplateDAO.TEMPLATES_TABLE,
-                        ContentDAO.CONTENT_TABLE, OrganizationDAO.ORG_TABLE, LodgingDAO.ACCOMMODATIONS_TABLE));
+                        ContentDAO.CONTENT_TABLE, OrganizationDAO.ORG_TABLE, LodgingDAO.ACCOMMODATIONS_TABLE,
+                        TripDAO.TRIP_TABLE));
         Assert.assertTrue(scans.stream().allMatch(scan -> Boolean.TRUE.equals(scan.consistentRead())),
                 "every one of them is consistent: " + scans);
     }
@@ -81,8 +83,8 @@ public class ScanCachedDAOTest {
 
     /**
      * The two checks above see only the DAOs {@link #scansOfEveryScanCachedDao} reads through, so a new DAO
-     * holding a {@code PartitionScanCache} that is not added there would pass both unread. Counting the scan
-     * caches the package declares makes leaving one out fail here instead.
+     * holding a {@code PartitionScanCache} (or a {@code TripIndex}) that is not added there would pass both
+     * unread. Counting the scan caches the package declares makes leaving one out fail here instead.
      */
     @Test
     public void everyScanCacheInThePackageIsReadByTheseChecks() throws Exception {
@@ -100,10 +102,15 @@ public class ScanCachedDAOTest {
         new ContentDAO(mapper, store, valkeyLike()).getContentForSection("home");
         new OrganizationDAO(mapper, store, valkeyLike()).getOrganizations();
         new LodgingDAO(mapper, store, valkeyLike()).getAccommodations();
+        new TripDAO(mapper, store, new TripEventDAO(mapper, store), valkeyLike(), (org, person) -> true)
+                .tripListsReady();
         return store.scans;
     }
 
-    /** The PartitionScanCache fields declared by the main (not test) classes of this package. */
+    /**
+     * The scan-reconciled caches (a PartitionScanCache, or the trips' TripIndex) declared by the main (not test)
+     * classes of this package.
+     */
     private static long scanCacheFieldsInThisPackage() throws Exception {
         final Path root = Path.of(InMemoryPersistence.class.getProtectionDomain().getCodeSource().getLocation()
                 .toURI());
@@ -117,7 +124,8 @@ public class ScanCachedDAOTest {
             final String simple = file.getFileName().toString().replace(".class", "");
             final Class<?> type = Class.forName(pkg + "." + simple, false, InMemoryPersistence.class.getClassLoader());
             count += Arrays.stream(type.getDeclaredFields())
-                    .filter(field -> field.getType() == PartitionScanCache.class).count();
+                    .filter(field -> field.getType() == PartitionScanCache.class
+                            || field.getType() == TripIndex.class).count();
         }
         return count;
     }

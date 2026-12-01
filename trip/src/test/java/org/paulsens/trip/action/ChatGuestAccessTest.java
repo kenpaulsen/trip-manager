@@ -51,7 +51,7 @@ public class ChatGuestAccessTest {
                 .endDate(LocalDateTime.now().plusDays(14))
                 .people(new ArrayList<>(List.of(rosterMember)))
                 .build();
-        Assert.assertTrue(DAO.getInstance().saveTrip(trip));
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         chat = new ChatCommands(new ChatRateLimiter(new InMemoryCacheClient()));
         actor = new AuditActor("guesttest@test", rosterMember.getValue());
     }
@@ -282,7 +282,7 @@ public class ChatGuestAccessTest {
                 .startDate(LocalDateTime.now()).endDate(LocalDateTime.now().plusDays(3))
                 .people(new ArrayList<>())
                 .build();
-        Assert.assertTrue(DAO.getInstance().saveTrip(other));
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(other)));
 
         // A participant of the requested trip: the fallback trip is overridden.
         Assert.assertEquals(chat.tripForChatPage(other, tripId, rosterMember).getId(), tripId);

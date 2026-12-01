@@ -116,7 +116,7 @@ public class AlbumPhotoSourceTest {
         }
 
         @Override
-        protected List<Trip> candidateTrips(final Caller who) {
+        protected List<Trip> candidateTrips(final Caller who, final OrgSet orgs) {
             return List.copyOf(trips.values());
         }
 

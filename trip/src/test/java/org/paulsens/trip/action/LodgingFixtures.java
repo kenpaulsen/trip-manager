@@ -152,7 +152,7 @@ public final class LodgingFixtures {
         final Trip trip = Trip.builder().id(UUID.randomUUID().toString()).title(title)
                 .startDate(checkIn).endDate(checkOut.plusDays(2)).people(ids).build();
         trip.setOrgId(orgId);
-        Assert.assertTrue(DAO.getInstance().saveTrip(trip));
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         return trip;
     }
 

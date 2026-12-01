@@ -219,7 +219,10 @@ public class FamilyCommands {
     }
 
     private String historyBlock(final Person.Id memberId) {
-        if (!DAO.getInstance().getTripsForUser(memberId, Cached.NO).isEmpty()) {
+        // Every organization, not the member's own (OrgSet.ofPerson reads the derived Person.orgIds edge, which
+        // can lag org_members): a refusal must not miss a trip. It is account deletion's authority.
+        if (!DAO.getInstance().listTripsForPerson(OrgSet.all(SystemAuthority.accountDeletion()), memberId,
+                Cached.NO).isEmpty()) {
             return Text.get("feedback.familyCommands.hasRegistrations");
         }
         if (!DAO.getInstance().getTransactions(memberId, Cached.NO).isEmpty()) {

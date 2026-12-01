@@ -86,7 +86,8 @@ Guard rails:
   trip, and the command re-checks every one of them. The button's ajax MUST render something
   (`update=":form:growl"`): `update="@none"` makes PrimeFaces skip the render phase entirely, growl's
   `autoUpdate` included, so a server-only refusal (a duplicate address) looks like a dead button.
-- Managers may DELETE only a member with zero trips (`getTripsForUser` -- the registration proxy) and
+- Managers may DELETE only a member with zero trips (`DAO.listTripsForPerson` over the member's own orgs --
+  the registration proxy) and
   zero transactions (soft-deleted ones count). Anything with history needs an admin **unlink**
   (Manage People, type-"remove" challenge validated server-side), blocked when the remaining family
   would keep no manager (2+ members) or no member with a valid email.

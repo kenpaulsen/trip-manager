@@ -49,7 +49,7 @@ public class TodoWorkflowTest {
         final Trip trip = trips.createTrip();
         trip.setOrgId(FakeData.CFPW_ORG_ID);
         trip.setPeople(List.of(members));
-        Assert.assertTrue(trips.saveTrip(trip));
+        Assert.assertTrue(trips.saveTrip(TenancyFixtures.tenanted(trip)));
         awaitStoreSettled();
         return trip;
     }

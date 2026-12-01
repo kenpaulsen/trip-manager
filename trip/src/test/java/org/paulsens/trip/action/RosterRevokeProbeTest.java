@@ -17,7 +17,9 @@ public class RosterRevokeProbeTest {
                 .email("probe." + RandomData.genAlpha(8) + "@example.com").build();
         Assert.assertTrue(DAO.getInstance().savePerson(who));
         final Trip trip = Trip.builder().title("Probe " + RandomData.genAlpha(6)).build();
-        Assert.assertTrue(DAO.getInstance().saveTrip(trip));
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
+        // A trip role goes to a member of the trip's organization only.
+        TenancyFixtures.members(trip.getOrgId(), List.of(who.getId()));
         final OrgCommands org = new OrgCommands(() -> new Caller(Person.Id.from("admin-p"), true,
                 new AuditActor("a@t", "admin"), new PrivilegeCommands()));
 

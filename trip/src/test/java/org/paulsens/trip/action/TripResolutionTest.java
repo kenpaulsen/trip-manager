@@ -48,7 +48,7 @@ public class TripResolutionTest {
         // The builder defaults openToPublic to TRUE, which would make every test trip joinable by anyone and
         // turn the "sees nothing" cases into "joins something".
         trip.setOpenToPublic(false);
-        Assert.assertTrue(trips.saveTrip(trip));
+        Assert.assertTrue(trips.saveTrip(TenancyFixtures.tenanted(trip)));
         return trip;
     }
 

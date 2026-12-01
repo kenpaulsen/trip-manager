@@ -299,6 +299,11 @@ public class ChatCommands {
         return family != null && family.getMemberIds().stream().anyMatch(trip.getPeople()::contains);
     }
 
+    /** The trips whose roster holds {@code personId}, in their own organizations ({@link OrgSet#ofPerson}). */
+    private List<Trip> tripsOf(final Person.Id personId) {
+        return dao().listTripsForPerson(OrgSet.ofPerson(personId, Caller.bound()), personId, Cached.NO);
+    }
+
     /**
      * Everyone whose trips this person's chat list must include besides their own: the whole family, plus
      * legacy {@code managedUsers} for persons not yet migrated into a family. Never contains the person.
@@ -2689,11 +2694,11 @@ public class ChatCommands {
         // list that trip too -- and a guest's channel is reachable through no trip of theirs at all, only
         // through the person:{id} reverse rows. The canRead filter below is what drops a removed guest.
         final Map<String, Trip> byId = new java.util.LinkedHashMap<>();
-        for (final Trip trip : dao().getTripsForUser(personId, Cached.NO)) {
+        for (final Trip trip : tripsOf(personId)) {
             byId.put(trip.getId(), trip);
         }
         for (final Person.Id relativeId : householdOf(personId)) {
-            for (final Trip trip : dao().getTripsForUser(relativeId, Cached.NO)) {
+            for (final Trip trip : tripsOf(relativeId)) {
                 byId.putIfAbsent(trip.getId(), trip);
             }
         }

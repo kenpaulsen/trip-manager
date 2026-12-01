@@ -47,25 +47,28 @@ public class SiteReachTest {
         FakeData.addFakeData();
         // Kevin (user3) is the one person on the seeded Acme trip's roster, and on faketrip's too.
         kevin = DAO.getInstance().getPersonByEmail("user3@example.com", Cached.NO).getId();
-        // Self-healing (the webtest ensure-idiom): the org seed runs once per store, but a test earlier in
-        // the suite can clear the trip rows; re-seeding the one fixture trip this class is about keeps the
-        // class independent of run order.
-        if (DAO.getInstance().getTrip(FakeData.ACME_TRIP_ID, Cached.NO).isEmpty()) {
-            final Trip acmeTrip = Trip.builder()
-                    .id(FakeData.ACME_TRIP_ID)
-                    .title("2027 Jun: Acme Retreat")
-                    .startDate(LocalDateTime.of(2027, 6, 10, 9, 0))
-                    .endDate(LocalDateTime.of(2027, 6, 20, 17, 0))
-                    .people(new java.util.ArrayList<>(List.of(kevin)))
-                    .build();
-            acmeTrip.setOrgId(FakeData.ACME_ORG_ID);
-            Assert.assertTrue(DAO.getInstance().saveTrip(acmeTrip));
-        }
+        // Self-healing (the webtest ensure-idiom): the org seed runs once per store, and a test earlier in the
+        // suite can clear or change the trip rows (they persist in the local fake since trips are listed per
+        // organization); re-saving the one fixture trip this class is about keeps it independent of run order.
+        final Trip acmeTrip = Trip.builder()
+                .id(FakeData.ACME_TRIP_ID)
+                .title("2027 Jun: Acme Retreat")
+                .startDate(LocalDateTime.of(2027, 6, 10, 9, 0))
+                .endDate(LocalDateTime.of(2027, 6, 20, 17, 0))
+                .people(new java.util.ArrayList<>(List.of(kevin)))
+                .build();
+        acmeTrip.setOrgId(FakeData.ACME_ORG_ID);
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(acmeTrip)));
     }
 
-    private static <T> T onSite(final SiteContext site, final ScopedValue.CallableOp<T, Exception> body)
+    /**
+     * {@code body} as Kevin's own request on {@code site}: a person's trips are read for a signed-in caller
+     * ({@code OrgSet.ofPerson}), and Kevin is the person every list here is about.
+     */
+    private <T> T onSite(final SiteContext site, final ScopedValue.CallableOp<T, Exception> body)
             throws Exception {
-        return ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site)).call(body);
+        final AuditActor actor = (kevin == null) ? null : new AuditActor("user3@example.com", kevin.getValue());
+        return ScopedValue.where(RequestContext.SCOPE, RequestContext.of(actor, null, site)).call(body);
     }
 
     private static boolean isBlank(final Trip trip, final String askedFor) {

@@ -86,7 +86,7 @@ public class PageStylesheetsTest {
         }
         final Trip orphan = Trip.builder().id(UUID.randomUUID().toString()).title("No org").build();
         try {
-            assertTrue(dao.saveTrip(orphan));
+            assertFalse(dao.saveTrip(orphan), "never stored: a trip with no organization is refused");
         } catch (final IOException ex) {
             throw new IllegalStateException(ex);
         }
@@ -171,7 +171,9 @@ public class PageStylesheetsTest {
         assertEquals(stored.pageOrNull().getStylesheetUrl(), media.getUrl(item));
         assertEquals(stored.getTitle(), trip.getTitle(), "nothing else of the row changed");
         assertNull(styles.linkFor(page), "a trip page's head links through its look, not here");
-        assertTrue(styles.usedBy(item).contains(trip.getTitle()));
+        assertTrue(new PageStylesheets(TestCallers::siteAdmin).usedBy(item).contains(trip.getTitle()),
+                "the library's Used by, read with the library's standing (its trips are read per organization)");
+        assertTrue(styles.usedBy(item).isEmpty(), "a trip manager has none in the org's media library");
 
         assertTrue(styles.unlink(page));
         assertNull(dao.getTrip(trip.getId(), Cached.NO).orElseThrow().pageOrNull().getStylesheetUrl());

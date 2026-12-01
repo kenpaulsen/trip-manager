@@ -166,7 +166,13 @@ public class OrgSelfJoinTest {
                 .startDate(LocalDateTime.now().plusDays(30)).endDate(LocalDateTime.now().plusDays(40))
                 .build();
         trip.setOrgId(orgId);
-        assertTrue(dao.saveTrip(trip));
+        if (orgId == null || orgId.isBlank()) {
+            // Never stored: every trip has an organization (TripDAO refuses one without, 2026-12-01). A legacy row
+            // written behind the app reads exactly like this unknown id.
+            assertFalse(dao.saveTrip(trip), "a trip with no organization is refused");
+        } else {
+            assertTrue(dao.saveTrip(trip));
+        }
         return trip;
     }
 

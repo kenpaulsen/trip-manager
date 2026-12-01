@@ -1178,6 +1178,11 @@ public class TripsResourceTest extends ResourceTestSupport {
                 null, null, null, null, null, null, null, null);
     }
 
+    private static TripDto orgPeopleBody(final String orgId, final List<String> people) {
+        return new TripDto(null, null, null, null, false, null, null, null, null, orgId, null, null, null, null,
+                null, null, null, null, null, people, null, null);
+    }
+
     private static String processorOf(final String orgId) throws IOException {
         final PaymentProcessorConfig config = PaymentProcessorConfig.builder()
                 .orgId(Organization.Id.from(orgId)).label("Stripe").type(ProcessorType.STRIPE)
@@ -1237,6 +1242,30 @@ public class TripsResourceTest extends ResourceTestSupport {
         signedInAsSiteAdmin(ME);
         assertOk(resource(new TripsResource()).update(tripId, CSRF_OK, orgBody(home)));
         Assert.assertEquals(existing.getOrgId(), home);
+    }
+
+    /**
+     * A move takes the roster along (owner, 2026-12-01; the bean joins them to the new org), so a move body that
+     * echoes the roster keeps whoever is already on the trip, while a person it ADDS must still be a member of the
+     * organization the trip ends up in.
+     */
+    @Test
+    public void aMoveBodyEchoingTheRosterKeepsTheTravelers() throws IOException {
+        final String home = orgAdministeredBy();
+        final String away = orgAdministeredBy();
+        final String tripId = UUID.randomUUID().toString();
+        final Trip existing = trip(tripId, ME);
+        existing.setOrgId(home);
+        tripExists(existing);
+        Mockito.when(trips.saveTrip(ArgumentMatchers.eq(existing), ArgumentMatchers.any())).thenReturn(true);
+        bindMock(org.paulsens.trip.action.OrgCommands.class);   // nobody is a member of away yet
+        signedInAsSiteAdmin(ME);
+
+        assertOk(resource(new TripsResource()).update(tripId, CSRF_OK,
+                orgPeopleBody(away, List.of(ME.getValue(), OTHER.getValue()))));
+
+        Assert.assertEquals(existing.getOrgId(), away);
+        Assert.assertEquals(existing.getPeople(), List.of(ME), "ME stays (and joins); OTHER, not away's, is not added");
     }
 
     /**
@@ -1626,9 +1655,9 @@ public class TripsResourceTest extends ResourceTestSupport {
         Mockito.when(trips.getPublicTrips()).thenReturn(List.of(optedOut, allowed, orgless, unknownOrg));
         final SiteContext marketing = SiteContext.marketing("unitetrip.com").forApiClient();
 
-        Assert.assertEquals(openIdsOn(marketing), List.of("open-acme", "open-legacy"),
-                "one organization turned Shared sites off, and one nobody can read consents to nothing; a legacy "
-                        + "trip with no organization lists as it always did");
+        Assert.assertEquals(openIdsOn(marketing), List.of("open-acme"),
+                "one organization turned Shared sites off, one nobody can read consents to nothing, and a trip "
+                        + "with no organization (none is stored since 2026-12-01) belongs to nobody");
 
         // The same list off that host is untouched: an organization's own site and the shared sites are already
         // narrowed by what getPublicTrips lists there.

@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -130,6 +131,19 @@ public final class InMemoryCacheClient implements CacheClient {
                 .map(Map.Entry::getKey)
                 .limit(limit > 0 ? limit : Long.MAX_VALUE)
                 .toList();
+        return result;
+    }
+
+    @Override
+    public Map<String, Double> getScoredRange(
+            final String key, final double minScore, final double maxScore, final boolean reverse, final int limit) {
+        final Comparator<Map.Entry<String, Double>> byScore = Map.Entry.comparingByValue();
+        final Map<String, Double> result = new LinkedHashMap<>();
+        sortedSet(key).entrySet().stream()
+                .filter(e -> e.getValue() >= minScore && e.getValue() <= maxScore)
+                .sorted(reverse ? byScore.reversed() : byScore)
+                .limit(limit > 0 ? limit : Long.MAX_VALUE)
+                .forEachOrdered(e -> result.put(e.getKey(), e.getValue()));
         return result;
     }
 

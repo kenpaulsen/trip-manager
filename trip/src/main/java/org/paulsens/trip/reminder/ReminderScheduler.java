@@ -17,8 +17,10 @@ import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.action.AuditCommands;
 import org.paulsens.trip.action.ConfigCommands;
+import org.paulsens.trip.action.OrgSet;
 import org.paulsens.trip.action.ReminderClock;
 import org.paulsens.trip.action.ReminderSender;
+import org.paulsens.trip.action.SystemAuthority;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.CacheClient;
@@ -27,6 +29,7 @@ import org.paulsens.trip.cache.CacheProbes;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.dynamo.TripWindow;
 import org.paulsens.trip.model.ReminderSend;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripReminder;
@@ -131,7 +134,9 @@ public final class ReminderScheduler {
     }
 
     private static List<Trip> activeTrips(final LocalDateTime endedAfter) {
-        return DAO.getInstance().getActiveTrips(endedAfter, Cached.NO);
+        // Every organization, under the scheduler's own authority: no person's request is behind a reminder run.
+        final OrgSet everyOrg = SystemAuthority.background().map(OrgSet::all).orElse(OrgSet.none());
+        return DAO.getInstance().listTrips(everyOrg, TripWindow.active(endedAfter), Cached.NO);
     }
 
     private void scheduleNextRun() {

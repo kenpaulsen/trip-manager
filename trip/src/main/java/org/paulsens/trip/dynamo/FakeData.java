@@ -118,13 +118,14 @@ public final class FakeData {
         if (isLocal()) {
             // Setup some sample data
             FakeData.getFakePeople().forEach(FakeData::seedPerson);
-            FakeData.getFakeTrips().forEach(FakeData::seedTrip);
             addFakeMedia();
             addFakePrivileges();
             addFakeContent();
-            // Orgs BEFORE the family: Lucy is created here, after the org seed has tenanted the fake people, so
-            // she joins CFPW herself (a roster write over the API silently drops anyone outside the trip's org).
+            // Orgs BEFORE the trips and the family: a trip's roster holds members of its organization only
+            // (TripDAO refuses anyone else), and Lucy, created with the family, joins CFPW herself.
             addFakeOrgs();
+            repairOrgEdges();
+            FakeData.getFakeTrips().forEach(FakeData::seedTrip);
             addFakeFamily();
             seatLucyOnSpringDemo();
             addFakeConferenceRegistrations();
@@ -148,7 +149,9 @@ public final class FakeData {
 
     private static void seedTrip(final Trip trip) {
         try {
-            DAO.getInstance().saveTrip(trip);
+            if (!Boolean.TRUE.equals(DAO.getInstance().saveTrip(trip))) {
+                throw new IllegalStateException("Fake trip seed: could not save " + trip.getId());
+            }
         } catch (final IOException ex) {
             throw new IllegalStateException("Should have worked...");
         }
@@ -517,6 +520,12 @@ public final class FakeData {
     public static final String BETA_ORG_ID = "b2e5d7a1-4c39-4f8e-9a60-2d7c1e8f5b34";
     /** The platform's own organization (slug {@code www}): www.localhost is its site, the marketing page. */
     public static final String PLATFORM_ORG_ID = "c4f1e8d2-7a35-4b9c-8e21-5d6f0a3b7c19";
+    /**
+     * Another provider's organization, with no site of its own (the shared tier, like CFPW), that owns ONLY the
+     * External Demo ({@link #PUB_EXT_1_TRIP_ID}). That trip had no organization until every trip had to have one
+     * (2026-12-01); it keeps its shape: listed on the shared sites, not CFPW's, no roster.
+     */
+    public static final String EXTERNAL_ORG_ID = "eb55b648-de81-46b7-ab3e-3e80d6258ed6";
     /** The seeded Pansion (a global accommodation), fixed so re-seeds and webtests agree. */
     public static final String CFPW_ACCOMMODATION_ID = "e7a3c9d1-52b4-4f6e-8a1d-3c5b7e9f0a2d";
 
@@ -536,9 +545,13 @@ public final class FakeData {
      */
     private static void addFakeOrgs() {
         final Person admin = DAO.getInstance().getPersonByEmail(localEmail("admin"), Cached.NO);
-        if (admin == null
-                || DAO.getInstance().getOrganization(
-                        Organization.Id.from(CFPW_ORG_ID), Cached.NO).isPresent()) {
+        if (admin == null) {
+            return;
+        }
+        if (DAO.getInstance().getOrganization(Organization.Id.from(CFPW_ORG_ID), Cached.NO).isPresent()) {
+            // A re-seed after a cache clear: the orgs stand, but the people may be new rows (the fake has no
+            // people table), and a trip's roster takes members of its organization only.
+            addFakePeopleToCfpw(seedAdmin(admin));
             return;
         }
         // Slugs make the org SITES reachable locally: Chromium resolves {slug}.localhost natively, so
@@ -548,15 +561,9 @@ public final class FakeData {
         seedOrg(ACME_ORG_ID, "Acme Inc", "Acme", "acme", admin.getId());
         seedOrg(BETA_ORG_ID, "Beta Corp", "Beta", "beta", admin.getId());
         seedOrg(PLATFORM_ORG_ID, "UniteTrip", "UniteTrip", Organization.PLATFORM_SLUG, admin.getId());
-        final org.paulsens.trip.action.OrgCommands commands = new org.paulsens.trip.action.OrgCommands(
-                () -> new org.paulsens.trip.action.Caller(admin.getId(), true,
-                        org.paulsens.trip.audit.AuditActor.system(),
-                        new org.paulsens.trip.action.PrivilegeCommands()));
-        for (final Person person : getFakePeople()) {
-            if (!commands.addMember(CFPW_ORG_ID, person.getId())) {
-                throw new IllegalStateException("Fake org seed: could not add " + person.getId() + " to CFPW");
-            }
-        }
+        seedOrg(EXTERNAL_ORG_ID, "Queen of Peace Medjugorje Centre", "QPMC", null, admin.getId());
+        final org.paulsens.trip.action.OrgCommands commands = seedAdmin(admin);
+        addFakePeopleToCfpw(commands);
         if (!commands.setOrgAdmin(CFPW_ORG_ID, admin.getId(), true)) {
             throw new IllegalStateException("Fake org seed: could not make admin a CFPW org admin");
         }
@@ -640,15 +647,6 @@ public final class FakeData {
     public static final String PUB_EN_2_TRIP_ID = "81f829e0-d44c-4dd1-9a9c-76e741e15f09";
     public static final String PUB_ES_1_TRIP_ID = "f0a65a39-3bca-4944-bc1b-87b51ffb0048";
     public static final String PUB_EXT_1_TRIP_ID = "85463bdc-e751-4c31-99da-bd682a4d92fd";
-    /**
-     * The ONE seeded trip with no organization: the External Demo, another provider's trip listed by its
-     * {@code provider} string. Production has no such row any more, but the code that tolerates one is still
-     * there and still tested against this seed: the provider fallback of {@code Trip.isCfpw()} (the CFPW sidebar
-     * leaves it out), the shared sites listing org-less content, and Discover refusing a trip with no
-     * organization. It can be read everywhere and SAVED nowhere ({@code TripCommands.saveTrip} refuses a blank
-     * organization), and no ledger row can be recorded on it. Do not add a second one.
-     */
-    public static final String LEGACY_ORGLESS_TRIP_ID = PUB_EXT_1_TRIP_ID;
     public static final String PUB_PAST_3D_TRIP_ID = "496bfbde-cede-46fe-a533-c301cd9cf8b7";
     public static final String PUB_PAST_30D_TRIP_ID = "3d1e0db4-03b4-465f-9f80-008191693b90";
     public static final String PUB_HIDDEN_TRIP_ID = "d80b4653-b521-4547-8cf3-a0945f40314f";
@@ -985,6 +983,46 @@ public final class FakeData {
             ProcessorSecrets.getInstance().put(id, Map.of("clientSecret", "fake-secret"));
         } catch (final IOException ex) {
             throw new IllegalStateException("Fake processor seed failed: " + label, ex);
+        }
+    }
+
+    /**
+     * Every seeded person's {@code orgIds} edge, re-derived from {@code org_members}: a re-seed saves the fake
+     * people again from their in-memory objects, which carry no organizations, and the membership adds are
+     * idempotent, so they do not write the edge back. A person's own trips are read from those organizations.
+     */
+    private static void repairOrgEdges() {
+        for (final Organization org : DAO.getInstance().getOrganizations(Cached.NO)) {
+            for (final org.paulsens.trip.model.OrgMember member : DAO.getInstance().getOrgMembers(org.getId(),
+                    Cached.NO)) {
+                repairOrgEdge(org.getId(), member.getPersonId());
+            }
+        }
+    }
+
+    private static void repairOrgEdge(final Organization.Id orgId, final Person.Id personId) {
+        final Person person = DAO.getInstance().getPerson(personId, Cached.NO).orElse(null);
+        if (person == null || person.getOrgIds().contains(orgId)) {
+            return;
+        }
+        person.getOrgIds().add(orgId);
+        seedPerson(person);
+    }
+
+    /** The org commands the seed writes through: a site administrator acting as the system. */
+    private static org.paulsens.trip.action.OrgCommands seedAdmin(final Person admin) {
+        return new org.paulsens.trip.action.OrgCommands(
+                () -> new org.paulsens.trip.action.Caller(admin.getId(), true,
+                        org.paulsens.trip.audit.AuditActor.system(),
+                        new org.paulsens.trip.action.PrivilegeCommands()));
+    }
+
+    /** Every fake person is a CFPW member (idempotent): the seeded trips' rosters are CFPW's. */
+    private static void addFakePeopleToCfpw(final org.paulsens.trip.action.OrgCommands commands) {
+        for (final Person person : getFakePeople()) {
+            if (!commands.addMember(CFPW_ORG_ID, person.getId())) {
+                throw new IllegalStateException("Fake org seed: could not add " + person.getId() + " to CFPW");
+            }
         }
     }
 
@@ -1499,8 +1537,8 @@ public final class FakeData {
      * cover), one that has started (Closed) and one whose two places are taken (Full, with the registrations
      * {@link #addPicturedTripRegistrations} files). Three are CFPW's, owned by the CFPW organization (they were
      * org-less until medjugorje#155): Discover lists only a trip whose organization allows it, so with Acme's four
-     * local mode has two organizations to discover (the landing seeds beside them are CFPW's too now; the one
-     * org-less trip left, {@link #LEGACY_ORGLESS_TRIP_ID}, is the legacy shape Discover must NOT list). The shared
+     * local mode has two organizations to discover (the landing seeds beside them are CFPW's too now, and the
+     * External Demo is {@link #EXTERNAL_ORG_ID}'s). The shared
      * site lists them as before: CFPW has no site of its own. Four are Acme's, so an org site lists its own. Beta
      * deliberately gets none: the browser tests rely on Beta's site having no trip at all. Every
      * CFPW one starts well after the seeds above: the countdown cards and the tests that count the next CFPW trip
@@ -1788,9 +1826,8 @@ public final class FakeData {
     /**
      * Landing-page seeds: one trip per public-listing rule, so the data-driven home page renders every
      * branch locally (language sections, CFPW sidebar filter, countdown rules, 7-day removal, galleria).
-     * They are CFPW's (since the per-organization ledger: a ledger row takes its organization from its trip, and
-     * {@code TripCommands.saveTrip} refuses a trip with none), with ONE deliberate exception: the External Demo,
-     * {@link #LEGACY_ORGLESS_TRIP_ID}.
+     * They are CFPW's (every trip belongs to an organization: {@code TripDAO.saveTrip} refuses one with none), except
+     * the External Demo, another provider's ({@link #EXTERNAL_ORG_ID}).
      */
     private static void addLandingPageSeeds(final List<Trip> trips, final List<Person.Id> allPeople,
             final List<Person.Id> tripStaff) {
@@ -1841,8 +1878,9 @@ public final class FakeData {
                 .facilitatorIds(tripStaff)
                 .build());
         trips.add(Trip.builder()
-                // THE org-less legacy fixture (LEGACY_ORGLESS_TRIP_ID): no .orgId here, on purpose.
+                // Another provider's trip (EXTERNAL_ORG_ID): not CFPW's, so the CFPW sidebar leaves it out.
                 .id(PUB_EXT_1_TRIP_ID)
+                .orgId(EXTERNAL_ORG_ID)
                 .title("2026 Oct: External Demo")
                 .openToPublic(true)
                 .provider("Queen of Peace Medjugorje Centre, Toronto, Canada")

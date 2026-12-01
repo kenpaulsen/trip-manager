@@ -26,6 +26,7 @@ public final class ChatTrips {
                 .endDate(LocalDateTime.now().plusDays(14))
                 .people(new ArrayList<>(List.of(roster)))
                 .build();
-        Assert.assertTrue(DAO.getInstance().saveTrip(trip), "test setup: save dedicated trip");
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)),
+                "test setup: save dedicated trip");
     }
 }

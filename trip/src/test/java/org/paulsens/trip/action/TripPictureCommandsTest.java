@@ -629,7 +629,7 @@ public class TripPictureCommandsTest {
         real.viewRemove(TripPictureCommands.ALT_VIEW_KEY);
         Assert.assertNull(real.getAlbumScope(), "No open trip: no albums to list");
         final Trip trip = Trip.builder().id("picture-seam-test").title("Seam").build();
-        Assert.assertTrue(real.saveStored(trip), "Writes the row straight through the DAO");
+        Assert.assertTrue(real.saveStored(TenancyFixtures.tenanted(trip)), "Writes the row straight through the DAO");
         Assert.assertTrue(DAO.getInstance().getTrip("picture-seam-test", Cached.NO).isPresent());
         DAO.getInstance().deleteTrip(trip);
     }

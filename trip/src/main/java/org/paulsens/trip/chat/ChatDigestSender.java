@@ -14,13 +14,16 @@ import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.action.ChatOnBehalf;
 import org.paulsens.trip.action.ConfigCommands;
 import org.paulsens.trip.action.MailCommands;
+import org.paulsens.trip.action.OrgSet;
 import org.paulsens.trip.action.PersonCommands;
+import org.paulsens.trip.action.SystemAuthority;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.CacheClient;
 import org.paulsens.trip.cache.CacheKeys;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.dynamo.TripWindow;
 import org.paulsens.trip.i18n.ReaderLanguage;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.Person;
@@ -97,7 +100,9 @@ public class ChatDigestSender {
         // is exactly when people are still talking about it. So look back far enough to cover any archive setting
         // and let isArchived decide per channel -- that is the setting that actually closes a chat.
         final LocalDateTime cutoff = LocalDateTime.ofInstant(now.minus(CLOSED_TRIP_LOOKBACK), ZoneOffset.UTC);
-        for (final Trip trip : dao.getActiveTrips(cutoff, Cached.NO)) {
+        // Every organization, under the scheduler's own authority: no person's request is behind a digest run.
+        final OrgSet everyOrg = SystemAuthority.background().map(OrgSet::all).orElse(OrgSet.none());
+        for (final Trip trip : dao.listTrips(everyOrg, TripWindow.active(cutoff), Cached.NO)) {
             collectForTrip(out, trip, now);
         }
         return out;

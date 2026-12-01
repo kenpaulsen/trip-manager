@@ -8,6 +8,7 @@ import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import org.paulsens.trip.action.MediaCommands;
 import org.paulsens.trip.action.PersonCommands;
+import org.paulsens.trip.action.TenancyFixtures;
 import org.paulsens.trip.api.dto.MediaItemDto;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.model.MediaItem;
@@ -216,7 +217,7 @@ public class MediaResourceTest extends ResourceTestSupport {
                 .id(java.util.UUID.randomUUID().toString()).title("Album").build();
         trip.setOrgId(orgId);
         trip.setOpenToPublic(false);
-        Assert.assertTrue(org.paulsens.trip.dynamo.DAO.getInstance().saveTrip(trip));
+        Assert.assertTrue(org.paulsens.trip.dynamo.DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         return trip;
     }
 
@@ -319,7 +320,7 @@ public class MediaResourceTest extends ResourceTestSupport {
                 .id(java.util.UUID.randomUUID().toString()).title("Public album").build();
         trip.setOrgId(orgId);
         trip.setOpenToPublic(true);
-        Assert.assertTrue(org.paulsens.trip.dynamo.DAO.getInstance().saveTrip(trip));
+        Assert.assertTrue(org.paulsens.trip.dynamo.DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         return trip;
     }
 
@@ -332,7 +333,7 @@ public class MediaResourceTest extends ResourceTestSupport {
                 .startDate(yesterday.minusDays(7)).endDate(yesterday).build();
         trip.setOrgId(orgId);
         trip.setOpenToPublic(true);
-        Assert.assertTrue(org.paulsens.trip.dynamo.DAO.getInstance().saveTrip(trip));
+        Assert.assertTrue(org.paulsens.trip.dynamo.DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         return trip;
     }
 
@@ -419,7 +420,7 @@ public class MediaResourceTest extends ResourceTestSupport {
     public void aListedTripsGuestAlsoGetsThePublicRows() throws Exception {
         final org.paulsens.trip.model.Trip trip = guestOfChat(settings -> settings.fullHistoryForNewMembers(false));
         trip.setOpenToPublic(true);
-        Assert.assertTrue(org.paulsens.trip.dynamo.DAO.getInstance().saveTrip(trip));
+        Assert.assertTrue(org.paulsens.trip.dynamo.DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         Mockito.when(media.getDiscoverableInSlot("tripChat-" + trip.getId())).thenReturn(List.of(
                 chatRow(trip.getId(), "before-public", 60, false), chatRow(trip.getId(), "before-hidden", 50, true),
                 chatRow(trip.getId(), "after-hidden", -1, true)));
@@ -474,7 +475,7 @@ public class MediaResourceTest extends ResourceTestSupport {
                 .id("mr-open-" + System.nanoTime()).title("Open").build();
         open.setOrgId(org.paulsens.trip.dynamo.FakeData.CFPW_ORG_ID);
         open.setOpenToPublic(true);
-        Assert.assertTrue(dao.saveTrip(open));
+        Assert.assertTrue(dao.saveTrip(TenancyFixtures.tenanted(open)));
         final org.paulsens.trip.model.Trip reread =
                 dao.getTrip(open.getId(), org.paulsens.trip.cache.Cached.YES).orElse(null);
         Assert.assertNotNull(reread, "the saved trip must be readable");
@@ -494,7 +495,7 @@ public class MediaResourceTest extends ResourceTestSupport {
         mine.setOrgId(org.paulsens.trip.dynamo.FakeData.ACME_ORG_ID);
         mine.setOpenToPublic(false);
         mine.setPeople(new java.util.ArrayList<>(List.of(USER)));
-        Assert.assertTrue(dao.saveTrip(mine));
+        Assert.assertTrue(dao.saveTrip(TenancyFixtures.tenanted(mine)));
         final org.paulsens.trip.model.Trip mineReread =
                 dao.getTrip(mine.getId(), org.paulsens.trip.cache.Cached.YES).orElseThrow();
         Assert.assertTrue(mineReread.getPeople().contains(USER), "membership survives: " + mineReread.getPeople());

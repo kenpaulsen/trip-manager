@@ -19,6 +19,7 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -1098,7 +1099,9 @@ public class TripsResource extends BaseResource {
      * The roster, settable like every other field the caller may already edit — with the tenancy rule the
      * page's org-scoped picker enforces applied here too: a person from OUTSIDE the trip's org is silently
      * skipped, never added (organization is THE tenancy boundary; a raw setter must not be the one door
-     * around it). Null means "not sent" (leave the roster alone); an empty list clears it.
+     * around it). Null means "not sent" (leave the roster alone); an empty list clears it. Someone already on the
+     * stored roster is kept: on a move, {@code TripCommands.saveTrip} joins them to the new org (owner,
+     * 2026-12-01), so echoing the roster in a move body must not drop them.
      */
     private static void applyPeople(final TripDto body, final Trip trip) {
         if (body.people() == null) {
@@ -1106,10 +1109,11 @@ public class TripsResource extends BaseResource {
         }
         final String orgId = body.orgId() != null ? body.orgId() : trip.getOrgId();
         final OrgCommands org = Beans.get(OrgCommands.class);
+        final Set<Person.Id> seated = new HashSet<>(trip.getPeople());
         final List<Person.Id> allowed = new ArrayList<>();
         for (final String raw : body.people()) {
             final Person.Id id = Person.Id.from(raw);
-            if (orgId != null && org.isMember(orgId, id)) {
+            if (seated.contains(id) || (orgId != null && org.isMember(orgId, id))) {
                 allowed.add(id);
             }
         }

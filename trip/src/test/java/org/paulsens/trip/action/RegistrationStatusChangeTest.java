@@ -245,7 +245,7 @@ public class RegistrationStatusChangeTest {
     private void addToRoster(final Trip trip, final Person traveler) throws IOException {
         final Trip stored = DAO.getInstance().getTrip(trip.getId(), Cached.NO).orElseThrow();
         stored.getPeople().add(traveler.getId());
-        assertTrue(DAO.getInstance().saveTrip(stored));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(stored)));
     }
 
     private Registration.Status storedStatus(final Trip trip, final Person traveler) {

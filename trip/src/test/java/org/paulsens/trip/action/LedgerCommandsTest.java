@@ -21,6 +21,7 @@ import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
+import org.paulsens.trip.dynamo.TripWindow;
 import org.paulsens.trip.model.BindingType;
 import org.paulsens.trip.model.CompositeKey;
 import org.paulsens.trip.model.Family;
@@ -92,7 +93,7 @@ public class LedgerCommandsTest {
 
     private static Trip saved(final Trip trip) {
         try {
-            Assert.assertTrue(DAO.getInstance().saveTrip(trip));
+            Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         } catch (final IOException ex) {
             throw new IllegalStateException(ex);
         }
@@ -992,8 +993,8 @@ public class LedgerCommandsTest {
         /** Read fresh: the bean's own read tolerates the near cache, which trails a trip saved a moment ago. */
         @Override
         public List<Trip> activeTrips() {
-            return DAO.getInstance().getActiveTrips(LocalDateTime.now(), Cached.NO).stream()
-                    .filter(TripCommands::reachesHere).toList();
+            return DAO.getInstance().listTrips(OrgSet.reachableHere(), TripWindow.active(LocalDateTime.now()),
+                    Cached.NO);
         }
 
         void reset() {

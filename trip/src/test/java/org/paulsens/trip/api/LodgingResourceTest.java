@@ -16,6 +16,7 @@ import org.paulsens.trip.action.LodgingViews;
 import org.paulsens.trip.action.OrgCommands;
 import org.paulsens.trip.action.PersonCommands;
 import org.paulsens.trip.action.RatePlanViews;
+import org.paulsens.trip.action.TenancyFixtures;
 import org.paulsens.trip.action.TestCallers;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
@@ -73,7 +74,7 @@ public class LodgingResourceTest extends ResourceTestSupport {
                 .startDate(CHECK_IN).endDate(CHECK_OUT)
                 .people(new ArrayList<>(List.of(ada.getId(), bob.getId(), cy.getId(), dee.getId()))).build();
         trip.setOrgId(orgId);
-        assertTrue(DAO.getInstance().saveTrip(trip));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
     }
 
     @BeforeMethod
@@ -137,7 +138,7 @@ public class LodgingResourceTest extends ResourceTestSupport {
         final Trip own = Trip.builder().id(UUID.randomUUID().toString()).title("Cost gates trip")
                 .startDate(CHECK_IN).endDate(CHECK_OUT).people(new ArrayList<>(List.of(guest.getId()))).build();
         own.setOrgId(orgId);
-        assertTrue(DAO.getInstance().saveTrip(own));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(own)));
         final String[] a = offerAtNewHotel(own.getId(), "Cost Pansion", "Double room");
         final String[] b = offerAtNewHotel(own.getId(), "Cost Berulia", "Double room");
         assertOk(resource.addOperator(a[0], CSRF_OK, Map.of("personId", keeper.getId().getValue())));
@@ -225,7 +226,7 @@ public class LodgingResourceTest extends ResourceTestSupport {
         final Trip own = Trip.builder().id(UUID.randomUUID().toString()).title("Rate plan api trip")
                 .startDate(CHECK_IN).endDate(CHECK_OUT).people(new ArrayList<>(List.of(ada.getId()))).build();
         own.setOrgId(orgId);
-        assertTrue(DAO.getInstance().saveTrip(own));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(own)));
         final String[] a = offerAtNewHotel(own.getId(), "Plan Pansion", "Standalone");
         final String[] b = offerAtNewHotel(own.getId(), "Plan Berulia", "Elsewhere");
         assertOk(resource.addOperator(a[0], CSRF_OK, Map.of("personId", keeper.getId().getValue())));
@@ -333,7 +334,7 @@ public class LodgingResourceTest extends ResourceTestSupport {
                 .startDate(CHECK_IN).endDate(CHECK_OUT)
                 .people(new ArrayList<>(List.of(guestA.getId(), guestB.getId()))).build();
         own.setOrgId(orgId);
-        assertTrue(DAO.getInstance().saveTrip(own));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(own)));
         final String[] a = offerAtNewHotel(own.getId(), "Operator Pansion", "Double room");
         final String[] b = offerAtNewHotel(own.getId(), "Operator Berulia", "Double room");
         assertThrown(() -> resource.addOperator(a[0], CSRF_OK, Map.of("personId", "nobody")), 404, ApiErrors.NOT_FOUND);

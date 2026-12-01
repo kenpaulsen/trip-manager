@@ -13,6 +13,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Stream;
+import org.paulsens.trip.action.Caller;
+import org.paulsens.trip.action.OrgSet;
+import org.paulsens.trip.action.PrivilegeCommands;
+import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.CacheClient;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.cache.InMemoryCacheClient;
@@ -153,24 +157,24 @@ public class DAOTest {
                 TripEvent.Type.FLIGHT, "NY Flight", "description", start, end, null, peopleTripEventStatus));
         final Trip trip = Trip.builder()
                 .id(id)
+                .orgId(FakeData.CFPW_ORG_ID)
                 .title(title)
                 .openToPublic(true)
                 .description(desc)
                 .startDate(start)
                 .endDate(end)
-                .people(Collections.singletonList(Person.Id.from("joe")))
                 .tripEvents(te)
                 .regOptions(FakeData.getDefaultOptions())
                 .build();
 
-        assertEquals(dbUtils.getRecentTrips(100, Cached.NO).size(), 0, "Should start w/ no trips.");
+        final int before = cfpwTrips().size();
         assertTrue(dbUtils.saveTrip(trip));
-        assertEquals(dbUtils.getRecentTrips(100, Cached.NO).size(), 1, "Expected 1 to be added.");
+        assertEquals(cfpwTrips().size(), before + 1, "Expected 1 to be added.");
         assertTrue(dbUtils.saveTrip(trip)); // Verify idempotency, should still be 1
-        assertEquals(dbUtils.getRecentTrips(100, Cached.NO).size(), 1, "Expected only 1 still.");
+        assertEquals(cfpwTrips().size(), before + 1, "Expected only 1 still.");
         trip.setId(RandomData.genAlpha(10));
         assertTrue(dbUtils.saveTrip(trip)); // Verify idempotency, should still be 1
-        assertEquals(dbUtils.getRecentTrips(100, Cached.NO).size(), 2, "Expected 2 now.");
+        assertEquals(cfpwTrips().size(), before + 2, "Expected 2 now.");
         final Trip newTrip = dbUtils.getTrip(trip.getId(), Cached.NO).orElse(null);
         assertEquals(newTrip, trip, "Getting trip should be equal.");
         // Reads return the saved snapshot, not a shared mutable instance: the original id still resolves to the
@@ -178,6 +182,14 @@ public class DAOTest {
         final Trip origTrip = dbUtils.getTrip(id, Cached.NO).orElse(null);
         assertNotNull(origTrip, "The original id should still resolve to its own trip.");
         assertEquals(origTrip.getId(), id, "The original trip snapshot keeps its own id.");
+    }
+
+    /** Every CFPW trip, uncached (no request is bound in a test: the platform's own authority). */
+    private List<Trip> cfpwTrips() {
+        final Caller admin = new Caller(Person.Id.from("dao-test-admin"), true, AuditActor.system(),
+                new PrivilegeCommands());
+        return dbUtils.listTrips(OrgSet.one(FakeData.CFPW_ORG_ID, admin, OrgSet.Need.VIEW_TRIPS), TripWindow.recent(0),
+                Cached.NO);
     }
 
     @Test

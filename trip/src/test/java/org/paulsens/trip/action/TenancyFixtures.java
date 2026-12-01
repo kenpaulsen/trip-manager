@@ -11,6 +11,7 @@ import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
 import org.paulsens.trip.model.Creds;
+import org.paulsens.trip.model.OrgMember;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.SettingDef;
@@ -129,6 +130,58 @@ public final class TenancyFixtures {
         assertTrue(asSiteAdmin().addMember(org.getId().getValue(), person.getId()));
     }
 
+    /**
+     * {@code trip}, made savable as a test's own fixture: an organization when it has none (the seeded CFPW: every
+     * trip belongs to one) and an {@code org_members} row for each person on its roster (a roster holds members of
+     * the trip's organization only; {@code TripDAO.saveTrip} refuses anyone else). The membership rows are written
+     * straight to the table, so a roster id with no saved person works too. Returns the same trip, not saved.
+     */
+    public static Trip tenanted(final Trip trip) {
+        if (trip.getOrgId() == null || trip.getOrgId().isBlank()) {
+            trip.setOrgId(FakeData.CFPW_ORG_ID);
+        }
+        members(trip.getOrgId(), trip.getPeople());
+        return trip;
+    }
+
+    /**
+     * Each person a member of the org (idempotent), in BOTH stores the app keeps: the {@code org_members} row the
+     * roster rule reads, and a saved person's {@code orgIds} edge, which their own trip list is read from.
+     */
+    public static void members(final String orgId, final List<Person.Id> people) {
+        final Organization.Id org = Organization.Id.from(orgId);
+        for (final Person.Id person : people) {
+            if (person != null) {
+                memberRow(org, person);
+                memberEdge(org, person);
+            }
+        }
+    }
+
+    private static void memberRow(final Organization.Id org, final Person.Id person) {
+        if (DAO.getInstance().getOrgMember(org, person, Cached.NO).isPresent()) {
+            return;
+        }
+        try {
+            assertTrue(DAO.getInstance().saveOrgMember(new OrgMember(org, person, LocalDateTime.now())));
+        } catch (final IOException ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    private static void memberEdge(final Organization.Id org, final Person.Id person) {
+        final Person saved = DAO.getInstance().getPerson(person, Cached.NO).orElse(null);
+        if (saved == null || saved.getOrgIds().contains(org)) {
+            return;
+        }
+        saved.getOrgIds().add(org);
+        try {
+            assertTrue(DAO.getInstance().savePerson(saved));
+        } catch (final IOException ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
     public static void makeOrgAdmin(final Organization org, final Person person) {
         assertTrue(asSiteAdmin().setOrgAdmin(org.getId().getValue(), person.getId(), true));
     }
@@ -159,9 +212,8 @@ public final class TenancyFixtures {
      * this roster: for a test of who may read or write a trip's books.
      */
     public static Trip ledgerTrip(final Person.Id... roster) {
-        final Trip trip = Trip.builder().id(UUID.randomUUID().toString()).title("Books " + unique())
-                .startDate(LocalDateTime.now().plusDays(30)).people(new ArrayList<>(List.of(roster))).build();
-        trip.setOrgId(FakeData.CFPW_ORG_ID);
+        final Trip trip = tenanted(Trip.builder().id(UUID.randomUUID().toString()).title("Books " + unique())
+                .startDate(LocalDateTime.now().plusDays(30)).people(new ArrayList<>(List.of(roster))).build());
         try {
             assertTrue(DAO.getInstance().saveTrip(trip));
         } catch (final IOException ex) {
@@ -175,6 +227,7 @@ public final class TenancyFixtures {
         final Trip trip = Trip.builder().id(UUID.randomUUID().toString()).title("Trip " + unique())
                 .people(new ArrayList<>(List.of(roster).stream().map(Person::getId).toList())).build();
         trip.setOrgId(owner.getId().getValue());
+        tenanted(trip);
         try {
             assertTrue(DAO.getInstance().saveTrip(trip));
         } catch (final IOException ex) {

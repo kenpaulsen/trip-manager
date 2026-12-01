@@ -12,10 +12,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.paulsens.trip.action.Caller;
+import org.paulsens.trip.action.OrgSet;
 import org.paulsens.trip.action.RegistrationCommands;
+import org.paulsens.trip.action.SystemAuthority;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.dynamo.TripWindow;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
 
@@ -182,7 +185,9 @@ public final class NoteElFlattenCli {
         @Override
         public Map<String, Trip> tripsByEventId() {
             final Map<String, Trip> trips = new HashMap<>();
-            for (final Trip trip : DAO.getInstance().getRecentTrips(0, Cached.NO)) {
+            // Every organization: a migration CLI runs under the platform's own authority.
+            final OrgSet everyOrg = SystemAuthority.background().map(OrgSet::all).orElse(OrgSet.none());
+            for (final Trip trip : DAO.getInstance().listTrips(everyOrg, TripWindow.recent(0), Cached.NO)) {
                 trip.getTripEventIds().forEach(eventId -> trips.put(eventId, trip));
             }
             return trips;

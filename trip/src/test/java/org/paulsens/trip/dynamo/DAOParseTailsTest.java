@@ -84,7 +84,7 @@ public class DAOParseTailsTest {
         plant("trips", Map.of("id", s(id)));
 
         final TripEventDAO events = new TripEventDAO(mapper, persistence);
-        Assert.assertTrue(new TripDAO(mapper, persistence, events).getTrip(id).isEmpty());
+        Assert.assertTrue(new TripDAO(mapper, persistence, events, (orgId, personId) -> true).getTrip(id).isEmpty());
     }
 
     @Test

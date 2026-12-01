@@ -228,6 +228,12 @@ public final class NearCacheClient implements CacheClient {
     }
 
     @Override
+    public Map<String, Double> getScoredRange(
+            final String key, final double minScore, final double maxScore, final boolean reverse, final int limit) {
+        return delegate.getScoredRange(key, minScore, maxScore, reverse, limit);
+    }
+
+    @Override
     public Set<String> getSetMembers(final String key) {
         return delegate.getSetMembers(key);
     }

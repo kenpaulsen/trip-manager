@@ -20,6 +20,7 @@ import org.paulsens.trip.action.PdfText;
 import org.paulsens.trip.action.PersonCommands;
 import org.paulsens.trip.action.PrivilegeCommands;
 import org.paulsens.trip.action.ReportCommands;
+import org.paulsens.trip.action.TenancyFixtures;
 import org.paulsens.trip.action.TestCallers;
 import org.paulsens.trip.action.TripCommands;
 import org.paulsens.trip.cache.Cached;
@@ -161,6 +162,7 @@ public class RoomInvoicePdfServletTest {
                 .startDate(CHECK_IN).endDate(CHECK_OUT.plusDays(2))
                 .people(new ArrayList<>(List.of(guestA.getId(), guestB.getId()))).build();
         trip.setOrgId(org.getId().getValue());
+        TenancyFixtures.tenanted(trip);     // its guests are members of its organization
         Assert.assertTrue(DAO.getInstance().saveTrip(trip));
         final String hotelA = LodgingFixtures.hotel(admin, org.getId().getValue(), "Alpha House");
         final String hotelB = LodgingFixtures.hotel(admin, org.getId().getValue(), "Bravo Inn");

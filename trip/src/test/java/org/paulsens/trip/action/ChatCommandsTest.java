@@ -66,7 +66,8 @@ public class ChatCommandsTest {
                 .endDate(LocalDateTime.now().plusDays(14))
                 .people(new ArrayList<>())
                 .build();
-        Assert.assertTrue(DAO.getInstance().saveTrip(trip), "test setup: save dedicated trip");
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)),
+                "test setup: save dedicated trip");
     }
 
     @Test
@@ -690,14 +691,14 @@ public class ChatCommandsTest {
     /** A trip of its own with exactly these people on the roster. */
     private String seedRosterTrip(final Person.Id... people) throws IOException {
         final String id = java.util.UUID.randomUUID().toString();
-        Assert.assertTrue(DAO.getInstance().saveTrip(Trip.builder()
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(Trip.builder()
                 .id(id)
                 .title("On-behalf trip")
                 .openToPublic(false)
                 .startDate(LocalDateTime.now())
                 .endDate(LocalDateTime.now().plusDays(14))
                 .people(new ArrayList<>(List.of(people)))
-                .build()), "test setup: save roster trip");
+                .build())), "test setup: save roster trip");
         return id;
     }
 
@@ -705,14 +706,14 @@ public class ChatCommandsTest {
     private String seedDatedTrip(final Person.Id member, final LocalDateTime start, final LocalDateTime end)
             throws IOException {
         final String id = java.util.UUID.randomUUID().toString();
-        Assert.assertTrue(DAO.getInstance().saveTrip(Trip.builder()
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(Trip.builder()
                 .id(id)
                 .title("Exit url trip")
                 .openToPublic(false)
                 .startDate(start)
                 .endDate(end)
                 .people(new ArrayList<>(List.of(member)))
-                .build()), "test setup: save dated trip");
+                .build())), "test setup: save dated trip");
         return id;
     }
 }

@@ -34,14 +34,14 @@ public class ChatContentFilterTest {
         DAO.getInstance();
         alice = saved("Alice");
         bob = saved("Bob");
-        Assert.assertTrue(DAO.getInstance().saveTrip(Trip.builder()
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(Trip.builder()
                 .id(tripId)
                 .title("Filter test trip")
                 .openToPublic(false)
                 .startDate(LocalDateTime.now())
                 .endDate(LocalDateTime.now().plusDays(7))
                 .people(new ArrayList<>(List.of(alice.getId(), bob.getId())))
-                .build()));
+                .build())));
         final ConfigCommands config = Mockito.spy(new ConfigCommands());
         Mockito.doReturn("darn, heck").when(config).getString(KnownSettings.CHAT_BLOCKED_TERMS);
         chat = new ChatCommands(new ChatRateLimiter(new InMemoryCacheClient()), config);

@@ -17,9 +17,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.paulsens.trip.action.ConfigCommands;
+import org.paulsens.trip.action.OrgSet;
+import org.paulsens.trip.action.SystemAuthority;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.dynamo.TripWindow;
 import org.paulsens.trip.model.ContentRecord;
 import org.paulsens.trip.model.ContentTemplate;
 import org.paulsens.trip.model.TodoItem;
@@ -369,7 +372,9 @@ public final class HtmlCleanCli {
 
         @Override
         public List<Trip> trips() {
-            return DAO.getInstance().getRecentTrips(0, Cached.NO);
+            // Every organization: a migration CLI runs under the platform's own authority.
+            final OrgSet everyOrg = SystemAuthority.background().map(OrgSet::all).orElse(OrgSet.none());
+            return DAO.getInstance().listTrips(everyOrg, TripWindow.recent(0), Cached.NO);
         }
 
         @Override

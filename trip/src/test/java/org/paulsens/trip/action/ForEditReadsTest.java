@@ -23,7 +23,7 @@ public class ForEditReadsTest {
     @Test
     public void getTripForEditReadsTheStoredTripAndBlanksOnAMiss() throws Exception {
         final Trip stored = Trip.builder().id("fe-trip-" + System.nanoTime()).title("For Edit").build();
-        Assert.assertTrue(DAO.getInstance().saveTrip(stored));
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(stored)));
 
         final Trip seeded = new TripCommands().getTripForEdit(stored.getId());
         Assert.assertEquals(seeded.getId(), stored.getId());
@@ -57,7 +57,7 @@ public class ForEditReadsTest {
         // The ForEdit variants must answer exactly what a Cached.NO facade read answers -- they are that
         // read, packaged for EL. Guards against one of them quietly re-routing through a cached path.
         final Trip stored = Trip.builder().id("fe-match-" + System.nanoTime()).title("Match").build();
-        Assert.assertTrue(DAO.getInstance().saveTrip(stored));
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(stored)));
         Assert.assertEquals(new TripCommands().getTripForEdit(stored.getId()).getTitle(),
                 DAO.getInstance().getTrip(stored.getId(), NO).orElseThrow().getTitle());
     }

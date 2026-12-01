@@ -7,6 +7,7 @@ import org.mockito.Mockito;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.dynamo.TripWindow;
 import org.paulsens.trip.model.Accommodation;
 import org.paulsens.trip.model.BindingType;
 import org.paulsens.trip.model.DataId;
@@ -110,7 +111,7 @@ public class TripDeleteCommandsTest {
     public void peopleOnTheTripBlockDeletion() throws IOException {
         final Trip trip = Trip.builder().people(List.of(savedPerson().getId())).build();
         trip.setTitle("Blocked " + unique());
-        assertTrue(dao.saveTrip(trip));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
         final List<String> blockers = siteAdmin().blockers(trip);
         assertEquals(blockers.size(), 1);
         assertTrue(blockers.get(0).contains("still part of this trip"), blockers.get(0));
@@ -200,7 +201,7 @@ public class TripDeleteCommandsTest {
     public void blockedDeleteIsRefusedEvenWithTheChallenge() throws IOException {
         final Trip trip = Trip.builder().people(List.of(savedPerson().getId())).build();
         trip.setTitle("Still blocked " + unique());
-        assertTrue(dao.saveTrip(trip));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
         assertFalse(siteAdmin().deleteTrip(trip, "delete"));
         assertTrue(dao.getTrip(trip.getId(), Cached.NO).isPresent());
     }
@@ -223,7 +224,7 @@ public class TripDeleteCommandsTest {
         final Trip trip = Trip.builder().tripEvents(List.of(event)).build();
         trip.setTitle("Doomed " + unique());
         trip.setOrganization(org);
-        assertTrue(dao.saveTrip(trip));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
         final String tripId = trip.getId();
 
         // A pending registration, a todo with a per-person status, a room row, and a trip-scoped privilege.
@@ -320,7 +321,7 @@ public class TripDeleteCommandsTest {
         //    back to Not Registered.
         final Trip roster = freshTrip(delMe.getId());
         roster.setPeople(new java.util.ArrayList<>());
-        assertTrue(dao.saveTrip(roster));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(roster)));
         assertTrue(dao.saveRegistration(dao.getRegistration(delMe.getId(), userX.getId(), Cached.NO)
                 .orElseThrow().withStatus(Registration.Status.NOT_REGISTERED)));
 
@@ -343,15 +344,15 @@ public class TripDeleteCommandsTest {
         assertTrue(dao.getTrip(delMe.getId(), Cached.NO).isEmpty(), "delMe's row must be gone");
         assertTrue(dao.getRegistrations(delMe.getId(), Cached.NO).isEmpty(),
                 "delMe's registrations must be gone");
-        assertFalse(dao.getRecentTrips(0, Cached.NO).stream()
+        assertFalse(everyTrip().stream()
                 .anyMatch(t -> t.getId().equals(delMe.getId())), "delMe must leave the listings");
-        assertFalse(dao.getTripsForUser(userX.getId(), Cached.NO).stream()
+        assertFalse(tripsOf(userX.getId()).stream()
                 .anyMatch(t -> t.getId().equals(delMe.getId())), "delMe must leave X's trip list");
 
         // 6) X's world is otherwise untouched: the other trip, its registration, and its LIVE transaction
         //    survive; no live transaction remains for delMe; X's person row is intact.
         assertOtherTripIntact(other, userX, otherTx);
-        assertTrue(dao.getTripsForUser(userX.getId(), Cached.NO).stream()
+        assertTrue(tripsOf(userX.getId()).stream()
                 .anyMatch(t -> t.getId().equals(other.getId())), "X must still be on 'other'");
         assertFalse(hasLiveTransaction(userX, delMeTx.getTxId()),
                 "no live transaction may remain for delMe");
@@ -366,7 +367,7 @@ public class TripDeleteCommandsTest {
     private Trip acceptedTripFor(final Person who, final String title) throws IOException {
         final Trip trip = Trip.builder().people(List.of(who.getId())).build();
         trip.setTitle(title);
-        assertTrue(dao.saveTrip(trip));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
         assertTrue(dao.saveRegistration(new Registration(trip.getId(), who.getId())
                 .withStatus(Registration.Status.CONFIRMED)));
         return trip;
@@ -406,9 +407,9 @@ public class TripDeleteCommandsTest {
     @Test
     public void deletedTripLeavesTheTripListings() throws IOException {
         final Trip trip = savedTrip(null);
-        assertTrue(dao.getRecentTrips(0, Cached.NO).stream().anyMatch(t -> t.getId().equals(trip.getId())));
+        assertTrue(everyTrip().stream().anyMatch(t -> t.getId().equals(trip.getId())));
         assertTrue(siteAdmin().deleteTrip(trip, "delete"));
-        assertFalse(dao.getRecentTrips(0, Cached.NO).stream().anyMatch(t -> t.getId().equals(trip.getId())),
+        assertFalse(everyTrip().stream().anyMatch(t -> t.getId().equals(trip.getId())),
                 "the index must drop the deleted trip");
     }
 
@@ -434,7 +435,7 @@ public class TripDeleteCommandsTest {
         final Person.Id member = savedPerson().getId();
         final Trip trip = Trip.builder().people(List.of(member)).build();
         trip.setTitle("Chatty " + unique());
-        assertTrue(dao.saveTrip(trip));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
         final org.paulsens.trip.audit.AuditActor actor =
                 new org.paulsens.trip.audit.AuditActor("summary@test", member.getValue());
         final ChatCommands chat = new ChatCommands(
@@ -468,7 +469,7 @@ public class TripDeleteCommandsTest {
         commands.explainBlockers(savedTrip(null));                  // nothing blocking -> "can delete" info
         final Trip blocked = Trip.builder().people(List.of(savedPerson().getId())).build();
         blocked.setTitle("Explain " + unique());
-        assertTrue(dao.saveTrip(blocked));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(blocked)));
         commands.explainBlockers(blocked);                          // raises one warn per blocker
     }
 
@@ -480,7 +481,7 @@ public class TripDeleteCommandsTest {
         if (org != null) {
             trip.setOrganization(org);
         }
-        assertTrue(dao.saveTrip(trip));
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
         return trip;
     }
 
@@ -532,5 +533,14 @@ public class TripDeleteCommandsTest {
         final BadgePhotoCommands badges = Mockito.mock(BadgePhotoCommands.class);
         Mockito.when(badges.deleteAllForTrip(Mockito.any())).thenReturn(0);
         return badges;
+    }
+
+    /** Every organization's trips, uncached (a test runs with no request bound: the platform's own authority). */
+    private List<Trip> everyTrip() {
+        return dao.listTrips(OrgSet.all(SystemAuthority.background().orElseThrow()), TripWindow.recent(0), Cached.NO);
+    }
+
+    private List<Trip> tripsOf(final Person.Id personId) {
+        return dao.listTripsForPerson(OrgSet.all(SystemAuthority.background().orElseThrow()), personId, Cached.NO);
     }
 }

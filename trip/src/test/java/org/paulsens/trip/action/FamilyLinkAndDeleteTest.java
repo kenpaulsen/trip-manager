@@ -1,6 +1,7 @@
 package org.paulsens.trip.action;
 
 import java.time.LocalDate;
+import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.testng.annotations.Test;
@@ -115,6 +116,27 @@ public class FamilyLinkAndDeleteTest {
 
         assertNull(asOwner.deleteBlockReason(typo.getId()));
         assertTrue(asOwner.deleteFamilyMemberOutcome(typo.getId()).isOk());
+    }
+
+    /**
+     * The trip guard reads every organization, not the member's derived orgIds edge: a member on a trip of an org
+     * the edge lacks (a failed edge write) is still on a trip.
+     */
+    @Test
+    public void aMemberOnATripIsKeptEvenWhenTheirOrgEdgeIsMissing() throws Exception {
+        final Person owner = TenancyFixtures.savedPerson("Owner");
+        final FamilyCommands asOwner = familyFor(owner);
+        final Person rider = asOwner.createFamilyMember("Rae", "Rider", LocalDate.of(2012, 1, 1),
+                Person.Sex.Female, null, false);
+        assertNotNull(rider);
+        final Organization org = TenancyFixtures.orgWithAdmin(TenancyFixtures.savedPerson("Admin"));
+        TenancyFixtures.addMember(org, rider);
+        TenancyFixtures.tripOwnedBy(org, rider);
+        final Person drifted = TenancyFixtures.reload(rider);
+        drifted.getOrgIds().remove(org.getId());
+        assertTrue(DAO.getInstance().savePerson(drifted));
+
+        assertNotNull(asOwner.deleteBlockReason(rider.getId()), "still on the trip");
     }
 
     @Test

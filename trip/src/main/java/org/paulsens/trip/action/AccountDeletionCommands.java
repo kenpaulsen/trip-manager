@@ -24,6 +24,7 @@ import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.chat.MailTemplates;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.dynamo.TripWindow;
 import org.paulsens.trip.i18n.ReaderLanguage;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.AuditAction;
@@ -330,7 +331,7 @@ public class AccountDeletionCommands {
         final PhotoChatCommands photoChat = photoChatSource.get();
         // Every trip's chat as STORED, never the person's own view (myChats): a chat they left, were removed
         // from or that an admin switched off is one they can no longer read, and still holds their words.
-        for (final Trip trip : dao().getRecentTrips(0, Cached.NO)) {
+        for (final Trip trip : everyTrip()) {
             final ChatChannel channel = dao().getChatChannel(ChatChannel.Id.forTrip(trip.getId()), Cached.NO)
                     .orElse(null);
             if (channel != null) {
@@ -440,7 +441,7 @@ public class AccountDeletionCommands {
      */
     private void leaveTrips(final Person person) throws IOException {
         final Person.Id me = person.getId();
-        for (final Trip trip : dao().getRecentTrips(0, Cached.NO)) {
+        for (final Trip trip : everyTrip()) {
             // The record of reminder emails (docs/reminders.md) holds a name and the address mailed. Every trip
             // is checked, not only the person's own: a family manager's address is on their dependents' rows.
             dao().scrubReminderSends(trip.getId(), me, person.getEmail(), DELETED_FIRST + " " + DELETED_LAST);
@@ -455,6 +456,19 @@ public class AccountDeletionCommands {
                 throw new IOException("Trip " + trip.getId() + " was not saved after removing the person.");
             }
         }
+    }
+
+    /**
+     * Every organization: deleting an account must reach every trip that names the person, including one of an
+     * organization they have left (the allow-listed exception to "a list names its organizations").
+     */
+    private static OrgSet everyOrg() {
+        return OrgSet.all(SystemAuthority.accountDeletion());
+    }
+
+    /** Every trip of every organization, uncached: what a deletion sweep walks. */
+    private List<Trip> everyTrip() {
+        return dao().listTrips(everyOrg(), TripWindow.recent(0), Cached.NO);
     }
 
     /** Roster, directors, facilitators; true when the trip changed and needs saving. */
@@ -494,7 +508,7 @@ public class AccountDeletionCommands {
     private void revokePrivileges(final Person person) {
         final Person.Id me = person.getId();
         final List<Privilege> rows = new ArrayList<>(dao().getGlobalPrivileges(Cached.NO));
-        for (final Trip trip : dao().getTripsForUser(me, Cached.NO)) {
+        for (final Trip trip : dao().listTripsForPerson(everyOrg(), me, Cached.NO)) {
             rows.addAll(dao().getTripPrivileges(trip.getId(), Cached.NO));
         }
         for (final Organization.Id orgId : person.getOrgIds()) {
@@ -777,7 +791,7 @@ public class AccountDeletionCommands {
     private List<TripLine> tripLines(final Person.Id personId) {
         final LocalDateTime now = LocalDateTime.now();
         final List<TripLine> lines = new ArrayList<>();
-        for (final Trip trip : dao().getRecentTrips(0, Cached.NO)) {
+        for (final Trip trip : everyTrip()) {
             final boolean member = trip.getPeople() != null && trip.getPeople().contains(personId);
             final Optional<Registration> registration = dao().getRegistration(trip.getId(), personId, Cached.NO);
             final boolean filed = registration.isPresent()

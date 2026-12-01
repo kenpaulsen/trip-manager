@@ -214,8 +214,9 @@ missing was a trip on some old rows (`docs/migrations/ledger-trip-binding.md`) a
 - **No row moves to another organization's trip** (`OTHER_ORG_TRIP`): a site admin may re-home a row to another
   trip of the same organization; across organizations it is delete and re-record.
 - **Every trip has an organization.** `TripCommands.saveTrip` refuses a blank one, `PUT /api/trips/{id}` answers
-  400, and the local seeds follow (the landing-page seeds are CFPW's; ONE org-less trip remains on purpose,
-  `FakeData.LEGACY_ORGLESS_TRIP_ID`, for the code that still tolerates the shape).
+  400, and the local seeds follow (the landing-page seeds are CFPW's; the External Demo belongs to
+  `FakeData.EXTERNAL_ORG_ID`). A legacy org-less row in production is listed nowhere until it gets an
+  organization (`orgless-trips-report.sh` in the deployment repo lists them).
 - **A trip that changes organization takes its rows along.** When a save changes `Trip.orgId` and the trip has
   rows on its books (its `TRIP->TRANSACTION` bindings), only a SITE admin may do it (an administrator of both
   organizations may still move a trip with no rows); `saveTrip` re-stamps every bound row with the new

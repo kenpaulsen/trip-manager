@@ -31,6 +31,7 @@ import org.paulsens.trip.model.chat.ChatMentions;
 import org.paulsens.trip.model.chat.ChatMessage;
 import org.paulsens.trip.model.chat.ChatPage;
 import org.paulsens.trip.model.chat.PhotoChatMeta;
+import org.paulsens.trip.util.TestPeople;
 import org.testng.Assert;
 import org.testng.annotations.AfterMethod;
 import org.testng.annotations.BeforeMethod;
@@ -46,7 +47,8 @@ public class PhotoChatCommandsTest {
     /** A real UUID: privilege scopes must round-trip the UUID-suffix identity parse. */
     private final String tripId = java.util.UUID.randomUUID().toString();
 
-    private final Person.Id member = Person.Id.from("pc-member-" + System.nanoTime());
+    /** A saved person (per test): their own trips are read from their organizations, which a bare id has none of. */
+    private Person.Id member;
     private final Person.Id stranger = Person.Id.from("pc-stranger-" + System.nanoTime());
 
     private PhotoChatCommands photoChat;
@@ -54,6 +56,7 @@ public class PhotoChatCommandsTest {
     @BeforeMethod
     public void setUp() throws IOException {
         DAO.getInstance();
+        member = TestPeople.savedPerson("pc-member").getId();
         final Trip trip = Trip.builder()
                 .id(tripId)
                 .title("PhotoChat test trip")
@@ -63,7 +66,7 @@ public class PhotoChatCommandsTest {
                 .endDate(LocalDateTime.now().plusDays(7))
                 .people(new ArrayList<>(List.of(member)))
                 .build();
-        Assert.assertTrue(DAO.getInstance().saveTrip(trip));
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         photoChat = new PhotoChatCommands(new ChatRateLimiter(new InMemoryCacheClient()));
     }
 

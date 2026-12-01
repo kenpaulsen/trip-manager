@@ -130,7 +130,10 @@ old organization is a 400 `VALIDATION_FAILED` until the same body clears or repl
 that has transactions on its books moves only for a SITE admin (403 for an administrator of both organizations): its
 transactions are re-stamped with the new organization in the same save and the move is audited in both
 organizations' trails. And every trip has an organization: a blank `orgId`, or any update of a stored trip that has
-none without sending one, is 400 `VALIDATION_FAILED`.
+none without sending one, is 400 `VALIDATION_FAILED`. Since 2026-12-01 a roster holds members of the trip's
+organization only, so a move joins everyone on the roster who is not yet a member to the new organization
+(audited there as a membership write). `people` in a body keeps whoever is already on the trip; a person it ADDS
+must be a member of the organization the trip ends up in, or is silently dropped.
 `TripEventDto`: id, type (EVENT|FLIGHT|GROUND|LODGING), title, notes, start, end, participants[ids],
 participating, privNote, details{from,to,flightNumber,duration,carrier} (backend phase).
 `notes` and `privNote` are HTML from the site's rich editor, and both are CLEANED through an allowlist

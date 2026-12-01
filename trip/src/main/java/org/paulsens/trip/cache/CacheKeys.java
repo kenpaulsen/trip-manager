@@ -32,11 +32,24 @@ public final class CacheKeys {
     // Trips are point entries (no whole-table hash): TRIP_PREFIX + {tripId}.
     public static final String TRIP_PREFIX = FORMAT_VERSION + "trip:";
 
-    // Trip date index: sorted set, member = tripId, score = endDate epoch millis. Plus a sibling loaded marker.
-    public static final String TRIPS_BY_DATE = FORMAT_VERSION + "idx:trips";
-    // Person -> trips reverse index: sorted set (lex), member = "userId|tripId". Shares TRIPS_BY_DATE's marker
-    // (both are rebuilt by the same trip scan). See TripIndex.
-    public static final String TRIPS_BY_PERSON = FORMAT_VERSION + "idx:person_trips";
+    // Trip indexes, one pair per ORGANIZATION (owner, 2026-12-01: trips are listed by organization, and no list
+    // reads a site-wide key). Per org: a date index (sorted set, member = tripId, score = endDate epoch millis)
+    // and a person index (lex sorted set, member = "userId|tripId"). One loaded marker covers every org, and the
+    // orgs set names every org that has index keys, so a missing key reads as "no trips" only for an org the
+    // set does not name. See TripIndex.
+    public static final String ORG_TRIPS_PREFIX = FORMAT_VERSION + "o:";
+    public static final String ORG_TRIPS_ORGS = FORMAT_VERSION + "idx:orgtrips:orgs";
+    public static final String ORG_TRIPS_LOADED = FORMAT_VERSION + "idx:orgtrips:loaded";
+
+    /** One organization's trip date index: {@code t1:o:{orgId}:idx:trips}. */
+    public static String orgTripsByDate(final String orgId) {
+        return ORG_TRIPS_PREFIX + orgId + ":idx:trips";
+    }
+
+    /** One organization's person-to-trip index: {@code t1:o:{orgId}:idx:person_trips}. */
+    public static String orgTripsByPerson(final String orgId) {
+        return ORG_TRIPS_PREFIX + orgId + ":idx:person_trips";
+    }
 
     // People are point entries (no whole-table hash): PERSON_PREFIX + {personId}.
     public static final String PERSON_PREFIX = FORMAT_VERSION + "person:";

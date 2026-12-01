@@ -14,6 +14,7 @@ import org.paulsens.trip.action.AuditCommands;
 import org.paulsens.trip.action.BindingCommands;
 import org.paulsens.trip.action.PersonCommands;
 import org.paulsens.trip.action.PrivilegeCommands;
+import org.paulsens.trip.action.TenancyFixtures;
 import org.paulsens.trip.action.TransactionsCommands;
 import org.paulsens.trip.api.dto.OrgBalanceDto;
 import org.paulsens.trip.api.dto.TransactionDto;
@@ -667,9 +668,9 @@ public class TransactionsResourceTest extends ResourceTestSupport {
         final Trip home = ledgerTrip(traveler);
         final Trip foreign = ledgerTrip(traveler);
         foreign.setOrgId(FakeData.ACME_ORG_ID);
-        Assert.assertTrue(DAO.getInstance().saveTrip(foreign));
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(foreign)));
         final Trip orgless = Trip.builder().id(UUID.randomUUID().toString()).title("No org").build();
-        Assert.assertTrue(DAO.getInstance().saveTrip(orgless));
+        Assert.assertFalse(DAO.getInstance().saveTrip(orgless), "never stored: it reads as an unknown trip");
         final Transaction row = new Transaction(traveler, null, null);
         row.setOrgId(FakeData.CFPW_ORG_ID);
         Mockito.when(transactions.getTransaction(traveler, row.getTxId())).thenReturn(row);
@@ -820,7 +821,7 @@ public class TransactionsResourceTest extends ResourceTestSupport {
     public void creatingARowOrAGroupWithoutARealTripIsRefused() throws IOException {
         final Person.Id traveler = Person.Id.newInstance();
         final Trip orgless = Trip.builder().id(UUID.randomUUID().toString()).title("No org").build();
-        Assert.assertTrue(DAO.getInstance().saveTrip(orgless));
+        Assert.assertFalse(DAO.getInstance().saveTrip(orgless), "never stored: it reads as an unknown trip");
         signedInAsSiteAdmin(ME);
         // The group's trip rule is the save's own to judge (it answers why it refused), so the real save runs
         // here: a refusal comes before anything is written.

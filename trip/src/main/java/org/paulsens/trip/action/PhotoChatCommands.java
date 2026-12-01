@@ -200,7 +200,8 @@ public class PhotoChatCommands {
      * us and may cause mail. Mere account registration is open to anyone and deliberately does not count.
      */
     public boolean isKnownTraveler(final Person.Id personId) {
-        return personId != null && !dao().getTripsForUser(personId, Cached.NO).isEmpty();
+        return personId != null && !dao().listTripsForPerson(OrgSet.ofPerson(personId, Caller.bound()), personId,
+                Cached.NO).isEmpty();
     }
 
     public boolean isEnabled() {

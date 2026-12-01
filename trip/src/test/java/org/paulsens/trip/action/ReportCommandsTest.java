@@ -297,7 +297,7 @@ public class ReportCommandsTest {
                 .startDate(CHECK_IN).endDate(CHECK_OUT.plusDays(2))
                 .people(new ArrayList<>(List.of(guestA.getId(), guestB.getId()))).build();
         trip.setOrgId(org.getId().getValue());
-        Assert.assertTrue(DAO.getInstance().saveTrip(trip));
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         final String hotelA = LodgingFixtures.hotel(admin, org.getId().getValue(), "Costed House");
         final String hotelB = LodgingFixtures.hotel(admin, org.getId().getValue(), "Quiet Inn");
         reserve(admin, trip.getId(), offerAt(admin, trip.getId(), hotelA, "Double at A", true), guestA);

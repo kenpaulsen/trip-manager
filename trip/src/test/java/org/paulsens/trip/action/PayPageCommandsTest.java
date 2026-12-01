@@ -139,7 +139,9 @@ public class PayPageCommandsTest {
     @Test
     public void anOrglessTripHasNoOrganizationToPay() throws IOException {
         final Trip legacy = Trip.builder().id(UUID.randomUUID().toString()).title("Legacy").build();
-        Assert.assertTrue(DAO.getInstance().saveTrip(legacy));
+        // Never stored: every trip has an organization (TripDAO refuses one without, 2026-12-01). A legacy row
+        // written behind the app reads exactly like this unknown id.
+        Assert.assertFalse(DAO.getInstance().saveTrip(legacy), "a trip with no organization is refused");
         final Organization named = TenancyFixtures.org("PayNamed");
 
         Assert.assertNull(pay.orgIdFor(legacy.getId(), null));

@@ -10,6 +10,7 @@ import java.util.UUID;
 import org.paulsens.trip.action.BudgetViews;
 import org.paulsens.trip.action.PersonCommands;
 import org.paulsens.trip.action.PrivilegeCommands;
+import org.paulsens.trip.action.TenancyFixtures;
 import org.paulsens.trip.action.TripCommands;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
@@ -42,7 +43,7 @@ public class BudgetResourceTest extends ResourceTestSupport {
         FakeData.addFakeData();
         trip = Trip.builder().id(UUID.randomUUID().toString()).title("Api budget trip").startDate(START)
                 .endDate(START.plusDays(10)).build();
-        assertTrue(DAO.getInstance().saveTrip(trip));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         offer = ReservationOffer.builder().tripId(trip.getId()).name("Double")
                 .price(RateSchedule.builder().pricingModel(PricingModel.PER_PERSON).nightlyCents(60_00).build())
                 .cost(RateSchedule.builder().pricingModel(PricingModel.PER_ROOM).nightlyCents(50_00).build())
@@ -158,7 +159,7 @@ public class BudgetResourceTest extends ResourceTestSupport {
         final BudgetResource api = resource(new BudgetResource());
         final Trip target = Trip.builder().id(UUID.randomUUID().toString()).title("Api clone target").build();
         target.setOrgId(trip.getOrgId());
-        assertTrue(DAO.getInstance().saveTrip(target));
+        assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(target)));
         assertError(api.cloneFrom(target.getId(), null, Map.of()), 403, ApiErrors.CSRF);
         assertError(api.cloneFrom(target.getId(), CSRF_OK, Map.of("fromTripId", "nope")), 400,
                 ApiErrors.VALIDATION_FAILED);
