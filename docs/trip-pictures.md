@@ -166,8 +166,9 @@ which keeps a picture's fade-in (opacity is not movement) and swaps a gallery pi
 
 ## The trip page
 
-One picture is a hero image, two or more are a `p:galleria` with autoplay off (its thumbnail strip is the swipe surface
-on a phone; medjugorje's `pfPatches.js` makes a tap open the tapped thumbnail), and a facts line under it shows the
+One picture is a hero image, two or more are a `p:galleria` that moves only when a visitor moves it, unless its
+section asks for auto-play (below). Its thumbnail strip is the swipe surface on a phone (medjugorje's
+`pfPatches.js` makes a tap open the tapped thumbnail). A facts line under it shows the
 destination, spiritual director, guide, coordinators, estimated price and flyer, each only when set. The two halves
 are `WEB-INF/tripTopPictures.xhtml` and `WEB-INF/tripTopFacts.xhtml`; nothing of them renders on the app embed, which
 draws its own from the API.
@@ -182,6 +183,15 @@ The top block is two of the page's own sections, so an editor can move, hide, cl
   mounted by both hosts in `uploadDialogs`; on `tripDetails.xhtml` behind a build-time `c:if` on the signed-in
   user): every change is saved to the trip at once, as there, and closing the dialog redraws the in-page preview.
   The pictures are never stored in the section.
+  **Auto-play** (2026-12-01): its "Seconds on each picture" (`TripPageCommands.PROP_PICTURES_AUTOPLAY`) makes the
+  gallery move to the next picture by itself, around and around; blank, the default, never moves, which is every
+  section made before the setting existed. `TripPageCommands.autoplayMillis` judges the typed value at render
+  (nothing checks a live section's values at save): anything but a number above zero is "never", and a number is
+  held between 1 second and an hour. The fragment hands it to `tripTopGallery.xhtml` as `autoPlay` and
+  `transitionInterval`; the fixed top block passes nothing and so never plays. A moving gallery needs a way to
+  pause or stop it (WCAG 2.2.2): PrimeFaces ends the slide show at the first click on an arrow or thumbnail, and
+  medjugorje's `pfPatches.js` makes it wait while the pointer is over the gallery or the focus is inside it, and
+  never starts it for a visitor who asked for less motion (medjugorje `docs/pf-patches.md`).
 - **Trip Details** (`TripFactsType`, `trip-details`, `ptypes/tripFacts.xhtml`): the facts line, with a pick of which
   facts show (`TripPageCommands.FACTS`: dates, destination, spiritual director, guide, coordinators, price, flyer;
   blank is the line as it always was, every fact but the dates, which the opening banner carries).

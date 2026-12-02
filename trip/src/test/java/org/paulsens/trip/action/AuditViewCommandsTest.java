@@ -3,7 +3,6 @@ package org.paulsens.trip.action;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
 import org.paulsens.trip.model.AuditAction;
@@ -16,6 +15,8 @@ import org.paulsens.trip.site.SiteContext;
 import org.testng.Assert;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
+
+import static org.paulsens.trip.action.TenancyFixtures.onSite;
 
 /**
  * The filter-parsing and CSV rules behind the admin audit page.
@@ -46,11 +47,6 @@ public class AuditViewCommandsTest {
                 FakeData.ACME_ORG_ID, List.of(ACME_AUDITOR)));
         priv.savePrivilege(priv.createPrivilege(PrivilegeCommands.AUDIT_ADMIN, "global audit", null,
                 List.of(GLOBAL_AUDITOR)));
-    }
-
-    private static <T> T onSite(final SiteContext site, final ScopedValue.CallableOp<T, Exception> body)
-            throws Exception {
-        return ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site)).call(body);
     }
 
     private static AuditViewCommands viewAs(final Person.Id who) {

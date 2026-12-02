@@ -6,7 +6,6 @@ import java.util.Map;
 import java.util.Optional;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.model.BrandColor;
 import org.paulsens.trip.model.CustomPalette;
 import org.paulsens.trip.model.Organization;
@@ -15,6 +14,7 @@ import org.paulsens.trip.web.FakeSessions;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
 
+import static org.paulsens.trip.action.TenancyFixtures.runOnSite;
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNull;
@@ -55,9 +55,9 @@ public class BrandCommandsCustomPaletteTest {
 
     @Test
     public void theSiteDrawsTheCustomThemeWithThePalettesColors() {
-        onSite(site, this::assertTheCustomLightTheme);
+        runOnSite(site, this::assertTheCustomLightTheme);
         brand.setDarkSource(() -> true);
-        onSite(site, this::assertTheCustomDarkTheme);
+        runOnSite(site, this::assertTheCustomDarkTheme);
     }
 
     private void assertTheCustomLightTheme() {
@@ -78,11 +78,11 @@ public class BrandCommandsCustomPaletteTest {
 
     @Test
     public void aConferencePagesOwnBackgroundKeepsThePalette() {
-        onSite(site, this::assertAPageBackgroundKeepsThePalette);
+        runOnSite(site, this::assertAPageBackgroundKeepsThePalette);
         org.getSettingsOverrides().put(SETTING, "blue");
-        onSite(site, () -> assertEquals(brand.rootStyleWith("--site-bg:url(x.png)"), "--site-bg:url(x.png)",
+        runOnSite(site, () -> assertEquals(brand.rootStyleWith("--site-bg:url(x.png)"), "--site-bg:url(x.png)",
                 "a stock palette adds nothing"));
-        onSite(SiteContext.shared("www.visitqueenofpeace.com"), this::assertTheSharedSiteKeepsOnlyThePageBackground);
+        runOnSite(SiteContext.shared("www.visitqueenofpeace.com"), this::assertTheSharedSiteKeepsOnlyThePageBackground);
     }
 
     private void assertAPageBackgroundKeepsThePalette() {
@@ -101,14 +101,14 @@ public class BrandCommandsCustomPaletteTest {
     public void theOrgsBrandColorsRideAlongInEveryPaletteAndMode() {
         org.setBrandColors(List.of(new BrandColor("gold1", "Parish gold", "#a07a2c", "#e0b85c"),
                 new BrandColor("navy1", "Navy", "#123456", null)));
-        onSite(site, this::assertTheBrandColorsFollowThePalette);
+        runOnSite(site, this::assertTheBrandColorsFollowThePalette);
         brand.setDarkSource(() -> true);
-        onSite(site, () -> assertTrue(brand.getRootStyle().contains("--brand-gold1:#e0b85c;--brand-navy1:#123456;"),
+        runOnSite(site, () -> assertTrue(brand.getRootStyle().contains("--brand-gold1:#e0b85c;--brand-navy1:#123456;"),
                 "dark mode: the dark value, or the light one when the org set none"));
         org.getSettingsOverrides().put(SETTING, "blue");
-        onSite(site, () -> assertEquals(brand.rootStyleWith("--site-bg:url(x.png)"),
+        runOnSite(site, () -> assertEquals(brand.rootStyleWith("--site-bg:url(x.png)"),
                 "--site-bg:url(x.png);--brand-gold1:#e0b85c;--brand-navy1:#123456;", "a stock palette keeps them"));
-        onSite(SiteContext.shared("www.visitqueenofpeace.com"), () -> assertNull(brand.rootStyleWith(""),
+        runOnSite(SiteContext.shared("www.visitqueenofpeace.com"), () -> assertNull(brand.rootStyleWith(""),
                 "the shared site is not the org's: its content draws the fallback each color carries"));
     }
 
@@ -123,8 +123,8 @@ public class BrandCommandsCustomPaletteTest {
     @Test
     public void thePaletteEditorIsDrawnInThePaletteItEdits() {
         brand.setPaletteEditorSource(() -> OURS);
-        onSite(SiteContext.shared("www.visitqueenofpeace.com"), this::assertTheEditorDrawsItsPalette);
-        onSite(SiteContext.shared("www.visitqueenofpeace.com"), this::assertAnyOtherViewKeepsTheUsualRule);
+        runOnSite(SiteContext.shared("www.visitqueenofpeace.com"), this::assertTheEditorDrawsItsPalette);
+        runOnSite(SiteContext.shared("www.visitqueenofpeace.com"), this::assertAnyOtherViewKeepsTheUsualRule);
     }
 
     private void assertTheEditorDrawsItsPalette() {
@@ -158,7 +158,7 @@ public class BrandCommandsCustomPaletteTest {
         try (MockedStatic<jakarta.faces.context.FacesContext> faces =
                 Mockito.mockStatic(jakarta.faces.context.FacesContext.class)) {
             faces.when(jakarta.faces.context.FacesContext::getCurrentInstance).thenReturn(ctx);
-            onSite(SiteContext.shared("www.visitqueenofpeace.com"),
+            runOnSite(SiteContext.shared("www.visitqueenofpeace.com"),
                     () -> walkTheEditorRungs(real, params, viewScope, view, ctx));
         }
     }
@@ -190,10 +190,10 @@ public class BrandCommandsCustomPaletteTest {
 
     @Test
     public void theEmbedGetsThePalettesColorsToo() {
-        onSite(site, () -> assertTrue(brand.getPaletteVars().startsWith("--ct-"), brand.getPaletteVars()));
+        runOnSite(site, () -> assertTrue(brand.getPaletteVars().startsWith("--ct-"), brand.getPaletteVars()));
         org.getSettingsOverrides().put(SETTING, "blue");
-        onSite(site, () -> assertEquals(brand.getPaletteVars(), "", "a stock palette needs none"));
-        onSite(SiteContext.shared("www.visitqueenofpeace.com"), () -> assertEquals(brand.getPaletteVars(), ""));
+        runOnSite(site, () -> assertEquals(brand.getPaletteVars(), "", "a stock palette needs none"));
+        runOnSite(SiteContext.shared("www.visitqueenofpeace.com"), () -> assertEquals(brand.getPaletteVars(), ""));
     }
 
     @Test
@@ -265,7 +265,7 @@ public class BrandCommandsCustomPaletteTest {
     @Test
     public void aDeletedPaletteFallsBackToThePlatformDefault() {
         org.setCustomPalettes(null);
-        onSite(site, this::assertTheDefaultLook);
+        runOnSite(site, this::assertTheDefaultLook);
         final BrandCommands.OrgLook look = brand.lookOf(org);
         assertNull(look.palette(), "the REST look names no palette either");
         assertNull(look.customPalette());
@@ -335,7 +335,4 @@ public class BrandCommandsCustomPaletteTest {
         assertFalse(without.json(org.getId().getValue()).contains("custom:p1"));
     }
 
-    private static void onSite(final SiteContext where, final Runnable body) {
-        ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, where)).run(body);
-    }
 }

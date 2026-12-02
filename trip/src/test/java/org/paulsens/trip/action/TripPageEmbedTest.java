@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
@@ -17,6 +16,7 @@ import org.paulsens.trip.site.SiteContext;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
 
+import static org.paulsens.trip.action.TenancyFixtures.onSite;
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNotNull;
@@ -51,8 +51,7 @@ public class TripPageEmbedTest {
         org.getSettingsOverrides().put("site.theme.palette", "custom:p1");
         assertTrue(DAO.getInstance().saveOrganization(org));
         final SiteContext site = SiteContext.org(org.getId(), org.getSlug(), org.getSlug() + ".unitetrip.com");
-        final String css = ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site))
-                .call(() -> new TripPageCommands(() -> null, () -> NOW).embedCss("no-such-trip"));
+        final String css = onSite(site, () -> new TripPageCommands(() -> null, () -> NOW).embedCss("no-such-trip"));
         final int defaults = css.indexOf(":root{--ct-primary-color:#5297ff");
         final int own = css.indexOf(":root{--ct-primary-color:#8a2be2;");
         assertTrue(defaults >= 0, "the custom theme's own root block comes first: "
@@ -90,8 +89,7 @@ public class TripPageEmbedTest {
     }
 
     private static String embedOn(final SiteContext site, final String tripId) {
-        return ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site))
-                .call(() -> new TripPageCommands(() -> null, () -> NOW).embedCss(tripId));
+        return onSite(site, () -> new TripPageCommands(() -> null, () -> NOW).embedCss(tripId));
     }
 
     @Test

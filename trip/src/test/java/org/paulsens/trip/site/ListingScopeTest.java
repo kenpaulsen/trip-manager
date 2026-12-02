@@ -9,7 +9,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.content.V2PageBootstrap;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
@@ -18,6 +17,8 @@ import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Trip;
 import org.testng.Assert;
 import org.testng.annotations.Test;
+
+import static org.paulsens.trip.action.TenancyFixtures.onSite;
 
 /** The one rule behind every public listing: own-only on an org site, double-gated on a shared site. */
 public class ListingScopeTest {
@@ -214,9 +215,7 @@ public class ListingScopeTest {
         try {
             Assert.assertEquals(ListingScope.curatedOnPageOf(shared), before, "only the unmarked page curates");
             for (final Locale locale : List.of(Locale.ENGLISH, Locale.of("es"))) {
-                final Boolean reached = ScopedValue.where(RequestContext.SCOPE,
-                        RequestContext.of(null, null, shared).withLocale(locale))
-                        .call(() -> ListingScope.reachable(FakeData.ACME_ORG_ID));
+                final Boolean reached = onSite(shared, locale, () -> ListingScope.reachable(FakeData.ACME_ORG_ID));
                 Assert.assertFalse(reached, "Acme stays off the shared site for a reader in " + locale);
             }
         } finally {
@@ -225,8 +224,7 @@ public class ListingScopeTest {
     }
 
     private static boolean reachableOn(final SiteContext site, final String orgId) throws Exception {
-        return ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site))
-                .call(() -> ListingScope.reachable(orgId));
+        return onSite(site, () -> ListingScope.reachable(orgId));
     }
 
     @Test
@@ -243,9 +241,8 @@ public class ListingScopeTest {
                 FakeData.ACME_ORG_ID)).shows(FakeData.ACME_ORG_ID));
         Assert.assertFalse(ListingScope.forInstance(null).shows(FakeData.ACME_ORG_ID));
         final Organization.Id acme = Organization.Id.from(FakeData.ACME_ORG_ID);
-        final Boolean onAcme = ScopedValue.where(RequestContext.SCOPE,
-                RequestContext.of(null, null, SiteContext.org(acme, "acme", "acme.localhost")))
-                .call(() -> ListingScope.forSite(List.of(FakeData.CFPW_ORG_ID)).shows(FakeData.CFPW_ORG_ID));
+        final Boolean onAcme = onSite(SiteContext.org(acme, "acme", "acme.localhost"),
+                () -> ListingScope.forSite(List.of(FakeData.CFPW_ORG_ID)).shows(FakeData.CFPW_ORG_ID));
         Assert.assertFalse(onAcme, "on Acme's site, CFPW's content never lists, list or no list");
         Assert.assertTrue(ListingScope.forSite(List.of(FakeData.ACME_ORG_ID)).shows(FakeData.ACME_ORG_ID),
                 "the shared site lists Acme once a site admin picks it (Acme allows shared sites)");
@@ -347,8 +344,7 @@ public class ListingScopeTest {
         final SiteContext everything = SiteContext.marketing("unitetrip.com").forApiClient();
         Assert.assertTrue(everything.reachesEverything(), "the fixture: the app on the product's own host");
         final Trip optedOut = publicTrip(OPTED_OUT, 30, 40);
-        final Boolean listed = ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, everything))
-                .call(() -> discoverable(optedOut));
+        final Boolean listed = onSite(everything, () -> discoverable(optedOut));
         Assert.assertFalse(listed);
     }
 

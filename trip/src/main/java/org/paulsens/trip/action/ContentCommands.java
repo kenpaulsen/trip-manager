@@ -907,12 +907,20 @@ public class ContentCommands {
      * The template a group's sample items are built on: the first one its allow-list names that exists and is
      * not itself a group, a STANDARD one before a live one; with no allow-list, the plain text starter. Null
      * when none can be found, and the sample is then the empty group.
+     *
+     * <p>Only a template the requesting SITE may use ({@link #mayFollow} with no saved-against version: shared,
+     * or the site's own organization's). An allow-list is written by site staff, who are offered every template,
+     * and an allowed shared template can be re-scoped later, so a shared group may name another organization's
+     * item: its body is that organization's own markup, and a sample must not draw it on a page whose Add dialog
+     * would never offer it ({@link #getTemplateChoicesFor}). Filtered here, the one place both callers of
+     * {@link #renderGroupAroundSamples} choose the item, whichever map they looked it up in.
      */
     private static ContentTemplate sampleItemTemplate(final ContentTemplate container,
             final Map<String, ContentTemplate> known) {
         final List<ContentTemplate> candidates = sampleItemIds(container).stream()
                 .map(known::get)
                 .filter(Objects::nonNull)
+                .filter(candidate -> mayFollow(null, candidate))
                 .filter(candidate -> candidate.getKind() != TemplateKind.CONTAINER)
                 .toList();
         return candidates.stream()
@@ -930,7 +938,8 @@ public class ContentCommands {
     /**
      * {@link #knownTemplates} for the drawer's preview of a group being added, which redraws at every field
      * change: only the templates its sample items could be built on, each a cached read. The picker's cards list
-     * the whole table instead, once, when the picker opens.
+     * the whole table instead, once, when the picker opens. Neither map is narrowed to the site:
+     * {@link #sampleItemTemplate} does that for both.
      */
     private static Map<String, ContentTemplate> sampleItemTemplates(final ContentTemplate container) {
         final Map<String, ContentTemplate> known = new HashMap<>();

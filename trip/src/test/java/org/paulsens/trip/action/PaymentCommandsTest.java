@@ -10,7 +10,6 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import org.paulsens.trip.audit.AuditActor;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
@@ -35,6 +34,7 @@ import org.paulsens.trip.util.TestPeople;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
 
+import static org.paulsens.trip.action.TenancyFixtures.onSite;
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNotNull;
@@ -1222,8 +1222,7 @@ public class PaymentCommandsTest {
             final SiteContext acmeSite = SiteContext.org(Organization.Id.from(FakeData.ACME_ORG_ID), "acme",
                     "acme.unitetrip.com");
             notifyOverride(FakeData.ACME_ORG_ID, acmeOffice);
-            assertTrue(ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, acmeSite))
-                    .call(() -> commands.failFromWebhook(failing, "returned")));
+            assertTrue(onSite(acmeSite, () -> commands.failFromWebhook(failing, "returned")));
             assertEquals(failedNotifyOf(failing), cfpwOffice, "CFPW's payment, whatever site the request is on");
 
             // Another organization's payment never copies CFPW's address: its own when it has one...
@@ -1241,8 +1240,7 @@ public class PaymentCommandsTest {
             // trip. Finished on Acme's host with Acme's own address set: the request's site decides nothing.
             notifyOverride(FakeData.ACME_ORG_ID, acmeOffice);
             final String legacy = createdPayment(payer, tripWithNoOrganization(), null);
-            assertTrue(ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, acmeSite))
-                    .call(() -> commands.failFromWebhook(legacy, "returned")));
+            assertTrue(onSite(acmeSite, () -> commands.failFromWebhook(legacy, "returned")));
             assertEquals(failedNotifyOf(legacy), siteOffice);
             siteNotify(null);
             assertEquals(failedNotifyOf(failFromWebhook(commands,

@@ -7,7 +7,6 @@ import java.util.List;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.paulsens.trip.audit.AuditActor;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
@@ -21,6 +20,7 @@ import org.paulsens.trip.util.RandomData;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
 
+import static org.paulsens.trip.action.TenancyFixtures.onSite;
 import static org.paulsens.trip.action.TenancyFixtures.orgWithAdmin;
 import static org.paulsens.trip.action.TenancyFixtures.reload;
 import static org.paulsens.trip.action.TestCallers.grantsNothing;
@@ -100,11 +100,6 @@ public class OrgCommandsTest {
         assertEquals(onSite(acmeSite, () -> admin().menuOrgs()), List.of(acme),
                 "on the org's own site a site admin gets that org, and only that org");
         assertEquals(onSite(acmeSite, () -> commandsFor(acmeAdmin).menuOrgs()), List.of(acme));
-    }
-
-    private static <T> T onSite(final SiteContext site, final ScopedValue.CallableOp<T, Exception> body)
-            throws Exception {
-        return ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site)).call(body);
     }
 
     /** The trip editor's Organization row: shown only when there is more than one org to pick from. */

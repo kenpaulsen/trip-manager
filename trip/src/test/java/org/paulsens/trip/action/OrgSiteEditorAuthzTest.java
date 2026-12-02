@@ -5,7 +5,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.content.OrgPageBootstrap;
 import org.paulsens.trip.content.StarterTemplates;
@@ -21,6 +20,8 @@ import org.paulsens.trip.site.SiteContext;
 import org.testng.Assert;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
+
+import static org.paulsens.trip.action.TenancyFixtures.onSite;
 
 /**
  * Privilege-only org-site editing: {@code contentAdmin} / {@code mediaAdmin} scoped to an organization edit
@@ -83,11 +84,6 @@ public class OrgSiteEditorAuthzTest {
         final MediaCommands media = new MediaCommands();
         media.setCallerSource(() -> TestCallers.person(who));
         return media;
-    }
-
-    private static <T> T onSite(final SiteContext site, final ScopedValue.CallableOp<T, Exception> body)
-            throws Exception {
-        return ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site)).call(body);
     }
 
     private static ContentInstance section(final String key) {

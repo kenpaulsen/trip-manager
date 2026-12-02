@@ -17,6 +17,8 @@ import org.testng.Assert;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
 
+import static org.paulsens.trip.action.TenancyFixtures.onSite;
+
 /**
  * {@link MediaResource}: the media library over the wire.
  *
@@ -188,18 +190,14 @@ public class MediaResourceTest extends ResourceTestSupport {
                 "acme", "acme.localhost");
 
         final MediaResource onAcme = resource(new MediaResource());
-        final Response foreign = ScopedValue.where(org.paulsens.trip.audit.RequestContext.SCOPE,
-                org.paulsens.trip.audit.RequestContext.of(null, null, acme))
-                .call(() -> onAcme.inSlot("tripChat-" + theirs.getId()));
+        final Response foreign = onSite(acme, () -> onAcme.inSlot("tripChat-" + theirs.getId()));
         assertError(foreign, 404, ApiErrors.NOT_FOUND);
         Mockito.verify(media, Mockito.never()).getDiscoverableInSlot("tripChat-" + theirs.getId());
         Assert.assertFalse(onAcme.managesSlotAlbum("tripChat-" + theirs.getId()));
         Assert.assertFalse(onAcme.managesSlotAlbum("tripChat-no-such-trip"));
         Assert.assertFalse(onAcme.managesSlotAlbum("home-docs"), "only a chat slot is an album");
 
-        final Response own = ScopedValue.where(org.paulsens.trip.audit.RequestContext.SCOPE,
-                org.paulsens.trip.audit.RequestContext.of(null, null, acme))
-                .call(() -> onAcme.inSlot("tripChat-" + ours.getId()));
+        final Response own = onSite(acme, () -> onAcme.inSlot("tripChat-" + ours.getId()));
         assertOk(own);
         Assert.assertEquals(((List<?>) own.getEntity()).size(), 1, "their own org's album, hidden rows included");
 
@@ -335,12 +333,6 @@ public class MediaResourceTest extends ResourceTestSupport {
         trip.setOpenToPublic(true);
         Assert.assertTrue(org.paulsens.trip.dynamo.DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
         return trip;
-    }
-
-    private static boolean onSite(final org.paulsens.trip.site.SiteContext site,
-            final ScopedValue.CallableOp<Boolean, RuntimeException> body) {
-        return ScopedValue.where(org.paulsens.trip.audit.RequestContext.SCOPE,
-                org.paulsens.trip.audit.RequestContext.of(null, null, site)).call(body);
     }
 
     /** An album row of a chat photo uploaded {@code minutesAgo} minutes ago (negative: still to come). */
@@ -543,8 +535,7 @@ public class MediaResourceTest extends ResourceTestSupport {
         final org.paulsens.trip.site.SiteContext acme = org.paulsens.trip.site.SiteContext.org(
                 org.paulsens.trip.model.Organization.Id.from(org.paulsens.trip.dynamo.FakeData.ACME_ORG_ID),
                 "acme", "acme.localhost");
-        final Response listed = ScopedValue.where(org.paulsens.trip.audit.RequestContext.SCOPE,
-                org.paulsens.trip.audit.RequestContext.of(null, null, acme)).call(onAcme::list);
+        final Response listed = onSite(acme, onAcme::list);
         assertOk(listed);
     }
 
@@ -977,16 +968,14 @@ public class MediaResourceTest extends ResourceTestSupport {
                 org.paulsens.trip.model.Organization.Id.from(org.paulsens.trip.dynamo.FakeData.ACME_ORG_ID),
                 "acme", "acme.localhost");
 
-        final Response signed = ScopedValue.where(org.paulsens.trip.audit.RequestContext.SCOPE,
-                org.paulsens.trip.audit.RequestContext.of(null, null, acme)).call(() -> resource.uploadUrl(CSRF_OK,
+        final Response signed = onSite(acme, () -> resource.uploadUrl(CSRF_OK,
                         new MediaResource.UploadUrlRequest("/downloads/a.pdf", "application/pdf", 9L)));
         assertOk(signed);
         @SuppressWarnings("unchecked")
         final Map<String, Object> body = (Map<String, Object>) signed.getEntity();
         Assert.assertEquals(body.get("key"), stored, "the response names the key as stored");
 
-        final Response confirmed = ScopedValue.where(org.paulsens.trip.audit.RequestContext.SCOPE,
-                org.paulsens.trip.audit.RequestContext.of(null, null, acme)).call(() -> resource.confirm(CSRF_OK,
+        final Response confirmed = onSite(acme, () -> resource.confirm(CSRF_OK,
                         new MediaResource.ConfirmRequest(stored, "T", null, "home-docs", 0, null)));
         assertOk(confirmed);
         Assert.assertEquals(((MediaItemDto) confirmed.getEntity()).id(), "m9");
@@ -994,8 +983,7 @@ public class MediaResourceTest extends ResourceTestSupport {
         // Another tenant's namespace, and any org namespace from the shared host, is refused unsigned.
         final String betas = MediaCommands.ORG_KEY_PREFIX + org.paulsens.trip.dynamo.FakeData.BETA_ORG_ID
                 + "/downloads/a.pdf";
-        assertError(ScopedValue.where(org.paulsens.trip.audit.RequestContext.SCOPE,
-                org.paulsens.trip.audit.RequestContext.of(null, null, acme)).call(() -> resource.uploadUrl(CSRF_OK,
+        assertError(onSite(acme, () -> resource.uploadUrl(CSRF_OK,
                         new MediaResource.UploadUrlRequest(betas, "application/pdf", 9L))),
                 422, ApiErrors.VALIDATION_FAILED);
         assertError(resource.uploadUrl(CSRF_OK, new MediaResource.UploadUrlRequest(stored, "application/pdf", 9L)),

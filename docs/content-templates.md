@@ -620,7 +620,10 @@ this one.
   `renderChildRow` / `fillContainerTokens`), its own prompts holding their samples as a section's do, around
   three sample items (fewer when `maxChildren` is lower) built
   on the first STANDARD template it admits, else its first live one, else plain text; the items' titles come
-  from `StarterTemplates.sampleChildTitles`, not the template's name. A PROGRAMMATIC type answers
+  from `StarterTemplates.sampleChildTitles`, not the template's name. Only a template the requesting site may
+  use counts (`sampleItemTemplate` asks `mayFollow`: shared, or the site's own organization's): an allow-list
+  can name another organization's template, whose body is that organization's markup, so it is skipped for the
+  next one admitted, and with none the sample is the empty group. A PROGRAMMATIC type answers
   `ProgrammaticContentTemplate.getSampleHtml()`: static markup in its fragment's own classes with made-up data
   (no token, no literal color; `ProgrammaticTypesTest` holds all six to that). A card never runs a live fragment.
 - **A live preview with the site's real data** (`previewInstance(section, templateId)`): a transient instance of
@@ -713,7 +716,8 @@ then asked for the preview to follow the form, field by field. It is `WEB-INF/co
   not made yet. "Hide example text" (`plain`) and every edit of an existing item show the working copy as it
   is. **A group** being ADDED is drawn the same way since 2026-12 (the owner: "new live, existing on Apply"):
   it has no items of its own yet, so `liveHtml` draws its wrapper and row around example items
-  (`renderGroupAroundSamples`, what the picker's card shows), its own prompts filled like a section's and its
+  (`renderGroupAroundSamples`, what the picker's card shows, limited the same way to item templates the site
+  may use), its own prompts filled like a section's and its
   title, while blank, the template's name; "Hide example text" then shows its prompts exactly as typed and keeps
   the example items, or there would be no group to look at. A group already on the page keeps its own block
   while its form is open, because its items are component trees no string can redraw: the script follows only

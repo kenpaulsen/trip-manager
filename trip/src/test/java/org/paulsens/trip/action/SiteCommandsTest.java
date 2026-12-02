@@ -15,6 +15,8 @@ import org.paulsens.trip.site.SiteContext;
 import org.testng.Assert;
 import org.testng.annotations.Test;
 
+import static org.paulsens.trip.action.TenancyFixtures.runOnSite;
+
 /** The {@code #{site}} bean: a thin, read-only window onto the bound request's SiteContext. */
 public class SiteCommandsTest {
 
@@ -48,8 +50,7 @@ public class SiteCommandsTest {
 
     @Test
     public void aBoundMarketingSiteAnswersItsMode() throws Exception {
-        final RequestContext ctx = RequestContext.of(null, null, SiteContext.marketing("unitetrip.com"));
-        ScopedValue.where(RequestContext.SCOPE, ctx).run(this::assertTheMarketingSite);
+        runOnSite(SiteContext.marketing("unitetrip.com"), this::assertTheMarketingSite);
     }
 
     private void assertTheMarketingSite() {
@@ -68,17 +69,11 @@ public class SiteCommandsTest {
         Assert.assertNull(site.getOrgName());
 
         final Organization.Id acme = Organization.Id.from(FakeData.ACME_ORG_ID);
-        ScopedValue.where(RequestContext.SCOPE,
-                RequestContext.of(null, null, SiteContext.org(acme, "acme", "acme.unitetrip.com")))
-                .run(() -> assertTheAcmePage(acme));
+        runOnSite(SiteContext.org(acme, "acme", "acme.unitetrip.com"), () -> assertTheAcmePage(acme));
         final Organization.Id nobody = Organization.Id.from("00000000-0000-4000-8000-000000000000");
-        ScopedValue.where(RequestContext.SCOPE,
-                RequestContext.of(null, null, SiteContext.org(nobody, "ghost", "ghost.unitetrip.com")))
-                .run(() -> Assert.assertEquals(site.getOrgName(), "ghost",
-                        "an unreadable org falls back to the slug"));
-        ScopedValue.where(RequestContext.SCOPE,
-                RequestContext.of(null, null, SiteContext.marketing("unitetrip.com")))
-                .run(this::assertTheMarketingPage);
+        runOnSite(SiteContext.org(nobody, "ghost", "ghost.unitetrip.com"),
+                () -> Assert.assertEquals(site.getOrgName(), "ghost", "an unreadable org falls back to the slug"));
+        runOnSite(SiteContext.marketing("unitetrip.com"), this::assertTheMarketingPage);
     }
 
     private void assertTheAcmePage(final Organization.Id acme) {

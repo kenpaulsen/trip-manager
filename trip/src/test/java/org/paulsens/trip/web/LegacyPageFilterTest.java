@@ -13,7 +13,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
@@ -24,6 +23,8 @@ import org.testng.annotations.AfterMethod;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
+
+import static org.paulsens.trip.action.TenancyFixtures.onSite;
 
 /**
  * {@link LegacyPageFilter}: loads the deployment's data, answers a hand-written page on an org host with that org's
@@ -85,8 +86,7 @@ public class LegacyPageFilterTest {
     private void get(final LegacyPageFilter filter, final SiteContext site, final String servletPath)
             throws Exception {
         Mockito.when(request.getServletPath()).thenReturn(servletPath);
-        ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site))
-                .call(() -> run(filter));
+        onSite(site, () -> run(filter));
     }
 
     private Void run(final LegacyPageFilter filter) throws IOException, ServletException {

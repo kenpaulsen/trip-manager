@@ -13,7 +13,6 @@ import org.paulsens.trip.action.LedgerCommands.Row;
 import org.paulsens.trip.action.LedgerCommands.State;
 import org.paulsens.trip.action.LedgerCommands.Statement;
 import org.paulsens.trip.action.LedgerCommands.TripGroup;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
@@ -28,6 +27,8 @@ import org.paulsens.trip.site.SiteContext;
 import org.testng.Assert;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
+
+import static org.paulsens.trip.action.TenancyFixtures.onSite;
 
 /**
  * What the Balance page asks the ledger for instead of folding in page script: ONE trip's books for someone who
@@ -190,8 +191,8 @@ public class LedgerTripStatementTest {
         Assert.assertEquals(nothing.state(), State.NO_ACTIVITY);
         Assert.assertEquals(nothing.balanceCents(), 0L);
 
-        Assert.assertEquals(ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, ACME_SITE))
-                .call(() -> asSiteAdmin().tripStatement(traveler.getId(), trip.getId())), Statement.none(),
+        Assert.assertEquals(onSite(ACME_SITE, () -> asSiteAdmin().tripStatement(traveler.getId(), trip.getId())),
+                Statement.none(),
                 "a site that does not serve the trip has no books of it");
     }
 

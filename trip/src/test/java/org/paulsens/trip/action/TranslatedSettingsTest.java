@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.config.OrgSettingsTabs;
@@ -173,15 +172,11 @@ public class TranslatedSettingsTest {
 
     private static <T> T in(final Language language, final ScopedValue.CallableOp<T, Exception> body)
             throws Exception {
-        final RequestContext context = RequestContext.of(null, null, SiteContext.shared("localhost"))
-                .withLocale(language.getLocale());
-        return ScopedValue.where(RequestContext.SCOPE, context).call(body);
+        return TenancyFixtures.onSite(SiteContext.shared("localhost"), language.getLocale(), body);
     }
 
     private static <T> T onSite(final Organization org, final Language language,
             final ScopedValue.CallableOp<T, Exception> body) throws Exception {
-        final RequestContext context = RequestContext.of(null, null, SiteContext.org(org.getId(), "t", "t.test"))
-                .withLocale(language.getLocale());
-        return ScopedValue.where(RequestContext.SCOPE, context).call(body);
+        return TenancyFixtures.onSite(SiteContext.org(org.getId(), "t", "t.test"), language.getLocale(), body);
     }
 }

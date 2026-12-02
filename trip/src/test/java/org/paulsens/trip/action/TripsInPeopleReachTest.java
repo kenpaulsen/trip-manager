@@ -7,7 +7,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.mockito.Mockito;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
@@ -20,6 +19,8 @@ import org.paulsens.trip.util.RandomData;
 import org.testng.Assert;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
+
+import static org.paulsens.trip.action.TenancyFixtures.onSite;
 
 /**
  * {@link PeopleReach} and the admin people pages' lists built on it: {@code TripCommands
@@ -111,11 +112,6 @@ public class TripsInPeopleReachTest {
         return trip;
     }
 
-    private static <T> T on(final SiteContext site, final ScopedValue.CallableOp<T, Exception> body)
-            throws Exception {
-        return ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site)).call(body);
-    }
-
     private static TripCommands as(final Caller caller) {
         return new TripCommands(() -> new OrgCommands(() -> caller), () -> caller);
     }
@@ -134,10 +130,10 @@ public class TripsInPeopleReachTest {
 
     @Test
     public void aPeopleAdminSeesOnlyTheirOrganizationsTrips() throws Exception {
-        final List<String> mine = ids(on(SHARED, () -> as(viewer).getRecentTripsInPeopleReach(0)));
+        final List<String> mine = ids(onSite(SHARED, () -> as(viewer).getRecentTripsInPeopleReach(0)));
         Assert.assertEquals(mine, List.of(ownOlder.getId(), ownNewer.getId()),
                 "the own org's trips, in display order (by start), and no other tenant's");
-        Assert.assertEquals(ids(on(SHARED, () -> as(viewer).getRecentTripsInPeopleReach(100))), mine,
+        Assert.assertEquals(ids(onSite(SHARED, () -> as(viewer).getRecentTripsInPeopleReach(100))), mine,
                 "a cap above the count keeps them all");
     }
 
@@ -146,17 +142,17 @@ public class TripsInPeopleReachTest {
     public void aPlainMemberOfAnOrganizationDoesNotSeeItsTrips() throws Exception {
         final Person self = DAO.getInstance().getPerson(viewer, Cached.NO).orElseThrow();
         Assert.assertTrue(self.getOrgIds().contains(other.getId()), "the viewer IS a member of the other org");
-        Assert.assertFalse(ids(on(SHARED, () -> as(viewer).getRecentTripsInPeopleReach(0)))
+        Assert.assertFalse(ids(onSite(SHARED, () -> as(viewer).getRecentTripsInPeopleReach(0)))
                 .contains(otherOrgTrip.getId()), "Registrations");
-        Assert.assertFalse(ids(on(SHARED, () -> as(viewer).getTripsForUserInPeopleReach(subject)))
+        Assert.assertFalse(ids(onSite(SHARED, () -> as(viewer).getTripsForUserInPeopleReach(subject)))
                 .contains(otherOrgTrip.getId()), "Trips");
     }
 
     @Test
     public void anOrgAdminSeesTheTripsOfTheOrgTheyManage() throws Exception {
-        Assert.assertEquals(ids(on(SHARED, () -> as(manager).getRecentTripsInPeopleReach(0))),
+        Assert.assertEquals(ids(onSite(SHARED, () -> as(manager).getRecentTripsInPeopleReach(0))),
                 List.of(managedTrip.getId()), "managing an org reaches its people without peopleAdmin");
-        Assert.assertEquals(ids(on(SHARED, () -> as(manager).getTripsForUserInPeopleReach(subject))),
+        Assert.assertEquals(ids(onSite(SHARED, () -> as(manager).getTripsForUserInPeopleReach(subject))),
                 List.of(managedTrip.getId()));
     }
 
@@ -164,53 +160,53 @@ public class TripsInPeopleReachTest {
     public void anotherTenantsNewerTripsDoNotCrowdOutTheCallersOwn() throws Exception {
         // The other org's trip and the Acme trip are the two most recent on the site: a limit-1 window of the
         // site's trips would hold neither own trip.
-        Assert.assertEquals(ids(on(SHARED, () -> as(viewer).getRecentTripsInPeopleReach(1))),
+        Assert.assertEquals(ids(onSite(SHARED, () -> as(viewer).getRecentTripsInPeopleReach(1))),
                 List.of(ownNewer.getId()), "the limit keeps the caller's own most recent trip");
     }
 
     @Test
     public void theSiteGateStillHolds() throws Exception {
         final TripCommands mine = as(viewer);
-        Assert.assertFalse(ids(on(SHARED, () -> mine.getRecentTripsInPeopleReach(0))).contains(acmeTrip.getId()),
+        Assert.assertFalse(ids(onSite(SHARED, () -> mine.getRecentTripsInPeopleReach(0))).contains(acmeTrip.getId()),
                 "a hosted org's trip stays off the shared site, people admin or not");
-        Assert.assertTrue(ids(on(ACME_SITE, () -> mine.getRecentTripsInPeopleReach(0))).contains(acmeTrip.getId()),
+        Assert.assertTrue(ids(onSite(ACME_SITE, () -> mine.getRecentTripsInPeopleReach(0))).contains(acmeTrip.getId()),
                 "and its own site lists it");
-        Assert.assertFalse(ids(on(ACME_SITE, () -> mine.getRecentTripsInPeopleReach(0))).contains(ownNewer.getId()),
+        Assert.assertFalse(ids(onSite(ACME_SITE, () -> mine.getRecentTripsInPeopleReach(0))).contains(ownNewer.getId()),
                 "an org site lists only its own trips");
     }
 
     @Test
     public void aSiteAdminSeesTheSitesRecentTrips() throws Exception {
         final TripCommands admin = as(TestCallers.siteAdmin());
-        final List<String> all = ids(on(SHARED, () -> admin.getRecentTripsInPeopleReach(0)));
-        Assert.assertEquals(all, ids(on(SHARED, () -> admin.getRecentTrips(0))), "the whole site, unfiltered");
+        final List<String> all = ids(onSite(SHARED, () -> admin.getRecentTripsInPeopleReach(0)));
+        Assert.assertEquals(all, ids(onSite(SHARED, () -> admin.getRecentTrips(0))), "the whole site, unfiltered");
         Assert.assertTrue(all.contains(otherOrgTrip.getId()) && all.contains(ownNewer.getId()));
     }
 
     @Test
     public void nobodyAnUnknownPersonOrAPersonWithNoOrganizationSeesNothing() throws Exception {
-        Assert.assertEquals(on(SHARED, () -> as(nobody()).getRecentTripsInPeopleReach(0)), List.of());
-        Assert.assertEquals(on(SHARED, () -> as(Person.Id.newInstance()).getRecentTripsInPeopleReach(0)), List.of(),
+        Assert.assertEquals(onSite(SHARED, () -> as(nobody()).getRecentTripsInPeopleReach(0)), List.of());
+        Assert.assertEquals(onSite(SHARED, () -> as(Person.Id.newInstance()).getRecentTripsInPeopleReach(0)), List.of(),
                 "no such person");
         final Person.Id loner = savePerson("Loner");
-        Assert.assertEquals(on(SHARED, () -> as(loner).getRecentTripsInPeopleReach(0)), List.of(),
+        Assert.assertEquals(onSite(SHARED, () -> as(loner).getRecentTripsInPeopleReach(0)), List.of(),
                 "in no organization");
     }
 
     @Test
     public void aSubjectsTripsListShowsOnlyTheViewersReach() throws Exception {
-        Assert.assertEquals(ids(on(SHARED, () -> as(viewer).getTripsForUserInPeopleReach(subject))),
+        Assert.assertEquals(ids(onSite(SHARED, () -> as(viewer).getTripsForUserInPeopleReach(subject))),
                 List.of(ownNewer.getId()), "the subject's trip in the viewer's org, not the other tenant's");
-        Assert.assertEquals(ids(on(ACME_SITE, () -> as(viewer).getTripsForUserInPeopleReach(subject))),
+        Assert.assertEquals(ids(onSite(ACME_SITE, () -> as(viewer).getTripsForUserInPeopleReach(subject))),
                 List.of(acmeTrip.getId()), "an org site: its own trip, which the viewer's Acme peopleAdmin admits");
 
         final TripCommands siteAdmin = as(TestCallers.siteAdmin());
-        final List<String> admin = ids(on(SHARED, () -> siteAdmin.getTripsForUserInPeopleReach(subject)));
-        Assert.assertEquals(admin, ids(on(SHARED, () -> siteAdmin.getTripsForUser(subject))));
+        final List<String> admin = ids(onSite(SHARED, () -> siteAdmin.getTripsForUserInPeopleReach(subject)));
+        Assert.assertEquals(admin, ids(onSite(SHARED, () -> siteAdmin.getTripsForUser(subject))));
         Assert.assertTrue(admin.contains(otherOrgTrip.getId()) && admin.contains(ownNewer.getId()),
                 "a site admin sees every trip the subject is on: " + admin);
 
-        Assert.assertEquals(on(SHARED, () -> as(nobody()).getTripsForUserInPeopleReach(subject)), List.of());
+        Assert.assertEquals(onSite(SHARED, () -> as(nobody()).getTripsForUserInPeopleReach(subject)), List.of());
     }
 
     /**
@@ -220,18 +216,18 @@ public class TripsInPeopleReachTest {
     @Test
     public void theMergeComparisonListsTheReachOnEverySite() throws Exception {
         final TripCommands mine = as(viewer);
-        final List<String> anySite = ids(on(SHARED, () -> mine.getTripsForUserInPeopleReachOnAnySite(subject)));
+        final List<String> anySite = ids(onSite(SHARED, () -> mine.getTripsForUserInPeopleReachOnAnySite(subject)));
         Assert.assertTrue(anySite.contains(ownNewer.getId()) && anySite.contains(acmeTrip.getId()),
                 "the own org's trip and the hosted Acme trip, which the site-gated list leaves out: " + anySite);
         Assert.assertFalse(anySite.contains(otherOrgTrip.getId()), "never outside the reach: " + anySite);
-        Assert.assertEquals(ids(on(SHARED, () -> mine.getTripsForUserInPeopleReach(subject))),
+        Assert.assertEquals(ids(onSite(SHARED, () -> mine.getTripsForUserInPeopleReach(subject))),
                 List.of(ownNewer.getId()), "the site-gated list is the same set narrowed to this site");
-        Assert.assertFalse(on(SHARED, () -> mine.reachesThisSite(acmeTrip)), "no link to Acme's trip here");
-        Assert.assertTrue(on(ACME_SITE, () -> mine.reachesThisSite(acmeTrip)), "a link on Acme's own site");
-        Assert.assertTrue(on(SHARED, () -> mine.reachesThisSite(ownNewer)));
+        Assert.assertFalse(onSite(SHARED, () -> mine.reachesThisSite(acmeTrip)), "no link to Acme's trip here");
+        Assert.assertTrue(onSite(ACME_SITE, () -> mine.reachesThisSite(acmeTrip)), "a link on Acme's own site");
+        Assert.assertTrue(onSite(SHARED, () -> mine.reachesThisSite(ownNewer)));
         Assert.assertFalse(mine.reachesThisSite(null));
-        Assert.assertEquals(on(SHARED, () -> mine.getTripsForUserInPeopleReachOnAnySite(null)), List.of());
-        Assert.assertEquals(on(SHARED, () -> as(nobody()).getTripsForUserInPeopleReachOnAnySite(subject)),
+        Assert.assertEquals(onSite(SHARED, () -> mine.getTripsForUserInPeopleReachOnAnySite(null)), List.of());
+        Assert.assertEquals(onSite(SHARED, () -> as(nobody()).getTripsForUserInPeopleReachOnAnySite(subject)),
                 List.of(), "nobody signed in");
     }
 
@@ -302,9 +298,9 @@ public class TripsInPeopleReachTest {
         final Trip late = saveTrip("Cap late", orgId, LocalDateTime.of(2800, 6, 1, 9, 0),
                 LocalDateTime.of(2800, 7, 1, 17, 0));
         final TripCommands admin = new TripCommands(() -> SITE_ADMIN_ORGS, TestCallers::siteAdmin);
-        Assert.assertEquals(ids(on(SHARED, () -> admin.getTripsForOrg(orgId, 2))),
+        Assert.assertEquals(ids(onSite(SHARED, () -> admin.getTripsForOrg(orgId, 2))),
                 List.of(longest.getId(), late.getId()));
-        Assert.assertEquals(ids(on(SHARED, () -> admin.getTripsForOrg(orgId, 3))),
+        Assert.assertEquals(ids(onSite(SHARED, () -> admin.getTripsForOrg(orgId, 3))),
                 List.of(longest.getId(), early.getId(), late.getId()), "under the cap: all, by start");
     }
 }

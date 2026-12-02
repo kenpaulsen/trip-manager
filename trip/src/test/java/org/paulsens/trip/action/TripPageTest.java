@@ -9,7 +9,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.content.OrgPageBootstrap;
 import org.paulsens.trip.content.StarterTemplates;
@@ -32,6 +31,7 @@ import org.paulsens.trip.site.SiteContext;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
 
+import static org.paulsens.trip.action.TenancyFixtures.onSite;
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNotNull;
@@ -836,8 +836,4 @@ public class TripPageTest {
         return content;
     }
 
-    private static <T> T onSite(final SiteContext site, final ScopedValue.CallableOp<T, Exception> body)
-            throws Exception {
-        return ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site)).call(body);
-    }
 }

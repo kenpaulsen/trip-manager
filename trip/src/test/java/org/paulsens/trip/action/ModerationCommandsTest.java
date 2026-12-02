@@ -10,7 +10,6 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import org.paulsens.trip.audit.AuditActor;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.InMemoryCacheClient;
 import org.paulsens.trip.chat.ChatRateLimiter;
 import org.paulsens.trip.dynamo.DAO;
@@ -25,6 +24,8 @@ import org.paulsens.trip.util.RandomData;
 import org.testng.Assert;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
+
+import static org.paulsens.trip.action.TenancyFixtures.onSite;
 
 /**
  * "Report this": a member's report is mailed to the configured recipient and refused for content the
@@ -189,10 +190,8 @@ public class ModerationCommandsTest {
         final SiteContext orgHost = SiteContext.org(Organization.Id.from(orgId), "listed", "listed.unitetrip.com")
                 .forApiClient();
         for (final SiteContext site : List.of(product, orgHost)) {
-            final ModerationCommands.ReportOutcome outcome = ScopedValue
-                    .where(RequestContext.SCOPE, RequestContext.of(null, null, site))
-                    .call(() -> real.report(ModerationCommands.ReportTarget.photo(visible), "Offensive",
-                            callerFor(stranger)));
+            final ModerationCommands.ReportOutcome outcome = onSite(site, () -> real.report(
+                    ModerationCommands.ReportTarget.photo(visible), "Offensive", callerFor(stranger)));
             Assert.assertTrue(outcome.ok(), site + ": " + outcome.message());
         }
         Assert.assertEquals(real.report(ModerationCommands.ReportTarget.photo(hidden), "x", callerFor(stranger))

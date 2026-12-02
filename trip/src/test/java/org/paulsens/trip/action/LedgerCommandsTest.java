@@ -17,7 +17,6 @@ import org.paulsens.trip.action.LedgerCommands.State;
 import org.paulsens.trip.action.LedgerCommands.Statement;
 import org.paulsens.trip.action.LedgerCommands.TripBalances;
 import org.paulsens.trip.action.LedgerCommands.TripGroup;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
@@ -35,6 +34,8 @@ import org.paulsens.trip.site.SiteContext;
 import org.testng.Assert;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
+
+import static org.paulsens.trip.action.TenancyFixtures.onSite;
 
 /**
  * The per-organization ledger: every balance and statement names ONE organization, and both gates (the site's
@@ -62,11 +63,6 @@ public class LedgerCommandsTest {
     }
 
     // ------------------------------------------------------------------ fixtures
-
-    private static <T> T onSite(final SiteContext site, final ScopedValue.CallableOp<T, Exception> body)
-            throws Exception {
-        return ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site)).call(body);
-    }
 
     private static LedgerCommands as(final Person person) {
         return new LedgerCommands(() -> TenancyFixtures.callerFor(person));

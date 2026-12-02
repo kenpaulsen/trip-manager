@@ -14,7 +14,6 @@ import java.util.List;
 import java.util.Map;
 import org.mockito.Mockito;
 import org.paulsens.trip.audit.AuditActor;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.content.MarketingPageBootstrap;
@@ -33,6 +32,7 @@ import org.paulsens.trip.util.RandomData;
 import org.paulsens.trip.util.TestWaits;
 import org.testng.annotations.Test;
 
+import static org.paulsens.trip.action.TenancyFixtures.onSite;
 import static org.paulsens.trip.action.TenancyFixtures.orgWithAdmin;
 import static org.paulsens.trip.action.TenancyFixtures.reread;
 import static org.paulsens.trip.action.TestCallers.grantsNothing;
@@ -414,8 +414,7 @@ public class SitePageCommandsTest {
 
     private static <T> T in(final SiteContext site, final Language language,
             final ScopedValue.CallableOp<T, Exception> body) throws Exception {
-        return ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site)
-                .withLocale(language.getLocale())).call(body);
+        return onSite(site, language.getLocale(), body);
     }
 
     @Test
@@ -827,11 +826,6 @@ public class SitePageCommandsTest {
     private List<ContentInstance> version(final String page, final Organization org, final Language language) {
         return dao.getContentForSection(PageVersions.keyFor(OrgPageBootstrap.pageKey(org.getId(), page), language),
                 Cached.NO);
-    }
-
-    private static <T> T onSite(final SiteContext site, final ScopedValue.CallableOp<T, Exception> body)
-            throws Exception {
-        return ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site)).call(body);
     }
 
     /** Gives {@code org} a subdomain the way a site admin does, which seeds its starter pages. */

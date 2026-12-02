@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import org.paulsens.trip.audit.AuditActor;
+import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
@@ -16,6 +17,7 @@ import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.SettingDef;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.site.SiteContext;
 import org.paulsens.trip.util.TestPeople;
 
 import static org.testng.Assert.assertNotNull;
@@ -33,6 +35,39 @@ public final class TenancyFixtures {
 
     public static String unique() {
         return TestPeople.unique();
+    }
+
+    /**
+     * Runs {@code body} as a request to {@code site}: no actor and no credentials, only the site the request came
+     * in on, which is what the tenancy rules read. Every test that binds a site calls one of the three flavors
+     * here ({@link #runOnSite} for a body with no result, the next one down to bind a reader's language too), so
+     * a change to how a request binds its site is made in this file alone. A body that throws nothing checked
+     * needs no {@code throws}. A test that binds something more (an actor, as {@code OrgSelfJoinTest} does)
+     * builds its own {@code RequestContext}.
+     */
+    public static <T, X extends Throwable> T onSite(final SiteContext site,
+            final ScopedValue.CallableOp<T, X> body) throws X {
+        return ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site)).call(body);
+    }
+
+    /** {@link #onSite(SiteContext, ScopedValue.CallableOp)} for a reader whose language is {@code locale}. */
+    public static <T, X extends Throwable> T onSite(final SiteContext site, final Locale locale,
+            final ScopedValue.CallableOp<T, X> body) throws X {
+        return ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site).withLocale(locale))
+                .call(body);
+    }
+
+    /**
+     * {@link #onSite(SiteContext, ScopedValue.CallableOp)} for a body with no result. A name of its own, because
+     * an overload taking a {@code Runnable} would make every lambda call ambiguous.
+     */
+    public static void runOnSite(final SiteContext site, final Runnable body) {
+        ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site)).run(body);
+    }
+
+    /** An organization's own site, for {@link #onSite}. Its name and host are made up and mean nothing. */
+    public static SiteContext siteOf(final String orgId) {
+        return SiteContext.org(Organization.Id.from(orgId), "tfsite", "tfsite.localhost");
     }
 
     /**

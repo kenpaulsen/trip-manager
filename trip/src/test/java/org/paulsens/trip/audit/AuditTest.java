@@ -13,6 +13,7 @@ import org.testng.Assert;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
 
+import static org.paulsens.trip.action.TenancyFixtures.onSite;
 import static org.paulsens.trip.util.TestWaits.captureStdout;
 
 /**
@@ -57,8 +58,7 @@ public class AuditTest {
             SiteContext.org(Organization.Id.from("a17c3b52-2e84-4d0b-9c66-08d94f2e6b73"), "acme", "acme.localhost");
 
     private static AuditEvent builtOn(final SiteContext site, final String explicitOrg) throws Exception {
-        return ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site))
-                .call(() -> Audit.builder(AuditAction.LOGIN, AuditOutcome.SUCCESS)
+        return onSite(site, () -> Audit.builder(AuditAction.LOGIN, AuditOutcome.SUCCESS)
                         .actor("a@example.com", "id-1").org(explicitOrg).message("m").build());
     }
 

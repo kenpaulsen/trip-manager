@@ -4,7 +4,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
 import org.paulsens.trip.model.ContentInstance;
@@ -179,7 +178,6 @@ public class PageVersionCommandsTest {
     }
 
     private static <T> T on(final Language language, final ScopedValue.CallableOp<T, RuntimeException> body) {
-        final RequestContext context = RequestContext.of(null, null, BETA).withLocale(language.getLocale());
-        return ScopedValue.where(RequestContext.SCOPE, context).call(body);
+        return TenancyFixtures.onSite(BETA, language.getLocale(), body);
     }
 }

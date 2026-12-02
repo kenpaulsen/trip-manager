@@ -12,7 +12,6 @@ import java.util.Map;
 import java.util.stream.Stream;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.config.OrgSettingsTabs;
@@ -28,6 +27,8 @@ import org.testng.Assert;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
+
+import static org.paulsens.trip.action.TenancyFixtures.runOnSite;
 
 /**
  * The org Appearance page's two new mechanics: the page BACKGROUND (an image, else a color, else the shipped
@@ -78,16 +79,16 @@ public class OrgAppearancePreviewTest {
     @Test
     public void anImageWinsOverAColorAndAColorAloneIsPainted() throws IOException {
         stored(Map.of(BG_URL, IMAGE, BG_COLOR, "#abcdef"));
-        onSite(orgSite, () -> Assert.assertEquals(brand.getRootStyle(),
+        runOnSite(orgSite, () -> Assert.assertEquals(brand.getRootStyle(),
                 "--site-bg:url(" + IMAGE + ");--layout-full-bg:transparent",
                 "an image covers the page, so the color under it must not be painted as well"));
 
         stored(Map.of(BG_COLOR, "#ABCDEF"));
-        onSite(orgSite, () -> Assert.assertEquals(brand.getRootStyle(),
+        runOnSite(orgSite, () -> Assert.assertEquals(brand.getRootStyle(),
                 "--site-bg:none;--site-bg-color:#abcdef", "a color alone paints, with no image at all"));
 
         stored(Map.of());
-        onSite(orgSite, () -> Assert.assertEquals(brand.getRootStyle(), PALETTE_BG_LITERAL,
+        runOnSite(orgSite, () -> Assert.assertEquals(brand.getRootStyle(), PALETTE_BG_LITERAL,
                 "an org that has chosen no color follows its palette's own tint, never the shared rainbow"));
         Assert.assertEquals(KnownSettings.SITE_BACKGROUND_COLOR.getDefaultValue(), "",
                 "blank is the shipped default, and blank is what 'follow the palette' stores");
@@ -107,12 +108,12 @@ public class OrgAppearancePreviewTest {
                 "var(--site-bg-default, var(--surface-ground, " + BrandCommands.FALLBACK_BACKGROUND_COLOR + "))",
                 "the palette's own tint is the OUTERMOST rung, or every palette paints the same grey again");
         stored(Map.of());
-        onSite(orgSite, () -> Assert.assertEquals(brand.getRootStyle(), PALETTE_BG_LITERAL));
+        runOnSite(orgSite, () -> Assert.assertEquals(brand.getRootStyle(), PALETTE_BG_LITERAL));
         stored(Map.of(BG_COLOR, "#00ff00"));
-        onSite(orgSite, () -> Assert.assertEquals(brand.getRootStyle(), "--site-bg:none;--site-bg-color:#00ff00",
+        runOnSite(orgSite, () -> Assert.assertEquals(brand.getRootStyle(), "--site-bg:none;--site-bg-color:#00ff00",
                 "a chosen color still wins over the palette's tint"));
         stored(Map.of(BG_COLOR, "#00ff00", BG_URL, IMAGE));
-        onSite(orgSite, () -> Assert.assertEquals(brand.getRootStyle(),
+        runOnSite(orgSite, () -> Assert.assertEquals(brand.getRootStyle(),
                 "--site-bg:url(" + IMAGE + ");--layout-full-bg:transparent",
                 "and an image still beats both"));
     }
@@ -120,9 +121,9 @@ public class OrgAppearancePreviewTest {
     @Test
     public void theSharedHostsCarryNoRootStyleAtAll() throws IOException {
         stored(Map.of(BG_COLOR, "#abcdef"));
-        onSite(SiteContext.shared("www.visitqueenofpeace.com"), () -> Assert.assertNull(brand.getRootStyle(),
+        runOnSite(SiteContext.shared("www.visitqueenofpeace.com"), () -> Assert.assertNull(brand.getRootStyle(),
                 "the shared stylesheet keeps its own fallbacks: no color, the rainbow image"));
-        onSite(SiteContext.marketing("unitetrip.com"), () -> Assert.assertNull(brand.getRootStyle()));
+        runOnSite(SiteContext.marketing("unitetrip.com"), () -> Assert.assertNull(brand.getRootStyle()));
         Assert.assertNull(brand.getRootStyle(), "and off a bound request entirely");
     }
 
@@ -173,7 +174,7 @@ public class OrgAppearancePreviewTest {
         brand.setAppearanceViewSource(() -> null);
         Assert.assertFalse(brand.isPreviewing());
         Assert.assertEquals(brand.getTheme(), BrandCommands.DEFAULT_THEME_LIGHT, "no org host either: neutral");
-        onSite(orgSite, () -> Assert.assertEquals(brand.getTheme(), "freya-blue-light",
+        runOnSite(orgSite, () -> Assert.assertEquals(brand.getTheme(), "freya-blue-light",
                 "the org's OWN site keeps showing the STORED palette while the preview is unsaved"));
 
         // The Appearance page of a DIFFERENT org: one admin's preview never leaks across tenants.
@@ -233,7 +234,7 @@ public class OrgAppearancePreviewTest {
         Assert.assertEquals(brand.appearanceEdit(org.getId().getValue()).get(PALETTE), "blue",
                 "and the page starts from the stored values again");
         brand.clearPreview();      // idempotent, and harmless with nothing stored
-        onSite(orgSite, () -> Assert.assertEquals(brand.getTheme(), "freya-blue-light",
+        runOnSite(orgSite, () -> Assert.assertEquals(brand.getTheme(), "freya-blue-light",
                 "the site itself never moved"));
     }
 
@@ -477,10 +478,6 @@ public class OrgAppearancePreviewTest {
     /** Pretends this request is rendering {@code orgId}'s Appearance page (the seam over the view id). */
     private void onAppearancePageOf(final String orgId) {
         brand.setAppearanceViewSource(() -> orgId);
-    }
-
-    private void onSite(final SiteContext site, final Runnable body) {
-        ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site)).run(body);
     }
 
     /** Guards the settings page's generic tabs against silently gaining a look-and-feel row. */

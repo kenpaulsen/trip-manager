@@ -7,7 +7,6 @@ import java.util.Map;
 import java.util.Optional;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
@@ -22,6 +21,8 @@ import org.testng.annotations.AfterMethod;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
+
+import static org.paulsens.trip.action.TenancyFixtures.runOnSite;
 
 /**
  * The {@code #{brand}} bean: an org host draws ONLY on the org's own Branding settings (blank = the neutral
@@ -63,8 +64,8 @@ public class BrandCommandsTest {
     @Test
     public void offAnOrgHostEverythingIsNeutral() {
         assertNeutral("no bound request");
-        onSite(SiteContext.shared("www.visitqueenofpeace.com"), () -> assertNeutral("the shared site"));
-        onSite(SiteContext.marketing("unitetrip.com"), () -> assertNeutral("the marketing host"));
+        runOnSite(SiteContext.shared("www.visitqueenofpeace.com"), () -> assertNeutral("the shared site"));
+        runOnSite(SiteContext.marketing("unitetrip.com"), () -> assertNeutral("the marketing host"));
     }
 
     private void assertNeutral(final String where) {
@@ -95,7 +96,7 @@ public class BrandCommandsTest {
 
     @Test
     public void anOrgHostWithNoSettingsGetsThePlatformDefaultsAndItsOwnName() {
-        onSite(ACME_SITE, this::assertAcmeHasThePlatformDefaults);
+        runOnSite(ACME_SITE, this::assertAcmeHasThePlatformDefaults);
     }
 
     private void assertAcmeHasThePlatformDefaults() {
@@ -142,9 +143,9 @@ public class BrandCommandsTest {
                 Map.entry(KnownSettings.SITE_DONATE_TEXT.getName(), "Help priests visit."),
                 Map.entry(KnownSettings.SITE_SIDEBAR_TITLE.getName(), "Pilgrimages"),
                 Map.entry(KnownSettings.SITE_TITLE.getName(), "Acme Trips")), "info@acme.example");
-        onSite(ACME_SITE, this::assertAcmeAnswersEverySetting);
+        runOnSite(ACME_SITE, this::assertAcmeAnswersEverySetting);
         // The same settings are NOT the shared site's: another host still sees nothing of them.
-        onSite(SiteContext.shared("www.visitqueenofpeace.com"), () -> assertNeutral("the shared site"));
+        runOnSite(SiteContext.shared("www.visitqueenofpeace.com"), () -> assertNeutral("the shared site"));
     }
 
     private void assertAcmeAnswersEverySetting() {
@@ -176,19 +177,19 @@ public class BrandCommandsTest {
         setAcme(Map.of(KnownSettings.SITE_DONATE_URL.getName(),
                 "https://www.paypal.com/donate/?hosted_button_id=TEST123",
                 KnownSettings.SITE_DONATE_PAYPAL_IMAGE.getName(), "true"), null);
-        onSite(ACME_SITE, () -> Assert.assertTrue(brand.isDonatePaypalImage()));
+        runOnSite(ACME_SITE, () -> Assert.assertTrue(brand.isDonatePaypalImage()));
         setAcme(Map.of(KnownSettings.SITE_DONATE_URL.getName(), "https://donate.acme.example/",
                 KnownSettings.SITE_DONATE_PAYPAL_IMAGE.getName(), "true"), null);
-        onSite(ACME_SITE, () -> Assert.assertFalse(brand.isDonatePaypalImage(),
+        runOnSite(ACME_SITE, () -> Assert.assertFalse(brand.isDonatePaypalImage(),
                 "PayPal's mark never fronts a link that is not PayPal's"));
         // A PayPal link alone is not the org asking for PayPal's image: off (absent or "false") keeps the button.
         setAcme(Map.of(KnownSettings.SITE_DONATE_URL.getName(),
                 "https://www.paypal.com/donate/?hosted_button_id=TEST123"), null);
-        onSite(ACME_SITE, () -> Assert.assertFalse(brand.isDonatePaypalImage(), "not asked for: the button"));
+        runOnSite(ACME_SITE, () -> Assert.assertFalse(brand.isDonatePaypalImage(), "not asked for: the button"));
         setAcme(Map.of(KnownSettings.SITE_DONATE_URL.getName(),
                 "https://www.paypal.com/donate/?hosted_button_id=TEST123",
                 KnownSettings.SITE_DONATE_PAYPAL_IMAGE.getName(), "false"), null);
-        onSite(ACME_SITE, () -> Assert.assertFalse(brand.isDonatePaypalImage(), "turned off: the button"));
+        runOnSite(ACME_SITE, () -> Assert.assertFalse(brand.isDonatePaypalImage(), "turned off: the button"));
     }
 
     @Test
@@ -229,12 +230,12 @@ public class BrandCommandsTest {
         setAcme(Map.of(KnownSettings.SITE_FOOTER_TITLE_COLOR.getName(), " #AABBCC ",
                 KnownSettings.SITE_FOOTER_TEXT_COLOR.getName(), "#fff",
                 KnownSettings.SITE_FOOTER_LINKS_COLOR.getName(), "#00FF00"), null);
-        onSite(ACME_SITE, this::assertTheFooterColorsAreStyles);
+        runOnSite(ACME_SITE, this::assertTheFooterColorsAreStyles);
         // A row written by hand bypasses the save's validation; the style attribute must still be safe.
         setAcme(Map.of(KnownSettings.SITE_FOOTER_TITLE_COLOR.getName(), "red;background:url(x)",
                 KnownSettings.SITE_FOOTER_TEXT_COLOR.getName(), "#fff"), null);
-        onSite(ACME_SITE, this::assertOnlyHexReachesTheFooterStyles);
-        onSite(SiteContext.shared("www.visitqueenofpeace.com"), () -> assertNeutral("the shared site"));
+        runOnSite(ACME_SITE, this::assertOnlyHexReachesTheFooterStyles);
+        runOnSite(SiteContext.shared("www.visitqueenofpeace.com"), () -> assertNeutral("the shared site"));
     }
 
     private void assertTheFooterColorsAreStyles() {
@@ -253,9 +254,9 @@ public class BrandCommandsTest {
     public void theLinkPreviewFallsBackToTheLogoAndTheContactCardNeedsAnyOneField() throws IOException {
         setAcme(Map.of(KnownSettings.SITE_LOGO_URL.getName(), "https://cdn.acme.example/logo.png",
                 KnownSettings.SITE_CONTACT_PHONE.getName(), "555"), null);
-        onSite(ACME_SITE, this::assertTheLogoIsThePreviewAndAPhoneShowsTheCard);
+        runOnSite(ACME_SITE, this::assertTheLogoIsThePreviewAndAPhoneShowsTheCard);
         setAcme(Map.of(KnownSettings.SITE_ANALYTICS_ID.getName(), "G-ACME"), "  ");
-        onSite(ACME_SITE, this::assertABlankEmailIsNoContact);
+        runOnSite(ACME_SITE, this::assertABlankEmailIsNoContact);
     }
 
     private void assertTheLogoIsThePreviewAndAPhoneShowsTheCard() {
@@ -276,14 +277,14 @@ public class BrandCommandsTest {
             Assert.assertTrue(new ConfigCommands().saveKnown(
                     Map.of(KnownSettings.SITE_ANALYTICS_ID.getName(), " G-SHARED1 "), "test"));
             setAcme(Map.of(KnownSettings.SITE_ANALYTICS_ID.getName(), "G-ACME"), null);
-            onSite(shared, () -> Assert.assertEquals(brand.getPageAnalyticsId(), "G-SHARED1",
+            runOnSite(shared, () -> Assert.assertEquals(brand.getPageAnalyticsId(), "G-SHARED1",
                     "a shared host reads the site's own row"));
-            onSite(ACME_SITE, () -> Assert.assertEquals(brand.getPageAnalyticsId(), "G-ACME",
+            runOnSite(ACME_SITE, () -> Assert.assertEquals(brand.getPageAnalyticsId(), "G-ACME",
                     "an org host reads only the org's own id"));
             setAcme(Map.of(), null);
-            onSite(ACME_SITE, () -> Assert.assertNull(brand.getPageAnalyticsId(),
+            runOnSite(ACME_SITE, () -> Assert.assertNull(brand.getPageAnalyticsId(),
                     "an org without an id never inherits the shared one"));
-            onSite(SiteContext.marketing("unitetrip.com"), () -> Assert.assertNull(brand.getPageAnalyticsId(),
+            runOnSite(SiteContext.marketing("unitetrip.com"), () -> Assert.assertNull(brand.getPageAnalyticsId(),
                     "the placeholder marketing host, which no org holds, reports to no property, "
                             + "not even the shared site's"));
             Assert.assertFalse(new ConfigCommands().saveKnown(
@@ -292,12 +293,12 @@ public class BrandCommandsTest {
             Assert.assertFalse(new ConfigCommands().saveKnown(
                     Map.of(KnownSettings.SITE_ANALYTICS_ID.getName(), "G-ABC123, G-DEF456"), "test"),
                     "two ids are not one");
-            onSite(shared, () -> Assert.assertEquals(brand.getPageAnalyticsId(), "G-SHARED1",
+            runOnSite(shared, () -> Assert.assertEquals(brand.getPageAnalyticsId(), "G-SHARED1",
                     "a refused save leaves the stored id as it was"));
             // A row written by hand bypasses the save path; the page still screens it.
             Assert.assertTrue(DAO.getInstance().saveConfig(new Config(KnownSettings.SITE_ANALYTICS_ID.getName(),
                     "G-X');alert(1);//", Config.Type.STRING, null, null, "test")));
-            onSite(shared, () -> Assert.assertNull(brand.getPageAnalyticsId(),
+            runOnSite(shared, () -> Assert.assertNull(brand.getPageAnalyticsId(),
                     "an id that is not a plain token renders no tag"));
         } finally {
             new ConfigCommands().saveKnown(
@@ -320,9 +321,9 @@ public class BrandCommandsTest {
         Assert.assertTrue(brand.isDark());
         Assert.assertEquals(brand.getTheme(), BrandCommands.DEFAULT_THEME_DARK, "no org host: the medj dark theme");
         Assert.assertEquals(brand.getLayoutCss(), "layout-dark");
-        onSite(ACME_SITE, this::assertNoPaletteIsMedjDark);
+        runOnSite(ACME_SITE, this::assertNoPaletteIsMedjDark);
         setAcme(Map.of(KnownSettings.SITE_THEME_PALETTE.getName(), "green"), null);
-        onSite(ACME_SITE, this::assertGreenDark);
+        runOnSite(ACME_SITE, this::assertGreenDark);
         brand.setDarkSource(() -> null);
         Assert.assertFalse(brand.isDark(), "an unreadable flag is light");
     }
@@ -348,21 +349,21 @@ public class BrandCommandsTest {
         setAcme(Map.of(KnownSettings.SITE_THEME_PALETTE.getName(), "green",
                 KnownSettings.SITE_THEME_DARK.getName(), "true"), null);
         brand.setDarkSource(() -> null);        // nobody has touched the personal toggle
-        onSite(ACME_SITE, this::assertTheOrgChoseDark);
-        onSite(SiteContext.shared("www.visitqueenofpeace.com"), () -> Assert.assertFalse(brand.isDark(),
+        runOnSite(ACME_SITE, this::assertTheOrgChoseDark);
+        runOnSite(SiteContext.shared("www.visitqueenofpeace.com"), () -> Assert.assertFalse(brand.isDark(),
                 "an org's choice reaches its own site and no other host"));
 
         brand.setDarkSource(() -> false);
-        onSite(ACME_SITE, this::assertTheVisitorChoseLight);
+        runOnSite(ACME_SITE, this::assertTheVisitorChoseLight);
         brand.setDarkSource(() -> true);
         setAcme(Map.of(KnownSettings.SITE_THEME_PALETTE.getName(), "green"), null);
-        onSite(ACME_SITE, () -> Assert.assertTrue(brand.isDark(),
+        runOnSite(ACME_SITE, () -> Assert.assertTrue(brand.isDark(),
                 "and one who chose dark keeps dark on a light org site"));
 
         // A value the setting cannot mean is not dark: the same "blank is unset" rule as everywhere else.
         brand.setDarkSource(() -> null);
         setAcme(Map.of(KnownSettings.SITE_THEME_DARK.getName(), "  "), null);
-        onSite(ACME_SITE, () -> Assert.assertFalse(brand.isDark()));
+        runOnSite(ACME_SITE, () -> Assert.assertFalse(brand.isDark()));
     }
 
     private void assertTheOrgChoseDark() {
@@ -409,13 +410,13 @@ public class BrandCommandsTest {
         setAcme(Map.of(KnownSettings.SITE_THEME_PALETTE.getName(), "green",
                 KnownSettings.SITE_CONTACT_NAME.getName(), "Wile E."), "info@acme.example");
         final SiteContext ghost = SiteContext.org(Organization.Id.newInstance(), "ghost", "ghost.unitetrip.com");
-        onSite(ghost, this::assertAnUnknownOrgIsNeutral);
+        runOnSite(ghost, this::assertAnUnknownOrgIsNeutral);
         brand.setOrgSource(id -> {
             throw new IllegalStateException("cache down");
         });
-        onSite(ACME_SITE, this::assertAFailedReadIsNeutral);
+        runOnSite(ACME_SITE, this::assertAFailedReadIsNeutral);
         brand.setOrgSource(id -> Optional.empty());
-        onSite(ACME_SITE, () -> Assert.assertEquals(brand.getFooterTitle(), "acme"));
+        runOnSite(ACME_SITE, () -> Assert.assertEquals(brand.getFooterTitle(), "acme"));
     }
 
     private void assertAnUnknownOrgIsNeutral() {
@@ -447,7 +448,7 @@ public class BrandCommandsTest {
                 KnownSettings.SITE_BACKGROUND_COLOR.getName(), "red;background:url(//evil)",
                 KnownSettings.SITE_DONATE_URL.getName(), "ftp://x.example/",
                 KnownSettings.SITE_THEME_PALETTE.getName(), "../../etc"), null);
-        onSite(ACME_SITE, this::assertNoHostileUrlReachesAnAttribute);
+        runOnSite(ACME_SITE, this::assertNoHostileUrlReachesAnAttribute);
     }
 
     private void assertNoHostileUrlReachesAnAttribute() {
@@ -479,10 +480,6 @@ public class BrandCommandsTest {
         Assert.assertEquals(BrandCommands.cssUrl("https://x.example/a(b);c'd{e}\"f\\g.png"),
                 "https://x.example/a%28b%29%3Bc%27d%7Be%7D%22f%5Cg.png");
         Assert.assertEquals(BrandCommands.cssUrl("https://x.example/plain.png"), "https://x.example/plain.png");
-    }
-
-    private void onSite(final SiteContext site, final Runnable body) {
-        ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site)).run(body);
     }
 
     /** Writes overrides (and a contact email) straight onto Acme's row, as the org editor would. */

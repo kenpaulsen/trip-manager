@@ -5,7 +5,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.paulsens.trip.action.TripLedgerTotals.Bucket;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
 import org.paulsens.trip.model.BindingType;
@@ -17,6 +16,7 @@ import org.paulsens.trip.model.Transaction.Type;
 import org.paulsens.trip.site.SiteContext;
 import org.testng.annotations.Test;
 
+import static org.paulsens.trip.action.TenancyFixtures.onSite;
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertTrue;
 
@@ -89,11 +89,6 @@ public class TripLedgerTotalsTest {
         // Each footer is the list in its slot, whatever bucketOf says: a bill listed as a "user" row counts there.
         assertEquals(txs.getTripLedgerTotals(List.of(), List.of(), List.of(bill, paid)),
                 new TripLedgerTotals(0d, 0d, -60d, 2));
-    }
-
-    private static <T> T onSite(final SiteContext site, final ScopedValue.CallableOp<T, Exception> body)
-            throws Exception {
-        return ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site)).call(body);
     }
 
     /**

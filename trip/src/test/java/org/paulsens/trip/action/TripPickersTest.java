@@ -5,7 +5,6 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
 import org.paulsens.trip.model.Organization;
@@ -16,6 +15,8 @@ import org.paulsens.trip.util.RandomData;
 import org.testng.Assert;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
+
+import static org.paulsens.trip.action.TenancyFixtures.onSite;
 
 /**
  * The trip pickers ({@code admin/batchTx.xhtml}'s Trip menu, {@code admin/editTripPrivs.xhtml}, the trip filter of
@@ -62,10 +63,6 @@ public class TripPickersTest {
         return trip;
     }
 
-    private static <T> T onShared(final ScopedValue.CallableOp<T, Exception> body) throws Exception {
-        return ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, SHARED)).call(body);
-    }
-
     private static TripCommands as(final Caller caller) {
         return new TripCommands(() -> null, () -> caller);
     }
@@ -77,53 +74,53 @@ public class TripPickersTest {
     @Test
     public void aSiteAdminIsOfferedEveryTripTheSiteReaches() throws Exception {
         final TripCommands admin = as(TestCallers.siteAdmin());
-        final List<String> offered = ids(onShared(() -> admin.getRecentTripsFor(FIN_ADMIN, 0)));
+        final List<String> offered = ids(onSite(SHARED, () -> admin.getRecentTripsFor(FIN_ADMIN, 0)));
         Assert.assertTrue(offered.contains(ownTrip.getId()));
         Assert.assertTrue(offered.contains(otherOrgTrip.getId()), "the other tenant's trip is on the shared site");
-        Assert.assertEquals(offered, ids(onShared(() -> admin.getRecentTrips(0))), "the whole site, unfiltered");
-        Assert.assertEquals(ids(onShared(() -> admin.getRecentTripsFor(null, 0))), offered,
+        Assert.assertEquals(offered, ids(onSite(SHARED, () -> admin.getRecentTrips(0))), "the whole site, unfiltered");
+        Assert.assertEquals(ids(onSite(SHARED, () -> admin.getRecentTripsFor(null, 0))), offered,
                 "a site admin's list does not depend on the page's privilege");
-        Assert.assertFalse(ids(onShared(() -> admin.getRecentTripsFor(FIN_ADMIN, 0)))
+        Assert.assertFalse(ids(onSite(SHARED, () -> admin.getRecentTripsFor(FIN_ADMIN, 0)))
                 .contains(FakeData.ACME_TRIP_ID), "and the site gate still holds: a hosted org's trip stays off");
     }
 
     @Test
     public void aTripFinanceAdminIsOfferedOnlyTheTripsTheyHoldItOn() throws Exception {
         final TripCommands mine = as(TestCallers.person(finAdmin));
-        Assert.assertEquals(ids(onShared(() -> mine.getRecentTripsFor(FIN_ADMIN, 0))), List.of(ownTrip.getId()),
+        Assert.assertEquals(ids(onSite(SHARED, () -> mine.getRecentTripsFor(FIN_ADMIN, 0))), List.of(ownTrip.getId()),
                 "one trip's Finance Admin sees that trip, and no other tenant's");
-        Assert.assertEquals(ids(onShared(() -> mine.getRecentTripsWith(FIN_ADMIN, 0, otherOrgTrip.getId()))),
+        Assert.assertEquals(ids(onSite(SHARED, () -> mine.getRecentTripsWith(FIN_ADMIN, 0, otherOrgTrip.getId()))),
                 List.of(ownTrip.getId()), "a pinned id the caller does not hold adds nothing");
         // The privilege is the page's: holding tripFinAdmin is no key to a picker gated by another one.
-        Assert.assertEquals(onShared(() -> mine.getRecentTripsFor(PrivilegeCommands.TRIP_MGR, 0)), List.of());
-        Assert.assertEquals(onShared(() -> mine.getRecentTripsFor(null, 0)), List.of(), "no privilege, no trips");
-        Assert.assertEquals(onShared(() -> mine.getRecentTripsFor("noSuchPrivilege", 0)), List.of());
-        Assert.assertEquals(onShared(() -> mine.getRecentTripsFor(PrivilegeCommands.PRIVILEGE_ADMIN, 0)),
+        Assert.assertEquals(onSite(SHARED, () -> mine.getRecentTripsFor(PrivilegeCommands.TRIP_MGR, 0)), List.of());
+        Assert.assertEquals(onSite(SHARED, () -> mine.getRecentTripsFor(null, 0)), List.of(), "no privilege, no trips");
+        Assert.assertEquals(onSite(SHARED, () -> mine.getRecentTripsFor("noSuchPrivilege", 0)), List.of());
+        Assert.assertEquals(onSite(SHARED, () -> mine.getRecentTripsFor(PrivilegeCommands.PRIVILEGE_ADMIN, 0)),
                 List.of(), "a global base the caller does not hold offers nothing");
 
         final TripCommands nobody = as(TestCallers.person(Person.Id.newInstance()));
-        Assert.assertEquals(onShared(() -> nobody.getRecentTripsFor(FIN_ADMIN, 0)), List.of());
+        Assert.assertEquals(onSite(SHARED, () -> nobody.getRecentTripsFor(FIN_ADMIN, 0)), List.of());
     }
 
     @Test
     public void aPickedTripLoadsOnlyWhenTheCallerMayPickIt() throws Exception {
         final TripCommands mine = as(TestCallers.person(finAdmin));
-        final Trip own = onShared(() -> mine.getPickableTrip(FIN_ADMIN, ownTrip.getId()));
+        final Trip own = onSite(SHARED, () -> mine.getPickableTrip(FIN_ADMIN, ownTrip.getId()));
         Assert.assertEquals(own.getId(), ownTrip.getId());
         Assert.assertEquals(own.getPeople(), List.of(traveler));
 
         // The batch editor's ajax loads the picked trip's roster through this: another tenant's comes back blank.
-        final Trip other = onShared(() -> mine.getPickableTrip(FIN_ADMIN, otherOrgTrip.getId()));
+        final Trip other = onSite(SHARED, () -> mine.getPickableTrip(FIN_ADMIN, otherOrgTrip.getId()));
         Assert.assertNotEquals(other.getId(), otherOrgTrip.getId());
         Assert.assertNull(other.getTitle());
         Assert.assertEquals(other.getPeople(), List.of(), "no roster of a trip the caller may not pick");
         Assert.assertEquals(other.getTripEvents(), List.of());
-        Assert.assertNull(onShared(() -> mine.getPickableTrip(FIN_ADMIN, "none")).getTitle());
+        Assert.assertNull(onSite(SHARED, () -> mine.getPickableTrip(FIN_ADMIN, "none")).getTitle());
 
         final TripCommands admin = as(TestCallers.siteAdmin());
-        Assert.assertEquals(onShared(() -> admin.getPickableTrip(FIN_ADMIN, otherOrgTrip.getId())).getId(),
+        Assert.assertEquals(onSite(SHARED, () -> admin.getPickableTrip(FIN_ADMIN, otherOrgTrip.getId())).getId(),
                 otherOrgTrip.getId());
-        Assert.assertNull(onShared(() -> admin.getPickableTrip(FIN_ADMIN, FakeData.ACME_TRIP_ID)).getTitle(),
+        Assert.assertNull(onSite(SHARED, () -> admin.getPickableTrip(FIN_ADMIN, FakeData.ACME_TRIP_ID)).getTitle(),
                 "out of site is blank for a site admin too");
     }
 
@@ -137,10 +134,10 @@ public class TripPickersTest {
         Assert.assertTrue(priv.savePrivilege(priv.getOrCreate(name, null, name).withNewPerson(holder)));
         try {
             final TripCommands global = as(TestCallers.person(holder));
-            final List<String> offered = ids(onShared(() -> global.getRecentTripsFor(name, 0)));
+            final List<String> offered = ids(onSite(SHARED, () -> global.getRecentTripsFor(name, 0)));
             Assert.assertTrue(offered.contains(otherOrgTrip.getId()));
             Assert.assertTrue(offered.contains(ownTrip.getId()));
-            Assert.assertEquals(onShared(() -> global.getRecentTripsFor(FIN_ADMIN, 0)), List.of(),
+            Assert.assertEquals(onSite(SHARED, () -> global.getRecentTripsFor(FIN_ADMIN, 0)), List.of(),
                     "a global privilegeAdmin is no Finance Admin anywhere");
         } finally {
             priv.remove(name, null, holder);
@@ -158,18 +155,20 @@ public class TripPickersTest {
         Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(old)));
         final String oldId = old.getId();
         final TripCommands admin = as(TestCallers.siteAdmin());
-        final List<String> recent = ids(onShared(() -> admin.getRecentTripsFor(FIN_ADMIN, 1)));
+        final List<String> recent = ids(onSite(SHARED, () -> admin.getRecentTripsFor(FIN_ADMIN, 1)));
         Assert.assertFalse(recent.contains(oldId), "precondition: the 2001 trip is not the most recent one");
 
-        final List<String> choices = ids(onShared(() -> admin.getRecentTripsWith(FIN_ADMIN, 1, oldId)));
+        final List<String> choices = ids(onSite(SHARED, () -> admin.getRecentTripsWith(FIN_ADMIN, 1, oldId)));
         Assert.assertEquals(choices.getFirst(), oldId, "the trip the picker was opened for comes first");
         Assert.assertEquals(choices.subList(1, choices.size()), recent, "then the recent trips, unchanged");
 
         // Already listed, an unknown id, or a trip this site does not reach: just the recent.
-        final List<String> all = ids(onShared(() -> admin.getRecentTripsFor(FIN_ADMIN, 0)));
-        Assert.assertEquals(ids(onShared(() -> admin.getRecentTripsWith(FIN_ADMIN, 0, oldId))), all, "no duplicate");
-        Assert.assertEquals(ids(onShared(() -> admin.getRecentTripsWith(FIN_ADMIN, 1, "no-such-trip"))), recent);
-        Assert.assertEquals(ids(onShared(() -> admin.getRecentTripsWith(FIN_ADMIN, 1, FakeData.ACME_TRIP_ID))),
+        final List<String> all = ids(onSite(SHARED, () -> admin.getRecentTripsFor(FIN_ADMIN, 0)));
+        Assert.assertEquals(ids(onSite(SHARED, () -> admin.getRecentTripsWith(FIN_ADMIN, 0, oldId))), all,
+                "no duplicate");
+        Assert.assertEquals(ids(onSite(SHARED, () -> admin.getRecentTripsWith(FIN_ADMIN, 1, "no-such-trip"))),
+                recent);
+        Assert.assertEquals(ids(onSite(SHARED, () -> admin.getRecentTripsWith(FIN_ADMIN, 1, FakeData.ACME_TRIP_ID))),
                 recent, "a hosted org's trip is never offered on the shared site");
     }
 
@@ -186,10 +185,10 @@ public class TripPickersTest {
                 .withNewPerson(oldTripFinAdmin)));
 
         final TripCommands theirs = as(TestCallers.person(oldTripFinAdmin));
-        final List<String> recent = ids(onShared(() -> theirs.getRecentTripsFor(FIN_ADMIN, 1)));
+        final List<String> recent = ids(onSite(SHARED, () -> theirs.getRecentTripsFor(FIN_ADMIN, 1)));
         Assert.assertFalse(recent.contains(oldId), "precondition: the recent 1 does not reach the 2001 trip");
 
-        final List<String> choices = ids(onShared(() -> theirs.getRecentTripsWith(FIN_ADMIN, 1, oldId)));
+        final List<String> choices = ids(onSite(SHARED, () -> theirs.getRecentTripsWith(FIN_ADMIN, 1, oldId)));
         Assert.assertEquals(choices.getFirst(), oldId, "the trip the editor was opened for comes first");
         Assert.assertEquals(choices.subList(1, choices.size()), recent, "then their recent trips, unchanged");
     }
@@ -206,10 +205,10 @@ public class TripPickersTest {
                 return super.getTrip(id);
             }
         };
-        final List<String> recent = ids(onShared(() -> counting.getRecentTripsFor(FIN_ADMIN, 1)));
+        final List<String> recent = ids(onSite(SHARED, () -> counting.getRecentTripsFor(FIN_ADMIN, 1)));
         for (final String none : new String[] {null, "", " ", "none"}) {
-            Assert.assertEquals(ids(onShared(() -> counting.getRecentTripsWith(FIN_ADMIN, 1, none))), recent);
-            Assert.assertNull(onShared(() -> counting.getPickableTrip(FIN_ADMIN, none)).getTitle());
+            Assert.assertEquals(ids(onSite(SHARED, () -> counting.getRecentTripsWith(FIN_ADMIN, 1, none))), recent);
+            Assert.assertNull(onSite(SHARED, () -> counting.getPickableTrip(FIN_ADMIN, none)).getTitle());
         }
         Assert.assertEquals(lookups.get(), 0, "no trip, no lookup");
     }
@@ -225,22 +224,23 @@ public class TripPickersTest {
         left.setOrgId(FakeData.CFPW_ORG_ID);
         Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(left)));
         final TripCommands admin = as(TestCallers.siteAdmin());
-        final List<String> own = ids(onShared(() -> admin.getTripsForUser(traveler)));
+        final List<String> own = ids(onSite(SHARED, () -> admin.getTripsForUser(traveler)));
         Assert.assertTrue(own.contains(ownTrip.getId()));
         Assert.assertFalse(own.contains(left.getId()), "precondition: the traveler is not on that roster");
 
-        final List<String> pinned = ids(onShared(() -> admin.getTripsForUserWith(traveler, FIN_ADMIN, left.getId())));
+        final List<String> pinned =
+                ids(onSite(SHARED, () -> admin.getTripsForUserWith(traveler, FIN_ADMIN, left.getId())));
         Assert.assertEquals(pinned.getFirst(), left.getId(), "the trip the row is on comes first");
         Assert.assertEquals(pinned.subList(1, pinned.size()), own, "then the person's trips, unchanged");
-        Assert.assertEquals(ids(onShared(() -> admin.getTripsForUserWith(traveler, FIN_ADMIN, ownTrip.getId()))),
+        Assert.assertEquals(ids(onSite(SHARED, () -> admin.getTripsForUserWith(traveler, FIN_ADMIN, ownTrip.getId()))),
                 own, "a trip already listed is not listed twice");
-        Assert.assertEquals(ids(onShared(() -> admin.getTripsForUserWith(traveler, FIN_ADMIN, ""))), own);
-        Assert.assertEquals(ids(onShared(() -> admin.getTripsForUserWith(traveler, FIN_ADMIN, "none"))), own);
-        Assert.assertEquals(ids(onShared(() -> admin.getTripsForUserWith(null, FIN_ADMIN, left.getId()))),
+        Assert.assertEquals(ids(onSite(SHARED, () -> admin.getTripsForUserWith(traveler, FIN_ADMIN, ""))), own);
+        Assert.assertEquals(ids(onSite(SHARED, () -> admin.getTripsForUserWith(traveler, FIN_ADMIN, "none"))), own);
+        Assert.assertEquals(ids(onSite(SHARED, () -> admin.getTripsForUserWith(null, FIN_ADMIN, left.getId()))),
                 List.of(left.getId()), "nobody (a new row before its person resolves): only the pinned trip");
         // The pin follows the picker's own rule: someone who may not pick the trip is not handed it.
         final TripCommands stranger = as(TestCallers.person(finAdmin));
-        Assert.assertFalse(ids(onShared(() -> stranger.getTripsForUserWith(traveler, FIN_ADMIN, left.getId())))
+        Assert.assertFalse(ids(onSite(SHARED, () -> stranger.getTripsForUserWith(traveler, FIN_ADMIN, left.getId())))
                 .contains(left.getId()));
     }
 

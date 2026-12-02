@@ -6,7 +6,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.content.V2PageBootstrap;
 import org.paulsens.trip.dynamo.DAO;
@@ -22,6 +21,8 @@ import org.testng.Assert;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
 
+import static org.paulsens.trip.action.TenancyFixtures.onSite;
+
 /** The Trips menu and the media library follow the site boundary the same way the public sections do. */
 public class SiteScopedMenuAndMediaTest {
 
@@ -36,11 +37,6 @@ public class SiteScopedMenuAndMediaTest {
     public void init() {
         DAO.getInstance();
         FakeData.addFakeData();
-    }
-
-    private static <T> T onSite(final SiteContext site, final ScopedValue.CallableOp<T, Exception> body)
-            throws Exception {
-        return ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site)).call(body);
     }
 
     private static Trip trip(final String orgId, final boolean open, final Person.Id member) {

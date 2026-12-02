@@ -101,6 +101,32 @@ public class TripPageCloneTest {
         assertTrue(pages.coverOnly(cover));
     }
 
+    /**
+     * A gallery auto-plays only for a number of seconds above zero. Nothing refuses a live section's value at
+     * save, so every other thing an editor can type must come out as "never", not as an error or a strobe.
+     */
+    @Test
+    public void aGalleryAutoPlaysOnlyForANumberOfSecondsAboveZero() {
+        final TripPageCommands pages = new TripPageCommands();
+        final ContentInstance row = factsRow(Trip.builder().title("2027 Jul: Auto-play").build(), null);
+        assertEquals(pages.autoplayMillis(null), 0, "the fixed top block has no section to ask");
+        assertEquals(pages.autoplayMillis(row), 0, "never set: today's gallery, still");
+        for (final String never : List.of("", "  ", "soon", "0", "-3", "NaN", "0x10", "5 seconds")) {
+            row.getValues().put(TripPageCommands.PROP_PICTURES_AUTOPLAY, never);
+            assertEquals(pages.autoplayMillis(row), 0, "'" + never + "'");
+        }
+        row.getValues().put(TripPageCommands.PROP_PICTURES_AUTOPLAY, " 5 ");
+        assertEquals(pages.autoplayMillis(row), 5000);
+        row.getValues().put(TripPageCommands.PROP_PICTURES_AUTOPLAY, "2.5");
+        assertEquals(pages.autoplayMillis(row), 2500);
+        row.getValues().put(TripPageCommands.PROP_PICTURES_AUTOPLAY, "0.1");
+        assertEquals(pages.autoplayMillis(row), 1000, "held at the floor, or it strobes");
+        row.getValues().put(TripPageCommands.PROP_PICTURES_AUTOPLAY, "1e9");
+        assertEquals(pages.autoplayMillis(row), 3_600_000, "held at the ceiling");
+        row.getValues().put(TripPageCommands.PROP_PICTURES_AUTOPLAY, "Infinity");
+        assertEquals(pages.autoplayMillis(row), 3_600_000);
+    }
+
     @Test
     public void theTopRowsComeFirstWithTheTripsOwnIds() {
         final Trip trip = Trip.builder().title("2027 Apr: Top Rows").build();

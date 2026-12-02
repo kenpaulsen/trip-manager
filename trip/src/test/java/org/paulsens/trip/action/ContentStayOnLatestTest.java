@@ -5,12 +5,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.paulsens.trip.audit.AuditActor;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.ContentInstance;
 import org.paulsens.trip.model.ContentTemplate;
-import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Placeholder;
 import org.paulsens.trip.model.TemplateKind;
@@ -18,6 +16,9 @@ import org.paulsens.trip.site.SiteContext;
 import org.testng.Assert;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
+
+import static org.paulsens.trip.action.TenancyFixtures.onSite;
+import static org.paulsens.trip.action.TenancyFixtures.siteOf;
 
 /**
  * "Stay on Latest" (the content dialog's first version choice): an instance that follows its template renders the
@@ -359,15 +360,6 @@ public class ContentStayOnLatestTest {
                 "sol-aged-follow", 99, new HashMap<>(Map.of("msg", "y")), null, 0, 0, null, null, null, null, true);
         Assert.assertEquals(content.render(follows), "<p>two y</p>");
         Assert.assertEquals(content.getKind(follows), "STANDARD");
-    }
-
-    /** Runs {@code body} as a request to {@code site}. */
-    private static <T> T onSite(final SiteContext site, final ScopedValue.CallableOp<T, RuntimeException> body) {
-        return ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site)).call(body);
-    }
-
-    private static SiteContext siteOf(final String orgId) {
-        return SiteContext.org(Organization.Id.from(orgId), "solsite", "solsite.localhost");
     }
 
     /**

@@ -51,7 +51,9 @@ paths:
   `util/LogCapture` (what one class logged, for asserting a log line),
   `action/TestCallers` (site admin, plain person, scoped grant),
   `action/TenancyFixtures` (organizations, members, org-owned trips; `orgSetting` sets or clears one
-  organization's override of a setting),
+  organization's override of a setting; `onSite` runs a body as a request to a site, with a `Locale` for a reader's
+  language, `runOnSite` when the body returns nothing, and `siteOf` is an organization's own site: never write
+  `ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site))` in a test),
   `action/LodgingFixtures` (hotels, offers, `savedGuest`; ONE JVM-wide counter, because hotel discovery refuses
   a duplicate detail), `action/TestMail` (accepting mail mock), `action/ChatTrips` (a saved chat trip),
   `web/CapturedResponse` (servlet status and body), `web/FakeSessions` (map-backed `HttpSession`).

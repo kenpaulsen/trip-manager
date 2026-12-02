@@ -10,7 +10,6 @@ import java.util.UUID;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
@@ -32,6 +31,8 @@ import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 import software.amazon.awssdk.services.s3.presigner.model.PresignedPutObjectRequest;
 import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignRequest;
+
+import static org.paulsens.trip.action.TenancyFixtures.onSite;
 
 /**
  * Media tenancy on the WRITE side (the 2026-09-01 production question): an organization's uploads live in
@@ -81,11 +82,6 @@ public class MediaTenancyTest {
     @AfterClass(alwaysRun = true)
     public void clearBucket() {
         System.clearProperty("trip.media.bucket");
-    }
-
-    private static <T> T onSite(final SiteContext site, final ScopedValue.CallableOp<T, Exception> body)
-            throws Exception {
-        return ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site)).call(body);
     }
 
     private boolean upload(final String key) {

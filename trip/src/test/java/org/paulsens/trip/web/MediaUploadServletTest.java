@@ -21,6 +21,8 @@ import org.testng.Assert;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
 
+import static org.paulsens.trip.action.TenancyFixtures.onSite;
+
 /** The wire contract of the docs-upload endpoint: every deny leg, both store outcomes, name hygiene. */
 public class MediaUploadServletTest {
 
@@ -238,8 +240,7 @@ public class MediaUploadServletTest {
                 org.paulsens.trip.model.Organization.Id.from(org.paulsens.trip.dynamo.FakeData.ACME_ORG_ID),
                 "acme", "acme.localhost");
 
-        final JsonNode body = ScopedValue.where(org.paulsens.trip.audit.RequestContext.SCOPE,
-                org.paulsens.trip.audit.RequestContext.of(null, null, acme)).call(this::post);
+        final JsonNode body = onSite(acme, this::post);
 
         Assert.assertEquals(status.get(), 200);
         Assert.assertEquals(body.get("key").asText(), expected);

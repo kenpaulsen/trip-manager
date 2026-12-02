@@ -20,7 +20,6 @@ import org.paulsens.trip.api.dto.TripDto;
 import org.paulsens.trip.api.dto.TripEventDto;
 import org.paulsens.trip.api.dto.TripPaymentConfigDto;
 import org.paulsens.trip.api.dto.TripPictureDto;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.FeesPaidBy;
 import org.paulsens.trip.model.Organization;
@@ -34,6 +33,8 @@ import org.paulsens.trip.site.SiteContext;
 import org.testng.Assert;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
+
+import static org.paulsens.trip.action.TenancyFixtures.onSite;
 
 /**
  * {@link TripsResource}: reads authorized by MEMBERSHIP first, and viewer-relative itineraries.
@@ -1631,8 +1632,7 @@ public class TripsResourceTest extends ResourceTestSupport {
     }
 
     private List<String> openIdsOn(final SiteContext site) {
-        final Response listed = ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site))
-                .call(() -> resource(new TripsResource()).list("open", 50, null));
+        final Response listed = onSite(site, () -> resource(new TripsResource()).list("open", 50, null));
         assertOk(listed);
         return ((List<?>) listed.getEntity()).stream().map(dto -> ((TripDto) dto).id()).toList();
     }

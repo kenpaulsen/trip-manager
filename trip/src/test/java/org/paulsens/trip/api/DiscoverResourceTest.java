@@ -19,7 +19,6 @@ import org.paulsens.trip.api.dto.DiscoverFacetDto;
 import org.paulsens.trip.api.dto.DiscoverListDto;
 import org.paulsens.trip.api.dto.DiscoverTripDto;
 import org.paulsens.trip.api.dto.MediaItemDto;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.cache.InMemoryCacheClient;
 import org.paulsens.trip.dynamo.DAO;
@@ -35,6 +34,8 @@ import org.testng.annotations.AfterClass;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
+
+import static org.paulsens.trip.action.TenancyFixtures.onSite;
 
 /**
  * {@link DiscoverResource} end to end against the real store and the application's own {@link DiscoverIndex}:
@@ -506,10 +507,6 @@ public class DiscoverResourceTest extends ResourceTestSupport {
     }
 
     // ------------------------------------------------------------------ an organization's own host
-
-    private <T> T onSite(final SiteContext site, final ScopedValue.CallableOp<T, RuntimeException> body) {
-        return ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site)).call(body);
-    }
 
     @Test
     public void onAnOrganizationsOwnHostDiscoverIsThatOrganizationsAlone() {

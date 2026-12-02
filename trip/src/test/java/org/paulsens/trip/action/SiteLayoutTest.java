@@ -4,7 +4,6 @@ import jakarta.servlet.http.HttpSession;
 import java.io.IOException;
 import java.util.Locale;
 import java.util.Map;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
@@ -17,6 +16,8 @@ import org.testng.Assert;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
+
+import static org.paulsens.trip.action.TenancyFixtures.runOnSite;
 
 /**
  * The {@code site.layout} setting and {@code BrandCommands.isFullWidth}: the marketing host is always
@@ -47,26 +48,26 @@ public class SiteLayoutTest {
 
     @Test
     public void theMarketingHostIsAlwaysFullWidthAndTheSharedHostsNever() {
-        onSite(SiteContext.marketing("unitetrip.com"), () -> Assert.assertTrue(brand.isFullWidth()));
-        onSite(SiteContext.marketing("www.localhost"), () -> Assert.assertTrue(brand.isFullWidth()));
-        onSite(SiteContext.shared("www.visitqueenofpeace.com"), () -> Assert.assertFalse(brand.isFullWidth(),
+        runOnSite(SiteContext.marketing("unitetrip.com"), () -> Assert.assertTrue(brand.isFullWidth()));
+        runOnSite(SiteContext.marketing("www.localhost"), () -> Assert.assertTrue(brand.isFullWidth()));
+        runOnSite(SiteContext.shared("www.visitqueenofpeace.com"), () -> Assert.assertFalse(brand.isFullWidth(),
                 "the shared site keeps its card and sidebar"));
-        onSite(SiteContext.shared(null), () -> Assert.assertFalse(brand.isFullWidth()));
+        runOnSite(SiteContext.shared(null), () -> Assert.assertFalse(brand.isFullWidth()));
         Assert.assertFalse(brand.isFullWidth(), "off a bound request: classic, and no session consulted");
     }
 
     @Test
     public void anOrganizationOptsInAndAnyOtherValueIsClassic() throws IOException {
         stored(Map.of());
-        onSite(orgSite, () -> Assert.assertFalse(brand.isFullWidth(), "blank is classic"));
+        runOnSite(orgSite, () -> Assert.assertFalse(brand.isFullWidth(), "blank is classic"));
         stored(Map.of(LAYOUT, KnownSettings.LAYOUT_FULL_WIDTH));
-        onSite(orgSite, () -> Assert.assertTrue(brand.isFullWidth(), "the org's own choice, on its own host"));
-        onSite(SiteContext.shared("www.visitqueenofpeace.com"), () -> Assert.assertFalse(brand.isFullWidth(),
+        runOnSite(orgSite, () -> Assert.assertTrue(brand.isFullWidth(), "the org's own choice, on its own host"));
+        runOnSite(SiteContext.shared("www.visitqueenofpeace.com"), () -> Assert.assertFalse(brand.isFullWidth(),
                 "an org's choice never reaches another host"));
         stored(Map.of(LAYOUT, KnownSettings.LAYOUT_CLASSIC));
-        onSite(orgSite, () -> Assert.assertFalse(brand.isFullWidth()));
+        runOnSite(orgSite, () -> Assert.assertFalse(brand.isFullWidth()));
         stored(Map.of(LAYOUT, "wide"));
-        onSite(orgSite, () -> Assert.assertFalse(brand.isFullWidth(), "a hand-written bogus value is classic"));
+        runOnSite(orgSite, () -> Assert.assertFalse(brand.isFullWidth(), "a hand-written bogus value is classic"));
     }
 
     /** The one judge both save paths ask: the two spellings, blank, and nothing else. */
@@ -116,7 +117,4 @@ public class SiteLayoutTest {
         Assert.assertTrue(DAO.getInstance().saveOrganization(fresh));
     }
 
-    private void onSite(final SiteContext site, final Runnable body) {
-        ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site)).run(body);
-    }
 }

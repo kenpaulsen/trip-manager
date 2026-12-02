@@ -3,7 +3,6 @@ package org.paulsens.trip.config;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.paulsens.trip.action.ConfigCommands;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.Config;
 import org.paulsens.trip.model.Organization;
@@ -12,6 +11,8 @@ import org.paulsens.trip.site.SiteContext;
 import org.paulsens.trip.util.RandomData;
 import org.testng.Assert;
 import org.testng.annotations.Test;
+
+import static org.paulsens.trip.action.TenancyFixtures.onSite;
 
 /**
  * The per-organization settings ladder: org override &rarr; site row &rarr; compiled default, and the two
@@ -280,10 +281,6 @@ public class OrgSettingsLadderTest {
         final SiteContext ghost = SiteContext.org(Organization.Id.newInstance(), "ghost", "ghost.unitetrip.com");
         Assert.assertEquals(onSite(ghost, () -> config.getString(def)), siteValue,
                 "an org host whose org row cannot be read degrades to the site value, never a broken page");
-    }
-
-    private static <T> T onSite(final SiteContext site, final ScopedValue.CallableOp<T, RuntimeException> body) {
-        return ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site)).call(body);
     }
 
     /** Writes (value) or clears (null) the SITE row of a setting; tests restore what they touch. */

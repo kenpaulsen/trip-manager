@@ -139,6 +139,12 @@ public class TripPageCommands {
     public static final String PROP_PICTURES_SHOW = "show";
     /** The {@value #PROP_PICTURES_SHOW} value that shows the cover alone, however many pictures the trip has. */
     public static final String PICTURES_COVER_ONLY = "cover";
+    /** The Trip Detail Pictures section's auto-play: the seconds each picture shows; blank never moves. */
+    public static final String PROP_PICTURES_AUTOPLAY = "autoplaySeconds";
+    /** The shortest an auto-playing gallery holds a picture: under a second it reads as flicker, not a gallery. */
+    static final double AUTOPLAY_MIN_SECONDS = 1;
+    /** The longest: past an hour the number is a typing slip, and the timer's int of milliseconds stays small. */
+    static final double AUTOPLAY_MAX_SECONDS = 3600;
     /** The Trip Details section's pick of facts: comma-separated {@link Fact#value}s; blank is the default line. */
     public static final String PROP_FACTS_SHOWN = "shown";
 
@@ -162,6 +168,32 @@ public class TripPageCommands {
     /** Whether a Trip Detail Pictures section shows the cover alone (its choice), rather than the gallery. */
     public boolean coverOnly(final ContentInstance instance) {
         return instance != null && PICTURES_COVER_ONLY.equals(instance.getValues().get(PROP_PICTURES_SHOW));
+    }
+
+    /**
+     * How long a Trip Detail Pictures section's gallery holds each picture before it moves to the next by itself,
+     * in milliseconds; 0 when it does not auto-play, which is every section that never set the seconds. Nothing
+     * checks a live section's values at save, so this is where a typed value is judged: anything that is not a
+     * number above zero (blank, words, 0, a negative) is "off", never an error on a public page, and a number is
+     * held between {@link #AUTOPLAY_MIN_SECONDS} and {@link #AUTOPLAY_MAX_SECONDS}. A null instance (the fixed
+     * top block, which has no section to ask) does not auto-play.
+     */
+    public int autoplayMillis(final ContentInstance instance) {
+        final String typed = instance == null ? null : instance.getValues().get(PROP_PICTURES_AUTOPLAY);
+        if (typed == null || typed.isBlank()) {
+            return 0;
+        }
+        final double seconds;
+        try {
+            seconds = Double.parseDouble(typed.trim());
+        } catch (final NumberFormatException ex) {
+            return 0;
+        }
+        // !(x > 0) rather than x <= 0: it is also what turns NaN away.
+        if (!(seconds > 0)) {
+            return 0;
+        }
+        return (int) Math.round(Math.clamp(seconds, AUTOPLAY_MIN_SECONDS, AUTOPLAY_MAX_SECONDS) * 1000);
     }
 
     /**

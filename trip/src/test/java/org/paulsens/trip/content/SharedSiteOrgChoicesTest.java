@@ -12,6 +12,8 @@ import org.testng.Assert;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
 
+import static org.paulsens.trip.action.TenancyFixtures.runOnSite;
+
 /** The one shared-site curation prompt both org-listing types declare, and its org options. */
 public class SharedSiteOrgChoicesTest {
 
@@ -57,9 +59,7 @@ public class SharedSiteOrgChoicesTest {
         // An org's own site: provider and curation prompts are meaningless and hidden; the rest show.
         final org.paulsens.trip.site.SiteContext acme = org.paulsens.trip.site.SiteContext.org(
                 Organization.Id.from(FakeData.ACME_ORG_ID), "acme", "acme.localhost");
-        ScopedValue.where(org.paulsens.trip.audit.RequestContext.SCOPE,
-                org.paulsens.trip.audit.RequestContext.of(null, null, acme))
-                .run(() -> assertTheOrgSitePrompts(content, pilgrimages, albums, text));
+        runOnSite(acme, () -> assertTheOrgSitePrompts(content, pilgrimages, albums, text));
         Assert.assertTrue(ProgrammaticTypes.byId("file").orElseThrow().sharedSiteOnlyProperties().isEmpty());
     }
 

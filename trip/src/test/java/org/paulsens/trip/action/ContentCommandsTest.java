@@ -24,6 +24,9 @@ import org.testng.Assert;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
 
+import static org.paulsens.trip.action.TenancyFixtures.onSite;
+import static org.paulsens.trip.action.TenancyFixtures.siteOf;
+
 /**
  * The content bean's contracts: visibility filtering, version pinning, the undo path, and -- the part a page
  * gate cannot provide -- the server-side privilege re-check on every mutating call.
@@ -1505,6 +1508,53 @@ public class ContentCommandsTest {
         Assert.assertTrue(content.saveContent(fresh));
         Assert.assertEquals(content.liveHtml(content.getContent(fresh.getId()), "", null), "");
         Assert.assertTrue(content.deleteContent(fresh.getId()));
+    }
+
+    /**
+     * A shared group may name an item template that belongs to ONE organization: site staff are offered every
+     * template for an allow-list, and an allowed template can be re-scoped later. Its body is that organization's
+     * own markup, so neither the picker's card nor the drawer's preview may draw it on any other site, where the
+     * Add dialog would never offer it.
+     */
+    @Test
+    public void aGroupsExampleItemsComeOnlyFromTemplatesTheSiteMayUse() {
+        final ContentCommands content = as(ADMIN, false);
+        final ContentTemplate theirs = new ContentTemplate("cc-acme-card", 0, "Acme card", null,
+                "<p class=\"acme-only-card\">{{msg}}</p>",
+                List.of(new Placeholder("msg", Placeholder.Type.TEXT, "Msg", null, false)), null, null);
+        theirs.setOrgId(FakeData.ACME_ORG_ID);
+        Assert.assertTrue(DAO.getInstance().saveTemplate(theirs, 5));
+        final String body = "<ul class=\"cc-mixed\">{{children:start}}<li>{{child}}</li>{{children:end}}</ul>";
+        Assert.assertTrue(DAO.getInstance().saveTemplate(new ContentTemplate("cc-mixed-group", 0, "Mixed group",
+                null, body, List.of(), null, null, TemplateKind.CONTAINER,
+                List.of(theirs.getId(), "cc-test-tpl"), null, null), 5));
+        final ContentTemplate group = starter("cc-mixed-group");
+        final ContentInstance fresh = content.createContent("cc.page-mixed-" + UUID.randomUUID(), group.getId());
+
+        // Another organization's site, and the shared site (no request bound): the next template they may use.
+        final String marker = "class=\"acme-only-card\"";
+        for (final String html : List.of(onSite(siteOf(FakeData.CFPW_ORG_ID), () -> content.sampleRender(group)),
+                onSite(siteOf(FakeData.CFPW_ORG_ID), () -> content.liveHtml(fresh, "", null)),
+                content.sampleRender(group), content.liveHtml(fresh, "", null))) {
+            Assert.assertFalse(html.contains(marker), "another organization's body: " + html);
+            Assert.assertEquals(count(html, "<li><div class=\"contentItem\"><div><p>Msg</p>"), 3,
+                    "drawn, and around the allowed template instead: " + html);
+        }
+        // The owning organization's own site is offered the template, so its samples are built on it.
+        for (final String html : List.of(onSite(siteOf(FakeData.ACME_ORG_ID), () -> content.sampleRender(group)),
+                onSite(siteOf(FakeData.ACME_ORG_ID), () -> content.liveHtml(fresh, "", null)))) {
+            Assert.assertEquals(count(html, marker), 3, "its own site still shows its own: " + html);
+        }
+
+        // Nothing else admitted: the empty group, never the organization's body for want of another.
+        final ContentTemplate only = new ContentTemplate("cc-only-theirs", 1, "Only theirs", null, body, List.of(),
+                null, null, TemplateKind.CONTAINER, List.of(theirs.getId()), null, null);
+        final Map<String, ContentTemplate> known = Map.of(theirs.getId(), starter(theirs.getId()));
+        Assert.assertEquals(content.sampleRenderContainer(only, known),
+                "<h3 class=\"contentTitle\">Only theirs</h3><ul class=\"cc-mixed\"></ul>");
+        final String onTheirOwnSite = onSite(siteOf(FakeData.ACME_ORG_ID),
+                () -> content.sampleRenderContainer(only, known));
+        Assert.assertEquals(count(onTheirOwnSite, marker), 3);
     }
 
     @Test

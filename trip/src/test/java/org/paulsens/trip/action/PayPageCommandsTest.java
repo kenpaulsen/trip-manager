@@ -11,7 +11,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.paulsens.trip.audit.AuditActor;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.content.OrgPageBootstrap;
 import org.paulsens.trip.dynamo.DAO;
@@ -25,6 +24,7 @@ import org.testng.Assert;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
 
+import static org.paulsens.trip.action.TenancyFixtures.onSite;
 import static org.paulsens.trip.action.TenancyFixtures.reread;
 
 /**
@@ -39,11 +39,6 @@ public class PayPageCommandsTest {
     public void seed() {
         DAO.getInstance();
         FakeData.addFakeData();
-    }
-
-    private static <T> T onSite(final SiteContext site, final ScopedValue.CallableOp<T, Exception> body)
-            throws Exception {
-        return ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site)).call(body);
     }
 
     private static SiteContext siteOf(final Organization org) {
@@ -202,8 +197,7 @@ public class PayPageCommandsTest {
 
     private static <T> T reading(final SiteContext site, final Locale locale,
             final ScopedValue.CallableOp<T, Exception> body) throws Exception {
-        return ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, site).withLocale(locale))
-                .call(body);
+        return onSite(site, locale, body);
     }
 
     @Test

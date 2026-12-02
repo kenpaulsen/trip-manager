@@ -16,6 +16,8 @@ import org.testng.Assert;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
 
+import static org.paulsens.trip.action.TenancyFixtures.onSite;
+
 /**
  * Per-organization EMAIL copy: an organization customizes a shared MAIL template and its own mail is what
  * goes out, on every path that sends on the org's behalf.
@@ -303,11 +305,8 @@ public class OrgMailTemplateTest {
         Assert.assertEquals(templates.orgScope(ACME), ACME, "the parameter wins");
         Assert.assertEquals(templates.orgScope(""), "", "off an org site, the site-wide page");
         Assert.assertEquals(templates.orgScope(null), "");
-        Assert.assertEquals(ScopedValue.where(org.paulsens.trip.audit.RequestContext.SCOPE,
-                org.paulsens.trip.audit.RequestContext.of(null, null,
-                        org.paulsens.trip.site.SiteContext.org(
-                                org.paulsens.trip.model.Organization.Id.from(ACME), "acme", "acme.localhost")))
-                .call(() -> templates.orgScope(null)), ACME, "an org's own site scopes itself");
+        Assert.assertEquals(onSite(TenancyFixtures.siteOf(ACME), () -> templates.orgScope(null)), ACME,
+                "an org's own site scopes itself");
 
         Assert.assertEquals(templates.orgScopeName(ACME), "Acme Inc");
         Assert.assertEquals(templates.orgScopeName(""), "");

@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.Map;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.BrandColor;
 import org.paulsens.trip.model.CustomPalette;
@@ -14,6 +13,7 @@ import org.paulsens.trip.site.SiteContext;
 import org.paulsens.trip.util.TestPeople;
 import org.testng.annotations.Test;
 
+import static org.paulsens.trip.action.TenancyFixtures.onSite;
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNull;
@@ -115,12 +115,9 @@ public class EditorColorsTest {
         assertTrue(named.toString().contains("\"--brand-navy1\""), named.toString());
 
         final SiteContext host = SiteContext.org(org.getId(), "painted", "painted.unitetrip.com");
-        final String onHost = ScopedValue.where(RequestContext.SCOPE, RequestContext.of(null, null, host))
-                .call(() -> colors.json(""));
+        final String onHost = onSite(host, () -> colors.json(""));
         assertTrue(onHost.contains("\"--brand-navy1\""), onHost);
-        final String shared = ScopedValue.where(RequestContext.SCOPE,
-                RequestContext.of(null, null, SiteContext.shared("www.visitqueenofpeace.com")))
-                .call(() -> colors.json(null));
+        final String shared = onSite(SiteContext.shared("www.visitqueenofpeace.com"), () -> colors.json(null));
         assertTrue(shared.contains("\"--text-color\"") && !shared.contains("--brand-"), shared);
     }
 

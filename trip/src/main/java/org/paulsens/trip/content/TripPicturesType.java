@@ -9,7 +9,8 @@ import org.paulsens.trip.model.Trip;
 
 /**
  * The trip page's pictures as a section (docs/trip-pictures.md, "On the trip page"): the cover as the hero, the
- * rest as a gallery the visitor pages through by hand, or the cover alone. The pictures are the TRIP's, the same
+ * rest as a gallery the visitor pages through by hand (or, when the section sets the seconds, one that also moves
+ * by itself: {@code TripPageCommands.autoplayMillis}), or the cover alone. The pictures are the TRIP's, the same
  * list the listing cards show, so they are managed through {@code TripPictureCommands} (the section's edit panel
  * opens that dialog) and never stored in the section. Offered on a trip's own page only ({@link #onlyTripPage}).
  */
@@ -50,6 +51,9 @@ final class TripPicturesType implements ProgrammaticContentTemplate {
         return List.of(new Placeholder(TripPageCommands.PROP_PICTURES_SHOW, Placeholder.Type.CHOICE,
                         Text.get("server.types.tripPictures.show"), Text.get("server.types.tripPictures.showHint"),
                         false),
+                new Placeholder(TripPageCommands.PROP_PICTURES_AUTOPLAY, Placeholder.Type.TEXT,
+                        Text.get("server.types.tripPictures.autoplay"),
+                        Text.get("server.types.tripPictures.autoplayHint"), false),
                 new Placeholder(TripLayout.PROP_TONE, Placeholder.Type.CHOICE, Text.get("server.types.tone"),
                         Text.get("server.types.toneHint"), false));
     }
