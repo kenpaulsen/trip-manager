@@ -3,6 +3,7 @@ package org.paulsens.trip.cache;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Consumer;
 import org.testng.annotations.Test;
 
 import static org.testng.Assert.assertEquals;
@@ -13,6 +14,9 @@ import static org.testng.Assert.assertTrue;
  * event is an instruction for OTHER instances to drop near-cache heap entries -- nothing more.
  */
 public class CacheInvalidationTest {
+
+    /** A subscriber with nothing else to forget: production's one handler form, with a no-op consumer. */
+    private static final Consumer<List<String>> NOTHING = prefixes -> { };
 
     @Test
     public void broadcastCarriesOriginAndPrefixes() throws Exception {
@@ -38,12 +42,12 @@ public class CacheInvalidationTest {
         assertEquals(delegate.reads.get(), 0, "a warm heap entry serves without the delegate");
 
         CacheInvalidation.handle(near,
-                "{\"origin\":\"" + CacheInvalidation.ORIGIN + "\",\"prefixes\":[\"t1:person:\"]}");
+                "{\"origin\":\"" + CacheInvalidation.ORIGIN + "\",\"prefixes\":[\"t1:person:\"]}", NOTHING);
         warm(near);
         assertEquals(delegate.reads.get(), 0,
                 "an own-origin event must not drop heap -- the initiator already handled itself");
 
-        CacheInvalidation.handle(near, "{\"origin\":\"another-jvm\",\"prefixes\":[\"t1:person:\"]}");
+        CacheInvalidation.handle(near, "{\"origin\":\"another-jvm\",\"prefixes\":[\"t1:person:\"]}", NOTHING);
         warm(near);
         assertEquals(delegate.reads.get(), 1, "a foreign event drops the heap copy; the next read refetches");
     }
@@ -53,10 +57,10 @@ public class CacheInvalidationTest {
     public void malformedPayloadsAreSwallowed() {
         final CountingCacheClient delegate = new CountingCacheClient();
         final NearCacheClient near = new NearCacheClient(delegate, null);
-        CacheInvalidation.handle(near, "not json at all");
-        CacheInvalidation.handle(near, "{\"origin\":\"x\"}");
-        CacheInvalidation.handle(near, "{}");
-        CacheInvalidation.handle(new InMemoryCacheClient(), "{\"origin\":\"x\",\"prefixes\":[\"t1:\"]}");
+        CacheInvalidation.handle(near, "not json at all", NOTHING);
+        CacheInvalidation.handle(near, "{\"origin\":\"x\"}", NOTHING);
+        CacheInvalidation.handle(near, "{}", NOTHING);
+        CacheInvalidation.handle(new InMemoryCacheClient(), "{\"origin\":\"x\",\"prefixes\":[\"t1:\"]}", NOTHING);
     }
 
     /** A broadcast failure is logged and swallowed -- an invalidation must never fail its initiator. */
@@ -80,7 +84,7 @@ public class CacheInvalidationTest {
         warm(near);
         delegate.reads.set(0);
 
-        CacheInvalidation.handlerFor(near).accept(CacheKeys.CACHE_INVAL_CHANNEL,
+        CacheInvalidation.handlerFor(near, NOTHING).accept(CacheKeys.CACHE_INVAL_CHANNEL,
                 "{\"origin\":\"another-jvm\",\"prefixes\":[\"t1:person:\"]}");
 
         warm(near);

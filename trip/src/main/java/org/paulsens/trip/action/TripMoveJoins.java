@@ -42,10 +42,16 @@ final class TripMoveJoins {
             if (org.isMember(trip.getOrgId(), person)) {
                 continue;
             }
+            // Read the row itself just before the write: a traveler who joined another way since isMember's answer
+            // is no join of this move's, and an undo must never take that membership away.
+            final boolean had = DAO.getInstance()
+                    .getOrgMember(Organization.Id.from(trip.getOrgId()), person, Cached.NO).isPresent();
             if (!join(org, trip, person)) {
                 return new Result(joined, person);
             }
-            joined.add(person);
+            if (!had) {
+                joined.add(person);
+            }
         }
         return new Result(joined, null);
     }

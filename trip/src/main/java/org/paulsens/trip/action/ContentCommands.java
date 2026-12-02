@@ -1724,9 +1724,9 @@ public class ContentCommands {
      * {@code section} at {@code position}, with {@code values}. A seeded placeholder's copy keeps the seed as its
      * author (with the seed's "Show until"), so it stays hidden from visitors and its first save publishes it,
      * exactly as the original's would ({@link #publishIfSeededPlaceholder}). A group's editor privileges are a
-     * contentAdmin's grant ({@link #guardContainerConfig}): a copy that reaches beyond the row's own page carries them
-     * only when a contentAdmin makes it ({@code keepGrants} false), never otherwise, as anyone else's own save of
-     * the copy would drop them.
+     * contentAdmin's grant ({@link #guardContainerConfig}), so a copy keeps them only for a language version of the
+     * same page ({@code keepGrants} true) or when a contentAdmin makes it. Every other copy drops them, a Clone in
+     * the same section of the same page included, as anyone else's own save of the copy would.
      */
     static ContentInstance copyOf(final Caller caller, final ContentInstance row, final String id,
             final String section, final int position, final Map<String, String> values, final boolean keepGrants) {
@@ -1812,6 +1812,22 @@ public class ContentCommands {
             return "";
         }
         return pageKey.equals(original.getSection()) ? copyId : original.getSection();
+    }
+
+    /**
+     * Both Clone buttons' one call ({@code contentSections.xhtml}, a section's and a group item's):
+     * {@link #cloneContent}, then where the reloaded page opens ({@link #cloneLanding}), so a change to either rule
+     * reaches both buttons. A copy whose landing cannot be told lands on itself, so the page still reloads.
+     *
+     * @return the anchor to open the reloaded page on, or "" when nothing was copied (the reason is on the page)
+     */
+    public String cloneAndLand(final String id, final String pageKey) {
+        final String copyId = cloneContent(id);
+        if (!wasCloned(copyId)) {
+            return "";
+        }
+        final String landing = cloneLanding(copyId, id, pageKey);
+        return landing.isEmpty() ? copyId : landing;
     }
 
     /**
@@ -2305,10 +2321,19 @@ public class ContentCommands {
      * Whether a live item draws nothing right now ({@link ProgrammaticContentTemplate#drawsNothing}: a File whose
      * document is hidden or deleted). A group then leaves out its row, and a public page the item's wrapper too
      * ({@code contentSections.xhtml}), whose margin would otherwise open a gap between the rows around it.
+     *
+     * <p>A failed read (a File's document on a cache miss) answers false: a public page's EL calls this outside
+     * every other guard, and the fragment's own lookup ({@code media.getVisible}) already draws nothing then, so
+     * the page keeps rendering with the item's wrapper rather than failing as a whole.
      */
     public boolean drawsNothing(final ContentInstance child) {
-        final String type = typeId(child);
-        return !type.isEmpty() && ProgrammaticTypes.byId(type).map(t -> t.drawsNothing(child)).orElse(false);
+        try {
+            final String type = typeId(child);
+            return !type.isEmpty() && ProgrammaticTypes.byId(type).map(t -> t.drawsNothing(child)).orElse(false);
+        } catch (final RuntimeException ex) {
+            log.error("Unable to tell whether the item draws anything: " + (child == null ? null : child.getId()), ex);
+            return false;
+        }
     }
 
     /** The instance's template kind as a string for EL branching: STANDARD, CONTAINER or PROGRAMMATIC. */

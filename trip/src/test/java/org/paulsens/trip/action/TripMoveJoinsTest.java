@@ -36,6 +36,29 @@ public class TripMoveJoinsTest {
         Assert.assertTrue(DAO.getInstance().getOrgMember(org.getId(), rider.getId(), Cached.NO).isEmpty());
     }
 
+    /**
+     * A traveler who is already a member (a stale isMember answer, or one who joined another way meanwhile) is no
+     * join of the move's, so an undo can never take that membership away.
+     */
+    @Test
+    public void anExistingMembershipIsNotCountedAsAJoin() {
+        final Organization org = orgWithAdmin(savedPerson("tmj"));
+        final Person rider = savedPerson("tmr");
+        TenancyFixtures.addMember(org, rider);
+        final Trip trip = tripOwnedBy(org, rider);
+        final OrgCommands stale = new OrgCommands(TenancyFixtures::siteAdminCaller) {
+            @Override
+            public boolean isMember(final String orgId, final Person.Id personId) {
+                return false;
+            }
+        };
+
+        final TripMoveJoins.Result result = TripMoveJoins.joinRoster(trip, stale);
+
+        Assert.assertNull(result.failed());
+        Assert.assertTrue(result.joined().isEmpty(), "nothing to take back");
+    }
+
     /** An organization that does not exist joins nobody, and there is nothing to take back from it. */
     @Test
     public void anUnknownOrgJoinsNobodyAndUndoesNothing() {

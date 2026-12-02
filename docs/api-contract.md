@@ -740,8 +740,9 @@ answers an admin with the items of the site the request is for, hidden included,
 /api/media/{id}` shows an admin a hidden item only when it is theirs to manage on that site (otherwise hidden reads as
 404, as for everyone). `POST /api/media` and `PUT /api/media/{id}` answer 422 `VALIDATION_FAILED` for a `slot` that
 belongs to another feature (`tripChat-...`, `lodging-...`, `receipts-...`) unless a PUT leaves the item's own slot
-unchanged: photos enter an album only through the chat upload. `DELETE /api/media/{id}` answers 409 `CONFLICT` for a
-stylesheet a page still links (the message names the pages; 2026-11-26), so no page links a missing file. `GET
+unchanged: photos enter an album only through the chat upload. `DELETE /api/media/{id}`, and a `PUT` that changes its
+`key`, answer 409 `CONFLICT` for a stylesheet a page still links (the message names the pages; 2026-11-26), so no page
+links a missing file. `GET
 .../invite` also answers `canAdminister`, the chat-admin signal the apps use for moderator-only items. Refusals: 429
 `RATE_LIMITED` + `Retry-After` (40 uploads / 10 min per person, shared with the website), 403 with the send codes
 (`MUTED`, `FORBIDDEN`, `CHANNEL_ARCHIVED`), 400 `BAD_ATTACHMENT` (photos off, bad crop, empty body), 413

@@ -41,6 +41,12 @@ public class PageStylesheetsTest {
         dao = DAO.getInstance();
     }
 
+    /** The Media page's delete, on the organization's own site (an org's library is managed only there). */
+    private static boolean deleteOnItsSite(final Organization org, final MediaItem item) {
+        return TenancyFixtures.onSite(TenancyFixtures.siteOf(org.getId().getValue()),
+                () -> TestCallers.mediaAsSiteAdmin().delete(item.getId(), "test"));
+    }
+
     private MediaItem sheet(final String orgId, final String type) {
         final String slug = "pg-" + UUID.randomUUID() + ".css";
         final String key = (orgId == null ? "" : "org/" + orgId + "/") + "stylesheets/" + slug;
@@ -174,8 +180,12 @@ public class PageStylesheetsTest {
         assertTrue(new PageStylesheets(TestCallers::siteAdmin).usedBy(item).contains(trip.getTitle()),
                 "the library's Used by, read with the library's standing (its trips are read per organization)");
         assertTrue(styles.usedBy(item).isEmpty(), "a trip manager has none in the org's media library");
+        assertTrue(new PageStylesheets(TestCallers::siteAdmin).usersInWords(item).contains(trip.getTitle()),
+                "the delete's fresh read (every trip of the org, uncached) names the trip page");
+        assertFalse(deleteOnItsSite(org, item), "a sheet a trip page links is not deleted");
 
         assertTrue(styles.unlink(page));
+        assertTrue(deleteOnItsSite(org, item), "once unlinked it goes: the refusal above was the link's");
         assertNull(dao.getTrip(trip.getId(), Cached.NO).orElseThrow().pageOrNull().getStylesheetUrl());
         final Trip plain = TenancyFixtures.tripOwnedBy(org);
         final Trip before = dao.getTrip(plain.getId(), Cached.NO).orElseThrow();

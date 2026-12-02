@@ -149,21 +149,26 @@ public class TripPageCommands {
     public static final String PROP_FACTS_SHOWN = "shown";
 
     /**
-     * One fact the Trip Details section may show: its stored value, its label's message key, and whether the line
-     * shows it when the section picks nothing (every fact but the dates, which the opening banner carries).
+     * One fact the Trip Details section may show: its stored value, its label's message key, whether the line
+     * shows it when the section picks nothing (every fact but the dates, which the opening banner carries), and
+     * whether a trip has it. The test travels with the fact, so a new fact cannot be offered without one.
      */
-    public record Fact(String value, String labelKey, boolean byDefault) {
+    public record Fact(String value, String labelKey, boolean byDefault, Predicate<Trip> has) {
     }
 
     /** Every fact, in the order the line shows them. */
     public static final List<Fact> FACTS = List.of(
-            new Fact("dates", "common.dates", false),
-            new Fact("destination", "tripedit.edit.destination", true),
-            new Fact("director", "common.spiritualDirector", true),
-            new Fact("guide", "trip.page.guide", true),
-            new Fact("coordinators", "common.coordinators", true),
-            new Fact("price", "trip.page.estimatedPrice", true),
-            new Fact("flyer", "trip.page.flyer", true));
+            new Fact("dates", "common.dates", false, trip -> trip.getStartDate() != null),
+            new Fact("destination", "tripedit.edit.destination", true,
+                    trip -> Util.trimToNull(trip.getDestination()) != null),
+            new Fact("director", "common.spiritualDirector", true,
+                    trip -> Util.trimToNull(trip.getDirector()) != null),
+            new Fact("guide", "trip.page.guide", true, trip -> Util.trimToNull(trip.getLocalGuide()) != null),
+            new Fact("coordinators", "common.coordinators", true,
+                    trip -> Util.trimToNull(trip.getFacilitators()) != null),
+            new Fact("price", "trip.page.estimatedPrice", true,
+                    trip -> Util.trimToNull(trip.getEstimatedPrice()) != null),
+            new Fact("flyer", "trip.page.flyer", true, trip -> !new TripCommands().flyerUrlOf(trip).isEmpty()));
 
     /** Whether a Trip Detail Pictures section shows the cover alone (its choice), rather than the gallery. */
     public boolean coverOnly(final ContentInstance instance) {
@@ -222,19 +227,7 @@ public class TripPageCommands {
 
     /** Whether {@code trip} has a value for {@code fact} (a {@link Fact#value}). */
     public boolean hasFact(final Trip trip, final String fact) {
-        if (trip == null || fact == null) {
-            return false;
-        }
-        return switch (fact) {
-            case "dates" -> trip.getStartDate() != null;
-            case "destination" -> Util.trimToNull(trip.getDestination()) != null;
-            case "director" -> Util.trimToNull(trip.getDirector()) != null;
-            case "guide" -> Util.trimToNull(trip.getLocalGuide()) != null;
-            case "coordinators" -> Util.trimToNull(trip.getFacilitators()) != null;
-            case "price" -> Util.trimToNull(trip.getEstimatedPrice()) != null;
-            case "flyer" -> !new TripCommands().flyerUrlOf(trip).isEmpty();
-            default -> false;
-        };
+        return trip != null && FACTS.stream().anyMatch(each -> each.value().equals(fact) && each.has().test(trip));
     }
 
     /** The trip's dates for the facts line, in the reader's language ("March 1, 2027 to March 9, 2027"). */
@@ -935,18 +928,24 @@ public class TripPageCommands {
     }
 
     /**
-     * Saves a copied page's trip with its new stamps. The page is already the copy by then, so a failure is logged
-     * rather than reported as a failed copy (the editor's Save still writes {@code pageSeededAt} from its working
-     * copy; a lost top-block stamp only means the fixed block is drawn above the copied sections).
+     * Saves a copied page's trip with its new stamps. The page is already the copy by then, so a failure is not a
+     * failed copy, but it is told on the page: the editor's Save writes {@code pageSeededAt} from its working copy,
+     * yet keeps the STORED {@code pageTopSectionsAt} ({@code keepStoredPictures}), so a lost top-block stamp is not
+     * repaired by it. From a stamped source onto an unstamped target, the fixed block is then drawn above the copied
+     * sections; from an unstamped source onto a stamped target, the target keeps its stamp over a page with no
+     * pictures or facts section, so those disappear from the page. Copying again repairs either.
      */
     private static void saveStamps(final Trip stored, final Trip source) {
+        boolean saved;
         try {
-            if (!DAO.getInstance().saveTrip(stored)) {
-                log.error("Page of trip {} copied from {}, but its stamps were not saved", stored.getId(),
-                        source.getId());
-            }
+            saved = DAO.getInstance().saveTrip(stored);
         } catch (final RuntimeException | IOException ex) {
             log.error("Page of trip " + stored.getId() + " copied, but its stamps were not saved", ex);
+            saved = false;
+        }
+        if (!saved) {
+            log.error("Page of trip {} copied from {}, but its stamps were not saved", stored.getId(), source.getId());
+            PageFeedback.warn(Text.get("feedback.tripPageCommands.cloneStampsNotSaved"));
         }
     }
 

@@ -1226,9 +1226,6 @@ public class OrgCommands {
         return addableTripRoles(trip, Person.Id.from(personId));
     }
 
-    /** Result cap for {@link #completeTripManagerCandidates}, matching the people pickers' default. */
-    private static final int MANAGER_PICKER_LIMIT = 25;
-
     /**
      * Autocomplete for the trip editor's Add Manager picker: members of the trip's owning org ONLY --
      * tenancy: an org admin must never see (or be able to search) people outside their org, so the global
@@ -1244,13 +1241,8 @@ public class OrgCommands {
         if (trip == null || grantableTripBases(trip).isEmpty()) {
             return List.of();
         }
-        final Organization owner = (trip.getOrgId() == null) ? null : findOrganization(trip.getOrgId());
-        if (owner == null) {
-            return caller().isSiteAdmin()
-                    ? DAO.getInstance().searchPeople(query, MANAGER_PICKER_LIMIT, Cached.NO) : List.of();
-        }
-        // The scoping is HERE, the owning organization's members and nobody else; the picker only narrows them.
-        return PeoplePicker.pick(getMembers(owner), query, MANAGER_PICKER_LIMIT);
+        // The scoping, shared with the staff picker: the owning organization's members and nobody else.
+        return TripMemberSearch.complete(trip, query, this, caller().isSiteAdmin());
     }
 
     /**

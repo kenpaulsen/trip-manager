@@ -462,12 +462,12 @@ public class MediaResource extends BaseResource {
             return error(404, ApiErrors.NOT_FOUND, Text.get("api.media.noSuchItem"));
         }
         // A stylesheet a page still links is refused (it would leave the page linking a missing file): a 409 naming
-        // the pages, never a 500 that reads like a fault worth retrying.
-        final String usedBy = new PageStylesheets(this::caller).usersInWords(existing);
-        if (usedBy != null) {
-            return error(409, ApiErrors.CONFLICT, Text.get("feedback.pageStylesheets.stillUsed", usedBy));
+        // the pages, never a 500 that reads like a fault worth retrying. The commands make the check, once.
+        final MediaCommands.DeleteResult result = media.deleteChecked(id, requestedBy());
+        if (result.stillUsedBy() != null) {
+            return error(409, ApiErrors.CONFLICT, Text.get("feedback.pageStylesheets.stillUsed", result.stillUsedBy()));
         }
-        if (!media.delete(id, requestedBy())) {
+        if (!result.deleted()) {
             return error(500, ApiErrors.STORE_FAILED, Text.get("api.media.deleteFailed"));
         }
         return ok(Map.of("deleted", existing.getId(), "key", existing.getS3Key()));

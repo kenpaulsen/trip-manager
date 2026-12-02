@@ -836,8 +836,8 @@ public class PersonCommands {
         // Flow state must not leap between subjects: an abandoned payment target or a staged upload
         // belongs to the moment it was created, not to whichever member is selected next.
         setSessionValue(PAY_FOR, null);
+        // (A background-removal token needs no clearing: Apply refuses one parked for another subject.)
         setSessionValue(PendingUploads.SESSION_TOKEN_KEY, null);
-        setSessionValue(ProfilePhotoCommands.BG_TOKEN_KEY, null);
         if (idStr == null || idStr.isBlank()) {
             setSessionValue(ACTING_FOR, null);
             return;

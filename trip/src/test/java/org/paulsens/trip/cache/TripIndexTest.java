@@ -2,6 +2,7 @@ package org.paulsens.trip.cache;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -356,17 +357,59 @@ public class TripIndexTest {
     }
 
     /**
-     * A rebuild that leaves no marker fails the health page: here the lock reads as held (as a timed-out lock call
-     * does), so the scan answers without writing. A task that cannot reach its cache used to answer healthy.
+     * A cache that fails fast keeps the health page healthy: here the lock reads as held (as a refused lock call
+     * does), so the scan answers from the table without writing, and the task can still serve. Cycling it would
+     * turn a degraded site into a down one.
      */
     @Test
-    public void ensureLoadedFailsWhenTheRebuildLeavesNoMarker() {
+    public void ensureLoadedStaysHealthyWhenTheRebuildCannotWrite() {
         final TripIndex index = index();
         Assert.assertTrue(cache.tryAcquireLock(CacheKeys.refreshLockKey(CacheKeys.ORG_TRIPS_LOADED),
                 CacheKeys.REFRESH_LOCK_TTL));
 
-        Assert.expectThrows(IllegalStateException.class, index::ensureLoaded);
+        Assert.assertTrue(index.ensureLoaded());
         Assert.assertEquals(loads.get(), 1, "it did scan");
+        Assert.assertTrue(cache.getValue(CacheKeys.ORG_TRIPS_LOADED).isEmpty(), "and wrote nothing");
+    }
+
+    /**
+     * A rebuild of a lost orgs set whose write of the scanned orgs fails plants no epoch, so the set is not
+     * trusted and the next read rebuilds, rather than trusting a set that names only the orgs saved since.
+     */
+    @Test
+    public void aFailedAddOfTheScannedOrgsPlantsNoEpoch() {
+        final OrgsAddFailing failing = new OrgsAddFailing(cache);
+        final TripIndex index = TripIndex.builder().cache(failing).clock(now::get).ttlJitter(() -> 0.5)
+                .loader(CountingLoaders.supplier(loads, () -> entries)).build();
+        index.allTripIds(A, 0);
+        cache.removeKey(CacheKeys.ORG_TRIPS_ORGS);
+        failing.armed = true;
+
+        Assert.assertEquals(index.allTripIds(A, 0), List.of("further", "future", "past"), "the scan answers");
+        Assert.assertTrue(cache.getSetMembers(CacheKeys.ORG_TRIPS_ORGS).stream()
+                .noneMatch(member -> member.startsWith("~epoch:")), "no epoch without the orgs");
+        final int before = loads.get();
+        Assert.assertEquals(index.allTripIds(A, 0), List.of("further", "future", "past"));
+        Assert.assertEquals(loads.get(), before + 1, "the next read rebuilds");
+    }
+
+    /** Fails the first add of the scanned orgs to the orgs set once armed (an epoch add goes through). */
+    private static final class OrgsAddFailing extends ForwardingCacheClient {
+        private boolean armed;
+
+        OrgsAddFailing(final CacheClient delegate) {
+            super(delegate);
+        }
+
+        @Override
+        public boolean addSetMembers(final String key, final Collection<String> members) {
+            if (armed && CacheKeys.ORG_TRIPS_ORGS.equals(key)
+                    && members.stream().noneMatch(member -> member.startsWith("~epoch:"))) {
+                armed = false;
+                return false;
+            }
+            return super.addSetMembers(key, members);
+        }
     }
 
     /** Local mode (soft revalidate off): the cache is the store, so nothing ever rebuilds. */

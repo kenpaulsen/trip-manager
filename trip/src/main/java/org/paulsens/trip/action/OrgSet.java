@@ -185,6 +185,14 @@ public final class OrgSet {
         return authority == null ? NONE : new OrgSet(registryIds());
     }
 
+    /**
+     * Every organization for work the application runs on its own behalf (the schedulers, the migration CLIs):
+     * {@link #all} under {@link SystemAuthority#background()}, and {@link #none()} on a person's request.
+     */
+    public static OrgSet background() {
+        return SystemAuthority.background().map(OrgSet::all).orElse(NONE);
+    }
+
     /** The org ids, for the DAO's per-org reads. */
     public Set<String> ids() {
         return ids;

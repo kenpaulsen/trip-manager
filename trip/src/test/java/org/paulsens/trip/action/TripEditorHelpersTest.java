@@ -1,5 +1,6 @@
 package org.paulsens.trip.action;
 
+import java.time.LocalDateTime;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.RegistrationOption;
 import org.paulsens.trip.model.Trip;
@@ -47,6 +48,16 @@ public class TripEditorHelpersTest {
         assertTrue(trips.regHostingReady(trip, null), "A view that never seeded the radio still saves");
         assertTrue(trips.regHostingReady(externalTrip(), TripCommands.REG_EXTERNAL));
         assertTrue(trips.regHostingReady(null, TripCommands.REG_EXTERNAL));
+    }
+
+    @Test
+    public void theWorkingCopysSaveFoldsTheDatesInBeforeItChecksTheHosting() {
+        final Trip trip = Trip.builder().title("Not ready").build();
+        final DateSpanForm dates = new DateSpanForm();
+        dates.setStart(LocalDateTime.of(2031, 5, 3, 9, 0));
+        dates.setEnd(LocalDateTime.of(2031, 5, 5, 17, 0));
+        assertFalse(trips.saveWorkingCopy(trip, dates, TripCommands.REG_EXTERNAL), "Externally needs the URL");
+        assertEquals(trip.getStartDate(), dates.getStart(), "The date row reached the copy all the same");
     }
 
     @Test

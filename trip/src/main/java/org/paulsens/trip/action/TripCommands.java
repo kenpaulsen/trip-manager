@@ -1684,7 +1684,11 @@ public class TripCommands {
     }
 
     private static boolean optionsReplaceable(final String tripId, final Cached cached) {
-        final Trip stored = DAO.getInstance().getTrip(tripId, cached).orElse(null);
+        return optionsReplaceable(DAO.getInstance().getTrip(tripId, cached).orElse(null), tripId, cached);
+    }
+
+    /** {@link #optionsReplaceable(String, Cached)} over a stored trip already read (null: not stored). */
+    private static boolean optionsReplaceable(final Trip stored, final String tripId, final Cached cached) {
         return stored == null || stored.getRegOptions().isEmpty()
                 || DAO.getInstance().getRegistrations(tripId, cached).isEmpty();
     }
@@ -1693,12 +1697,17 @@ public class TripCommands {
      * The trips whose questions {@code target}'s may be copied from: the SAME organization only (the tenancy
      * boundary: a trip with no organization offers nothing), never the trip itself, a trip with at least one
      * question, and one whose questions the caller may edit (a site admin, or its Registration Admin). Newest
-     * first. Read only once the dialog has been opened ({@code viewScope.cloneOptsOpened}).
+     * first. Read only once the dialog has been opened ({@code viewScope.cloneOptsOpened}), and memoized per
+     * request: the dialog asks four times (two panels, the menu, the Copy button), in more than one phase.
      */
     public List<RegOptionSource> regOptionSources(final Trip target) {
         if (target == null) {
             return List.of();
         }
+        return RequestMemo.get("tripCommands.regOptionSources:" + target.getId(), () -> findRegOptionSources(target));
+    }
+
+    private List<RegOptionSource> findRegOptionSources(final Trip target) {
         final Caller caller = callerSource.get();
         final List<RegOptionSource> found = new ArrayList<>();
         try {
@@ -1736,13 +1745,15 @@ public class TripCommands {
      * @return whether the questions are now the copy
      */
     public boolean copyRegOptions(final Trip draft, final String sourceId) {
-        final Optional<String> refusal = copyOptionsRefusal(draft, sourceId);
+        // Read once and handed to the check: a second read could find the source gone and throw.
+        final Trip source = (draft == null || sourceId == null || sourceId.isBlank()) ? null
+                : DAO.getInstance().getTrip(sourceId.trim(), Cached.NO).orElse(null);
+        final Optional<String> refusal = copyOptionsRefusal(draft, sourceId, source);
         if (refusal.isPresent()) {
             PageFeedback.warn(refusal.get());
             PageFeedback.callbackParam("cloneOptsOk", false);
             return false;
         }
-        final Trip source = DAO.getInstance().getTrip(sourceId.trim(), Cached.NO).orElseThrow();
         final List<RegistrationOption> from = source.getRegOptions();
         final List<RegistrationOption> copies = new ArrayList<>();
         for (int i = 0; i < from.size(); i++) {
@@ -1758,28 +1769,27 @@ public class TripCommands {
     }
 
     /** Why {@link #copyRegOptions} refuses, in the editor's words; empty when the copy may go ahead. */
-    private Optional<String> copyOptionsRefusal(final Trip draft, final String sourceId) {
+    private Optional<String> copyOptionsRefusal(final Trip draft, final String sourceId, final Trip source) {
         if (draft == null || sourceId == null || sourceId.isBlank()) {
             return Optional.of(Text.get("feedback.tripCommands.optionsPickTrip"));
         }
-        final Trip source = DAO.getInstance().getTrip(sourceId.trim(), Cached.NO).orElse(null);
         if (source == null) {
             return Optional.of(Text.get("feedback.shared.unknownTrip"));
         }
         final Caller caller = callerSource.get();
-        final boolean stored = DAO.getInstance().getTrip(draft.getId(), Cached.NO).isPresent();
+        final Trip stored = DAO.getInstance().getTrip(draft.getId(), Cached.NO).orElse(null);
         if (!mayCopyOptionsFrom(source, draft, caller)
-                || (stored && !caller.has(PrivilegeCommands.REGISTRATION_ADMIN, draft.getId()))) {
+                || (stored != null && !caller.has(PrivilegeCommands.REGISTRATION_ADMIN, draft.getId()))) {
             return Optional.of(Text.get("feedback.tripCommands.optionsCopyRefused"));
         }
-        if (!optionsReplaceable(draft.getId(), Cached.NO)) {
+        if (!optionsReplaceable(stored, draft.getId(), Cached.NO)) {
             return Optional.of(Text.get("feedback.tripCommands.optionsHaveRegistrations"));
         }
         return Optional.empty();
     }
 
     /** Whether one of the trip's discount codes is limited to a choice none of {@code questions} offers. */
-    private static boolean codesNameMissingChoices(final Trip trip, final List<RegistrationOption> questions) {
+    static boolean codesNameMissingChoices(final Trip trip, final List<RegistrationOption> questions) {
         final Set<String> kept = questions.stream().flatMap(q -> q.getChoices().stream())
                 .map(OptionChoice::getId).collect(Collectors.toSet());
         return trip.getCheckout().getCodes().stream().flatMap(code -> code.getValidChoiceIds().stream())
@@ -1823,6 +1833,19 @@ public class TripCommands {
         }
         PageFeedback.warn(Text.get("feedback.tripCommands.registrationSiteNeeded"));
         return false;
+    }
+
+    /**
+     * The trip editor's save of its working copy, the one sequence behind its Save buttons and every dialog that
+     * saves before leaving the editor ({@code trip/edit.xhtml}): the date row folded in ({@link #applyDateSpan}),
+     * the hosting choice checked ({@link #regHostingReady}), then {@link #saveTrip(Trip)}. Each exit keeps only its
+     * own step after a save (where it goes), so a new check here reaches all of them.
+     *
+     * @return whether the trip was saved; a refusal has said why on the page
+     */
+    public boolean saveWorkingCopy(final Trip draft, final DateSpanForm dates, final String regHosting) {
+        applyDateSpan(draft, dates);
+        return regHostingReady(draft, regHosting) && saveTrip(draft);
     }
 
     /** The staff dialog's role key for the trip's spiritual director(s) ({@link Trip#getDirectorIds()}). */

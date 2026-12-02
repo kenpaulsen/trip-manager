@@ -188,6 +188,23 @@ public class RegOptionCopyTest {
                 "codes are not copied or changed; the message asks for a review");
     }
 
+    /**
+     * The review message is chosen by codesNameMissingChoices: true for a code limited to a choice the copied
+     * questions do not offer, false once one does, and false for a code limited to nothing (it applies to all).
+     */
+    @Test
+    public void aCodeNamingAChoiceTheCopyLacksAsksForAReview() throws IOException {
+        final Trip trip = saved("Coded", UUID.randomUUID().toString(), 1);
+        final RegistrationOption question = trip.getRegOptions().get(0);
+        final String kept = question.getChoices().get(0).getId();
+        trip.getCheckout().getCodes().add(new DiscountCode("ANY", null, null, null, List.of(), null, null));
+        assertFalse(TripCommands.codesNameMissingChoices(trip, List.of(question)), "a code for every choice");
+
+        trip.getCheckout().getCodes().add(new DiscountCode("ONE", null, null, null, List.of(kept), null, null));
+        assertFalse(TripCommands.codesNameMissingChoices(trip, List.of(question)), "its choice is still offered");
+        assertTrue(TripCommands.codesNameMissingChoices(trip, List.of()), "its choice is gone");
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private Trip saved(final String title, final String orgId, final int questions) throws IOException {

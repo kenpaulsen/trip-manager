@@ -1863,6 +1863,14 @@ public class ContentCommandsTest {
         Assert.assertEquals(content.cloneLanding(copyOfA, "no-such-item", page), "");
         Assert.assertEquals(content.cloneLanding(copyOfA, a, null), "");
         Assert.assertEquals(content.cloneLanding(copyOfA, null, page), "");
+
+        // The buttons' one call: a section lands on its copy, an item on its group, a refusal nowhere.
+        final String landedA = content.cloneAndLand(a, page);
+        Assert.assertTrue(content.wasCloned(landedA));
+        Assert.assertNotEquals(landedA, a, "the copy, not the original");
+        Assert.assertEquals(content.cloneAndLand(item.getId(), page), group.getId());
+        Assert.assertNotEquals(content.cloneAndLand(a, null), "", "copied, though its landing cannot be told");
+        Assert.assertEquals(content.cloneAndLand("no-such-item", page), "");
     }
 
     /** A trip's pictures and facts read the trip a page is about: offered on a trip's own page and nowhere else. */

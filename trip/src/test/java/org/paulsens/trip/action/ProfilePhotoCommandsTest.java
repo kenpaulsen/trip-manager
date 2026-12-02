@@ -462,7 +462,7 @@ public class ProfilePhotoCommandsTest {
         slotTwoHoldsAPicture();
         bean.startBgRemoval(subject, 2);
         Assert.assertEquals(params.get("bgReady"), Boolean.FALSE);
-        Assert.assertFalse(session.containsKey("profileBgCutoutToken"));
+        Assert.assertNull(params.get("bgToken"), "nothing parked");
     }
 
     @Test
@@ -471,10 +471,9 @@ public class ProfilePhotoCommandsTest {
         slotTwoHoldsAPicture();
         bean.startBgRemoval(subject, 2);
         Assert.assertEquals(params.get("bgReady"), Boolean.TRUE);
-        final String token = session.get("profileBgCutoutToken");
+        final String token = (String) params.get("bgToken");
         Assert.assertNotNull(token);
         Assert.assertEquals(params.get("sourceUrl"), "/profile-photos/preview/" + token);
-        Assert.assertEquals(params.get("bgToken"), token);
         // What the dialog's script posts back with Apply.
         requestParams.put("bgToken", token);
         final PendingUploads.Pending parked = pendingUploads.peek(token, subject.getId().getValue()).orElseThrow();
@@ -498,7 +497,7 @@ public class ProfilePhotoCommandsTest {
                 .thenReturn(java.util.Optional.of(SLOT_PICTURE));
         bean.startBgRemoval(stranger, 2);
         Assert.assertEquals(params.get("bgReady"), Boolean.FALSE, "Not someone this caller may edit");
-        Assert.assertFalse(session.containsKey("profileBgCutoutToken"));
+        Assert.assertNull(params.get("bgToken"), "nothing parked for them");
         Mockito.verify(profilePhotos, Mockito.never()).currentBytes(stranger.getId().getValue(), 2);
     }
 
@@ -521,7 +520,8 @@ public class ProfilePhotoCommandsTest {
         final int left = decoded.getRGB(50, 256);
         Assert.assertTrue(((left >> 16) & 0xFF) < 0x80 && (left & 0xFF) > 0xC0, "The browser's blue: " + left);
         Assert.assertEquals(params.get("bgApplied"), Boolean.TRUE);
-        Assert.assertFalse(session.containsKey("profileBgCutoutToken"), "Applied consumes the token");
+        Assert.assertTrue(pendingUploads.peek(requestParams.get("bgToken"), subject.getId().getValue()).isEmpty(),
+                "Applied consumes the token");
     }
 
     @Test
@@ -540,28 +540,33 @@ public class ProfilePhotoCommandsTest {
     }
 
     /**
-     * Two tabs: A opens the dialog on slot 2, then B opens it on slot 3, so the session's token is B's. A's
-     * Apply (A's picture, A's token) must not be stored into slot 3, deleting slot 3's previous version.
+     * Two tabs: A opens the dialog on slot 2, then B opens it on slot 3. A's Apply (A's picture, A's token) is
+     * stored into slot 2, its own, never into slot 3; B's token is still parked, so B may apply too. An Apply that
+     * posts no token stores nothing.
      */
     @Test
-    public void applyFromAStaleDialogIsRefusedRatherThanStoredIntoAnotherSlot() {
+    public void eachTabsApplyStoresIntoItsOwnSlot() {
         bgRemovalParksTheSlotsPictureAndPublishesItsSameOriginUrl();
         final String tabA = requestParams.get("bgToken");
         Mockito.when(profilePhotos.currentBytes(subject.getId().getValue(), 3))
                 .thenReturn(java.util.Optional.of(SLOT_PICTURE));
         bean.startBgRemoval(subject, 3);
-        final String tabB = session.get("profileBgCutoutToken");
+        final String tabB = (String) params.get("bgToken");
         Assert.assertNotEquals(tabB, tabA);
-
-        requestParams.put("bgToken", tabA);
+        Mockito.when(profilePhotos.store(ArgumentMatchers.anyString(), ArgumentMatchers.anyInt(),
+                ArgumentMatchers.any())).thenReturn(true);
         requestParams.put("bgResult", finishedPicture(64));
-        Assert.assertFalse(bean.applyBackground(subject), "Tab A's picture, cut from slot 2");
+
         requestParams.remove("bgToken");
         Assert.assertFalse(bean.applyBackground(subject), "No token posted");
-        Assert.assertEquals(params.get("bgApplied"), Boolean.FALSE);
-        Mockito.verify(profilePhotos, Mockito.never()).store(ArgumentMatchers.anyString(),
-                ArgumentMatchers.anyInt(), ArgumentMatchers.any());
-        Assert.assertEquals(session.get("profileBgCutoutToken"), tabB, "Tab B may still apply");
+        requestParams.put("bgToken", tabA);
+        Assert.assertTrue(bean.applyBackground(subject), "Tab A's picture, cut from slot 2");
+
+        Mockito.verify(profilePhotos).store(ArgumentMatchers.eq(subject.getId().getValue()), ArgumentMatchers.eq(2),
+                ArgumentMatchers.any());
+        Mockito.verify(profilePhotos, Mockito.never()).store(ArgumentMatchers.anyString(), ArgumentMatchers.eq(3),
+                ArgumentMatchers.any());
+        Assert.assertTrue(pendingUploads.peek(tabB, subject.getId().getValue()).isPresent(), "Tab B may still apply");
     }
 
     @Test
@@ -587,7 +592,8 @@ public class ProfilePhotoCommandsTest {
         }
         Mockito.verify(profilePhotos, Mockito.never()).store(ArgumentMatchers.anyString(),
                 ArgumentMatchers.anyInt(), ArgumentMatchers.any());
-        Assert.assertNotNull(session.get("profileBgCutoutToken"), "A refusal keeps the token: Apply may retry");
+        Assert.assertTrue(pendingUploads.peek(requestParams.get("bgToken"), subject.getId().getValue()).isPresent(),
+                "A refusal keeps the token: Apply may retry");
     }
 
     @Test
@@ -629,7 +635,8 @@ public class ProfilePhotoCommandsTest {
         Mockito.when(profilePhotos.store(ArgumentMatchers.anyString(), ArgumentMatchers.eq(2),
                 ArgumentMatchers.any())).thenReturn(false);
         Assert.assertFalse(bean.applyBackground(subject), "A failed store reports honestly");
-        Assert.assertNotNull(session.get("profileBgCutoutToken"), "Nothing stored, so the token survives");
+        Assert.assertTrue(pendingUploads.peek(requestParams.get("bgToken"), subject.getId().getValue()).isPresent(),
+                "Nothing stored, so the token survives");
     }
 
     // --- rotation ---

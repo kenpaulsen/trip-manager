@@ -172,7 +172,7 @@ public class ArchitectureTest {
     /** Every spelling that reaches every organization: the set itself and each way to the authority it needs. */
     private static final List<String> CROSS_ORG_NEEDLES = List.of("OrgSet.all(", "SystemAuthority.background(",
             "SystemAuthority.discover(", "SystemAuthority.accountDeletion(", "SystemAuthority.siteAdmin(",
-            "OrgSet::all");
+            "OrgSet::all", "OrgSet.background(");
 
     @Test
     public void everyReadAcrossEveryOrganizationIsAllowListed() throws IOException {

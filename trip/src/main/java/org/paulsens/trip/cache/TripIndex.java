@@ -14,6 +14,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.StructuredTaskScope;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import lombok.Builder;
@@ -200,20 +201,15 @@ public final class TripIndex {
     }
 
     /**
-     * The health page's question: the marker is there, or one rebuild (a strongly consistent scan) puts it there.
-     * Throws otherwise, which the page turns into an unhealthy answer: a failing scan, and also a rebuild that left
-     * no marker behind. Every cache call here degrades quietly (a timed-out read is "missing", a timed-out lock is
-     * "held elsewhere", whose branch scans without writing), so without that second read a task that cannot reach
-     * its cache answered healthy. A probe that lands during another task's rebuild fails once; the health check's
-     * threshold absorbs it. Local mode on the in-memory cache never rebuilds, so it answers loaded: its keys come
-     * back with each trip's next save.
+     * The health page's question: the marker is there, or one rebuild (a strongly consistent scan) succeeds. A
+     * failing scan throws, which the page turns into an unhealthy answer. A cache that fails FAST stays healthy (the
+     * scan answers from DynamoDB, as the pages do), so a task that can still serve is never cycled for it; a cache
+     * that HANGS fails the probe on time, as health.xhtml describes. Local mode on the in-memory cache never
+     * rebuilds, so it answers loaded: its keys come back with each trip's next save.
      */
     public boolean ensureLoaded() {
         if (softRevalidate && cache.getValue(CacheKeys.ORG_TRIPS_LOADED).isEmpty()) {
             buildAndAnswer(entries -> List.of());
-            if (cache.getValue(CacheKeys.ORG_TRIPS_LOADED).isEmpty()) {
-                throw new IllegalStateException("The trip lists are not loaded: no marker after a rebuild");
-            }
         }
         return true;
     }
@@ -305,19 +301,43 @@ public final class TripIndex {
             return buildAndAnswer(fromScan);
         }
         final Set<String> known = registeredOrgs(members);
-        final List<Map<String, Double>> parts = new ArrayList<>();
-        for (final String orgId : wanted) {
-            if (!known.contains(orgId)) {
-                continue;   // the set does not name it: it has no trips (see the class comment)
-            }
-            final Map<String, Double> part = read.read(orgId);
-            if (part.isEmpty() && softRevalidate && !read.keyPresent(orgId)) {
-                log.warn("Trip index keys of org {} are missing while the orgs set names it; rebuilding", orgId);
-                return buildAndAnswer(fromScan);
-            }
-            parts.add(part);
+        // An org the set does not name has no trips (see the class comment).
+        final List<OrgPart> parts = readAll(wanted.stream().filter(known::contains).toList(), read);
+        if (parts.stream().anyMatch(OrgPart::lost)) {
+            log.warn("Trip index keys of an org are missing while the orgs set names it; rebuilding");
+            return buildAndAnswer(fromScan);
         }
-        return combine.apply(parts);
+        return combine.apply(parts.stream().map(OrgPart::scores).toList());
+    }
+
+    /** One org's window, and whether its keys were lost (an empty window whose key is gone altogether). */
+    private record OrgPart(Map<String, Double> scores, boolean lost) {
+    }
+
+    private OrgPart readOrg(final String orgId, final OrgRead read) {
+        final Map<String, Double> part = read.read(orgId);
+        return new OrgPart(part, part.isEmpty() && softRevalidate && !read.keyPresent(orgId));
+    }
+
+    /**
+     * Every named org's window, one fork each, so the reads (and any key probe) are in flight together and Lettuce
+     * pipelines them, rather than one awaited round trip per org on every page's trip menu.
+     */
+    private List<OrgPart> readAll(final List<String> orgIds, final OrgRead read) {
+        if (orgIds.size() <= 1) {
+            return orgIds.stream().map(orgId -> readOrg(orgId, read)).toList();
+        }
+        try (var scope = StructuredTaskScope.open()) {
+            final List<StructuredTaskScope.Subtask<OrgPart>> tasks = new ArrayList<>(orgIds.size());
+            for (final String orgId : orgIds) {
+                tasks.add(scope.fork(() -> readOrg(orgId, read)));
+            }
+            scope.join();
+            return tasks.stream().map(StructuredTaskScope.Subtask::get).toList();
+        } catch (final InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while reading the trip index", ex);
+        }
     }
 
     private static Set<String> wanted(final Collection<String> orgIds) {
@@ -425,11 +445,10 @@ public final class TripIndex {
                     dropped ? Map.of() : snapshot.dates().getOrDefault(orgId, Map.of()),
                     dropped ? Set.of() : snapshot.people().getOrDefault(orgId, Set.of()));
         }
-        if (!byOrg.isEmpty()) {
-            cache.addSetMembers(CacheKeys.ORG_TRIPS_ORGS, byOrg.keySet());
-        }
-        if (dropped) {
-            // Only now, with every scanned org in the set, may readers trust it again.
+        final boolean orgsAdded = byOrg.isEmpty() || cache.addSetMembers(CacheKeys.ORG_TRIPS_ORGS, byOrg.keySet());
+        if (dropped && orgsAdded) {
+            // Only now, with every scanned org in the set, may readers trust it again. Without the orgs (a failed
+            // add) no epoch goes in, so the next read rebuilds rather than trusting a set that names too few.
             plantEpoch();
         }
         cache.expire(CacheKeys.ORG_TRIPS_ORGS, gcTtl);

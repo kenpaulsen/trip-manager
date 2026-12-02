@@ -68,8 +68,7 @@ public final class MetricGraphType implements ProgrammaticContentTemplate {
      * Each range choice with the time it shows, in the dropdown's order, first the default. Declared once with its
      * duration, so a choice added here is a choice the graph can draw.
      */
-    public static final Map<String, Duration> RANGES = ordered("7d", Duration.ofDays(7), "3d", Duration.ofDays(3),
-            "24h", Duration.ofHours(24), "6h", Duration.ofHours(6));
+    public static final Map<String, Duration> RANGES = ranges();
 
     /** The resolution that lets the store pick the finest bucket that fits the range: the default. */
     public static final String AUTO = "auto";
@@ -90,11 +89,13 @@ public final class MetricGraphType implements ProgrammaticContentTemplate {
             PROP_CONTROLS, List.of("all", "range", "none"),
             PROP_HEADLINE, List.of("no", "yes"));
 
-    private static Map<String, Duration> ordered(final Object... choicesAndDurations) {
+    /** {@link #RANGES}, typed: a choice paired with anything but a duration does not compile. */
+    private static Map<String, Duration> ranges() {
         final Map<String, Duration> out = new LinkedHashMap<>();
-        for (int i = 0; i < choicesAndDurations.length; i += 2) {
-            out.put((String) choicesAndDurations[i], (Duration) choicesAndDurations[i + 1]);
-        }
+        out.put("7d", Duration.ofDays(7));
+        out.put("3d", Duration.ofDays(3));
+        out.put("24h", Duration.ofHours(24));
+        out.put("6h", Duration.ofHours(6));
         return Collections.unmodifiableMap(out);
     }
 

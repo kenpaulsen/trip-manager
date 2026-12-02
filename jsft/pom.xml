@@ -53,6 +53,18 @@
     <version>4.1.2-SNAPSHOT</version>
     <artifactId>jsft</artifactId>
 
+    <!-- The license every file header states, so the WAR's notice names it rather than "Unknown license". -->
+    <licenses>
+        <license>
+            <name>CDDL-1.1</name>
+            <url>https://oss.oracle.com/licenses/CDDL+GPL-1.1</url>
+        </license>
+        <license>
+            <name>GPL-2.0-with-classpath-exception</name>
+            <url>https://openjdk.org/legal/gplv2+ce.html</url>
+        </license>
+    </licenses>
+
     <build>
         <plugins>
             <plugin>

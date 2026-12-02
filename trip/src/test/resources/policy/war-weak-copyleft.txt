@@ -30,6 +30,6 @@ jakarta.ws.rs:jakarta.ws.rs-api  # Jakarta REST API
 # io.apimatic:core. Excluding them is a payments change, to be tested before it is made.
 javax.xml.bind:jaxb-api  # needed by the PayPal SDK
 javax.activation:javax.activation-api  # needed by the PayPal SDK
-# JSF Templating, Oracle's CDDL-1.1 / GPL-2.0 code we forked (jsft/ in this repo, public; its POM names no
-# license, so it reads as unknown). 139 pages use it.
+# JSF Templating, Oracle's CDDL-1.1 / GPL-2.0-with-classpath-exception code we forked (jsft/ in this repo,
+# public; its POM declares both). 139 pages use it.
 com.sun.jsftemplating:jsft  # our fork of JSF Templating; the pages' event handling

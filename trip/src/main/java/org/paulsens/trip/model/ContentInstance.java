@@ -107,7 +107,9 @@ public final class ContentInstance implements Serializable {
 
     /**
      * The templates whose sections are left out of the section links unless an editor ticks them: a spacer draws
-     * nothing to go to, and the trip's pictures and facts are the top of the page already.
+     * nothing to go to, and the trip's pictures and facts are the top of the page already. By template ID: a
+     * template of the same programmatic type made under another id defaults in (its editor unticks it), since this
+     * model cannot resolve a template's type (docs/conference.md, "showNav").
      */
     private static final Set<String> OUT_OF_LINKS_BY_DEFAULT = Set.of(StarterTemplates.SPACER_ID,
             StarterTemplates.TRIP_PICTURES_ID, StarterTemplates.TRIP_DETAILS_ID);

@@ -326,6 +326,8 @@ public class OrgTripListingTest {
         Assert.assertTrue(OrgSet.all(null).isEmpty());
         final OrgSet all = OrgSet.all(SystemAuthority.background().orElseThrow());
         Assert.assertTrue(all.contains(a()) && all.contains(b()));
+        Assert.assertEquals(OrgSet.background().ids(), all.ids(), "the background helper is the same set");
+        Assert.assertTrue(asRequestOf(adminA, OrgSet::background).isEmpty(), "and nothing on a request");
     }
 
     @Test

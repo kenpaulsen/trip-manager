@@ -2,6 +2,7 @@ package org.paulsens.trip.util;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
@@ -50,10 +51,16 @@ public final class LogCapture implements AutoCloseable {
     /** The appender: keeps a copy of each event, since Log4j reuses the event object it hands out. */
     private static final class Collector extends AbstractAppender {
 
+        /**
+         * Log4j tells a logger's appenders apart by NAME (adding a second of the same name is refused, and removal
+         * goes by name), so a capture nested on the same logger needs a name of its own.
+         */
+        private static final AtomicInteger COUNTER = new AtomicInteger();
+
         private final List<Line> lines = new CopyOnWriteArrayList<>();
 
         Collector() {
-            super("LogCapture", null, null, true, Property.EMPTY_ARRAY);
+            super("LogCapture-" + COUNTER.incrementAndGet(), null, null, true, Property.EMPTY_ARRAY);
         }
 
         @Override

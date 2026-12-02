@@ -115,6 +115,10 @@ public class ShippedLicensesTest {
         Assert.assertNull(problem("a:gplmix", List.of("GPL v3", "MIT"), none, Map.of("a:gplmix", "MIT taken")),
                 "unless the choice is real and recorded");
         Assert.assertNotNull(problem("a:new", List.of("MIT", "Brand New"), none, none), "an unread license fails");
+        Assert.assertNotNull(problem("a:weak", List.of("EPL 2.0", "Brand New"), Map.of("a:weak", "why"), none),
+                "even on an approved library");
+        Assert.assertNotNull(problem("a:mix", List.of("MIT", "Brand New"), none, Map.of("a:mix", "MIT taken")),
+                "and on a dual-licensed one");
         final Matcher line = LINE.matcher("     (EPL 2.0) (The GNU General Public License (GPL), Version 2, With"
                 + " Classpath Exception) Jersey (org.glassfish.jersey.core:jersey-common:3.1.10 - https://x.org)");
         Assert.assertTrue(line.matches());
@@ -129,6 +133,11 @@ public class ShippedLicensesTest {
         if (kinds.stream().allMatch(Kind.PERMISSIVE::equals)) {
             return null;
         }
+        // Before either list: a license nobody has classified is a decision whatever the library's standing.
+        if (kinds.contains(Kind.UNKNOWN)) {
+            return coordinates + " " + licenses
+                    + ": a license nobody has classified; read it, then add it to KINDS (or replace the library)";
+        }
         if (kinds.contains(Kind.PERMISSIVE) && dual.containsKey(coordinates)) {
             return null;
         }
@@ -139,9 +148,8 @@ public class ShippedLicensesTest {
         if (approved.containsKey(coordinates)) {
             return null;
         }
-        return coordinates + " " + licenses + (kinds.contains(Kind.UNKNOWN)
-                ? ": a license nobody has classified; read it, then add it to KINDS (or replace the library)"
-                : ": weak copyleft; only an unmodified library the owner approves, listed in " + APPROVED);
+        return coordinates + " " + licenses
+                + ": weak copyleft; only an unmodified library the owner approves, listed in " + APPROVED;
     }
 
     private static Kind kind(final String license) {

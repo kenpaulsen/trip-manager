@@ -4,8 +4,6 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Named;
 import java.util.List;
 import java.util.function.Supplier;
-import org.paulsens.trip.cache.Cached;
-import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
@@ -27,9 +25,6 @@ import org.paulsens.trip.model.Trip;
 @Named("tripStaff")
 @ApplicationScoped
 public class TripStaffCommands {
-
-    /** Result cap for {@link #complete}, matching the people pickers' default. */
-    static final int PICKER_LIMIT = 25;
 
     private final Supplier<Caller> callerSource;
     private final Supplier<OrgCommands> orgSource;
@@ -72,15 +67,9 @@ public class TripStaffCommands {
         if (!mayPick(trip)) {
             return List.of();
         }
-        final OrgCommands orgs = orgSource.get();
-        final Organization owner = ownerOf(trip, orgs);
-        if (owner == null) {
-            // No organization to scope to: none set, OR its row did not resolve (a failed read answers empty, and
-            // mayPick admits a holder of the grant scoped to that id). Only a site admin then searches everyone.
-            return callerSource.get().isSiteAdmin()
-                    ? DAO.getInstance().searchPeople(query, PICKER_LIMIT, Cached.NO) : List.of();
-        }
-        return PeoplePicker.pick(orgs.getMembers(owner), query, PICKER_LIMIT);
+        // No organization to scope to (none set, OR its row did not resolve: a failed read answers empty, and mayPick
+        // admits a holder of the grant scoped to that id): only a site admin then searches everyone.
+        return TripMemberSearch.complete(trip, query, orgSource.get(), callerSource.get().isSiteAdmin());
     }
 
     /**
@@ -94,7 +83,7 @@ public class TripStaffCommands {
             return PageFeedback.refuse(Text.get("feedback.shared.notAllowed"));
         }
         final OrgCommands orgs = orgSource.get();
-        final Organization owner = ownerOf(trip, orgs);
+        final Organization owner = TripMemberSearch.ownerOf(trip, orgs);
         // No resolved organization, no membership rule to apply: only a site admin, as in complete.
         final boolean allowed = (owner == null) ? callerSource.get().isSiteAdmin()
                 : orgs.isMember(owner.getId().getValue(), personId);
@@ -112,12 +101,6 @@ public class TripStaffCommands {
         }
         tripSource.get().removeStaff(workingCopy, role, personId);
         return true;
-    }
-
-    /** The trip's organization, or null when it has none or its row does not resolve. */
-    private static Organization ownerOf(final Trip trip, final OrgCommands orgs) {
-        final String orgId = trip.getOrgId();
-        return (orgId == null || orgId.isBlank()) ? null : orgs.findOrganization(orgId);
     }
 
     /**

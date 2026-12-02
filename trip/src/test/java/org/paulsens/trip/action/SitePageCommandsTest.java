@@ -182,6 +182,10 @@ public class SitePageCommandsTest {
         assertTrue(stored.get(1).isLink());
         assertTrue(stored.get(1).name().startsWith("link-"), "a link gets a generated, fixed identity");
         assertEquals(pages.pageOf(orgId, "mission").title(), "Our Mission");
+        // The dialog's retry after a refused stylesheet: it edits the page under the address as STORED.
+        assertEquals(pages.storedName(" Mission "), "mission");
+        assertEquals(pages.storedName(null), "");
+        assertTrue(pages.saveDialog(orgId, "edit", pages.storedName("Mission"), "Our Mission", null, "ABOUT"));
         assertNull(pages.pageOf(orgId, null));
         assertEquals(pages.pagesIn(orgId, "HELP"), List.of(stored.get(1)));
 

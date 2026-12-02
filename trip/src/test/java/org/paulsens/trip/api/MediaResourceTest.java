@@ -883,7 +883,8 @@ public class MediaResourceTest extends ResourceTestSupport {
         signedInAsSiteAdmin(ADMIN);
         session("loginEmail", "admin@example.com");
         Mockito.when(media.getManageable("m1")).thenReturn(item("m1", "downloads/a.pdf", null));
-        Mockito.when(media.delete("m1", "admin@example.com")).thenReturn(true);
+        Mockito.when(media.deleteChecked("m1", "admin@example.com"))
+                .thenReturn(new MediaCommands.DeleteResult(true, null));
 
         final Response response = resource.delete(CSRF_OK, "m1");
 
@@ -907,6 +908,8 @@ public class MediaResourceTest extends ResourceTestSupport {
         Assert.assertTrue(styles.link("page:shared:board", id));
         try {
             Mockito.when(media.getManageable(id)).thenReturn(sheet);
+            Mockito.when(media.deleteChecked(ArgumentMatchers.eq(id), ArgumentMatchers.any()))
+                    .thenReturn(new MediaCommands.DeleteResult(false, "Board"));
             assertError(resource.delete(CSRF_OK, id), 409, ApiErrors.CONFLICT);
             assertError(resource.update(CSRF_OK, id, new MediaResource.UpdateRequest("stylesheets/moved-" + id + ".css",
                     null, null, null, null, null)), 409, ApiErrors.CONFLICT);
@@ -923,7 +926,8 @@ public class MediaResourceTest extends ResourceTestSupport {
         assertError(resource.delete(CSRF_OK, "nope"), 404, ApiErrors.NOT_FOUND);
 
         Mockito.when(media.getManageable("m1")).thenReturn(item("m1", "downloads/a.pdf", null));
-        Mockito.when(media.delete(ArgumentMatchers.eq("m1"), ArgumentMatchers.any())).thenReturn(false);
+        Mockito.when(media.deleteChecked(ArgumentMatchers.eq("m1"), ArgumentMatchers.any()))
+                .thenReturn(new MediaCommands.DeleteResult(false, null));
         assertError(resource.delete(CSRF_OK, "m1"), 500, ApiErrors.STORE_FAILED);
     }
 

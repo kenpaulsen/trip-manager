@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.paulsens.trip.util.CacheLane;
 import org.testng.annotations.Test;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -78,12 +79,14 @@ public class MetricsLifecycleListenerTest {
      * and a stop before any start does nothing (unit tests never start it).
      */
     @Test
-    public void theRealPublishersPartsWithoutStartingIt() {
+    public void theRealPublishersPartsWithoutStartingIt() throws Exception {
         assertSame(TripMetrics.writer(), TripMetrics.writer(), "one writer for the server's life");
         assertTrue(TripMetrics.enabled(), "on by default");
         assertTrue(TripMetrics.enabled(TripMetricsBroken::setting), "a settings failure leaves metrics on");
         assertFalse(TripMetrics.enabled(() -> false));
         final ScheduledExecutorService real = TripMetrics.newScheduler();
+        // What the Javadoc promises: its thread rides the background cache lane (TripThreads.factory()).
+        assertTrue(real.submit(CacheLane::isBackground).get(10, TimeUnit.SECONDS), "the publisher's background lane");
         real.shutdownNow();
         assertTrue(real.isShutdown());
         TripMetrics.stop();

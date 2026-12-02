@@ -1330,25 +1330,39 @@ public class MediaCommands {
         return keys;
     }
 
+    /** What {@link #deleteChecked} did: whether the row went, and the pages that still link a refused stylesheet. */
+    public record DeleteResult(boolean deleted, String stillUsedBy) {
+        private static final DeleteResult FAILED = new DeleteResult(false, null);
+    }
+
     /** Removes the row and the object. S3 versioning keeps the bytes recoverable. */
     public boolean delete(final String id, final String deletedBy) {
+        return deleteChecked(id, deletedBy).deleted();
+    }
+
+    /**
+     * {@link #delete}, telling a stylesheet a page still links apart from a failure, so the REST delete maps it to
+     * a 409 without running the in-use scan a second time.
+     */
+    public DeleteResult deleteChecked(final String id, final String deletedBy) {
         final Optional<MediaItem> found;
         try {
             found = DAO.getInstance().getMedia(id, Cached.NO);
         } catch (final RuntimeException ex) {
             log.error("Unable to look up media for delete: " + id, ex);
-            return false;
+            return DeleteResult.FAILED;
         }
         if (found.isEmpty() || !mayManage(found.get())) {
-            return false;
+            return DeleteResult.FAILED;
         }
         final MediaItem item = found.get();
         final String usedBy = new PageStylesheets(callerSource).usersInWords(item);
         if (usedBy != null) {
-            return PageFeedback.refuse(Text.get("feedback.templateCommands.notDeleted"),
+            PageFeedback.refuse(Text.get("feedback.templateCommands.notDeleted"),
                     Text.get("feedback.pageStylesheets.stillUsed", usedBy));
+            return new DeleteResult(false, usedBy);
         }
-        return removeItem(item, deletedBy);
+        return new DeleteResult(removeItem(item, deletedBy), null);
     }
 
     /**

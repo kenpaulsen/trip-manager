@@ -39,8 +39,7 @@ public class ProfilePhotoCommands extends PhotoUploadBean {
     /** What a pending profile upload is marked as, so a chat token cannot be finalized as a profile photo. */
     static final String PURPOSE = "profile";
 
-    /** The background-removal dialog's own token key + purpose (its pending entry is the slot's picture). */
-    static final String BG_TOKEN_KEY = "profileBgCutoutToken";
+    /** The background-removal dialog's pending-entry purpose (the entry is the slot's picture). */
     public static final String BG_PURPOSE = "profileBg";
 
     /** The request parameter Apply posts the finished picture in, and its one accepted shape. */
@@ -362,7 +361,6 @@ public class ProfilePhotoCommands extends PhotoUploadBean {
                 PhotoProcessor.PROFILE_SIZE, PhotoProcessor.PROFILE_SIZE);
         final PendingUploads.Pending pending = pendingUploads().put(current.get(), preview,
                 callerId(), BG_PURPOSE, subject.getId().getValue() + "#" + slot);
-        sessionPut(BG_TOKEN_KEY, pending.token());
         publishParam("bgReady", true);
         publishParam("bgToken", pending.token());
         publishParam("sourceUrl", contextPath() + "/profile-photos/preview/" + pending.token());
@@ -380,10 +378,9 @@ public class ProfilePhotoCommands extends PhotoUploadBean {
      * which re-squares, re-scales and re-encodes them. PNG rather than JPEG from the browser, so the stored
      * picture is encoded once, as before.
      *
-     * <p>Apply also posts the token its picture was cut from ({@value #BG_TOKEN_PARAM}), and anything but the
-     * session's latest token is refused. The session holds ONE token, so after a second tab opened the dialog on
-     * another slot, the first tab's picture would otherwise be stored into that other slot, deleting its
-     * previous version.
+     * <p>Apply posts the token its picture was cut from ({@value #BG_TOKEN_PARAM}), and that token alone decides the
+     * slot: the parked entry is this caller's ({@code PendingUploads.peek} ties it to its owner), for this subject,
+     * and names its slot. So two tabs open on two slots each store into their own, and none into the other's.
      */
     public boolean applyBackground(final Person subject) {
         if (!mayEdit(caller(), subject) || !bgRemovalEnabled()) {
@@ -391,9 +388,9 @@ public class ProfilePhotoCommands extends PhotoUploadBean {
             publishParam("bgApplied", false);
             return false;
         }
-        final String token = sessionGet(BG_TOKEN_KEY);
-        final Optional<PendingUploads.Pending> found = (token == null || !token.equals(requestParam(BG_TOKEN_PARAM)))
-                ? Optional.empty() : pendingUploads().peek(token, callerId());
+        final String token = requestParam(BG_TOKEN_PARAM);
+        final Optional<PendingUploads.Pending> found = (token == null) ? Optional.empty()
+                : pendingUploads().peek(token, callerId());
         final String targetPrefix = subject.getId().getValue() + "#";
         if (found.isEmpty() || !BG_PURPOSE.equals(found.get().purpose())
                 || !found.get().targetId().startsWith(targetPrefix)) {
@@ -423,7 +420,6 @@ public class ProfilePhotoCommands extends PhotoUploadBean {
             return false;
         }
         pendingUploads().consume(pending.token());
-        sessionPut(BG_TOKEN_KEY, null);
         audit(caller(), "Profile picture background replaced", subject, slot);
         info(Text.get("feedback.profilePhotoCommands.backgroundReplaced", slot));
         publishParam("bgApplied", true);

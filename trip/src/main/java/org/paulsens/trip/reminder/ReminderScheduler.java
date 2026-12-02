@@ -20,7 +20,6 @@ import org.paulsens.trip.action.ConfigCommands;
 import org.paulsens.trip.action.OrgSet;
 import org.paulsens.trip.action.ReminderClock;
 import org.paulsens.trip.action.ReminderSender;
-import org.paulsens.trip.action.SystemAuthority;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.CacheClient;
@@ -135,7 +134,7 @@ public final class ReminderScheduler {
 
     private static List<Trip> activeTrips(final LocalDateTime endedAfter) {
         // Every organization, under the scheduler's own authority: no person's request is behind a reminder run.
-        final OrgSet everyOrg = SystemAuthority.background().map(OrgSet::all).orElse(OrgSet.none());
+        final OrgSet everyOrg = OrgSet.background();
         return DAO.getInstance().listTrips(everyOrg, TripWindow.active(endedAfter), Cached.NO);
     }
 

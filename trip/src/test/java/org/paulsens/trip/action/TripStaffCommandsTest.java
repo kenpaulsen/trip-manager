@@ -139,7 +139,8 @@ public class TripStaffCommandsTest {
                 "The new trip's org members are offered before it is ever saved");
         assertTrue(creating.add(draft, TripCommands.STAFF_COORDINATOR, member.getId()));
         assertTrue(draft.getFacilitatorIds().contains(member.getId()));
-        assertFalse(creating(callerFor(otherOrgHolder), token, drafts).mayPickOnEditor(),
+        // A site admin passes every org gate, so only the draft's owner check can refuse them here.
+        assertFalse(creating(TenancyFixtures.siteAdminCaller(), token, drafts).mayPickOnEditor(),
                 "Another user's draft token answers nothing");
     }
 

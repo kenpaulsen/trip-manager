@@ -360,9 +360,9 @@ public class SitePageCommands {
         if (page == null) {
             return null;
         }
-        final String tag = new ConfigCommands().siteLanguages(orgs.findOrganization(orgId)).get(0).getTag();
-        final String shown = page.titles().get(tag);
-        return shown == null || shown.equals(page.title()) ? null : shown;
+        // The model's one rule for a reader's title (SitePage.titleIn), for a reader of the site's default.
+        final String shown = page.titleIn(siteDefault(orgs.findOrganization(orgId)).getTag());
+        return shown.equals(page.title()) ? null : shown;
     }
 
     /** The menu's target for an entry: a page's own address on this site, or a link's URL. */
@@ -425,6 +425,14 @@ public class SitePageCommands {
     // ------------------------------------------------------------------ writes
 
     /**
+     * A typed address as {@link #addPage} stores it (trimmed, lower case; "" for none). The settings dialog keeps
+     * what was typed, so once it has added a page it switches to this form before any later save looks it up.
+     */
+    public String storedName(final String name) {
+        return name == null ? "" : name.trim().toLowerCase(Locale.ROOT);
+    }
+
+    /**
      * Adds an editable page: {@code name} is its address and content key, fixed from now on. The page gets one
      * starter text block (unless content already sits under that key, which it then adopts as-is, never
      * overwriting it), so it is never blank.
@@ -443,7 +451,7 @@ public class SitePageCommands {
         if (!mayChoose(access)) {
             return false;
         }
-        final String cleanName = name == null ? "" : name.trim().toLowerCase(Locale.ROOT);
+        final String cleanName = storedName(name);
         if (!OrgPageBootstrap.isPageName(cleanName)) {
             return PageFeedback.refuse(Text.get("feedback.sitePageCommands.invalidAddress"),
                     Text.get("feedback.sitePageCommands.addressShape"));
@@ -528,7 +536,7 @@ public class SitePageCommands {
         }
         final List<Language> languages = new ConfigCommands().siteLanguages(orgs.findOrganization(orgId));
         final Set<String> offered = languages.stream().map(Language::getTag).collect(Collectors.toSet());
-        final Details details = new Details(cleanTitle, titles, offered, languages.get(0).getTag(), url, placement,
+        final Details details = new Details(cleanTitle, titles, offered, languages.getFirst().getTag(), url, placement,
                 access, sidebar);
         return change(orgId, name, (pages, index) -> applyDetails(pages, index, details), "updated");
     }
@@ -855,6 +863,11 @@ public class SitePageCommands {
         return fresh;
     }
 
+    /** The site's default language: the first it offers. */
+    private static Language siteDefault(final Organization org) {
+        return new ConfigCommands().siteLanguages(org).getFirst();
+    }
+
     /**
      * Appends the starters {@code org}'s list lacks (their content first, only into an empty key) and answers
      * their names; null when a starter's content could not be saved (growled), leaving the list as it was.
@@ -862,7 +875,7 @@ public class SitePageCommands {
     private static List<String> addStarters(final Organization org) {
         final List<SitePage> pages = new ArrayList<>(entries(org));
         final List<String> added = new ArrayList<>();
-        final Language siteDefault = new ConfigCommands().siteLanguages(org).get(0);
+        final Language siteDefault = siteDefault(org);
         for (final StarterPage starter : startersFor(org)) {
             final boolean wanted = find(pages, starter.name()).isEmpty() && pages.size() < MAX_PAGES;
             if (wanted && !seedStarter(org.getId(), starter)) {

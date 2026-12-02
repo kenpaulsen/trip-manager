@@ -40,22 +40,14 @@ public final class CacheInvalidation {
         }
     }
 
-    /** The subscribe() handler, bound to the client whose heap it maintains. */
-    public static BiConsumer<String, String> handlerFor(final CacheClient client) {
-        return handlerFor(client, prefixes -> { });
-    }
-
     /**
-     * {@link #handlerFor(CacheClient)} that also hands another instance's cleared prefixes to {@code alsoForget}:
-     * in-memory state outside the cache client (a search index's reusable load) that must go with them.
+     * The subscribe() handler, bound to the client whose heap it maintains, that also hands another instance's
+     * cleared prefixes to {@code alsoForget}: in-memory state outside the cache client (a search index's reusable
+     * load) that must go with them. The ONE form: a subscriber that forgets nothing passes a no-op consumer.
      */
     public static BiConsumer<String, String> handlerFor(final CacheClient client,
             final Consumer<List<String>> alsoForget) {
         return (channel, payload) -> handle(client, payload, alsoForget);
-    }
-
-    static void handle(final CacheClient client, final String payload) {
-        handle(client, payload, prefixes -> { });
     }
 
     static void handle(final CacheClient client, final String payload, final Consumer<List<String>> alsoForget) {

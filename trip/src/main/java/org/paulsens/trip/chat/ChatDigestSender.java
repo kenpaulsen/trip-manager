@@ -16,7 +16,6 @@ import org.paulsens.trip.action.ConfigCommands;
 import org.paulsens.trip.action.MailCommands;
 import org.paulsens.trip.action.OrgSet;
 import org.paulsens.trip.action.PersonCommands;
-import org.paulsens.trip.action.SystemAuthority;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.CacheClient;
 import org.paulsens.trip.cache.CacheKeys;
@@ -101,7 +100,7 @@ public class ChatDigestSender {
         // and let isArchived decide per channel -- that is the setting that actually closes a chat.
         final LocalDateTime cutoff = LocalDateTime.ofInstant(now.minus(CLOSED_TRIP_LOOKBACK), ZoneOffset.UTC);
         // Every organization, under the scheduler's own authority: no person's request is behind a digest run.
-        final OrgSet everyOrg = SystemAuthority.background().map(OrgSet::all).orElse(OrgSet.none());
+        final OrgSet everyOrg = OrgSet.background();
         for (final Trip trip : dao.listTrips(everyOrg, TripWindow.active(cutoff), Cached.NO)) {
             collectForTrip(out, trip, now);
         }
