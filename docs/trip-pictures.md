@@ -189,9 +189,11 @@ The top block is two of the page's own sections, so an editor can move, hide, cl
   (nothing checks a live section's values at save): anything but a number above zero is "never", and a number is
   held between 1 second and an hour. The fragment hands it to `tripTopGallery.xhtml` as `autoPlay` and
   `transitionInterval`; the fixed top block passes nothing and so never plays. A moving gallery needs a way to
-  pause or stop it (WCAG 2.2.2): PrimeFaces ends the slide show at the first click on an arrow or thumbnail, and
-  medjugorje's `pfPatches.js` makes it wait while the pointer is over the gallery or the focus is inside it, and
-  never starts it for a visitor who asked for less motion (medjugorje `docs/pf-patches.md`).
+  pause or stop it (WCAG 2.2.2), and medjugorje's `pfPatches.js` gives both (medjugorje `docs/pf-patches.md`): the
+  show waits while the pointer is over the gallery or the focus is inside it; any click in the gallery (an arrow,
+  a thumbnail, the picture, its caption), or Enter or Space with the focus in it, ends it for good; and it never
+  starts for a visitor who asked for less motion. The patch has to remember the ending, because PrimeFaces' own
+  stop runs only while the show is active, and under a pointer or the focus it is already waiting.
 - **Trip Details** (`TripFactsType`, `trip-details`, `ptypes/tripFacts.xhtml`): the facts line, with a pick of which
   facts show (`TripPageCommands.FACTS`: dates, destination, spiritual director, guide, coordinators, price, flyer;
   blank is the line as it always was, every fact but the dates, which the opening banner carries).
