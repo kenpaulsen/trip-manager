@@ -100,7 +100,10 @@ hostname**, resolved once per request into a `SiteContext` (`org.paulsens.trip.s
 - **What a site lists is decided by ONE rule, `site/ListingScope`** (every public listing -- the page
   sections, the Trips menu, the sidebar, the countdown cards, the media API's slot browsing):
   - an ORG site lists only its own content, whatever the instance's properties say and whoever is looking
-    (org-less legacy content belongs to nobody and does not show there);
+    (org-less legacy content belongs to nobody and does not show there). One exception, in a `pilgrimages`
+    section only: the trip partners' trips its "Partner trips shown" prompt picked (`includePartners`, an
+    org-site-only `MULTI_CHOICE` of `org:{id}` / `trip:{id}` values, shown through
+    `ProgrammaticContentTemplate.showsOn`), while the partner still grants it (`org-admin.md`, "Trip partners");
   - a SHARED site shows a hosted org's content only when BOTH sides agree -- the section's curation list
     (`includeOrgs`, a `MULTI_CHOICE` property on the `pilgrimages` and `photo-albums` types, declared once in
     `SharedSiteOrgChoices`) AND the org's own `Organization.allowSharedSites` (org-admin checkbox on the

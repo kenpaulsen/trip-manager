@@ -35,8 +35,10 @@ and `payment.xhtml` both redirect on, `orgIdFor` and `payPageKey` say whose page
 its starter text once per organization; `docs/org-admin.md`, "The pay
 page"), `org` (OrgCommands -- organizations, THE tenancy boundary: membership, org-scoped privileges + the
 per-org allow-list, processor configs, the payment-config ladder; see `docs/org-admin.md` and `docs/payments.md` before
-touching), `payment` (PaymentCommands -- the whole payment flow in Java: quote/start/complete/cancel + reconciliation +
-paymentsAdmin sandbox; see `docs/payments.md`), `site` (SiteCommands -- the request's resolved `SiteContext`: shared /
+touching), `tripPartners` (OrgTripPartners -- the organizations an org shares its public trips with, named by site
+address on the Profile tab; `docs/org-admin.md`, "Trip partners"), `payment` (PaymentCommands -- the whole payment
+flow in Java: quote/start/complete/cancel + reconciliation + paymentsAdmin sandbox; see `docs/payments.md`), `site`
+(SiteCommands -- the request's resolved `SiteContext`: shared /
 org / marketing host, its page key, org name, org-site URLs; the ONLY sanctioned window onto which site a request is for
 -- never copy its answers into session or view scope; see `docs/org-admin.md` "Organization sites"), `brand`
 (BrandCommands -- the org site's look: theme/layout names, logo or wordmark, favicon, footer, contact card, donate link,

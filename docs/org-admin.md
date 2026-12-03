@@ -544,7 +544,8 @@ no script, no DNS step, no deploy (wildcard DNS and the wildcard certificate alr
   shared-host probes never exercised it. A blank or absent key skips the step; the hook itself ships only via
   the user-run `cdk deploy TripPipeline`, never via the pipeline.
 - **What the site shows** is decided by the request's `SiteContext` (`#{site}`), never by the session: the
-  org's page key, its name as the page title, only its own public trips, albums, documents and Trips-menu
+  org's page key, its name as the page title, only its own public trips (plus, in a Trip Listings section, the
+  trip partners' trips it picked: "Trip partners" below), albums, documents and Trips-menu
   entries (`TripCommands.getMenuTrips/getMenuOldTrips`, seeded by `template.xhtml`), and only that org in
   the admin menu's org list (`visibleOrgs`). Editing happens on the org's site, in the same edit mode as
   the shared page, by a site admin, a global `contentAdmin`, or the org-scoped `contentAdmin@{org}` grant
@@ -1108,6 +1109,55 @@ the trip) both call, so no route can send a visitor somewhere the other would no
 
 Guarded by `SharedSiteRegisterTargetPwIT` (each target as the anonymous landing page renders it, the
 registered visitor's chip, the radio's disabled states) and the unit tests on `publicTripUrl`.
+
+## Trip partners (2026-12-03)
+
+Two organizations with sites of their own may show each other's public trips on their own home pages (owner
+request 2026-12-03: two organizations coordinating a men's and a women's retreat, each listed on both orgs' own
+sites). It is a **named, owner-requested exception to "no data crosses organizations"**, and it
+is a LISTING exception only: a partner's trip appears as a card in a Trip Listings section, and every page about
+it stays on its own organization's host.
+
+**Both sides consent, each on its own:**
+
+- **The granting org names the partner.** `Organization.tripPartnerIds`, edited on the Profile tab of
+  `admin/orgConfig.xhtml` ("Trip partners", `OrgTripPartners`, `#{tripPartners}`) by the org's admins only
+  (`canManageOrg`; an Org Web Dev sees the lists, and neither the Web Dev's nor the Editor's save scope carries the
+  field). The partner is named by its SITE ADDRESS (subdomain or custom domain, resolved through `SiteIndex`),
+  never picked from a list, so the screen reveals no other tenant (owner decision). Every address that cannot be
+  granted (unknown, this org's own, the product's own site, not an organization's site) gets ONE refusal, "No
+  organization site at that address can be added as a partner". Each add and remove is named in the org's audit
+  row (`OrgEditAudit`: "trips shared with 'X'", "stopped sharing trips with 'X'"). The same panel lists, read-only,
+  the organizations sharing THEIR trips with this one: the grant consented to that.
+- **The receiving org picks.** A Trip Listings section on its own site offers "Partner trips shown"
+  (`PartnerPicks.PROPERTY`, `includePartners`, `PilgrimagesType`): per granting organization, "All trips from X"
+  (`org:{id}`, new public trips appear by themselves) and each of its public trips (`trip:{id}`, only that trip).
+  Nothing is picked by default, so nothing shows until the receiving org's editors pick it. The prompt shows only
+  on an organization's own site that some partner grants (`ProgrammaticContentTemplate.showsOn`); the shared
+  site's `includeOrgs` is untouched and still shared-site-only.
+
+**The rule** is `ListingScope.partnerShares(owner, receiver)`, asked at every render: the owner exists, is not
+the platform org, has a site of its own (the card's link target), and names the receiver. A withdrawn grant takes
+the trips off the partner's site on the next render (on another task, within the org cache's refresh). A trip
+must still be "Show on homepage" (`openToPublic`), active, and not a conference, and the section's language and
+max count apply, exactly as for the org's own trips. Independent of "Shared sites": a grant names one
+organization, and unticking Shared sites does not withdraw it.
+
+**Where it reaches, and where it does not.** Only `TripCommands.getPublicTripsFor` builds the partner scope
+(`ListingScope.forTripListing`, `listsInTripListing`), and it reads the partners' trips through
+`OrgSet.tripPartnersHere`, which is never part of `OrgSet.reachableHere`. So `shows`, `listsSiteWide` and
+`reaches` are unchanged: the Trips menu, sidebar, countdown, albums, the org host's `/api` listings and every trip
+page (details, registration, payment, chat) still answer only the org's own trips on its own host (a partner's
+trip there is a blank `getTrip` and a REST 404; pinned by `SiteReachTest`).
+
+**The card** (`TripCardCommands`, `WEB-INF/tripCard.xhtml`) says "Hosted by X" (`Card.partner`), shows no
+staff-only pending chip, and links to the trip's page on its OWN organization's site for every visitor, registered
+or not (`TripCommands.publicTripUrl`, `isPartnerTrip`; an external trip keeps its external address for a visitor
+not registered). Registration, payment, chat and the audit trail never leave the owner's host. A custom-domain
+owner means signing in again there (SSO across registrable domains is deferred).
+
+Tests: `ListingScopeTest`, `PartnerPicksTest`, `OrgTripPartnersTest`, `SiteReachTest`, `PublicTripUrlTest`,
+`OrgEditAuditTest`; webtest `TripPartnersPwIT`.
 
 ## Org-site roles: Org Editor, Org Web Dev, Documents Admin, JS Web Dev (2026-12)
 

@@ -237,6 +237,16 @@ put to the owner as "narrow it, or keep it as recorded here": the owner chose to
 is a sanctioned crossing, for signed-in callers only, of exactly the fields named above. Adding a field to
 `TripDto` therefore sends it across organizations here for any discoverable trip: decide that when adding one.
 
+## A third crossing: trip partners (owner-requested, 2026-12-03)
+
+An organization's own site may list another organization's public trips in a Trip Listings section, when that
+organization granted it by name and the section picked them (`org-admin.md`, "Trip partners";
+`ListingScope.partnerShares`). It is not Discover and reads nothing from `DiscoverIndex`: it is the ordinary trip
+card, which shows what the owner's own home page already shows anyone (title, dates, destination, estimated
+price, cover picture, the registration chip, and the owner's name), with no staff-only chip. Its link goes to the
+owner's own site; no page about the trip is served on the partner's host. Both consents are explicit and
+per-organization, and neither Shared sites nor Discover changes because of it.
+
 ## Before changing any of this
 
 - A new field: add it to `DiscoverTripDto`, to the allow-list in `DiscoverTripDtoAllowListTest`, and to the

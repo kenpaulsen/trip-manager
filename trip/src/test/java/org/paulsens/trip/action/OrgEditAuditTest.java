@@ -3,6 +3,9 @@ package org.paulsens.trip.action;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.Function;
 import org.mockito.Mockito;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.Cached;
@@ -92,5 +95,28 @@ public class OrgEditAuditTest {
                 super.audit(current, about, message);
             }
         };
+    }
+
+    /** Trip partners: each organization added or removed is named, so the trail says who opened the door. */
+    @Test
+    public void tripPartnersAddedAndRemovedAreNamed() {
+        final String a = "aaaaaaaa-0000-4000-8000-00000000000a";
+        final String b = "bbbbbbbb-0000-4000-8000-00000000000b";
+        final Map<String, String> names = Map.of(a, "Receiver Org", b, "Acme");
+        final Function<Organization.Id, Optional<Organization>> lookup =
+                id -> Optional.ofNullable(names.get(id.getValue()))
+                        .map(name -> Organization.builder().name(name).build());
+        final Organization before = org(null);
+        before.setTripPartnerIds(List.of(b));
+        final Organization after = org(null);
+        after.setTripPartnerIds(List.of(a));
+        Assert.assertEquals(OrgEditAudit.message(before, after, lookup), "Organization 'Holy Redeemer Parish' edited"
+                + "; trips shared with 'Receiver Org'; stopped sharing trips with 'Acme'");
+        Assert.assertEquals(OrgEditAudit.message(after, after, lookup), "Organization 'Holy Redeemer Parish' edited",
+                "unchanged partners name nothing");
+        final Organization unknown = org(null);
+        unknown.setTripPartnerIds(List.of("cccccccc-0000-4000-8000-00000000000c"));
+        Assert.assertTrue(OrgEditAudit.message(org(null), unknown, lookup)
+                .endsWith("trips shared with 'cccccccc-0000-4000-8000-00000000000c'"), "an unreadable org by id");
     }
 }

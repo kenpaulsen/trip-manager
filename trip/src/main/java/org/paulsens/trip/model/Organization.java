@@ -190,6 +190,19 @@ public final class Organization implements Serializable {
     private String sharedSiteRegisterTarget;
 
     /**
+     * The organizations (ids) this org shares its public trips with: the GRANTING half of trip partners
+     * ({@code docs/org-admin.md}, "Trip partners"). A partner's own site may then list these trips in its Trip
+     * Listings section, but only the ones its editors pick there -- the RECEIVING half -- and only while both
+     * orgs have a site of their own ({@code ListingScope.partnerShares}). A deliberate, owner-requested exception
+     * to "no data crosses organizations" (2026-12-03): listing only, every page about the trip stays on this
+     * org's host. Independent of {@link #allowSharedSites}: a grant names one organization explicitly.
+     * {@code null} or empty = shares with nobody (every existing row). Org-admin controlled
+     * ({@code OrgTripPartners}); neither the Web Dev's nor the Editor's save scope carries it. Setter-populated,
+     * outside the 8-arg creator like {@link #paymentDefaults}.
+     */
+    private List<String> tripPartnerIds;
+
+    /**
      * The privilege base names this org may grant (site-admin controlled allow-list, bounding both the
      * trip-scoped roles on the trip editor and the org-scoped grants on the org People page). {@code null}
      * means "never restricted" == everything allowed, so existing rows need no migration and restriction is
@@ -291,6 +304,18 @@ public final class Organization implements Serializable {
     @JsonIgnore
     public SharedSiteRegisterTarget registerTarget() {
         return SharedSiteRegisterTarget.from(sharedSiteRegisterTarget);
+    }
+
+    /** The orgs this one shares its trips with ({@link #tripPartnerIds}), never null; a copy, read-only. */
+    @JsonIgnore
+    public List<String> tripPartners() {
+        return tripPartnerIds == null ? List.of() : List.copyOf(tripPartnerIds);
+    }
+
+    /** Whether this org grants {@code orgId} its trips ({@link #tripPartnerIds}). */
+    @JsonIgnore
+    public boolean sharesTripsWith(final String orgId) {
+        return orgId != null && tripPartnerIds != null && tripPartnerIds.contains(orgId);
     }
 
     /** True when this org may grant the given privilege base name -- see {@link #grantablePrivileges}. */

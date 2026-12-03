@@ -1,16 +1,28 @@
 package org.paulsens.trip.content;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.paulsens.trip.action.OrgTripPartners;
 import org.paulsens.trip.action.TripCommands;
+import org.paulsens.trip.cache.Cached;
+import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.ContentInstance;
 import org.paulsens.trip.model.Language;
+import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Placeholder;
+import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.site.ListingScope;
+import org.paulsens.trip.site.PartnerPicks;
+import org.paulsens.trip.site.SiteContext;
 
 /**
  * The public trip listing for one language, or for every language ({@code TripCommands.ANY_LANGUAGE}), as a
@@ -25,6 +37,8 @@ final class PilgrimagesType implements ProgrammaticContentTemplate {
     static final String PROP_LANGUAGE = "language";
     static final String PROP_CFPW_ONLY = "cfpwOnly";
     static final String PROP_MAX_COUNT = "maxCount";
+    /** The trip-partner picks ({@link PartnerPicks}), an organization's own site only. */
+    static final String PROP_INCLUDE_PARTNERS = PartnerPicks.PROPERTY;
 
     @Override
     public String getTypeId() {
@@ -58,7 +72,10 @@ final class PilgrimagesType implements ProgrammaticContentTemplate {
                 new Placeholder(PROP_MAX_COUNT, Placeholder.Type.TEXT,
                         Text.get("server.types.pilgrimages.maxCountLabel"),
                         Text.get("server.types.pilgrimages.maxCountHint"), false),
-                SharedSiteOrgChoices.property());
+                SharedSiteOrgChoices.property(),
+                new Placeholder(PROP_INCLUDE_PARTNERS, Placeholder.Type.MULTI_CHOICE,
+                        Text.get("server.types.pilgrimages.partnersLabel"),
+                        Text.get("server.types.pilgrimages.partnersHint"), false));
     }
 
     /** Lists other trips, so a single trip's page never offers it. */
@@ -146,6 +163,19 @@ final class PilgrimagesType implements ProgrammaticContentTemplate {
         return Set.of(PROP_CFPW_ONLY, SharedSiteOrgChoices.PROP_INCLUDE_ORGS);
     }
 
+    /**
+     * The trip-partner picks show only on an organization's own site that some trip partner grants its trips
+     * ({@code docs/org-admin.md}, "Trip partners"): nowhere else is there anything to pick.
+     */
+    @Override
+    public boolean showsOn(final SiteContext site, final String propertyName) {
+        if (PROP_INCLUDE_PARTNERS.equals(propertyName)) {
+            final String receiver = ListingScope.partnerReceiver(site);
+            return receiver != null && !OrgTripPartners.grantorsOf(receiver, organizations()).isEmpty();
+        }
+        return ProgrammaticContentTemplate.super.showsOn(site, propertyName);
+    }
+
     @Override
     public List<Choice> choicesFor(final String propertyName) {
         if (PROP_LANGUAGE.equals(propertyName)) {
@@ -162,7 +192,54 @@ final class PilgrimagesType implements ProgrammaticContentTemplate {
         if (SharedSiteOrgChoices.PROP_INCLUDE_ORGS.equals(propertyName)) {
             return SharedSiteOrgChoices.choices();
         }
+        if (PROP_INCLUDE_PARTNERS.equals(propertyName)) {
+            return partnerChoices(ListingScope.partnerReceiver(SiteContext.current()));
+        }
         return List.of();
+    }
+
+    /**
+     * The trip-partner picks offered on {@code receiver}'s own site: per granting organization (by name), "All of
+     * X's trips" first, then each of its public trips, soonest first. Each trip is one this site may list
+     * (public, active, not a conference, as the section's own trips); its title is already public on its own
+     * organization's site. Empty off an organization's own site.
+     */
+    static List<Choice> partnerChoices(final String receiver) {
+        if (receiver == null) {
+            return List.of();
+        }
+        final List<Organization> grantors = OrgTripPartners.grantorsOf(receiver, organizations()).stream()
+                .sorted(Comparator.comparing(Organization::getName, String.CASE_INSENSITIVE_ORDER))
+                .toList();
+        if (grantors.isEmpty()) {
+            return List.of();
+        }
+        final Set<String> grantorIds = grantors.stream().map(org -> org.getId().getValue())
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        final Map<String, List<Trip>> tripsByOrg = new TripCommands()
+                .partnerTrips(new PartnerPicks(grantorIds, Set.of())).stream()
+                .filter(trip -> !trip.isConference())
+                .collect(Collectors.groupingBy(Trip::getOrgId));
+        final List<Choice> choices = new ArrayList<>();
+        for (final Organization org : grantors) {
+            final String orgId = org.getId().getValue();
+            choices.add(new Choice(PartnerPicks.orgChoice(orgId),
+                    Text.get("server.types.pilgrimages.allPartnerTrips", org.getName())));
+            for (final Trip trip : tripsByOrg.getOrDefault(orgId, List.of())) {
+                choices.add(new Choice(PartnerPicks.tripChoice(trip.getId()), Text.get(
+                        "server.types.pilgrimages.partnerTrip", org.getName(), trip.getTitle(),
+                        trip.getTripDateRange())));
+            }
+        }
+        return choices;
+    }
+
+    private static List<Organization> organizations() {
+        try {
+            return DAO.getInstance().getOrganizations(Cached.YES);
+        } catch (final RuntimeException ex) {
+            return List.of();
+        }
     }
 
     private static Choice languageChoice(final Language language) {

@@ -48,6 +48,7 @@ import org.paulsens.trip.model.TripEvent;
 import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.model.TripPageOptions;
 import org.paulsens.trip.site.ListingScope;
+import org.paulsens.trip.site.PartnerPicks;
 import org.paulsens.trip.site.SiteContext;
 import org.paulsens.trip.util.PersonNames;
 import org.paulsens.trip.util.RichText;
@@ -1440,6 +1441,15 @@ public class TripCommands {
             return external;
         }
         final String detail = DETAIL_URL + trip.getId();
+        if (isPartnerTrip(trip, site)) {
+            // A trip partner's trip on this org's own site: nothing about it is served here (ListingScope.reaches),
+            // so registered or not, the visitor goes to its page on its own organization's site.
+            return ownerLookup.apply(trip.getOrgId())
+                    .filter(owner -> owner.getSlug() != null && !owner.getSlug().isBlank())
+                    .map(owner -> withSlash(orgSiteUrl.apply(owner.getSlug())) + DETAIL_URL.substring(1)
+                            + trip.getId())
+                    .orElse(detail);
+        }
         if (registered || !site.isShared()) {
             return detail;
         }
@@ -1453,6 +1463,16 @@ public class TripCommands {
             case ORG_TRIP_PAGE -> home + DETAIL_URL.substring(1) + trip.getId();
             case DETAIL_PAGE -> detail;
         };
+    }
+
+    /**
+     * Whether {@code trip} is a trip partner's on {@code site}: the site is an organization's own (one that may list
+     * partners, {@link ListingScope#partnerReceiver}) and the trip belongs to another organization. Only a Trip
+     * Listings section ever lists such a trip there.
+     */
+    static boolean isPartnerTrip(final Trip trip, final SiteContext site) {
+        return ListingScope.partnerReceiver(site) != null && trip.getOrgId() != null && !trip.getOrgId().isBlank()
+                && !site.isSiteOf(trip.getOrgId());
     }
 
     /** The organization that owns a trip, by its stored org id; empty for none (a legacy trip) or an unknown one. */
@@ -1480,7 +1500,40 @@ public class TripCommands {
 
     /** Every publicly-listed trip of the orgs this site reaches: what the site-scoped views narrow further. */
     private List<Trip> publicTripsAnywhere() {
-        return getActiveTrips(PUBLIC_PAST_DAYS).stream()
+        return publicTripsOf(getActiveTrips(PUBLIC_PAST_DAYS));
+    }
+
+    /**
+     * {@link #publicTripsAnywhere()} plus the public trips of the trip partners a Trip Listings section picked
+     * ({@link OrgSet#tripPartnersHere}, empty off an organization's own site), read the same way: active, public,
+     * soonest first. Only {@link #getPublicTripsFor} reads it, and its scope still decides each trip.
+     */
+    private List<Trip> publicTripsWithPartners(final PartnerPicks picks) {
+        final List<Trip> partners = picks.isEmpty() ? List.of() : partnerTrips(picks);
+        if (partners.isEmpty()) {
+            return publicTripsAnywhere();
+        }
+        final Map<String, Trip> byId = new LinkedHashMap<>();
+        getActiveTrips(PUBLIC_PAST_DAYS).forEach(trip -> byId.put(trip.getId(), trip));
+        partners.forEach(trip -> byId.putIfAbsent(trip.getId(), trip));
+        return publicTripsOf(byId.values());
+    }
+
+    /**
+     * The public, active trips (soonest first) of the trip partners {@code picks} names that still grant this
+     * organization's own site their trips ({@link OrgSet#tripPartnersHere}); empty on every other site. Whole
+     * organizations' trips, whatever the picks narrow them to: the Trip Listings prompt offers them all, and
+     * {@link ListingScope#listsInTripListing} decides each one a section shows.
+     */
+    public List<Trip> partnerTrips(final PartnerPicks picks) {
+        final OrgSet partners = OrgSet.tripPartnersHere(picks);
+        return partners.isEmpty() ? List.of()
+                : publicTripsOf(listed(() -> partners,
+                        TripWindow.active(LocalDateTime.now().minus(PUBLIC_PAST_DAYS, DAYS))));
+    }
+
+    private static List<Trip> publicTripsOf(final Collection<Trip> trips) {
+        return trips.stream()
                 .filter(trip -> Boolean.TRUE.equals(trip.getOpenToPublic()))
                 .sorted(Comparator.comparing(Trip::getStartDate,
                         Comparator.nullsLast(Comparator.naturalOrder())))
@@ -1534,22 +1587,24 @@ public class TripCommands {
      * permissive fallback: a blank or unknown language means English (the site default), and only
      * {@link #ANY_LANGUAGE} lists every language. Every other blank or unparsable property falls back to
      * everything the site may show -- a public page renders permissively, never errors. On an
-     * ORGANIZATION's site the listing is always that org's own trips, whatever the instance says: tenant
-     * isolation is a property of the site, not an option an editor could forget to tick.
+     * ORGANIZATION's site the listing is that org's own trips, whatever the instance's {@code includeOrgs} says:
+     * tenant isolation is a property of the site, not an option an editor could forget to tick. The one addition
+     * there is the trip partners the section picked ({@link PartnerPicks}), each only while its organization still
+     * grants this one ({@link ListingScope#listsInTripListing}, {@code docs/org-admin.md} "Trip partners").
      */
     public List<Trip> getPublicTripsFor(final ContentInstance instance) {
         if (instance == null) {
             return List.of();
         }
         final Map<String, String> values = instance.getValues();
-        final ListingScope scope = ListingScope.forInstance(values);
+        final ListingScope scope = ListingScope.forTripListing(values);
         final String language = values.get("language");
         final boolean anyLanguage = language != null && ANY_LANGUAGE.equals(language.trim());
         final Language wanted = parseLanguage(language);
         final boolean cfpwOnly = Boolean.parseBoolean(values.get("cfpwOnly")) && !SiteContext.current().isOrg();
         final int max = parsePositive(values.get("maxCount"), Integer.MAX_VALUE);
-        return publicTripsAnywhere().stream()
-                .filter(trip -> scope.shows(trip.getOrgId()))
+        return publicTripsWithPartners(scope.partnerPicks()).stream()
+                .filter(scope::listsInTripListing)
                 .filter(trip -> anyLanguage || trip.getLanguageOrDefault() == wanted)
                 .filter(trip -> !cfpwOnly || trip.isCfpw())
                 .filter(trip -> !trip.isConference())

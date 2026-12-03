@@ -6,6 +6,7 @@ import java.util.Set;
 import org.paulsens.trip.action.Caller;
 import org.paulsens.trip.model.ContentInstance;
 import org.paulsens.trip.model.Placeholder;
+import org.paulsens.trip.site.SiteContext;
 
 /**
  * A registered data-driven content type: the Java half of a {@code PROGRAMMATIC}
@@ -87,6 +88,16 @@ public interface ProgrammaticContentTemplate {
      */
     default Set<String> sharedSiteOnlyProperties() {
         return Set.of();
+    }
+
+    /**
+     * Whether the content dialog (and a template card's prompt list) shows {@code propertyName} on {@code site}:
+     * everything, except a {@link #sharedSiteOnlyProperties() shared-site-only} property on an organization's own
+     * site. A type with a prompt that means something on one KIND of site only (the Trip Listings' trip-partner
+     * picks, an organization's own site) overrides this.
+     */
+    default boolean showsOn(final SiteContext site, final String propertyName) {
+        return !site.isOrg() || !sharedSiteOnlyProperties().contains(propertyName);
     }
 
     /**

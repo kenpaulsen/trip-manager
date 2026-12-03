@@ -740,12 +740,11 @@ public class ContentCommands {
      * marked " *"; on an organization's site without the shared-site-only ones the dialog hides there.
      */
     private List<String> fieldsOf(final ContentTemplate template) {
-        final Set<String> hidden = !SiteContext.current().isOrg() ? Set.of()
-                : ProgrammaticTypes.byId(template.getProgrammaticTypeId())
-                        .map(ProgrammaticContentTemplate::sharedSiteOnlyProperties).orElse(Set.of());
+        final SiteContext site = SiteContext.current();
+        final Optional<ProgrammaticContentTemplate> type = ProgrammaticTypes.byId(template.getProgrammaticTypeId());
         final List<String> fields = new ArrayList<>();
         for (final Placeholder ph : ProgrammaticTypes.placeholdersOf(template)) {
-            if (!hidden.contains(ph.getName())) {
+            if (type.map(it -> it.showsOn(site, ph.getName())).orElse(true)) {
                 fields.add(promptLabel(ph) + (isRequired(ph) ? " *" : ""));
             }
         }
@@ -2821,17 +2820,15 @@ public class ContentCommands {
     }
 
     /**
-     * Whether the content dialog shows a programmatic property on THIS site: a shared-site-only property
-     * (provider and org curation -- see {@code ProgrammaticContentTemplate.sharedSiteOnlyProperties}) is
-     * hidden on an organization's own site, where the site is implicitly the only provider.
+     * Whether the content dialog shows a programmatic property on THIS site
+     * ({@code ProgrammaticContentTemplate.showsOn}): a shared-site-only property (provider and org curation) is
+     * hidden on an organization's own site, where the site is implicitly the only provider, and the Trip Listings'
+     * trip-partner picks show only on an organization's own site that has a partner to pick.
      */
     public boolean showsProperty(final ContentInstance instance, final String propertyName) {
-        if (!SiteContext.current().isOrg()) {
-            return true;
-        }
         final String typeId = typeId(instance);
         return typeId.isEmpty() || ProgrammaticTypes.byId(typeId)
-                .map(type -> !type.sharedSiteOnlyProperties().contains(propertyName))
+                .map(type -> type.showsOn(SiteContext.current(), propertyName))
                 .orElse(true);
     }
 

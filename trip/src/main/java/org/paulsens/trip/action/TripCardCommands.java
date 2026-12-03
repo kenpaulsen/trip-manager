@@ -121,10 +121,19 @@ public class TripCardCommands {
         String coverSrcset;
         /** The organization's own image standing in for a missing cover; null when it has none either. */
         String fallbackUrl;
-        /** The offering organization's name on a shared site; null on an organization's own site. */
+        /**
+         * The offering organization's name on a shared site, and a trip partner's name on an organization's own
+         * site; null for the site's own trips there.
+         */
         String orgName;
         /** Whether this is the section's next departure, drawn large. */
         boolean featured;
+        /**
+         * Whether this is a trip partner's trip on an organization's own site ({@code docs/org-admin.md}, "Trip
+         * partners"): the card says "Hosted by" its organization, links to its organization's site, and shows no
+         * staff-only chip (another organization's registrations are not this site's to count).
+         */
+        boolean partner;
 
         /** What a screen reader says for the picture: its description, else the trip's title. */
         public String getAlt() {
@@ -205,7 +214,9 @@ public class TripCardCommands {
     private Card cardOf(final Trip trip, final Person.Id viewer, final boolean featured) {
         final TripPicture cover = trip.getCover();
         final TripPictureCommands pics = (cover == null) ? null : pictures.get();
-        final String orgName = site.get().isOrg() || trip.getProvider() == null || trip.getProvider().isBlank()
+        final boolean partner = TripCommands.isPartnerTrip(trip, site.get());
+        final String orgName = partner ? TripCommands.ownerOf(trip.getOrgId()).map(Organization::getName).orElse(null)
+                : site.get().isOrg() || trip.getProvider() == null || trip.getProvider().isBlank()
                 ? null : trip.getProvider();
         // ONE registration lookup per card (an uncached read): the link and the state both turn on it.
         final Registration.Status status = viewer == null ? Registration.Status.NOT_REGISTERED
@@ -215,7 +226,7 @@ public class TripCardCommands {
         return new Card(trip, trips.get().publicTripUrlFor(trip, registered), state, labelOf(state, trip), cover,
                 cover == null ? null : pics.url(cover, CARD_MAX_WIDTH),
                 cover == null ? null : pics.srcsetUpTo(cover, CARD_MAX_WIDTH),
-                cover == null ? fallbackOf(trip) : null, orgName, featured);
+                cover == null ? fallbackOf(trip) : null, orgName, featured, partner);
     }
 
     private State stateOf(final Trip trip, final Registration.Status status) {

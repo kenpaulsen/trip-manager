@@ -2,6 +2,7 @@ package org.paulsens.trip.action;
 
 import java.util.LinkedHashSet;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
 import org.paulsens.trip.cache.Cached;
@@ -10,6 +11,8 @@ import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.site.ListingScope;
+import org.paulsens.trip.site.PartnerPicks;
+import org.paulsens.trip.site.SiteContext;
 
 /**
  * The organizations a trip list may read, each one proven (owner, 2026-12-01: trips are listed by organization,
@@ -128,6 +131,35 @@ public final class OrgSet {
             }
         }
         return new OrgSet(ids);
+    }
+
+    /**
+     * The trip partners a Trip Listings section on THIS organization's own site picked ({@link PartnerPicks}: a
+     * whole organization, or the organization of a picked trip) that still grant this organization their trips
+     * ({@link ListingScope#partnerShares}). Anyone may build it: it names only what the section then shows anyone,
+     * and the section still lists each trip only through {@link ListingScope#listsInTripListing}. Empty on every
+     * other site, and never part of {@link #reachableHere}: a partner's trips are listed here, never served.
+     */
+    public static OrgSet tripPartnersHere(final PartnerPicks picks) {
+        final String receiver = ListingScope.partnerReceiver(SiteContext.current());
+        if (receiver == null || picks == null || picks.isEmpty()) {
+            return NONE;
+        }
+        final Set<String> named = new LinkedHashSet<>(picks.orgs());
+        for (final String tripId : picks.trips()) {
+            orgOfTrip(tripId).ifPresent(named::add);
+        }
+        named.removeIf(orgId -> !ListingScope.partnerSharesNow(orgId, receiver));
+        return new OrgSet(named);
+    }
+
+    /** A picked trip's organization; empty for a trip that is gone or a stored pick that reads as no trip. */
+    private static Optional<String> orgOfTrip(final String tripId) {
+        try {
+            return DAO.getInstance().getTrip(tripId, Cached.YES).map(Trip::getOrgId).filter(Objects::nonNull);
+        } catch (final RuntimeException ex) {
+            return Optional.empty();
+        }
     }
 
     /**

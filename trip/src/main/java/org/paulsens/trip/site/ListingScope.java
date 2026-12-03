@@ -32,6 +32,13 @@ import org.paulsens.trip.model.Trip;
  *       the site picked. Org-less content stays listed, as it always was (a legacy ledger row; every TRIP has an
  *       organization since 2026-12-01).</li>
  * </ul>
+ * One widening, for one surface only: an organization's own Trip Listings section may also list a TRIP PARTNER's
+ * trips ({@link #forTripListing}, {@link #listsInTripListing}): a trip of an organization that grants this one
+ * ({@link #partnerShares}) and that this section picked ({@link PartnerPicks}). Owner-requested 2026-12-03 as a
+ * named exception to "no data crosses organizations": it lists, it never serves -- {@link #shows},
+ * {@link #listsSiteWide} and {@link #reaches} ignore partners, so menus, albums and every page about such a trip
+ * stay on its own organization's host.
+ * <p>
  * {@link #reaches} is the same rule asked of a single PAGE rather than a listing (a trip's contacts page, a
  * chat, a ledger row): what a site does not list, it does not serve either. Reads go through the cached org
  * lookup only (a public render path).
@@ -48,6 +55,7 @@ public final class ListingScope {
     private final List<String> includeOrgs;
     private final Function<Organization.Id, Optional<Organization>> orgs;
     private final Supplier<List<String>> siteCuration;
+    private final PartnerPicks partnerPicks;
     /** {@link #curated()}'s memo: a per-trip filter must read the page's curation once, not once per trip. */
     private ListingScope curatedScope;
 
@@ -59,10 +67,17 @@ public final class ListingScope {
     ListingScope(final SiteContext site, final List<String> includeOrgs,
             final Function<Organization.Id, Optional<Organization>> orgs,
             final Supplier<List<String>> siteCuration) {
+        this(site, includeOrgs, orgs, siteCuration, PartnerPicks.none());
+    }
+
+    ListingScope(final SiteContext site, final List<String> includeOrgs,
+            final Function<Organization.Id, Optional<Organization>> orgs,
+            final Supplier<List<String>> siteCuration, final PartnerPicks partnerPicks) {
         this.site = site;
         this.includeOrgs = includeOrgs == null ? List.of() : includeOrgs;
         this.orgs = orgs;
         this.siteCuration = siteCuration;
+        this.partnerPicks = partnerPicks == null ? PartnerPicks.none() : partnerPicks;
     }
 
     /** The rule for the current request's site and a section's curation list (null/empty = no list). */
@@ -79,6 +94,71 @@ public final class ListingScope {
     /** The rule for the current request's site and a section instance's stored curation property. */
     public static ListingScope forInstance(final Map<String, String> instanceValues) {
         return forSite(parseIds(instanceValues == null ? null : instanceValues.get(INCLUDE_ORGS_PROPERTY)));
+    }
+
+    /**
+     * The rule for a Trip Listings section ({@code TripCommands.getPublicTripsFor}) and nothing else:
+     * {@link #forInstance} plus the section's trip-partner picks ({@link PartnerPicks#PROPERTY}), which only
+     * {@link #listsInTripListing} reads. No other surface may build this scope.
+     */
+    public static ListingScope forTripListing(final Map<String, String> instanceValues) {
+        final SiteContext site = SiteContext.current();
+        final String includeOrgs = instanceValues == null ? null : instanceValues.get(INCLUDE_ORGS_PROPERTY);
+        final String picks = instanceValues == null ? null : instanceValues.get(PartnerPicks.PROPERTY);
+        return new ListingScope(site, parseIds(includeOrgs), ListingScope::cachedOrg,
+                () -> curatedOnPageOf(site), PartnerPicks.parse(picks));
+    }
+
+    /**
+     * THE consent rule of trip partners: whether {@code owner} lets the organization {@code receiverOrgId} list
+     * its trips on that organization's own site. The owner must exist, not be the product's own organization, have
+     * a site of its own (a partner's card links there, {@code TripCommands.publicTripUrlFor}), and name the
+     * receiver in {@link Organization#getTripPartnerIds()}. Asked at every render, so a withdrawn grant takes the
+     * trips off the partner's site at once.
+     */
+    public static boolean partnerShares(final Organization owner, final String receiverOrgId) {
+        return owner != null && owner.getId() != null && receiverOrgId != null
+                && !receiverOrgId.equals(owner.getId().getValue()) && !owner.isPlatform() && hasOwnSite(owner)
+                && owner.sharesTripsWith(receiverOrgId);
+    }
+
+    /** {@link #partnerShares} against the cached organization read, by id. */
+    public static boolean partnerSharesNow(final String ownerOrgId, final String receiverOrgId) {
+        return ownerOrgId != null && !ownerOrgId.isBlank()
+                && partnerShares(cachedOrg(Organization.Id.from(ownerOrgId)).orElse(null), receiverOrgId);
+    }
+
+    /**
+     * The organization that may receive trip partners' trips here: this site's own organization when it is an
+     * organization's own site (not the product's), else null -- no other site lists partners.
+     */
+    public static String partnerReceiver(final SiteContext site) {
+        return site != null && site.isOrg() && !site.isPlatformOrg() && !site.reachesEverything()
+                ? site.orgId().getValue() : null;
+    }
+
+    /** This scope's trip-partner picks (empty unless built by {@link #forTripListing}). */
+    public PartnerPicks partnerPicks() {
+        return partnerPicks;
+    }
+
+    /**
+     * Whether a Trip Listings section lists {@code trip}: {@link #shows} for its organization, or, on an
+     * organization's own site, a trip partner's trip this section picked ({@link PartnerPicks#picks}) whose
+     * organization still grants this one ({@link #partnerShares}).
+     */
+    public boolean listsInTripListing(final Trip trip) {
+        if (trip == null) {
+            return false;
+        }
+        if (shows(trip.getOrgId())) {
+            return true;
+        }
+        final String receiver = partnerReceiver(site);
+        if (receiver == null || !hasOrg(trip) || !partnerPicks.picks(trip)) {
+            return false;
+        }
+        return partnerShares(orgs.apply(Organization.Id.from(trip.getOrgId())).orElse(null), receiver);
     }
 
     /** {@link #reaches} for the current request's site: the one-liner the read paths gate on. */

@@ -69,6 +69,32 @@ public class PublicTripUrlTest {
         assertEquals(url(trip(null), false, SiteContext.marketing("unitetrip.com"), home), DETAIL);
     }
 
+    /**
+     * A trip partner's trip on another organization's own site (docs/org-admin.md, "Trip partners"): that site
+     * serves no page about it, so every visitor, registered or not, goes to its page on its own org's site.
+     */
+    @Test
+    public void aPartnersCardLinksToItsOwnOrganizationsSite() {
+        final SiteContext partnerSite = SiteContext.org(
+                Organization.Id.from("4f1e2d3c-0000-4000-8000-0000000000bb"), "receiver", "receiver.unitetrip.com");
+        final Function<String, Optional<Organization>> cfpw = owner("cfpw", SharedSiteRegisterTarget.ORG_HOME);
+        final String ownerPage = "https://cfpw.unitetrip.com/trip/tripDetails.jsf?trip=" + TRIP_ID;
+        assertEquals(url(trip(null), false, partnerSite, cfpw), ownerPage, "not registered, whatever the target");
+        assertEquals(url(trip(null), true, partnerSite, cfpw), ownerPage, "registered: their status is there too");
+        assertEquals(TripCommands.publicTripUrl(trip(null), false, partnerSite, cfpw,
+                slug -> "https://centerforpeacewest.com"),
+                "https://centerforpeacewest.com/trip/tripDetails.jsf?trip=" + TRIP_ID, "a custom domain");
+        assertEquals(url(trip(" https://example.org/go "), false, partnerSite, cfpw), "https://example.org/go",
+                "an external trip keeps its own address for a visitor not registered");
+        assertEquals(url(trip(null), false, partnerSite, owner(null, null)), DETAIL,
+                "an owner with no site has nowhere to send anyone (the listing never shows it)");
+        final SiteContext platform = SiteContext.org(Organization.Id.from("4f1e2d3c-0000-4000-8000-0000000000cc"),
+                Organization.PLATFORM_SLUG, "unitetrip.com");
+        assertEquals(url(trip(null), false, platform, cfpw), DETAIL, "the product's site lists no partners");
+        assertEquals(TripCommands.isPartnerTrip(trip(null), partnerSite), true);
+        assertEquals(TripCommands.isPartnerTrip(trip(null), SHARED), false);
+    }
+
     @Test
     public void anExternalTripKeepsItsOwnSiteUntilTheViewerRegisters() {
         final Function<String, Optional<Organization>> home = owner("qop", SharedSiteRegisterTarget.ORG_HOME);
