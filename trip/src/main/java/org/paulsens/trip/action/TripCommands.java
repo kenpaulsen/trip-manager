@@ -1445,7 +1445,7 @@ public class TripCommands {
             // A trip partner's trip on this org's own site: nothing about it is served here (ListingScope.reaches),
             // so registered or not, the visitor goes to its page on its own organization's site.
             return ownerLookup.apply(trip.getOrgId())
-                    .filter(owner -> owner.getSlug() != null && !owner.getSlug().isBlank())
+                    .filter(Organization::hasOwnSite)
                     .map(owner -> withSlash(orgSiteUrl.apply(owner.getSlug())) + DETAIL_URL.substring(1)
                             + trip.getId())
                     .orElse(detail);

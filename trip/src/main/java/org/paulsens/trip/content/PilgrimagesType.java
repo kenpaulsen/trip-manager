@@ -199,6 +199,30 @@ final class PilgrimagesType implements ProgrammaticContentTemplate {
     }
 
     /**
+     * The section's own trip-partner picks are kept even when no longer offered (a grant withdrawn, a trip taken
+     * off its homepage), under a neutral label: they post back unchanged, list nothing while the grant is gone
+     * ({@link ListingScope#listsInTripListing} asks at every render), and list again once it is back.
+     */
+    @Override
+    public List<Choice> choicesFor(final String propertyName, final ContentInstance instance) {
+        final List<Choice> offered = choicesFor(propertyName);
+        if (!PROP_INCLUDE_PARTNERS.equals(propertyName) || instance == null) {
+            return offered;
+        }
+        return withHeldPicks(offered, ContentInstance.splitList(instance.getValues().get(propertyName)));
+    }
+
+    /** {@code offered}, then each of {@code held} it does not offer, labeled as no longer shared. */
+    static List<Choice> withHeldPicks(final List<Choice> offered, final List<String> held) {
+        final Set<String> values = offered.stream().map(Choice::value).collect(Collectors.toSet());
+        final List<Choice> choices = new ArrayList<>(offered);
+        held.stream()
+                .filter(pick -> !values.contains(pick))
+                .forEach(pick -> choices.add(new Choice(pick, Text.get("server.types.pilgrimages.heldPartnerPick"))));
+        return choices;
+    }
+
+    /**
      * The trip-partner picks offered on {@code receiver}'s own site: per granting organization (by name), "All of
      * X's trips" first, then each of its public trips, soonest first. Each trip is one this site may list
      * (public, active, not a conference, as the section's own trips); its title is already public on its own

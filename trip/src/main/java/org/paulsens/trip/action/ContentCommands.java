@@ -2843,7 +2843,7 @@ public class ContentCommands {
         final String typeId = typeId(instance);
         if (!typeId.isEmpty()) {
             return ProgrammaticTypes.byId(typeId)
-                    .map(type -> type.choicesFor(propertyName))
+                    .map(type -> type.choicesFor(propertyName, instance))
                     .orElse(List.of());
         }
         final Placeholder ph = instance == null ? null : placeholderNamed(resolveTemplate(instance), propertyName);

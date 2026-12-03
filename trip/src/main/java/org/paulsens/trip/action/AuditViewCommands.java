@@ -111,7 +111,7 @@ public class AuditViewCommands {
         final Set<String> hosted = new HashSet<>();
         try {
             for (final Organization org : orgs.get()) {
-                if (org.getSlug() != null && !org.getSlug().isBlank()) {
+                if (org.hasOwnSite()) {
                     hosted.add(org.getId().getValue());
                 }
             }

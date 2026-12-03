@@ -118,8 +118,17 @@ public final class ListingScope {
      */
     public static boolean partnerShares(final Organization owner, final String receiverOrgId) {
         return owner != null && owner.getId() != null && receiverOrgId != null
-                && !receiverOrgId.equals(owner.getId().getValue()) && !owner.isPlatform() && hasOwnSite(owner)
+                && !receiverOrgId.equals(owner.getId().getValue()) && mayGrantTrips(owner)
                 && owner.sharesTripsWith(receiverOrgId);
+    }
+
+    /**
+     * Whether {@code org} may be a trip partner at all, granting or being granted: a site of its own, and not the
+     * product's own organization. Shared by {@link #partnerShares} and the Profile tab's panel
+     * ({@code OrgTripPartners}), so the panel never accepts a grant this rule would never list.
+     */
+    public static boolean mayGrantTrips(final Organization org) {
+        return org != null && !org.isPlatform() && org.hasOwnSite();
     }
 
     /** {@link #partnerShares} against the cached organization read, by id. */
@@ -309,7 +318,7 @@ public final class ListingScope {
         if (!owner.allowsSharedSites()) {
             return false;
         }
-        return includeOrgs.isEmpty() ? !hasOwnSite(owner) : includeOrgs.contains(ownerOrgId);
+        return includeOrgs.isEmpty() ? !owner.hasOwnSite() : includeOrgs.contains(ownerOrgId);
     }
 
     /**
@@ -389,10 +398,6 @@ public final class ListingScope {
             return List.of();
         }
         return List.copyOf(curated);
-    }
-
-    private static boolean hasOwnSite(final Organization org) {
-        return org.getSlug() != null && !org.getSlug().isBlank();
     }
 
     private static Optional<Organization> cachedOrg(final Organization.Id id) {

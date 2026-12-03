@@ -6,9 +6,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import org.mockito.Mockito;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.dynamo.FakeData;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.site.SiteContext;
@@ -17,6 +19,7 @@ import org.testng.Assert;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
 
+import static org.paulsens.trip.action.TenancyFixtures.asSiteAdmin;
 import static org.paulsens.trip.action.TenancyFixtures.orgWithAdmin;
 import static org.paulsens.trip.action.TenancyFixtures.orgsFor;
 import static org.paulsens.trip.action.TenancyFixtures.reread;
@@ -159,6 +162,24 @@ public class OrgTripPartnersTest {
         Assert.assertTrue(beanFor(admin).hasOwnSite(grantorId()));
     }
 
+    /** The product's own organization has a site, but its grant could never list: refused like a siteless org. */
+    @Test
+    public void thePlatformOrganizationCannotGrant() {
+        final Person platformAdmin = savedPerson("Platform");
+        Assert.assertTrue(asSiteAdmin().setOrgAdmin(FakeData.PLATFORM_ORG_ID, platformAdmin.getId(), true));
+        try {
+            final OrgTripPartners bean = beanFor(platformAdmin);
+            Assert.assertTrue(bean.canEdit(FakeData.PLATFORM_ORG_ID), "its admin may edit the org");
+            Assert.assertFalse(bean.hasOwnSite(FakeData.PLATFORM_ORG_ID), "the panel shows its needs-a-site note");
+            Assert.assertFalse(bean.add(FakeData.PLATFORM_ORG_ID, partner.getSlug() + ".unitetrip.com"));
+            Assert.assertTrue(DAO.getInstance()
+                    .getOrganization(Organization.Id.from(FakeData.PLATFORM_ORG_ID), Cached.NO)
+                    .orElseThrow().tripPartners().isEmpty());
+        } finally {
+            asSiteAdmin().setOrgAdmin(FakeData.PLATFORM_ORG_ID, platformAdmin.getId(), false);
+        }
+    }
+
     @Test
     public void thePartnerSeesWhoSharesWithIt() {
         Assert.assertTrue(beanFor(admin).add(grantorId(), partner.getSlug() + ".unitetrip.com"));
@@ -186,6 +207,7 @@ public class OrgTripPartnersTest {
 
     private static Organization grantorFor(final String slug, final String... partners) {
         final Organization org = new Organization();
+        org.setId(Organization.Id.from(UUID.randomUUID().toString()));
         org.setName("O " + slug);
         org.setSlug(slug);
         org.setTripPartnerIds(partners.length == 0 ? null : List.of(partners));

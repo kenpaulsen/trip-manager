@@ -155,6 +155,35 @@ public class TripPartnerSiteTest {
                 .anyMatch(ph -> PartnerPicks.PROPERTY.equals(ph.getName())), "albums never list partners");
     }
 
+    /**
+     * A menu posts back only what it offers: a pick the prompt no longer offers (grant withdrawn, trip taken off
+     * its homepage) is still a choice, so saving the section for any other reason keeps it for a renewed grant.
+     */
+    @Test
+    public void aSectionKeepsPicksTheGrantNoLongerOffers() throws IOException {
+        final ProgrammaticContentTemplate type = ProgrammaticTypes.byId("pilgrimages").orElseThrow();
+        final String held = PartnerPicks.orgChoice(grantorId()) + "," + PartnerPicks.tripChoice(unlisted.getId());
+        grant(grantor, null);
+        final List<ProgrammaticContentTemplate.Choice> choices = onSite(receiverSite,
+                () -> type.choicesFor(PartnerPicks.PROPERTY, listing(held)));
+        Assert.assertEquals(choices.stream().map(ProgrammaticContentTemplate.Choice::value).toList(),
+                List.of(PartnerPicks.orgChoice(grantorId()), PartnerPicks.tripChoice(unlisted.getId())));
+        Assert.assertTrue(choices.stream().allMatch(choice -> choice.label().equals(
+                "A partner pick no longer shared (kept; shows again if shared again)")), "named by neither org");
+        Assert.assertEquals(listed(held), List.of(own.getId()), "kept, yet it lists nothing without the grant");
+
+        grant(grantor, receiver);
+        final List<String> offered = onSite(receiverSite,
+                () -> type.choicesFor(PartnerPicks.PROPERTY, listing(held))).stream()
+                .map(ProgrammaticContentTemplate.Choice::value).toList();
+        Assert.assertEquals(offered.subList(0, 3), List.of(PartnerPicks.orgChoice(grantorId()),
+                PartnerPicks.tripChoice(shared1.getId()), PartnerPicks.tripChoice(shared2.getId())));
+        Assert.assertEquals(offered.subList(3, offered.size()), List.of(PartnerPicks.tripChoice(unlisted.getId())),
+                "only what is not offered is added, once");
+        Assert.assertEquals(onSite(receiverSite, () -> type.choicesFor("language", listing(held))),
+                onSite(receiverSite, () -> type.choicesFor("language")), "other menus are untouched");
+    }
+
     @Test
     public void aPartnersCardSaysWhoseItIsAndLinksThere() {
         final TripCardCommands cards = new TripCardCommands(() -> trips,

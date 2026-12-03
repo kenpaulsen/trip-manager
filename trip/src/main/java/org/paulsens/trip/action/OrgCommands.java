@@ -444,7 +444,7 @@ public class OrgCommands {
         // The invitee lands on the ORG's site when it has one (its own name, its own host), else on the
         // shared site the org is listed on -- derived from the org, never from the host the admin is on.
         final String siteUrl = SiteUrls.baseUrl(org, KnownSettings.REG_MAIL_BASE_URL, config);
-        final boolean ownSite = org.getSlug() != null && !org.getSlug().isBlank();
+        final boolean ownSite = org.hasOwnSite();
         final Map<String, Object> values = Map.of(
                 "orgName", org.getName(),
                 "siteName", ownSite ? org.getName() : config.siteString(KnownSettings.SITE_ORG_NAME),
@@ -1893,7 +1893,8 @@ public class OrgCommands {
             "mail", "smtp", "imap", "pop", "bounce", "mx", "ns1", "ns2", "api", "app", "admin",
             "static", "cdn", "assets", "files", "my", "status", "support", "help", "blog", "docs", "dev",
             "test", "staging", "demo", "login", "auth", "sso", "account", "accounts", "secure", "billing",
-            "pay", "payments", "unitetrip", "autodiscover", "autoconfig", "mta-sts", "unsubscribe");
+            "pay", "payments", "unitetrip", "autodiscover", "autoconfig", "mta-sts", "unsubscribe",
+            "partner", "socio");
 
     /**
      * The platform organization's id (the org holding {@link Organization#PLATFORM_SLUG}), or null while
@@ -1954,7 +1955,7 @@ public class OrgCommands {
      * slug clears the domain: an org without a site has no address.
      */
     private boolean applyCustomDomain(final Organization org, final String customDomain) {
-        final boolean hasSite = org.getSlug() != null && !org.getSlug().isBlank();
+        final boolean hasSite = org.hasOwnSite();
         final String wanted = CustomDomains.normalize(customDomain);
         if (!hasSite || (customDomain != null && wanted == null)) {
             // The form re-posts the stored domain beside a cleared slug: that is the clear, not a new claim.

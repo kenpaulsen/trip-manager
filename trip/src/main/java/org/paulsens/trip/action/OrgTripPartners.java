@@ -15,6 +15,7 @@ import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.Organization;
+import org.paulsens.trip.site.ListingScope;
 import org.paulsens.trip.site.SiteContext;
 import org.paulsens.trip.site.SiteIndex;
 
@@ -65,11 +66,12 @@ public class OrgTripPartners {
     }
 
     /**
-     * Whether this organization has a site of its own, which granting needs: a partner's card links to the trip's
-     * page on THIS org's site, and an org without one has nowhere to send the visitor.
+     * Whether this organization may grant: a site of its own (a partner's card links to the trip's page on THIS
+     * org's site, and an org without one has nowhere to send the visitor), and not the product's own organization,
+     * whose grant would never list ({@link ListingScope#mayGrantTrips}).
      */
     public boolean hasOwnSite(final String orgId) {
-        return orgOf(orgId).map(OrgTripPartners::ownSite).orElse(false);
+        return orgOf(orgId).map(ListingScope::mayGrantTrips).orElse(false);
     }
 
     /** The organizations this one shares its trips with, by name; empty for a caller who may not see them. */
@@ -108,8 +110,7 @@ public class OrgTripPartners {
             return List.of();
         }
         return all.stream()
-                .filter(org -> org.getId() != null && !orgId.equals(org.getId().getValue()))
-                .filter(org -> !org.isPlatform() && ownSite(org) && org.sharesTripsWith(orgId))
+                .filter(org -> ListingScope.partnerShares(org, orgId))
                 .toList();
     }
 
@@ -127,7 +128,7 @@ public class OrgTripPartners {
         if (fresh == null) {
             return PageFeedback.refuse(Text.get("feedback.orgCommands.unknownOrg"));
         }
-        if (!ownSite(fresh)) {
+        if (!ListingScope.mayGrantTrips(fresh)) {
             return PageFeedback.refuse(Text.get("feedback.orgTripPartners.needsOwnSite"));
         }
         final Organization partner = partnerAt(address, orgId).orElse(null);
@@ -186,7 +187,7 @@ public class OrgTripPartners {
         if (target == null || !target.isOrg() || target.isPlatformOrg() || target.isSiteOf(orgId)) {
             return Optional.empty();
         }
-        return orgOf(target.orgId().getValue()).filter(org -> !org.isPlatform() && ownSite(org));
+        return orgOf(target.orgId().getValue()).filter(ListingScope::mayGrantTrips);
     }
 
     /**
@@ -234,10 +235,6 @@ public class OrgTripPartners {
             log.error("Unable to read organization " + orgId, ex);
             return Optional.empty();
         }
-    }
-
-    private static boolean ownSite(final Organization org) {
-        return org.getSlug() != null && !org.getSlug().isBlank();
     }
 
     /** Seams for tests. */

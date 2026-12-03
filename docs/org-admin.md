@@ -1134,10 +1134,15 @@ it stays on its own organization's host.
   (`org:{id}`, new public trips appear by themselves) and each of its public trips (`trip:{id}`, only that trip).
   Nothing is picked by default, so nothing shows until the receiving org's editors pick it. The prompt shows only
   on an organization's own site that some partner grants (`ProgrammaticContentTemplate.showsOn`); the shared
-  site's `includeOrgs` is untouched and still shared-site-only.
+  site's `includeOrgs` is untouched and still shared-site-only. A pick no longer offered (grant withdrawn, trip
+  taken off its homepage) stays in the menu as "A partner pick no longer shared"
+  (`ProgrammaticContentTemplate.choicesFor(name, instance)`): the menu posts back only what it offers, so without
+  it the next save of the section would erase the pick, and a renewed grant would list nothing.
 
 **The rule** is `ListingScope.partnerShares(owner, receiver)`, asked at every render: the owner exists, is not
-the platform org, has a site of its own (the card's link target), and names the receiver. A withdrawn grant takes
+the platform org, has a site of its own (the card's link target), and names the receiver. Its first two parts are
+`ListingScope.mayGrantTrips`, which the Profile tab's panel uses too, so the platform org's panel shows the
+needs-a-site note and refuses a grant that could never list. A withdrawn grant takes
 the trips off the partner's site on the next render (on another task, within the org cache's refresh). A trip
 must still be "Show on homepage" (`openToPublic`), active, and not a conference, and the section's language and
 max count apply, exactly as for the org's own trips. Independent of "Shared sites": a grant names one
@@ -1148,7 +1153,7 @@ organization, and unticking Shared sites does not withdraw it.
 `OrgSet.tripPartnersHere`, which is never part of `OrgSet.reachableHere`. So `shows`, `listsSiteWide` and
 `reaches` are unchanged: the Trips menu, sidebar, countdown, albums, the org host's `/api` listings and every trip
 page (details, registration, payment, chat) still answer only the org's own trips on its own host (a partner's
-trip there is a blank `getTrip` and a REST 404; pinned by `SiteReachTest`).
+trip there is the blank `getTrip` an unknown id gets; pinned by `TripPartnerSiteTest`).
 
 **The card** (`TripCardCommands`, `WEB-INF/tripCard.xhtml`) says "Hosted by X" (`Card.partner`), shows no
 staff-only pending chip, and links to the trip's page on its OWN organization's site for every visitor, registered
@@ -1156,8 +1161,8 @@ or not (`TripCommands.publicTripUrl`, `isPartnerTrip`; an external trip keeps it
 not registered). Registration, payment, chat and the audit trail never leave the owner's host. A custom-domain
 owner means signing in again there (SSO across registrable domains is deferred).
 
-Tests: `ListingScopeTest`, `PartnerPicksTest`, `OrgTripPartnersTest`, `SiteReachTest`, `PublicTripUrlTest`,
-`OrgEditAuditTest`; webtest `TripPartnersPwIT`.
+Tests: `TripPartnerListingTest`, `PartnerPicksTest`, `OrgTripPartnersTest`, `TripPartnerSiteTest`,
+`PublicTripUrlTest`, `OrgEditAuditTest`; webtest `TripPartnersPwIT`.
 
 ## Org-site roles: Org Editor, Org Web Dev, Documents Admin, JS Web Dev (2026-12)
 

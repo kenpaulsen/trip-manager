@@ -82,6 +82,15 @@ public interface ProgrammaticContentTemplate {
     }
 
     /**
+     * {@link #choicesFor(String)} for one section being edited. A menu posts back only the items it offers, so a
+     * type whose offer can shrink while a section still holds a value (a withdrawn trip-partner grant) keeps that
+     * value as a choice here; otherwise the next save of the section would silently erase it.
+     */
+    default List<Choice> choicesFor(final String propertyName, final ContentInstance instance) {
+        return choicesFor(propertyName);
+    }
+
+    /**
      * The properties that only mean something on a SHARED site -- curation among several organizations
      * ("CFPW only", "Organizations shown"). An organization's own site lists its own content and nothing
      * else, so the dialog does not show these there.

@@ -275,6 +275,15 @@ public final class Organization implements Serializable {
         return personId != null && adminIds.contains(personId);
     }
 
+    /**
+     * Whether this org has a site of its own: a slug, which a custom domain needs too. THE test, so every reader
+     * changes together if the rule does. The platform org has one ({@link #PLATFORM_SLUG}).
+     */
+    @JsonIgnore
+    public boolean hasOwnSite() {
+        return slug != null && !slug.isBlank();
+    }
+
     /** True for the platform's own organization ({@link #PLATFORM_SLUG}). */
     @JsonIgnore
     public boolean isPlatform() {
