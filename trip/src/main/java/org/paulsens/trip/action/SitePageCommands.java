@@ -365,24 +365,34 @@ public class SitePageCommands {
     public List<String> accessChoicesFor(final String orgId, final SitePage row) {
         final boolean siteAdmin = isSiteAdmin();
         final boolean byPrivilege = row != null && row.who() == Access.PRIVILEGE
-                || !orgs.grantableOrgPrivileges(orgId).isEmpty();
+                || !restrictablePrivileges(orgId).isEmpty();
         return Arrays.stream(Access.values()).filter(value -> siteAdmin || value != Access.SITE_ADMINS)
                 .filter(value -> byPrivilege || value != Access.PRIVILEGE).map(Access::name).toList();
     }
 
     /**
      * The privilege bases a row of {@code orgId} may ask its readers for: the org-scoped ones the organization
-     * may grant ({@link OrgCommands#grantableOrgPrivileges}, the People page's own list), plus {@code current}
-     * (a row's stored one) when the organization has since stopped granting it, so a settings panel never shows
-     * a restricted row as unrestricted.
+     * may grant ({@link #restrictablePrivileges}), plus {@code current} (a row's stored one) when the organization
+     * has since stopped granting it, so a settings panel never shows a restricted row as unrestricted.
      */
     public List<String> privilegeChoices(final String orgId, final String current) {
-        final List<String> choices = new ArrayList<>(orgs.grantableOrgPrivileges(orgId));
+        final List<String> choices = new ArrayList<>(restrictablePrivileges(orgId));
         final String stored = Util.trimToNull(current);
         if (stored != null && !choices.contains(stored)) {
             choices.add(stored);
         }
         return choices;
+    }
+
+    /**
+     * The org-scoped bases the organization may grant, for whoever manages its pages ({@link OrgSaveScope#SITE_PAGES}):
+     * an Org Editor restricts a page to a privilege without seeing the People page, whose
+     * {@link OrgCommands#grantableOrgPrivileges} is empty for them. Naming a base grants nothing.
+     */
+    private List<String> restrictablePrivileges(final String orgId) {
+        final Organization org = orgs.findOrganization(orgId);
+        return org == null || !OrgSaveScope.SITE_PAGES.allows(orgs, orgId) ? List.of()
+                : PrivilegeCommands.ORG_SCOPED_BASES.stream().filter(org::mayGrant).toList();
     }
 
     /** A privilege base in the words the People page uses ("People Admin"); "" for none. */
@@ -1425,7 +1435,7 @@ public class SitePageCommands {
         }
         final Access level = Access.from(access);
         final String base = level == Access.PRIVILEGE ? Util.trimToNull(privilege) : null;
-        final List<String> grantable = orgs.grantableOrgPrivileges(orgId);
+        final List<String> grantable = restrictablePrivileges(orgId);
         return change(orgId, name, (rows, index) -> gated(rows, index, level, base, grantable),
                 "access changed");
     }

@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
@@ -72,10 +73,15 @@ public final class TemplateScript {
     /** What a browser reads as script in raw bytes, wherever this check's parse put it (or did not). */
     private static final List<Pattern> RAW_SCRIPT = List.of(
             Pattern.compile("(?i)<(?:script|noscript|noembed|noframes)(?![a-z0-9-])"),
-            Pattern.compile("(?i)(?<![a-z0-9_-])(?:on[a-z]+|srcdoc)\\s*="),
             Pattern.compile("</?\\s*\\{\\{"));
-    private static final Pattern RAW_DATA = Pattern.compile("(?i)(?<![a-z0-9_-])(data-[a-z0-9_.:-]+)\\s*=");
     private static final Pattern RAW_ADDRESS = Pattern.compile("(?:java|vb)script:");
+    /** Where a browser may start reading a start tag: a {@code <} and an ASCII letter. */
+    private static final Pattern TAG_OPEN = Pattern.compile("<[a-zA-Z]");
+    /** Characters the raw pass may tokenize per character of the text before it refuses (see rawNotes). */
+    private static final int RAW_BUDGET_PER_CHAR = 8;
+    private static final int RAW_BUDGET_FLOOR = 1 << 16;
+    /** A {@code <} that opens a tag, comment or declaration, or that the page's next character may finish. */
+    private static final Pattern TAG_START = Pattern.compile("<(?:[a-zA-Z/!?]|\\{\\{|\\z)");
 
     private TemplateScript() {
     }
@@ -144,7 +150,7 @@ public final class TemplateScript {
         final List<String> notes = new ArrayList<>(cuts.stream().map(Cut::note).toList());
         notes.addAll(cuts(withoutTokens(body)).stream().map(Cut::note).toList());
         notes.addAll(tokenNotes(body, tokens));
-        notes.addAll(rawNotes(cutOut(body, cuts.stream().filter(Cut::placed).toList())));
+        notes.addAll(rawNotes(cutOut(body, cuts.stream().filter(Cut::placed).toList()), tokens));
         if (unfinishedTag(body)) {
             notes.add(Text.get("server.templateScript.unfinished"));
         }
@@ -180,9 +186,12 @@ public final class TemplateScript {
         return TOKEN.matcher(body).replaceAll("");
     }
 
-    /** A {@code <} after the last {@code >}: a tag the body never finishes, which the page's next markup would. */
+    /**
+     * A tag opened after the last {@code >}: one the body never finishes, which the page's next markup would. A
+     * {@code <} that starts no tag ({@code 5 < 10}) is text to a browser, as {@code HtmlCheck} also accepts it.
+     */
     private static boolean unfinishedTag(final String body) {
-        return body != null && body.lastIndexOf('<') > body.lastIndexOf('>');
+        return body != null && TAG_START.matcher(body.substring(body.lastIndexOf('>') + 1)).find();
     }
 
     private static String cutOut(final String body, final List<Cut> cuts) {
@@ -289,22 +298,109 @@ public final class TemplateScript {
     }
 
     /**
-     * Script-like text left after the cuts, as typed and with tokens emptied: each is refused, never cut, since
-     * this check's parse did not place it. An address is looked for with character references decoded, as a
-     * browser decodes them in an attribute.
+     * Script left after the cuts, as typed and with tokens emptied: each is refused, never cut, since this check's
+     * parse did not place it. Which {@code <} a browser reads as a tag depends on where the page puts the body (a
+     * table drops a bare {@code <tr>}'s tag in one place and keeps it in another; a comment, {@code <style>} or
+     * {@code <title>} turns markup into text), so no single parse is the browser's. Every {@code <} and letter is
+     * read as the start of a tag, whatever came before it, and each tag's attributes as the HTML tokenizer reads
+     * them, which is the same in every context: a superset of what any browser sees, and still nothing for a word
+     * in a quoted value or in prose ({@code ?online=1}, {@code one = one}). A tag the body never finishes is
+     * refused, and so is a body that would take more than {@link #RAW_BUDGET_PER_CHAR} characters of reading per
+     * character (a tag inside thousands of quoted tags), which no template a person writes comes near. Each tag
+     * read as typed also answers to the placeholder rules ({@link #tokenNotes}), so a token unquoted in a bare
+     * {@code <tr>} the body's own parse dropped is refused as it is in a {@code <p>}.
      */
-    private static List<String> rawNotes(final String rest) {
+    private static List<String> rawNotes(final String rest, final TokenRules tokens) {
         final List<String> found = new ArrayList<>();
-        for (final String text : List.of(rest, withoutTokens(rest))) {
+        for (final boolean asTyped : new boolean[] {true, false}) {
+            final String text = asTyped ? rest : withoutTokens(rest);
             for (final Pattern pattern : RAW_SCRIPT) {
                 pattern.matcher(text).results().forEach(hit -> found.add(unplaced(hit.group())));
             }
-            RAW_DATA.matcher(text).results().filter(hit -> PageHtml.isReservedData(
-                    hit.group(1).toLowerCase(Locale.ROOT))).forEach(hit -> found.add(unplaced(hit.group())));
-            RAW_ADDRESS.matcher(squeezed(Parser.unescapeEntities(text, true))).results()
-                    .forEach(hit -> found.add(unplaced(hit.group())));
+            final int[] budget = {RAW_BUDGET_FLOOR + RAW_BUDGET_PER_CHAR * text.length()};
+            final Matcher open = TAG_OPEN.matcher(text);
+            while (open.find()) {
+                final ReadTag read = startTagAt(text, open.start(), budget);
+                if (read == null) {
+                    // The save is refused either way; reading on could only cost more.
+                    found.add(Text.get("server.templateScript.unfinished"));
+                    break;
+                }
+                found.addAll(rawNotes(read.tag()));
+                if (asTyped) {
+                    read.tag().attributes().forEach(attribute ->
+                            found.addAll(tokenNotes(read.tag(), attribute, read.source(), tokens)));
+                }
+            }
         }
         return found;
+    }
+
+    /**
+     * The start tag at {@code at} as the HTML tokenizer reads it, or null when the text ends inside it or the
+     * budget runs out. jsoup's XML parser runs that same tokenizer and differs only in the tree it builds after
+     * the first tag, which is never read. The text is handed over to its first {@code >}, then its second, fourth
+     * and so on, so a tag that ends at its first {@code >} (nearly all) costs its own length.
+     */
+    private static ReadTag startTagAt(final String text, final int at, final int[] budget) {
+        for (int ends = 1; ; ends *= 2) {
+            final int end = nthIndexOf(text, '>', at, ends);
+            final String tail = end < 0 ? text.substring(at) : text.substring(at, end + 1);
+            budget[0] -= tail.length();
+            if (budget[0] < 0) {
+                return null;
+            }
+            final Document read = Jsoup.parse(tail, "", Parser.xmlParser().setTrackPosition(true));
+            if (!read.children().isEmpty()) {
+                return new ReadTag(read.child(0), tail);
+            }
+            if (end < 0) {
+                return null;
+            }
+        }
+    }
+
+    /** A start tag read on its own, and the text it was read from (its source positions count from there). */
+    private record ReadTag(Element tag, String source) {
+    }
+
+    /** The index of the {@code n}th {@code ch} from {@code from}, or -1 when there are fewer. */
+    private static int nthIndexOf(final String text, final char ch, final int from, final int n) {
+        int at = from - 1;
+        for (int left = n; left > 0; left--) {
+            at = text.indexOf(ch, at + 1);
+            if (at < 0) {
+                return -1;
+            }
+        }
+        return at;
+    }
+
+    /** The script in one tag a browser may read: a placeholder in its name, or a script attribute. */
+    private static List<String> rawNotes(final Element tag) {
+        final List<String> found = new ArrayList<>();
+        if (tokenIn(tag.tagName())) {
+            found.add(unplaced("<" + tag.tagName()));
+        }
+        tag.attributes().asList().stream().map(TemplateScript::rawScript).filter(Objects::nonNull)
+                .forEach(hit -> found.add(unplaced(hit)));
+        return found;
+    }
+
+    private static boolean tokenIn(final String name) {
+        return name.contains("{{") || name.contains("}}");
+    }
+
+    /** What makes an attribute script, as the author typed it ({@code onclick=}, {@code javascript:}), or null. */
+    private static String rawScript(final Attribute attribute) {
+        final String name = attribute.getKey().toLowerCase(Locale.ROOT);
+        // A placeholder in a name could fill in as " onclick=..." (a TEXT value is only HTML-escaped).
+        if (name.startsWith("on") || "srcdoc".equals(name) || tokenIn(name)
+                || name.startsWith("data-") && PageHtml.isReservedData(name)) {
+            return name + "=";
+        }
+        final Matcher address = RAW_ADDRESS.matcher(squeezed(Parser.unescapeEntities(attribute.getValue(), true)));
+        return address.find() ? address.group() : null;
     }
 
     private static String unplaced(final String text) {
@@ -342,7 +438,7 @@ public final class TemplateScript {
             if (tokens.markup().contains(tokenName) || unquoted && !tokens.plain().contains(tokenName)) {
                 found.add(Text.get("server.templateScript.tokenPlace", token.group(), tag));
             } else if (ADDRESS_ATTRIBUTES.contains(name) && !tokens.address().test(tokenName)
-                    && !schemeDecided(value.substring(0, token.start()))) {
+                    && !schemeDecided(name, value.substring(0, token.start()))) {
                 found.add(Text.get("server.templateScript.tokenAddress", token.group(), name, tag));
             }
         }
@@ -351,11 +447,18 @@ public final class TemplateScript {
 
     /**
      * Whether the address text before a token has already fixed its scheme ({@code /trips/}, {@code mailto:}), so
-     * no filled value can make it {@code javascript:}. Only the last item counts ({@code values} and {@code srcset}
-     * list several), tokens before it may render empty, and a browser ignores spaces and control characters.
+     * no filled value can make it {@code javascript:}. Tokens before it may render empty, and a browser ignores
+     * spaces and control characters. Only the last item counts where an attribute lists several ({@code values} at
+     * {@code ;}, {@code srcset} at {@code ,}); in any other one a comma or semicolon is part of the one address
+     * ({@code ?q={{lat}},{{lng}}}).
      */
-    private static boolean schemeDecided(final String before) {
-        final String item = withoutTokens(Parser.unescapeEntities(before, true)).replaceAll("(?s).*[;,]", "");
+    private static boolean schemeDecided(final String attribute, final String before) {
+        final String text = withoutTokens(Parser.unescapeEntities(before, true));
+        final String item = switch (attribute) {
+            case "values" -> text.substring(text.lastIndexOf(';') + 1);
+            case "srcset" -> text.substring(text.lastIndexOf(',') + 1);
+            default -> text;
+        };
         return SCHEME_DECIDED.matcher(squeezed(item)).find();
     }
 }

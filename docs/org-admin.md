@@ -779,7 +779,9 @@ without both handlers; `SitePageRoutingPwIT` (webtests) and `TripViewHandlerTest
   link on the settings page's Home tab; `SitePageCommands` as `#{orgPages}`, gated by `OrgSaveScope.SITE_PAGES`). The
   page is a replica of the site's menu beside one
   settings panel ("The Menus & Pages page" below); every change is stored as it is made, so every click
-  changes what visitors see. **The words are a content editor's**: a page is
+  changes what visitors see. An Org Editor may restrict a page to any privilege the org grants, though the
+  People page's list (`grantableOrgPrivileges`) is empty for them: the panel reads `restrictablePrivileges`,
+  the same allow-list behind the `SITE_PAGES` gate. **The words are a content editor's**: a page is
   edited in place on the org's site, the ordinary privilege-only edit mode (Org Editor for the org, the
   gate `ContentCommands.canEdit`), and the admin page says which the viewer has. The View/Edit link to the org's
   own site is built from the org in hand by `SiteCommands.orgSiteRoot(org, request)`, so a localhost admin

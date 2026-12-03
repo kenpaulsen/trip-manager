@@ -13,20 +13,24 @@ same structure with their own page key. Read this before touching `ContentComman
   `contentAdmin`'s or the owning org's Org Web Dev's; an EMAIL template the owning org's `emailAdmin`'s, and a SHARED
   email template a site admin's alone. An emailAdmin who is no web dev sees the manager locked to email templates.
 - **Script in a template** takes the GLOBAL `jsWebDev` (JS Web Dev, granted by site admins; a site admin holds it). For
-  anyone else `content/TemplateScript` names each `<script>`, `on*` attribute, `javascript:`/`vbscript:` address (in
-  any attribute), frame `srcdoc`, reserved `data-` attribute and `noscript`/`noembed`/`noframes` element (jsoup and a
+  anyone else `content/TemplateScript` names each `<script>`, `on*` attribute, `javascript:`/`vbscript:` address (in any
+  attribute), frame `srcdoc`, reserved `data-` attribute and `noscript`/`noembed`/`noframes` element (jsoup and a
   browser read its inside differently); the template dialog asks "Go back and change it" / "Save without it"
   (`tplScriptDlg`, the content drawer's pattern), and only then cuts those exact source spans, leaving every other
   character (tokens, tables, comments) as typed. Any other save path is refused with the list. Two things are refused
-  outright, since no cut removes them: script-like text left after the cuts (where jsoup's parse and a browser's
-  differ, such as a bare `<tr onclick>` jsoup drops), and a placeholder a filled value could turn into script (in a
-  tag or attribute name, an unquoted value, a markup value such as rich text or a container's `{{child}}` anywhere in
-  a tag, or starting an address whose scheme the text before it has not fixed, unless it is a URL, IMAGE_URL or
-  VIDEO_URL placeholder or a screened code token like `trip:flyerUrl`). An EMAIL template's tokens may start an
-  address (Java builds those), but not go unquoted: a traveler's name fills some, and the registration approval
-  and the payment settings preview the body (through mail's allowlist) on an admin page. No page content is made
-  from an EMAIL template (`ContentCommands` refuses it). This replaced the planned global `webDeveloper`
-  (`migrations/html-clean.md`, stage 2).
+  outright, since no cut removes them: script left after the cuts (where jsoup's parse and a browser's differ, such as a
+  bare `<tr onclick>` jsoup drops: every `<` and letter is read as the start of a tag, whatever came before it, with its
+  attributes as the HTML tokenizer reads them, so a superset of what any browser sees, while a word in a quoted value or
+  in prose such as `?online=1` is no attribute and a lone `<` is text; each tag read so also answers to the placeholder
+  rules below, so a token unquoted in a bare `<tr>` is refused as in a `<p>`; a seeded fuzz test, with tokens as typed,
+  empty and filled, checks it against jsoup's parses in body, table, row, select, template, svg and math contexts), and
+  a placeholder a filled value could turn into script (in a tag or attribute name, an unquoted value, a markup value
+  such as rich text or a container's `{{child}}` anywhere in a tag, or starting an address whose scheme the text before
+  it has not fixed, unless it is a URL, IMAGE_URL or VIDEO_URL placeholder or a screened code token like
+  `trip:flyerUrl`). An EMAIL template's tokens may start an address (Java builds those), but not go unquoted: a
+  traveler's name fills some, and the registration approval and the payment settings preview the body (through mail's
+  allowlist) on an admin page. No page content is made from an EMAIL template (`ContentCommands` refuses it). This
+  replaced the planned global `webDeveloper` (`migrations/html-clean.md`, stage 2).
 - **A container's config**: its Editors chips are a site admin's alone; its Allowed items a site admin's or the section
   org's Org Editor's (`ContentCommands.guardContainerConfig`, `canSetAllowedItems`).
 

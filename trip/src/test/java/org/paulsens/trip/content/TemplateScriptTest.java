@@ -1,7 +1,16 @@
 package org.paulsens.trip.content;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Random;
 import java.util.Set;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Attribute;
+import org.jsoup.nodes.Element;
+import org.jsoup.parser.ParseSettings;
+import org.jsoup.parser.Parser;
+import org.jsoup.parser.Tag;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.ContentTemplate;
 import org.paulsens.trip.model.Placeholder;
@@ -96,7 +105,15 @@ public class TemplateScriptTest {
                 "<div style=\"width:{{t}}\">x</div>",
                 "<a href=\"mailto:{{t}}\">m</a><a href=\"https://x.example/?q={{t}}\">q</a>",
                 "plain text, no markup",
-                "  <p>\n\tindented &amp; escaped &lt;b&gt;\n</p>  ");
+                "  <p>\n\tindented &amp; escaped &lt;b&gt;\n</p>  ",
+                // A comma or semicolon in one address is part of it; only values and srcset list several.
+                "<a href=\"https://maps.example/?q={{lat}},{{lng}}\">Map</a>",
+                "<a href=\"/list?ids=1,{{t}}\">l</a><a href=\"/path;jsessionid={{t}}\">p</a>",
+                // Script-like words in a quoted value or in prose are no attribute, and a lone "<" is text.
+                "<a href=\"https://example.org/signup?online=1\">Sign up</a>",
+                "<a href=\"https://example.org/?a=1&amp;onboarding=true\">Go</a>",
+                "<p>Buy one = get one free</p><p>Learn JavaScript: the basics</p>",
+                "<p>Kids</p>\nAges 5 < 10 ride free");
         for (final String body : clean) {
             Assert.assertTrue(TemplateScript.find(body, ADDRESSES).isEmpty(), body);
             Assert.assertSame(TemplateScript.strip(body, ADDRESSES), body, "no script: the body itself");
@@ -143,12 +160,96 @@ public class TemplateScriptTest {
                 "<a href=\"java{{t}}\">x</a>",
                 "<a href=\"\u0001{{t}}\">x</a>",
                 "<a href=\"&#106;{{t}}\">x</a>",
-                "<a href={{img}}>x</a>");
+                "<a href={{img}}>x</a>",
+                "<img srcset=\"/a.png 1x, {{t}} 2x\">",
+                // As a browser's tokenizer reads them: "=" and a quote before a name start that name.
+                "<tr =\" onclick=alert(1) \"><td>x</td></tr>",
+                "<tr x\"y onclick=alert(1) z\"w><td>x</td></tr>",
+                "<tr title=x onclick=alert(1)><td>x</td></tr>",
+                // A browser ends a declaration at the first ">", whatever quotes or brackets follow; no value may
+                // swallow a name.
+                "<![CDATA[ x > <tr onclick=alert(1)> ]]>",
+                "<tr><td>a</td></tr><?x a=\"><tr onclick=alert(1)><td>x \"?></td></tr>",
+                "<!DOCTYPE x [ > <tr onclick=alert(1)><td>x</td></tr> ]>",
+                "<!x a=\"> <tr onclick=alert(1)><td>x\"></td></tr>",
+                "<tr b=<![CDATA[ onclick=alert(1)><td>x</td></tr>",
+                "<p>a</p><b",
+                "<p>a</p></ b",
+                "<p>a</p><",
+                "<svg><script>x</svg>",
+                // Raw-text elements end at their first end tag in a browser, whatever quote or comment is open.
+                "<tr><td>a</td></tr><style><x a=\"</style><tr onclick=alert(1)><td>\"></td></tr>",
+                "<tr><td>a<style><x a=\"</style></td></tr><tr onclick=alert(1)><td>\"></td></tr>",
+                "<tr><td>a</td></tr><style>/* <x a=\"</style><tr onclick=alert(1)><td>x</td></tr><style>\"> */</style>",
+                "<title><!--</title><tr onclick=alert(1)><td>x</td></tr>--></title>",
+                "<xmp><x a=\"</xmp><tr onclick=alert(1)><td>\"</td></tr>",
+                "<tr title=\"a>b\" onclick=alert(1)><td>x</td></tr>",
+                // A placeholder in a dropped tag's name could fill in as " onclick=...".
+                "<tr x{{t}}onclick=alert(1)><td>y</td></tr>",
+                "<tr{{t}}><td>y</td></tr>",
+                "<tr {{t}}><td>y</td></tr>",
+                "<tr a=\"x>\"",
+                // A placeholder unquoted in a table part the body's own parse drops.
+                "<tr class=a{{t}}><td>y</td></tr>",
+                "<td title=a{{t}}>y</td>");
         for (final String body : refused) {
             Assert.assertFalse(TemplateScript.find(body, ADDRESSES).isEmpty(), "not found: " + body);
             Assert.assertNull(TemplateScript.strip(body, ADDRESSES), "refused, not cut: " + body);
         }
         Assert.assertTrue(TemplateScript.find("<a href=\"{{u}}\">More</a>", ADDRESSES).get(0).contains("{{u}}"));
+    }
+
+    /** Fragments a fuzzed body is built from: tags a table drops, raw-text elements, quotes, declarations. */
+    private static final List<String> FUZZ = List.of("<tr ", "<td ", "<p>", "</p>", "<table>", "</table>", "<select>",
+            "<style>", "</style>", "<title>", "</title>", "<textarea>", "</textarea>", "<xmp>", "</xmp>",
+            "<noframes>", "</noframes>", "<iframe>", "</iframe>", "<svg>", "</svg>", "<math>", "<mtext>",
+            "<template>", "<!--", "-->", "<?", "<!DOCTYPE x [", "]>", "<![CDATA[", "]]>", "\"", "'", ">", "/", "=",
+            " ", "onclick=alert(1)", "on", "click", "a=", "x", "{{t}}", "a={{t}}", "href=java", "script:x", "<a href=");
+    private static final List<Element> CONTEXTS = List.of(new Element("body"), new Element("table"),
+            new Element("tbody"), new Element("tr"), new Element("select"), new Element("template"),
+            new Element(Tag.valueOf("svg", Parser.NamespaceSvg, ParseSettings.htmlDefault), ""),
+            new Element(Tag.valueOf("math", Parser.NamespaceMathml, ParseSettings.htmlDefault), ""));
+
+    /**
+     * The oracle for the raw pass: whatever context a page puts a body in, a body {@code find} accepts holds no
+     * script attribute under any of the parses a browser might make of it (as typed and with tokens empty).
+     */
+    @Test
+    public void noBodyItAcceptsHoldsScriptInAnyContext() {
+        final Random random = new Random(20261203L);
+        int accepted = 0;
+        for (int round = 0; round < 4000; round++) {
+            final StringBuilder body = new StringBuilder();
+            for (int part = 2 + random.nextInt(9); part > 0; part--) {
+                body.append(FUZZ.get(random.nextInt(FUZZ.size())));
+            }
+            if (TemplateScript.find(body.toString(), NONE).isEmpty()) {
+                accepted++;
+                assertNoScriptInAnyContext(body.toString());
+                assertNoScriptInAnyContext(body.toString().replace("{{t}}", ""));
+                // A TEXT value is only HTML-escaped: spaces and "=" come through as filled.
+                assertNoScriptInAnyContext(body.toString().replace("{{t}}", "x onclick=alert(1) "));
+            }
+        }
+        Assert.assertTrue(accepted > 200, "the fuzz must exercise accepted bodies too: " + accepted);
+    }
+
+    private static void assertNoScriptInAnyContext(final String body) {
+        final List<Element> parses = new ArrayList<>(Jsoup.parse(body).getAllElements());
+        for (final Element context : CONTEXTS) {
+            Parser.htmlParser().parseFragmentInput(body, context, "").stream().filter(Element.class::isInstance)
+                    .forEach(node -> parses.addAll(((Element) node).getAllElements()));
+        }
+        for (final Element element : parses) {
+            for (final Attribute attribute : element.attributes()) {
+                final String name = attribute.getKey().toLowerCase(Locale.ROOT);
+                final String value = attribute.getValue().replaceAll("[\\s\\x00-\\x20]", "")
+                        .toLowerCase(Locale.ROOT);
+                Assert.assertFalse(name.startsWith("on") || "srcdoc".equals(name)
+                        || value.contains("javascript:"), "accepted, yet <" + element.tagName() + " " + name
+                        + "=" + attribute.getValue() + "> in " + body);
+            }
+        }
     }
 
     /** A template's own link, picture and video placeholders, a checked length and a child's id may start one. */
@@ -171,6 +272,9 @@ public class TemplateScriptTest {
         Assert.assertEquals(TemplateScript.find(template).size(), 1, "rich text, cleaned but quoted, in a tag");
         template.setBody("<div title=\"{{child}}\">x</div>");
         Assert.assertEquals(TemplateScript.find(template).size(), 1, "a container's child, markup, in a tag");
+        template.setBody("<tr title=\"{{rich}}\"><td>y</td></tr>");
+        template.setPlaceholders(List.of(new Placeholder("rich", Placeholder.Type.RICH_TEXT, "Rich", null, false)));
+        Assert.assertFalse(TemplateScript.find(template).isEmpty(), "markup in a bare row the body's parse drops");
     }
 
     /** An email's addresses are Java's; but a first name is the person's own, so it may not go unquoted. */

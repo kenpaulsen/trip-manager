@@ -686,6 +686,13 @@ public class SitePageCommandsTest {
         assertTrue(editor.addPageIn(orgId, "Mission", "mission", null));
         assertTrue(webDev.addLinkIn(orgId, "Give", "https://example.org/give", null), "a web dev is an editor too");
         assertTrue(editor.addPageIn(orgId, "Staff", "staff", null));
+        // A privilege the organization grants is theirs to restrict a page to, though they see no People page.
+        assertTrue(editor.accessChoicesFor(orgId, null).contains("PRIVILEGE"));
+        assertTrue(editor.privilegeChoices(orgId, null).contains(PrivilegeCommands.PEOPLE_ADMIN));
+        assertTrue(editor.setAccess(orgId, "staff", "PRIVILEGE", PrivilegeCommands.PEOPLE_ADMIN));
+        assertEquals(editor.pageOf(orgId, "staff").privilege(), PrivilegeCommands.PEOPLE_ADMIN);
+        assertFalse(editor.setAccess(orgId, "staff", "PRIVILEGE", PrivilegeCommands.JS_WEB_DEV), "global: none");
+        assertTrue(foreign.privilegeChoices(orgId, null).isEmpty(), "another organization's editor gets no list");
         assertTrue(editor.setAccess(orgId, "staff", "ORG_ADMINS", null));
         assertTrue(names(editor.pagesOf(orgId)).containsAll(List.of("mission", "staff")));
         assertTrue(editor.canView(orgId, editor.pageOf(orgId, "staff")), "an admins-only page is the editor's too");

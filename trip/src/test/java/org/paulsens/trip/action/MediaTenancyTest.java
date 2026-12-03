@@ -298,6 +298,26 @@ public class MediaTenancyTest {
         Assert.assertFalse(onSite(ACME_SITE, () -> mediaAs(Person.Id.newInstance()).mayManage(acmes)), "nobody");
     }
 
+    /** An org's stylesheet rows are its web devs' alone: an Org Editor picks a sheet, never renames or deletes one. */
+    @Test
+    public void anOrgsStylesheetRowIsItsWebDevsAndNotItsEditors() {
+        final MediaItem sheet = new MediaItem("acme-sheet-x", "org/" + FakeData.ACME_ORG_ID + "/stylesheets/x.css",
+                "Sheet", "Page stylesheet", "text/css", 1L, null, 0, LocalDateTime.now(), "x", null, null,
+                FakeData.ACME_ORG_ID);
+        Assert.assertTrue(DAO.getInstance().saveMedia(sheet));
+        try {
+            final MediaCommands editor = mediaAs(TestCallers.grant(PrivilegeCommands.EDITOR, FakeData.ACME_ORG_ID));
+            final MediaCommands webDev = mediaAs(TestCallers.grant(PrivilegeCommands.WEBDEV, FakeData.ACME_ORG_ID));
+            Assert.assertFalse(onSite(ACME_SITE, () -> editor.mayManage(sheet)), "an Org Editor");
+            Assert.assertFalse(onSite(ACME_SITE, () -> editor.setHidden(sheet.getId(), true, "x")));
+            Assert.assertFalse(onSite(ACME_SITE, () -> editor.delete(sheet.getId(), "x")));
+            Assert.assertTrue(DAO.getInstance().getMedia(sheet.getId(), Cached.NO).isPresent(), "still there");
+            Assert.assertTrue(onSite(ACME_SITE, () -> webDev.mayManage(sheet)), "an Org Web Dev");
+        } finally {
+            DAO.getInstance().deleteMedia(sheet.getId());
+        }
+    }
+
     private static MediaCommands mediaAs(final Person.Id who) {
         final MediaCommands as = new MediaCommands();
         as.setCallerSource(() -> TestCallers.person(who));
