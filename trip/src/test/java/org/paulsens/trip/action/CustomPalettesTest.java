@@ -188,6 +188,38 @@ public class CustomPalettesTest {
         assertNull(create(foreign, "no-such-org", "blue"));
     }
 
+    /**
+     * The org's Org Web Dev manages its palettes too (2026-12, SITE_CONFIG), its Org Editor does not; and a web dev
+     * deleting the palette the site uses falls back exactly as an admin's delete does.
+     */
+    @Test
+    public void anOrgWebDevWritesPalettesAndAnOrgEditorDoesNot() throws Exception {
+        final Person admin = savedPerson();
+        final Organization org = orgWithAdmin(admin);
+        final String orgId = org.getId().getValue();
+        final Person.Id webDevId = TestCallers.grant(PrivilegeCommands.WEBDEV, orgId);
+        final Person.Id editorId = TestCallers.grant(PrivilegeCommands.EDITOR, orgId);
+        final CustomPalettes webDev = new CustomPalettes(() -> TestCallers.person(webDevId));
+        final CustomPalettes editor = new CustomPalettes(() -> TestCallers.person(editorId));
+
+        assertNull(create(editor, orgId, "blue"), "an Org Editor configures no site");
+        final String id = create(webDev, orgId, "blue");
+        assertNotNull(id);
+        final String lightJson = JSON.writeValueAsString(webDev.find(orgId, id).light());
+        assertTrue(webDev.save(orgId, id, "Our blue", lightJson, ""));
+        assertFalse(editor.save(orgId, id, "Mine now", lightJson, ""));
+        assertFalse(delete(editor, orgId, id));
+        assertEquals(reread(org).getAdminIds(), org.getAdminIds(), "a web dev's save carries only the site's fields");
+
+        final String setting = KnownSettings.SITE_THEME_PALETTE.getName();
+        final OrgCommands orgs = new OrgCommands(() -> TestCallers.person(webDevId));
+        assertTrue(orgs.saveOrgSettings(orgId, Map.of(setting, "custom:" + id)), "Appearance is a web dev's tab");
+        assertTrue(delete(webDev, orgId, id));
+        assertNull(reread(org).getCustomPalettes());
+        assertNull(reread(org).getSettingsOverrides().get(setting),
+                "the site falls back to the default: no override left naming a deleted palette");
+    }
+
     @Test
     public void theLimitHolds() throws Exception {
         final Person admin = savedPerson();

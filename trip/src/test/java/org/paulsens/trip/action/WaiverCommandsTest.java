@@ -7,13 +7,16 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.Cached;
+import org.paulsens.trip.content.PageHtml;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
+import org.paulsens.trip.model.AdminDocKind;
 import org.paulsens.trip.model.Language;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
@@ -46,6 +49,7 @@ public class WaiverCommandsTest {
     private String orgId;
     private String otherOrgId;
     private Person orgAdmin;
+    private Person docAdmin;
     private Person manager;
     private Person child;
     private Person stranger;
@@ -61,6 +65,10 @@ public class WaiverCommandsTest {
         orgAdmin = savedPerson("Olga", "Admin");
         assertTrue(orgs.addMember(orgId, orgAdmin.getId()));
         assertTrue(orgs.setOrgAdmin(orgId, orgAdmin.getId(), true));
+        // A plain member holding Documents Admin, through the real org grant path (the local fixture is Trinity).
+        docAdmin = savedPerson("Dora", "Documents");
+        assertTrue(orgs.addMember(orgId, docAdmin.getId()));
+        assertTrue(orgs.grantOrgPrivilege(orgId, docAdmin.getId(), PrivilegeCommands.DOC_ADMIN));
         manager = savedPerson("Ken", "Parent");
         child = savedPerson("Lucy", "Parent");
         stranger = savedPerson("Sam", "Stranger");
@@ -94,6 +102,11 @@ public class WaiverCommandsTest {
 
     private static Trip reread(final Trip trip) {
         return DAO.getInstance().getTrip(trip.getId(), Cached.NO).orElseThrow();
+    }
+
+    /** A caller source for a read that must consult no caller at all (the public policy pages). */
+    private static Caller noCaller() {
+        throw new AssertionError("the public read asked who is calling");
     }
 
     // ------------------------------------------------------------------ the org library
@@ -213,6 +226,120 @@ public class WaiverCommandsTest {
         assertEquals(refused.code(), WaiverCommands.Result.VALIDATION_FAILED, "the code the REST answer maps to 400");
         assertEquals(refused.message(), "The document is too large to save: shorten its text, or start a new"
                 + " document for the next version.");
+    }
+
+    // ------------------------------------------------------------------ Documents Admins and policy pages
+
+    @Test
+    public void aDocumentsAdminManagesTheirOwnOrgOnly() throws IOException {
+        final WaiverCommands docs = as(docAdmin);
+        assertFalse(new OrgCommands(() -> TestCallers.person(docAdmin.getId())).canManageOrg(orgId),
+                "the fixture is not an org admin");
+        assertTrue(docs.canManage(orgId));
+        assertFalse(docs.canManage(otherOrgId), "a Documents Admin of one org manages no other");
+        // The trip read behind the library's Trips count: open to the Documents Admin, the Trips page's still shut.
+        final Caller dora = TestCallers.person(docAdmin.getId());
+        assertEquals(OrgSet.one(orgId, dora, OrgSet.Need.DOCUMENTS).ids(), Set.of(orgId));
+        assertTrue(OrgSet.one(orgId, dora, OrgSet.Need.VIEW_TRIPS).isEmpty(), "not the Trips page's gate");
+        assertTrue(OrgSet.one(otherOrgId, dora, OrgSet.Need.DOCUMENTS).isEmpty());
+        assertTrue(OrgSet.one(orgId, TestCallers.person(stranger.getId()), OrgSet.Need.DOCUMENTS).isEmpty());
+        assertEquals(OrgSet.one(orgId, TestCallers.person(orgAdmin.getId()), OrgSet.Need.DOCUMENTS).ids(),
+                Set.of(orgId), "an org admin passes too");
+        final WaiverCommands.Result created = docs.createDocument(orgId, "Doc admin " + RandomData.genAlpha(5),
+                BODY, null);
+        assertTrue(created.ok(), created.message());
+        final WaiverDocument doc = created.document();
+        assertTrue(docs.documents(orgId).stream().anyMatch(d -> d.getId().equals(doc.getId())));
+        assertTrue(docs.publishVersion(orgId, doc.getId(), doc.getTitle(), "<p>v2</p>", null).ok());
+        assertTrue(docs.setRetired(orgId, doc.getId(), true).ok());
+        assertTrue(docs.setRetired(orgId, doc.getId(), false).ok());
+
+        final Trip trip = newTrip(orgId);
+        assertNull(siteAdmin().addToTrip(trip, doc.getId()));
+        assertEquals(docs.tripsUsing(orgId, doc.getId()), 1, "counted without the Trips page's gate");
+
+        assertTrue(docs.documents(otherOrgId).isEmpty());
+        assertEquals(docs.tripsUsing(otherOrgId, doc.getId()), 0);
+        assertEquals(docs.createDocument(otherOrgId, "T", BODY, null).code(), WaiverCommands.Result.NOT_ALLOWED);
+        assertEquals(docs.createDocument(otherOrgId, AdminDocKind.PRIVACY, null, BODY, null).code(),
+                WaiverCommands.Result.NOT_ALLOWED);
+        assertEquals(docs.createDocument(otherOrgId, "T", BODY, null).message(),
+                "Organization admin or Documents Admin required.");
+        assertNull(docs.policyDocument(otherOrgId, AdminDocKind.PRIVACY));
+    }
+
+    @Test
+    public void onePolicyDocumentPerKindAndNeverOnATrip() throws IOException {
+        final String org = new OrgCommands(TestCallers::siteAdmin)
+                .createOrganization("Policies " + RandomData.genAlpha(8), "POL", null).getId().getValue();
+        final WaiverCommands site = siteAdmin();
+        assertTrue(site.publishedPolicy(org, AdminDocKind.PRIVACY).isEmpty(), "none yet: the platform text only");
+        assertNull(site.policyHtml(org, AdminDocKind.PRIVACY));
+        assertNull(site.policyPublishedAt(org, AdminDocKind.PRIVACY));
+
+        final WaiverCommands.Result first = site.createDocument(org, AdminDocKind.PRIVACY, "Typed", BODY, null);
+        assertTrue(first.ok(), first.message());
+        final WaiverDocument privacy = first.document();
+        assertEquals(privacy.getKind(), AdminDocKind.PRIVACY);
+        assertEquals(privacy.getTitle(), "Privacy Policy", "the fixed title, whatever was typed");
+        final WaiverCommands.Result second = site.createDocument(org, AdminDocKind.PRIVACY, null, "<p>B</p>", null);
+        assertEquals(second.code(), WaiverCommands.Result.VALIDATION_FAILED, "one live document per policy kind");
+        assertEquals(second.message(),
+                "Your site already has its own text for this page (Privacy Policy): edit that one, or remove it"
+                        + " first.");
+        assertTrue(site.createDocument(org, AdminDocKind.TERMS, null, "<p>Terms</p>", null).ok(), "another kind");
+        final WaiverCommands.Result waiver = site.createDocument(org, "Waiver", BODY, null);
+        assertTrue(waiver.ok(), waiver.message());
+
+        assertTrue(site.publishVersion(org, privacy.getId(), "Renamed", "<p>v2</p>", null).ok());
+        final WaiverDocument v2 = site.document(org, privacy.getId());
+        assertEquals(v2.getTitle(), "Privacy Policy", "a policy document's title never changes");
+        assertEquals(v2.getCurrent().getTitle(), "Privacy Policy");
+        assertEquals(site.publishVersion(org, privacy.getId(), "Renamed", "<p>v2</p>", null).code(),
+                WaiverCommands.Result.VALIDATION_FAILED, "a new title alone is no change for a policy document");
+
+        // The library page's two groups and its policy rows.
+        assertEquals(site.tripDocuments(org).stream().map(WaiverDocument::getId).toList(),
+                List.of(waiver.document().getId()));
+        assertEquals(site.documents(org).size(), 3, "the REST list holds every kind");
+        assertEquals(site.policyDocument(org, AdminDocKind.PRIVACY).getId(), privacy.getId());
+        assertNull(site.policyDocument(org, AdminDocKind.SUPPORT));
+        assertNull(site.policyDocument(org, AdminDocKind.TRIP));
+        assertNull(as(stranger).policyDocument(org, AdminDocKind.PRIVACY), "gated like the library");
+        assertEquals(site.getPolicyKinds(), List.of(AdminDocKind.PRIVACY, AdminDocKind.TERMS, AdminDocKind.SUPPORT));
+        assertEquals(site.policyTitle(AdminDocKind.TERMS), "Terms of Use");
+        assertEquals(site.policyTitle(AdminDocKind.SUPPORT), "Support");
+        assertNull(site.policyTitle(AdminDocKind.TRIP));
+        assertNull(site.policyTitle(null));
+
+        // The public read: the newest version, through no caller at all.
+        final WaiverCommands anonymous = new WaiverCommands(WaiverCommandsTest::noCaller);
+        assertEquals(anonymous.publishedPolicy(org, AdminDocKind.PRIVACY).orElseThrow().getNumber(), 2);
+        assertEquals(anonymous.policyHtml(org, AdminDocKind.PRIVACY), PageHtml.clean("<p>v2</p>"));
+        assertEquals(anonymous.policyPublishedAt(org, AdminDocKind.PRIVACY), v2.getCurrent().getPublishedAt());
+        assertTrue(anonymous.publishedPolicy(org, AdminDocKind.SUPPORT).isEmpty());
+        assertTrue(anonymous.publishedPolicy(org, AdminDocKind.TRIP).isEmpty(), "a trip document is no page text");
+        assertTrue(anonymous.publishedPolicy(org, null).isEmpty());
+        assertTrue(anonymous.publishedPolicy(null, AdminDocKind.PRIVACY).isEmpty());
+        assertTrue(anonymous.publishedPolicy(otherOrgId, AdminDocKind.PRIVACY).isEmpty(), "never another org's");
+
+        // Only TRIP documents reach a trip, by every path.
+        final Trip trip = newTrip(org);
+        assertEquals(site.choicesForTrip(trip).stream().map(WaiverDocument::getId).toList(),
+                List.of(waiver.document().getId()));
+        assertEquals(site.addToTrip(trip, privacy.getId()), "That document is not available for this trip.");
+        assertEquals(site.replacePins(trip, List.of(TripWaiver.builder().waiverId(privacy.getId()).version(1)
+                .build())), "Unknown document or version: " + privacy.getId() + " v1.");
+        assertEquals(site.moveVersion(trip, privacy.getId(), 1, true), "That version is not available.");
+        assertTrue(reread(trip).getWaivers().isEmpty());
+
+        // Removing it is a retire: the page shows the platform text again, and a new one may be added; the old
+        // one cannot then be restored beside it.
+        assertTrue(site.setRetired(org, privacy.getId(), true).ok());
+        assertTrue(anonymous.publishedPolicy(org, AdminDocKind.PRIVACY).isEmpty());
+        assertTrue(site.createDocument(org, AdminDocKind.PRIVACY, null, "<p>New</p>", null).ok());
+        assertEquals(site.setRetired(org, privacy.getId(), false).code(), WaiverCommands.Result.VALIDATION_FAILED);
+        assertEquals(anonymous.publishedPolicy(org, AdminDocKind.PRIVACY).orElseThrow().getBodyHtml(), "<p>New</p>");
     }
 
     // ------------------------------------------------------------------ trip pins
@@ -500,11 +627,23 @@ public class WaiverCommandsTest {
     public void thePageWrappersSaveAndRefuse() throws IOException {
         final WaiverCommands admin = as(orgAdmin);
         final String title = "Page " + RandomData.genAlpha(5);
-        final String id = admin.saveFromPage(orgId, null, title, BODY, null);
+        final String id = admin.saveFromPage(orgId, null, null, title, BODY, null);
         assertNotNull(id, "a blank id creates");
-        assertNotNull(admin.saveFromPage(orgId, id, title, "<p>v2</p>", "edit"), "an id publishes the next version");
+        assertEquals(admin.document(orgId, id).getKind(), AdminDocKind.TRIP, "a blank kind is a trip document");
+        assertNotNull(admin.saveFromPage(orgId, id, "TRIP", title, "<p>v2</p>", "edit"),
+                "an id publishes the next version");
         assertEquals(admin.document(orgId, id).getCurrentNumber(), 2);
-        assertNull(admin.saveFromPage(orgId, id, " ", BODY, null), "a refusal answers null");
+        assertNull(admin.saveFromPage(orgId, id, null, " ", BODY, null), "a refusal answers null");
+        assertNull(admin.saveFromPage(orgId, null, "BOGUS", title, BODY, null), "an unknown kind is refused");
+        final String support = admin.saveFromPage(orgId, null, "SUPPORT", null, BODY, null);
+        assertNotNull(support, "a policy kind needs no typed title");
+        assertEquals(admin.document(orgId, support).getKind(), AdminDocKind.SUPPORT);
+        assertNotNull(admin.saveFromPage(orgId, support, "SUPPORT", null, "<p>More help</p>", null));
+        admin.retireFromPage(orgId, support, true);
+        assertTrue(admin.document(orgId, support).isRetired(), "a policy row's Remove retires it");
+        admin.retireFromPage(orgId, support, false);
+        assertFalse(admin.document(orgId, support).isRetired());
+        admin.retireFromPage(orgId, support, true);
         admin.retireFromPage(orgId, id, true);
         assertTrue(admin.document(orgId, id).isRetired());
         admin.retireFromPage(orgId, id, false);

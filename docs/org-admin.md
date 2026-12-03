@@ -15,24 +15,25 @@ has no role or privilege row, so these pages gate themselves in `initPage`, NOT 
 | Page | View gate (`OrgCommands`) | Mutations |
 |------|---------------------------|-----------|
 | `orgSettings.jsf` (hub) | `canViewOrgHub` -- admin OR any org-scoped privilege here | -- (cards render per-permission) |
-| `orgConfig.jsf` (Organization Settings, tabbed) | `canManageOrg` | per tab: `saveOrgProfile` (Profile; **the name included**; its contact name and phone go through `saveOrgSettings`), `saveOrgMailDomains` (Email), `saveOrgSettings` (Home page, Trips & money, Chat, Appearance), `setGrantablePrivileges` (Privileges, site admins only) |
+| `orgConfig.jsf` (Organization Settings, tabbed) | `siteRoles.canConfigureSite` -- admin OR Org Web Dev (who sees Profile, Appearance, Home page, Chat, Email only) | per tab: `saveOrgProfile` (Profile; **the name included**; its contact name and phone go through `saveOrgSettings`), `saveOrgMailDomains` (Email), `saveOrgSettings` (Home page, Trips & money, Chat, Appearance), `setGrantablePrivileges` (Privileges, site admins only) |
 | `orgTrips.jsf` | `canViewOrgTrips` -- admin OR `addTrip@org` OR `addConference@org` | New Trip: `canCreateTripFor`; New Conference: `canCreateConferenceFor` |
 | `orgPeople.jsf` | `canViewOrgPeople` -- admin OR `peopleAdmin@org` | **org admins only** (all of them) |
 | `orgProcessors.jsf` | `canManageOrg` | `canManageOrg` |
-| `orgWaivers.jsf` | `canManageOrg` | the org's trip documents ("waivers"): create, publish the next version, retire (`docs/waivers.md`) |
+| `orgWaivers.jsf` (Administrative Documents) | `waiver.canManage` -- admin OR `docAdmin@org` | the org's trip documents ("waivers") and its additions to the Privacy, Terms and Support pages: create, publish the next version, retire (`docs/waivers.md`) |
+| `orgPages.jsf` (Editable Pages) | `siteRoles.canEditSitePages` -- admin OR Org Editor | the menu list (`OrgSaveScope.SITE_PAGES`) |
 
 **The hub is two labeled groups (2026-10-29).** "Run this organization": Trips, People, Trip Documents, Lodging,
-Media (`canViewOrgMedia`: site admins, global or org-scoped `mediaAdmin` -- NOT org admins as such; links to
+Media (`canViewOrgMedia`: site admins, global `mediaAdmin` or the org's Org Editors -- NOT org admins as such; links to
 `{site.hostFor(org)}/admin/media.jsf`, the library being host-scoped) and Audit Trail
 (`auditView.canView(org)`; `audit.jsf?orgId=`, org-keyed so it reads from any host) and Metrics (site admins,
 `metrics.hubUrl`: the org site's `metrics` Editable Page, `docs/metrics.md`). "Set up this
 organization": **Organization Settings** (`orgConfig.jsf`, one card for every setting), Payment Processors and
 Content Templates (`templates.jsf?orgId=`). The Content Templates card is gated exactly as the page is,
-`priv.checkHere('contentAdmin', …)`: it used to be offered to every org admin, and the page then bounced one
-without the grant straight home (template bodies are raw HTML, so an org admin is deliberately NOT admitted
-as such; grant Content Editor on People). The Profile, Appearance and site-admin Privileges cards are gone,
-folded into the settings page. There is no "Organization Site" card: the site's own address is a link on the
-Profile tab, beside the subdomain field that decides it.
+`siteRoles.webDevHere() or siteRoles.emailAdminHere()`: it used to be offered to every org admin, and the page then
+bounced one without the grant straight home (template bodies are raw HTML, so an org admin is deliberately NOT
+admitted as such; grant Org Web Dev, or Email Admin for the email templates, on People). The Profile, Appearance and
+site-admin Privileges cards are gone, folded into the settings page. There is no "Organization Site" card: the
+site's own address is a link on the Profile tab, beside the subdomain field that decides it.
 
 **One settings page, tabbed by topic (2026-10-29).** The old pages split settings by where they are STORED
 (the org row, the override map, the Branding defs), so contact email sat on Profile while contact name and
@@ -102,9 +103,9 @@ Privileges page once verified:
 | `peopleAdmin` | People pages + Manage People for that org's people only; family admin ops over them |
 | `addTrip` | Creating trips belonging to that org (page and `POST /api/trips` use the same rule) |
 | `addConference` | Creating CONFERENCES for that org, and making or unmaking one; org admins are NOT implied, and the org's allow-list must offer it at use (`docs/conference.md`, "Access"); chip name "Create Conferences" |
-| `emailAdmin` | Mail-merge bounded to that org's members + its trips' rosters (`MailMerge.send`) |
+| `emailAdmin` | Mail-merge bounded to that org's members + its trips' rosters (`MailMerge.send`), and that org's email templates (2026-12) |
 | `paymentsAdmin` | The trip editor's Payment Settings row for that org's trips, and the payment page's sandbox toggle (`PaymentCommands.isPaymentsAdmin`) |
-| `contentAdmin`, `mediaAdmin` | That org's own site: its page, templates, media library (also global; see "Org-site editors") |
+| `editor`, `webdev`, `docAdmin` | That org's own site and documents: Org Editor, Org Web Dev, Documents Admin (see "Org-site roles"; they replaced the org-scoped `contentAdmin`/`mediaAdmin`, which are global-only now) |
 | `auditAdmin` | That org's own audit trail -- its site's view and its Dashboard card (also global: every trail); chip name "Audit Viewer" |
 | `viewFinances` | Read-only finances of that org's TRIPS: the money pages and the planning money (see "Finance viewers" below); chip name "Finance Viewer". Migrated 2026-11, NOT global, and the one org-scoped base that does not open the Dashboard |
 
@@ -277,7 +278,7 @@ looking up registrants and tickets and checking people in, nothing else. An org 
 it before it can be granted. The trip editor offers it on conferences only (`OrgCommands.offeredOn`).
 
 `tripMgr@trip` also edits that trip's public CONFERENCE page (`page:trip:{id}:home`, `docs/conference.md`), the
-one trip role that edits content; the trip's org's `contentAdmin` edits it too (below).
+one trip role that edits content; the trip's org's Org Editors edit it too (below).
 
 A hotel's OWN staff are not a trip role at all since 2026-10-25: they are **Hotel Operators**
 (`accommodationAdmin` scoped to the hotel's UUID), granted on the hotel page's "Hotel operators" roster and
@@ -640,7 +641,7 @@ no script, no DNS step, no deploy (wildcard DNS and the wildcard certificate alr
 - **The platform organization (2026-09-02).** The product's own site (`unitetrip.com` and `www.unitetrip.com`) is the
   site of whichever organization holds the slug `www` (`Organization.PLATFORM_SLUG`; `www` is no longer reserved,
   uniqueness keeps a second claim out; a site admin creates the org through the Organizations page like any other and
-  assigns the slug). `SiteIndex` resolves the apex and www to that org, so its Appearance settings, `contentAdmin@org`
+  assigns the slug). `SiteIndex` resolves the apex and www to that org, so its Appearance settings, its Org
   editors, media library, dashboard and audit trail are the ordinary org machinery; `SiteContext.isMarketing()` stays
   true there (`isPlatformOrg()`) for the marketing-only rules: no auto-join on signup, no Trips menu, a Help menu only
   once it holds something and never Make Payment ("Editable Pages" below), the mark links home, full-width layout
@@ -656,11 +657,11 @@ no script, no DNS step, no deploy (wildcard DNS and the wildcard certificate alr
   `GET /api/media/slots/{slot}` refuses a chat album (404) unless the caller is on the trip or the trip is
   publicly listed on that site. An org's uploads are stored under `org/{orgUUID}/…`, so two orgs' (or an
   org's and the shared site's) `background.jpg` are different objects -- the key layout and the write rule
-  are under "Media" in "Org-site editors" below.
+  are under "Media" in "Org-site roles" below.
 - **Local fixtures**: CFPW has NO slug (shared-tier, as in production); Acme (`acme.localhost`) and Beta
   Corp (`beta.localhost`, `FakeData.BETA_ORG_ID`) are the two hosted orgs with members (Gamma Guild,
   `gamma.localhost`, is a third with none: the menu-tree fixture); `fake-acme-doc` is Acme's
-  library document; Matt (user6) is Acme's SITE editor (`contentAdmin`+`mediaAdmin` scoped to Acme) and
+  library document; Matt (user6) is Acme's Org Web Dev (`webdev` scoped to Acme, so also its Org Editor) and
   Kevin (user3) its org admin WITHOUT the grant. `OwnedFixturePolicyIT` ratchets which webtests may
   reference the seeded orgs.
 
@@ -770,11 +771,12 @@ without both handlers; `SitePageRoutingPwIT` (webtests) and `TripViewHandlerTest
   ones to already seeded sites, listing an entry left with the English title on a non-English site. The content
   is English only: a seeded `@es` / `@hr` version would keep outranking the org's later rewrite of the English
   page for those readers (`PageVersions.resolve` serves any version with rows).
-- **The menu is the org admins'** (`admin/orgPages.xhtml`, "Menus & Pages", a hub card and a link on the settings
-  page's Home tab; `SitePageCommands` as `#{orgPages}`). The page is a replica of the site's menu beside one
+- **The menu is the org admins' and its Org Editors'** (`admin/orgPages.xhtml`, "Menus & Pages", a hub card and a
+  link on the settings page's Home tab; `SitePageCommands` as `#{orgPages}`, gated by `OrgSaveScope.SITE_PAGES`). The
+  page is a replica of the site's menu beside one
   settings panel ("The Menus & Pages page" below); every change is stored as it is made, so every click
   changes what visitors see. **The words are a content editor's**: a page is
-  edited in place on the org's site, the ordinary privilege-only edit mode (`contentAdmin` for the org, the
+  edited in place on the org's site, the ordinary privilege-only edit mode (Org Editor for the org, the
   gate `ContentCommands.canEdit`), and the admin page says which the viewer has. The View/Edit link to the org's
   own site is built from the org in hand by `SiteCommands.orgSiteRoot(org, request)`, so a localhost admin
   page links to `{slug}.localhost`.
@@ -805,9 +807,9 @@ without both handlers; `SitePageRoutingPwIT` (webtests) and `TripViewHandlerTest
 - The shared sites keep their hand-written pages and literal menus, with the two rules below.
 - **Who can see a page** (`SitePage.access`, 2026-11-24): Everyone (every page stored before the gate, which
   stores nothing), Anyone with an account (ANY account: someone from another organization, or anyone who signs up
-  on the spot; the label says so, and private content belongs one level up), This organization's admins
-  (`OrgCommands.canManageOrg`, so site admins too), or Site admins only. ONE rule, `SitePageCommands.canView`, read by
-  the page host and the menu: `page.xhtml` chooses its composition through `orgPages.hostFor`, which answers
+  on the spot; the label says so, and private content belongs one level up), This organization's admins and Org
+  Editors (`OrgSaveScope.SITE_PAGES`, so site admins too), or Site admins only. ONE rule, `SitePageCommands.canView`,
+  read by the page host and the menu: `page.xhtml` chooses its composition through `orgPages.hostFor`, which answers
   `WEB-INF/pageRefused.xhtml` for a reader the page excludes (a visitor is sent to sign in and back, a signed-in reader
   home with the reason, before any content is read; transient, so an anonymous refusal mints no session), and the menu
   lists only pages its reader may open. A stored name a newer build wrote reads as Site admins only: an unknown gate
@@ -830,8 +832,8 @@ without both handlers; `SitePageRoutingPwIT` (webtests) and `TripViewHandlerTest
   ui:param `mainTemplate` already honors). The choice is made ON the page: the "Page sidebar" menu in its
   bottom-right toolbar (`WEB-INF/contentPage.xhtml`, `sidebarMenu`) offers the organization's default (naming
   what it is now), Show and Hide, marks the one in force and calls `setSidebar` with the page's name, then
-  reloads the page, whose layout is built with it. It shows for whoever `setSidebar` answers, the org's admins
-  (`org.canManageOrg`), content editors or not, and an organization that forces the sidebar off gets a note
+  reloads the page, whose layout is built with it. It shows for whoever `setSidebar` answers, the org's admins and
+  Org Editors (`siteRoles.canEditSitePages`), and an organization that forces the sidebar off gets a note
   there instead (`sidebarForced`). `PageSidebarPwIT` holds it. The metrics dashboard starts hidden.
 - **A redirecting page says so to whoever passes the redirect.** A content editor or an org admin who opens
   such a page's own content (`edit=true`, below under "Redirects") gets a note above it, `redirectNote` in
@@ -925,7 +927,7 @@ admin page (Menus & Pages) edits it through the writes by name below. The comman
   `canHold`, `addTargetOf`, `isStranded`, `inMenu`, `absentReason`, `redirectPages`, `moveTargets`,
   `canMoveToTop`, `canMoveBy`, `moveRefusal`, `suggestName`, and the menu or page that `pathLabel`,
   `redirectLabel` and `redirectBroken` look up, all read through `adminTree(orgId)`: the tree
-  for a caller who may manage THAT organization (`OrgCommands.canManageOrg`), no row for anyone else,
+  for a caller who may manage THAT organization's pages (`OrgSaveScope.SITE_PAGES`), no row for anyone else,
   whatever id the page hands in. Never route a reader's path through it: the menu (`getMenuTop`,
   `menuChildren`, `hrefOf`, `titleOf`, `labelOf`), the page host (`currentPage`, `hostFor`, `canView`) and
   the sidebar rule (`showSidebar`, `sidebarFor`) read the tree directly, for anonymous readers too. `pagesOf`
@@ -1097,21 +1099,43 @@ the trip) both call, so no route can send a visitor somewhere the other would no
 Guarded by `SharedSiteRegisterTargetPwIT` (each target as the anonymous landing page renders it, the
 registered visitor's chip, the radio's disabled states) and the unit tests on `publicTripUrl`.
 
-## Org-site editors: `contentAdmin@org` / `mediaAdmin@org` (privilege-only, 2026-09)
+## Org-site roles: Org Editor, Org Web Dev, Documents Admin, JS Web Dev (2026-12)
 
-Editing an organization's site is a PRIVILEGE, never a consequence of being its admin (user decision).
-`contentAdmin` and `mediaAdmin` are now in `ORG_SCOPED_BASES` as well as `GLOBAL_BASES`: the global row
-edits every site, the org-scoped row (stored id = base + the org UUID, granted on the org People page
-like any other org grant and bounded by the org's allow-list) edits that ONE org's own site:
+Editing an organization's site is a PRIVILEGE, never a consequence of being its admin (user decision 2026-09). On
+2026-12-02 the owner replaced the org-scoped `contentAdmin` / `mediaAdmin` with risk-tiered roles (the migration is
+`docs/migrations/org-editor-privs.md`; a leftover org-scoped `contentAdmin`/`mediaAdmin` row grants nothing, and the
+GLOBAL rows still edit the shared site):
+
+| Base | Label | Scope | Grants |
+|---|---|---|---|
+| `editor` | Org Editor | org | page text with the templates the org has, the media library, its trips' photo albums, copying trip photos into the library, the Editable Pages list (and choosing a page's existing stylesheet), a container's Allowed items |
+| `webdev` | Org Web Dev | org | everything `editor` has, plus the org's page templates, its stylesheets, and the Profile, Appearance, Home page, Chat and Email tabs of Organization Settings |
+| `docAdmin` | Documents Admin | org | Administrative Documents (`docs/waivers.md`); the org's admins manage it too |
+| `jsWebDev` | JS Web Dev | GLOBAL, site admins grant | saving script in a template they may already author (`content/TemplateScript`) |
+| `emailAdmin` | Email Admin | org | (existing) also the org's EMAIL templates; a shared email template is a site admin's alone |
+
+`webdev` implies `editor` in ONE place, `PrivilegeCommands.ORG_EDITOR_BASES` (read by `Caller.isOrgEditor` and
+`PrivilegeCommands.isOrgEditor`). The doors pages ask are `OrgSiteRoles` (EL `siteRoles`). A role's write to the
+organization's row goes through `OrgSaveScope`: `SITE_CONFIG` (web dev) and `SITE_PAGES` (editor) start from an
+uncached read of the stored row and carry over ONLY their own fields, so an admin list, the allow-list, a processor,
+the Shared sites consent (Discover), or a field added later can never ride along; the org's admins save the whole
+row as before (`OrgCommands.saveOrganization`). `saveOrgSettings` admits a web dev only for the keys
+`OrgSettingsTabs.webDevMayWrite` names; the Trips & money and Privileges tabs are built (`c:if`) for admins only, and
+`?tab=` counts only the tabs shown (`OrgSettingsTabs.indexOf(key, admin)`). Container Editors chips are site admins'
+alone (2026-12-02: the shared privileges are being phased out).
+
+The sections below say how a section, a template and media find their organization; read "`editor`" wherever an
+older line says the org-scoped `contentAdmin` or `mediaAdmin`.
 
 - **Content** (`ContentCommands.canEdit/mayEdit`): the org of a section is derived from the SECTION --
   `OrgPageBootstrap.orgOf(pageKey)`, or for a container's children the container row's page -- never
   from the request's host, so a forged section cannot become editable and an org grant provably never
   reaches `page:trip-index`, `page:unitetrip-home` or another org's page. A conference's trip page
-  (`page:trip:{id}:home`) belongs to the TRIP's org, resolved from the trip. Container config fields
-  (editor-privilege chips, child allow-lists) stay global-`contentAdmin`-only, and the chips themselves
-  are global privilege names (an org-scoped chip is a deliberate non-feature for now).
-- **Trip page stylesheets** (`TripStylesheets.canEdit`, 2026-11): the org's admins AND its `mediaAdmin` holders
+  (`page:trip:{id}:home`) belongs to the TRIP's org, resolved from the trip. Container config: the
+  editor-privilege chips are site admins' alone (they name global privileges; an org-scoped chip is a deliberate
+  non-feature), the child allow-list (Allowed items) a site admin's or the section org's Org Editor's.
+- **Trip page stylesheets** (`TripStylesheets.canEdit`, 2026-11): the org's admins AND its Org Web Devs (2026-12; they
+  were its `mediaAdmin` holders)
   create, edit and rename the org's trip page stylesheets (`text/css` library rows under
   `org/{orgId}/stylesheets/`), from the trip editor's Trip Page dialog; a trip manager only picks one. Unlike the
   library itself, org admins are included here: a stylesheet restyles the org's own trip pages and nothing else
@@ -1225,7 +1249,8 @@ no host and must name the organization explicitly -- `ConfigCommands.getString(d
 `OrgCommands.effectiveSetting(def, orgId)` -- deriving it from the entity in hand (trip → org), never from
 a session. `ConfigCommands.siteString(def)` is the site rung alone, whatever host the request is on.
 
-The editor: `admin/orgConfig.jsf?orgId=…` (hub card "Organization Settings"; `canManageOrg`), tabbed by topic since
+The editor: `admin/orgConfig.jsf?orgId=…` (hub card "Organization Settings"; admins, and Org Web Devs for five of the
+tabs: "Org-site roles"), tabbed by topic since
 2026-10-29 ("The hub and its pages" has the tabs). The Home page, Trips & money and Chat tabs render their settings as
 generic rows (one shared include, `WEB-INF/orgSettingRows.xhtml`) with the site's value as the placeholder ("Inherit
 (...)" for booleans), blank = inherit; the Profile tab shows the same rows for contact name and phone under its own

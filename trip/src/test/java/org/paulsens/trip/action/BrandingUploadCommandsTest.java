@@ -44,6 +44,8 @@ public class BrandingUploadCommandsTest {
 
     private Caller caller;
     private boolean manageable;
+    /** Whether the org bean's caller is the organization's Org Web Dev (2026-12: they manage its branding too). */
+    private boolean webDev;
     private OrgCommands orgs;
     private BrandCommands brand;
     private BrandingPhotos photos;
@@ -57,10 +59,18 @@ public class BrandingUploadCommandsTest {
         published.clear();
         outcomes.clear();
         manageable = true;
+        webDev = false;
         caller = new Caller(Person.Id.newInstance(), true, AuditActor.from(null), new PrivilegeCommands());
 
         orgs = Mockito.mock(OrgCommands.class);
         Mockito.when(orgs.canManageOrg(ArgumentMatchers.anyString())).thenAnswer(call -> manageable);
+        // OrgSaveScope.SITE_CONFIG asks the org bean's caller whether they are its web dev. A new Caller per ask,
+        // because a Caller remembers its answers and a test flips webDev midway.
+        final Person.Id orgCallerId = Person.Id.newInstance();
+        final PrivilegeCommands orgCallerPrivs = TestCallers.grantsNothing();
+        Mockito.when(orgCallerPrivs.check(PrivilegeCommands.WEBDEV, ORG, orgCallerId)).thenAnswer(call -> webDev);
+        Mockito.when(orgs.caller()).thenAnswer(
+                call -> new Caller(orgCallerId, false, AuditActor.from(null), orgCallerPrivs));
 
         final MediaCommands media = Mockito.mock(MediaCommands.class);
         Mockito.when(media.isUploadEnabled()).thenReturn(false);
@@ -68,7 +78,7 @@ public class BrandingUploadCommandsTest {
         photos = new BrandingPhotos() {
             @Override
             protected boolean mayManage(final String orgId) {
-                return manageable;
+                return OrgSaveScope.SITE_CONFIG.allows(orgs, orgId);
             }
         };
         set(BrandingPhotos.class, photos, "media", media);
@@ -309,6 +319,27 @@ public class BrandingUploadCommandsTest {
         manageable = false;
         Assert.assertFalse(bean.applyCrop(null), "authorization is per call, never inherited from the dialog");
         Assert.assertTrue(photos.history("any", "logo").isEmpty());
+    }
+
+    /** The organization's Org Web Dev manages its branding like its admins (SITE_CONFIG); nobody else does. */
+    @Test
+    public void anOrgWebDevMayUploadAndConfirmAndNobodyElseMay() {
+        manageable = false;
+        webDev = true;
+        upload("logo", 1400, 1000);
+        Assert.assertTrue(bean.isUploadPending(), "a web dev opens the dialog and parks an upload");
+        bean.confirmFullPhoto();
+        Assert.assertEquals(photos.history(ORG, "logo").size(), 1, "and confirms it");
+        final String key = photos.history(ORG, "logo").getFirst().key();
+        Assert.assertTrue(bean.useVersion(ORG, key));
+
+        webDev = false;
+        upload("logo", 800, 600);
+        Assert.assertFalse(bean.isUploadPending(), "neither an admin nor a web dev: nothing armed");
+        Assert.assertFalse(bean.useVersion(ORG, key));
+        Assert.assertTrue(photos.history(ORG, "logo").isEmpty(), "nor may they list the versions");
+        webDev = true;
+        Assert.assertEquals(photos.history(ORG, "logo").size(), 1, "nothing was stored by the refusals");
     }
 
     @Test

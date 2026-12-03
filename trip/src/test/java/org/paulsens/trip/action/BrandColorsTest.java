@@ -99,6 +99,27 @@ public class BrandColorsTest {
         assertEquals(commandsFor(admin).listFor(orgId).get(0).name(), "Navy");
     }
 
+    /** The org's Org Web Dev writes its colors too (2026-12, SITE_CONFIG); its Org Editor does not. */
+    @Test
+    public void anOrgWebDevMayWriteAndAnOrgEditorMayNot() throws IOException {
+        final Person admin = savedPerson();
+        final Organization org = orgWithAdmin(admin);
+        final String orgId = org.getId().getValue();
+        final Person.Id webDevId = TestCallers.grant(PrivilegeCommands.WEBDEV, orgId);
+        final Person.Id editorId = TestCallers.grant(PrivilegeCommands.EDITOR, orgId);
+        final BrandColors webDev = new BrandColors(() -> TestCallers.person(webDevId));
+        final BrandColors editor = new BrandColors(() -> TestCallers.person(editorId));
+        assertTrue(webDev.canAdd(orgId));
+        assertTrue(webDev.save(orgId, "", "Navy", "#123456", ""));
+        final String id = webDev.listFor(orgId).get(0).id();
+        assertTrue(webDev.save(orgId, id, "Deep navy", "#123456", ""));
+        assertFalse(editor.save(orgId, "", "Mine", "#000000", ""), "an Org Editor configures no site");
+        assertFalse(editor.delete(orgId, id));
+        assertEquals(reread(orgId).getAdminIds(), org.getAdminIds(), "a web dev's save carries only the colors");
+        assertTrue(webDev.delete(orgId, id));
+        assertEquals(webDev.listFor(orgId), List.of());
+    }
+
     @Test
     public void aRowWrittenByHandIsScreened() {
         final Organization org = new Organization();

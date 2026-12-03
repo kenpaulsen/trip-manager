@@ -273,6 +273,37 @@ public class MediaTenancyTest {
         Assert.assertTrue(DAO.getInstance().deleteMedia("receipt-x"));
     }
 
+    /**
+     * The caller half of the write rule for an organization's own people: its Org Editors ({@code editor}, and
+     * {@code webdev}, which implies it) manage its rows and upload on its own site; another organization's editor
+     * manages none of them, and an org role uploads nowhere but on its org's site.
+     */
+    @Test
+    public void anOrgsEditorsManageItsLibraryOnItsSiteAndAnotherOrgsEditorDoesNot() {
+        final MediaItem acmes = DAO.getInstance().getMedia("fake-acme-doc", Cached.NO).orElseThrow();
+        final Person.Id editor = TestCallers.grant(PrivilegeCommands.EDITOR, FakeData.ACME_ORG_ID);
+        final Person.Id webDev = TestCallers.grant(PrivilegeCommands.WEBDEV, FakeData.ACME_ORG_ID);
+        final Person.Id betaEditor = TestCallers.grant(PrivilegeCommands.EDITOR, FakeData.BETA_ORG_ID);
+        for (final Person.Id acmeRole : List.of(editor, webDev)) {
+            final MediaCommands as = mediaAs(acmeRole);
+            Assert.assertTrue(onSite(ACME_SITE, () -> as.mayManage(acmes)), acmeRole.getValue());
+            Assert.assertTrue(onSite(ACME_SITE, as::mayUploadHere), acmeRole.getValue());
+            Assert.assertFalse(as.mayUploadHere(), "the shared site: an org role counts for nothing there");
+            Assert.assertFalse(onSite(BETA_SITE, as::mayUploadHere), "nor on another org's site");
+        }
+        final MediaCommands beta = mediaAs(betaEditor);
+        Assert.assertFalse(onSite(ACME_SITE, () -> beta.mayManage(acmes)), "another organization's editor");
+        Assert.assertFalse(onSite(ACME_SITE, beta::mayUploadHere));
+        Assert.assertTrue(onSite(BETA_SITE, beta::mayUploadHere), "...who uploads on their own org's site");
+        Assert.assertFalse(onSite(ACME_SITE, () -> mediaAs(Person.Id.newInstance()).mayManage(acmes)), "nobody");
+    }
+
+    private static MediaCommands mediaAs(final Person.Id who) {
+        final MediaCommands as = new MediaCommands();
+        as.setCallerSource(() -> TestCallers.person(who));
+        return as;
+    }
+
     /** Void, not void: {@link #onSite} runs a {@code CallableOp}, which must answer a value. */
     private Void refuseEveryAcmeWrite(final MediaItem acmes, final SiteContext elsewhere) {
         Assert.assertFalse(media.mayManage(acmes), elsewhere.toString());
@@ -372,17 +403,20 @@ public class MediaTenancyTest {
         final Person.Id acmeEditor = Person.Id.newInstance();
         final Person.Id betaEditor = Person.Id.newInstance();
         final Person.Id tripManager = Person.Id.newInstance();
-        Assert.assertTrue(priv.savePrivilege(priv.getOrCreate(PrivilegeCommands.MEDIA_ADMIN, FakeData.ACME_ORG_ID,
+        Assert.assertTrue(priv.savePrivilege(priv.getOrCreate(PrivilegeCommands.EDITOR, FakeData.ACME_ORG_ID,
                 "m").withNewPerson(acmeEditor), null));
-        Assert.assertTrue(priv.savePrivilege(priv.getOrCreate(PrivilegeCommands.MEDIA_ADMIN, FakeData.BETA_ORG_ID,
+        Assert.assertTrue(priv.savePrivilege(priv.getOrCreate(PrivilegeCommands.EDITOR, FakeData.BETA_ORG_ID,
                 "m").withNewPerson(betaEditor), null));
+        final Person.Id acmeWebDev = TestCallers.grant(PrivilegeCommands.WEBDEV, FakeData.ACME_ORG_ID);
         Assert.assertTrue(priv.savePrivilege(priv.getOrCreate(PrivilegeCommands.TRIP_MGR, acmeTrip.getId(), "m")
                 .withNewPerson(tripManager), null));
         Assert.assertTrue(MediaCommands.managesAlbum(TestCallers.siteAdmin(), acmeTrip));
         Assert.assertTrue(MediaCommands.managesAlbum(TestCallers.person(acmeEditor), acmeTrip));
+        Assert.assertTrue(MediaCommands.managesAlbum(TestCallers.person(acmeWebDev), acmeTrip),
+                "a web dev is an Org Editor too");
         Assert.assertTrue(MediaCommands.managesAlbum(TestCallers.person(tripManager), acmeTrip));
         Assert.assertFalse(MediaCommands.managesAlbum(TestCallers.person(betaEditor), acmeTrip),
-                "another organization's media editor is nobody on this trip's album");
+                "another organization's editor is nobody on this trip's album");
         Assert.assertFalse(MediaCommands.managesAlbum(TestCallers.person(Person.Id.newInstance()), acmeTrip));
         Assert.assertFalse(MediaCommands.managesAlbum(null, acmeTrip));
         Assert.assertFalse(MediaCommands.managesAlbum(TestCallers.siteAdmin(), null));

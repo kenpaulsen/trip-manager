@@ -69,8 +69,8 @@ public class TripPageTest {
         other = conferenceTrip("Other Conference");
         priv.savePrivilege(priv.createPrivilege(PrivilegeCommands.TRIP_MGR, "conference mgr", conference.getId(),
                 List.of(MANAGER)));
-        priv.savePrivilege(priv.createPrivilege(PrivilegeCommands.CONTENT_ADMIN, "cfpw content",
-                FakeData.CFPW_ORG_ID, List.of(CFPW_EDITOR)));
+        priv.savePrivilege(priv.getOrCreate(PrivilegeCommands.EDITOR, FakeData.CFPW_ORG_ID, "cfpw editor")
+                .withNewPerson(CFPW_EDITOR));
     }
 
     // ------------------------------------------------------------------ the page key
@@ -133,7 +133,7 @@ public class TripPageTest {
         assertTrue(manager.saveContent(holder));
         assertTrue(manager.canEdit(holder.getId(), MANAGER), "the container's children are the manager's too");
 
-        assertTrue(contentAs(CFPW_EDITOR).canEdit(page, CFPW_EDITOR), "the trip's org's content admin");
+        assertTrue(contentAs(CFPW_EDITOR).canEdit(page, CFPW_EDITOR), "the trip's org's Org Editor");
         assertFalse(contentAs(NOBODY).canEdit(page, NOBODY));
         assertFalse(contentAs(NOBODY).saveContent(section(page)));
     }

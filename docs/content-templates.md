@@ -5,6 +5,33 @@ The mechanism behind the v2 landing page (`medjugorje/webapp/trip/index.xhtml`):
 same structure with their own page key. Read this before touching `ContentCommands`, `TemplateCommands`,
 `ContentDAO`, `contentSections.xhtml`, or any `ptypes/` fragment.
 
+## Who may do what (owner, 2026-12-02)
+
+- **Page content** of an organization's site: its Org Editors (`editor@org`, or `webdev@org`, which implies it), site
+  admins, and the global `contentAdmin` (the shared site's editor). `org-admin.md` "Org-site roles" has the roles.
+- **Templates** (`TemplateCommands.mayAuthor` / `mayAuthorIn`): a page template (any kind but MAIL) is the global
+  `contentAdmin`'s or the owning org's Org Web Dev's; an EMAIL template the owning org's `emailAdmin`'s, and a SHARED
+  email template a site admin's alone. An emailAdmin who is no web dev sees the manager locked to email templates.
+- **Script in a template** takes the GLOBAL `jsWebDev` (JS Web Dev, granted by site admins; a site admin holds it). For
+  anyone else `content/TemplateScript` names each `<script>`, `on*` attribute, `javascript:`/`vbscript:` address (in
+  any attribute), frame `srcdoc`, reserved `data-` attribute and `noscript`/`noembed`/`noframes` element (jsoup and a
+  browser read its inside differently); the template dialog asks "Go back and change it" / "Save without it"
+  (`tplScriptDlg`, the content drawer's pattern), and only then cuts those exact source spans, leaving every other
+  character (tokens, tables, comments) as typed. Any other save path is refused with the list. Two things are refused
+  outright, since no cut removes them: script-like text left after the cuts (where jsoup's parse and a browser's
+  differ, such as a bare `<tr onclick>` jsoup drops), and a placeholder a filled value could turn into script (in a
+  tag or attribute name, an unquoted value, a markup value such as rich text or a container's `{{child}}` anywhere in
+  a tag, or starting an address whose scheme the text before it has not fixed, unless it is a URL, IMAGE_URL or
+  VIDEO_URL placeholder or a screened code token like `trip:flyerUrl`). An EMAIL template's tokens may start an
+  address (Java builds those), but not go unquoted: a traveler's name fills some, and the registration approval
+  and the payment settings preview the body (through mail's allowlist) on an admin page. No page content is made
+  from an EMAIL template (`ContentCommands` refuses it). This replaced the planned global `webDeveloper`
+  (`migrations/html-clean.md`, stage 2).
+- **A container's config**: its Editors chips are a site admin's alone; its Allowed items a site admin's or the section
+  org's Org Editor's (`ContentCommands.guardContainerConfig`, `canSetAllowedItems`).
+
+Older lines below that say "contentAdmin scoped to that org" mean the Org Editor (or, for templates, the Org Web Dev).
+
 ## Kinds
 
 A `ContentTemplate` has a `TemplateKind`, **immutable after creation** (a change would orphan children or
@@ -97,10 +124,10 @@ hostname**, resolved once per request into a `SiteContext` (`org.paulsens.trip.s
   manager's "Customize" button in an org scope): the clone is org-scoped at version 1 with the same
   kind/body/placeholders; the shared row stays shared and read-only to the org's editor
   (Edit/History/Delete render only where `mayAuthor` says so). **EMAIL templates are copied like every
-  other kind** -- see "Per-organization email copy" below. Details: `org-admin.md` "Org-site editors".
+  other kind** -- see "Per-organization email copy" below. Details: `org-admin.md` "Org-site roles".
 - **Editing** an org's page happens on the org's site with the same edit mode. Authorization is
-  privilege-only: site admin, global `contentAdmin`, or `contentAdmin` scoped to that org (see
-  `org-admin.md` "Org-site editors") -- org admins do not edit content by being admins. The org of a
+  privilege-only: site admin, global `contentAdmin`, or that org's Org Editor (see
+  `org-admin.md` "Org-site roles") -- org admins do not edit content by being admins. The org of a
   section is derived from the section (page key, or the container's page), so an org grant never reaches
   the shared or marketing page.
 - An empty page shows a plain notice (`homePage.xhtml`): the marketing host's "coming soon" until
@@ -123,8 +150,8 @@ A site has more content pages than its home page. A **named page** is a lower-ca
 The platform org's named pages are its Editable Pages (Pricing, Why UniteTrip; issue medjugorje#41), keyed like any
 org's so the Editable Pages admin page seeds and deletes them where the page host reads them; only its HOME keeps the
 fixed marketing key. So every site has its OWN copy of a named page, never the shared site's. `OrgPageBootstrap.orgOf`
-recognizes every `page:org:{uuid}:{name}` key and `isMarketingPageKey` every marketing one, so an org-scoped
-`contentAdmin` edits all of its org's pages and the platform org's editor all of the marketing host's, through the
+recognizes every `page:org:{uuid}:{name}` key and `isMarketingPageKey` every marketing one, so an Org
+Editor edits all of its org's pages and the platform org's editor all of the marketing host's, through the
 unchanged `canEdit`/`mayEdit` rules.
 
 One named page of an organization is NOT an Editable Page: `page:org:{uuid}:pay`, its "How to pay" page, which
@@ -353,7 +380,7 @@ registry never changes at runtime.
   not-yet-visible ones included, so the bare parameter with only the buttons gated showed them to any signed-in
   reader. `../medjugorje/webtest/.../EditModePolicyIT` scans the pages for any other capture.
 - **Privileges**: contentAdmin (or a site admin) edits everything. A container instance may name
-  `editorPrivileges` (only contentAdmin can set them -- the save path guards the field): holders of ANY
+  `editorPrivileges` (only a site admin can set them since 2026-12-02 -- the save path guards the field): holders of ANY
   listed privilege may add/edit/reorder/delete that container's CHILDREN (the landing page grants
   `eventAdmin` on `events` and `mediaAdmin` on `docs`). The dialog renders them as autocomplete CHIPS
   fed by the stored global privilege names; free-typed names matching no stored privilege turn red and
@@ -361,7 +388,8 @@ registry never changes at runtime.
   SECTION_EDIT_PRIVS map is gone. `canEdit(section)` resolves the section as a container id; pages must
   keep it BEHIND `viewScope.editMode and ...` so anonymous renders never reach its uncached lookup.
 - **Per-container child restriction**: a container INSTANCE may carry its own `allowedChildTemplateIds`
-  (contentAdmin-only, "Allowed items" in Edit-this-section); when non-empty it takes precedence over the
+  (a site admin's or the section org's Org Editor's, "Allowed items" in Edit-this-section); when non-empty it takes
+  precedence over the
   container template's list, in both the Add dialog's choices and the save-path validation. When the
   effective choice is exactly ONE template, the Add flow skips the picker entirely
   (`autoStartContent`) -- the Documents container (Files only) opens straight on the media picker.
@@ -578,8 +606,8 @@ in edit mode.
 after the original, a group's items copied beneath it, and the page reloads on the copy (`cloneLanding`). A group's
 allow-list and size still apply; required prompts are not asked again (it copies what is stored), and a seeded
 placeholder's copy keeps the seed as author and its "Show until", so it stays hidden until its first save, like the
-original. A group's editor privileges are a contentAdmin's grant (`guardContainerConfig`): the copy keeps them only
-when a contentAdmin clones it (a trip manager's clone of a group has no editors of its own). One recipe builds every
+original. A group's editor privileges are a site admin's grant (`guardContainerConfig`): the copy keeps them only
+when a site admin clones it (a trip manager's clone of a group has no editors of its own). One recipe builds every
 copy (`ContentCommands.copyOf`): the Clone button, a page's language version (which keeps them: the same page's
 editors) and another trip's page (`TripPageCommands.clonePage`, as Clone).
 
@@ -701,7 +729,7 @@ then asked for the preview to follow the form, field by field. It is `WEB-INF/co
   stays and its label says "sample data"). "Add this section" (`pickTemplate`) is what creates the working
   copy. On a page the insertion point moves a section at a time (`content.moveInsertPoint`; named by
   `content.insertLabel`); inside a group a new item goes at the group's end. A designer
-  (`priv.checkHere('contentAdmin')`) also gets "Edit this template" and "New template" (the manager's deep
+  (`siteRoles.webDevHere()`) also gets "Edit this template" and "New template" (the manager's deep
   links) and "How often is it used?" (`TemplateCommands.usedBy`, the content scan, on that click only).
 - **Step 2, the form** (`dlgFill`), for a new item and for an edit alike. Every field change redraws the
   preview: `liveContent` processes the form with `contentPreview=1` (so a half-filled form still applies; nothing

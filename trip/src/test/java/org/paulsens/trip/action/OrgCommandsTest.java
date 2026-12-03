@@ -770,6 +770,14 @@ public class OrgCommandsTest {
         assertEquals(cmds.previewPaymentMailSubject(trip), "Payment received - Preview Trip");
         assertEquals(cmds.previewPaymentMailBody(trip), "<p>Dear Sample</p>");
 
+        // The pane shows the body unescaped: whatever a body or a typed value holds goes through mail's list.
+        Mockito.when(mail.renderManagedTemplateForOrg(Mockito.anyString(), Mockito.any(), Mockito.any(),
+                Mockito.anyMap()))
+                .thenReturn(new org.paulsens.trip.action.MailCommands.ManagedMail("S",
+                        "<p>Hi</p><img src=\"x\" alt=x onerror=alert(1)><a href=\"javascript:y\">a</a>"));
+        final String cleaned = cmds.previewPaymentMailBody(trip);
+        assertTrue(cleaned.contains("Hi") && !cleaned.contains("onerror") && !cleaned.contains("javascript"), cleaned);
+
         assertEquals(cmds.previewPaymentMailSubject(null), "", "no trip previews as empty, never errors");
         assertEquals(anonymous().previewPaymentMailBody(trip), "", "anonymous previews empty");
     }
@@ -985,6 +993,15 @@ public class OrgCommandsTest {
         final Person stored = dao.getPerson(member.getId(), Cached.NO).orElseThrow();
         assertEquals(peopleAdmin.holders(), List.of(stored.getPreferredName() + " " + stored.getLast()));
         assertTrue(rows.get(1).holders().isEmpty(), "nobody holds Create Trips here");
+        final java.util.Map<String, String> names = rows.stream().collect(java.util.stream.Collectors.toMap(
+                OrgCommands.OrgPrivilegeRow::base, OrgCommands.OrgPrivilegeRow::name));
+        assertEquals(names.get(PrivilegeCommands.EDITOR), "Org Editor");
+        assertEquals(names.get(PrivilegeCommands.WEBDEV), "Org Web Dev");
+        assertEquals(names.get(PrivilegeCommands.DOC_ADMIN), "Documents Admin");
+        assertFalse(names.containsKey(PrivilegeCommands.CONTENT_ADMIN), "the shared site's editor is global only");
+        assertFalse(names.containsKey(PrivilegeCommands.MEDIA_ADMIN));
+        assertTrue(rows.stream().noneMatch(row -> row.name().equals(row.base())),
+                "every org base has a display name of its own");
         assertTrue(realPrivs(member).orgPrivilegeRows(orgId).isEmpty(),
                 "holding a privilege here is not managing the org");
         assertTrue(admin().orgPrivilegeRows(null).isEmpty());
@@ -1137,7 +1154,21 @@ public class OrgCommandsTest {
         assertFalse(deputyCmds.canViewOrgTrips(orgId), "peopleAdmin does not open the Trips page");
         assertFalse(deputyCmds.canManageOrg(orgId), "...and never implies org admin");
         assertTrue(deputyCmds.visibleOrgs().contains(acme));
+        assertFalse(deputyCmds.canViewOrgMedia(orgId), "peopleAdmin is no site editor");
         assertFalse(realPrivs(savedPerson()).canViewOrgHub(orgId));
+
+        // The org-site roles open the hub and the Media card, and no operational card.
+        for (final String base : List.of(PrivilegeCommands.EDITOR, PrivilegeCommands.WEBDEV)) {
+            final Person siteRole = savedPerson();
+            assertTrue(admin().addMember(orgId, siteRole.getId()));
+            assertTrue(realPrivs(orgAdmin).grantOrgPrivilege(orgId, siteRole.getId(), base));
+            final OrgCommands roleCmds = realPrivs(siteRole);
+            assertTrue(roleCmds.canViewOrgHub(orgId), base + " opens the hub");
+            assertTrue(roleCmds.canViewOrgMedia(orgId), base + " manages the org's library");
+            assertFalse(roleCmds.canViewOrgPeople(orgId), base);
+            assertFalse(roleCmds.canManageOrg(orgId), base);
+        }
+        assertFalse(realPrivs(orgAdmin).canViewOrgMedia(orgId), "the org's admin edits no site by being admin");
     }
 
     @Test
@@ -2197,6 +2228,47 @@ public class OrgCommandsTest {
         assertTrue(dao.getOrganization(org.getId(), Cached.NO).orElseThrow().getSettingsOverrides().isEmpty(),
                 "a refused save writes NOTHING, even when other entries were valid");
         assertTrue(admin().saveOrgSettings(orgId, java.util.Map.of(days, "3")), "site admins may save too");
+    }
+
+    /** An Org Web Dev saves the settings of the tabs they see (OrgSettingsTabs.webDevMayWrite), and no other. */
+    @Test
+    public void orgSettingsAdmitAWebDevForTheSitesOwnTabsOnly() throws IOException {
+        final Person orgAdmin = savedPerson();
+        final Person webDev = savedPerson();
+        final Person editor = savedPerson();
+        final Organization org = orgWithAdmin(orgAdmin);
+        final String orgId = org.getId().getValue();
+        assertTrue(admin().addMember(orgId, webDev.getId()));
+        assertTrue(admin().addMember(orgId, editor.getId()));
+        assertTrue(realPrivs(orgAdmin).grantOrgPrivilege(orgId, webDev.getId(), PrivilegeCommands.WEBDEV));
+        assertTrue(realPrivs(orgAdmin).grantOrgPrivilege(orgId, editor.getId(), PrivilegeCommands.EDITOR));
+        final String days = KnownSettings.HOME_COUNTDOWN_SOON_DAYS.getName();
+        final String palette = KnownSettings.SITE_THEME_PALETTE.getName();
+        final String tripsKey = KnownSettings.REG_ALLOW_EDITS.getName();
+        final OrgCommands cmds = realPrivs(webDev);
+
+        assertFalse(cmds.saveOrgSettings(orgId, java.util.Map.of(tripsKey, "true")),
+                "Trips & money is the org admins' tab");
+        assertFalse(cmds.saveOrgSettings(orgId, java.util.Map.of(days, "3", tripsKey, "true")),
+                "one key off the web dev's tabs refuses the whole save");
+        assertFalse(realPrivs(editor).saveOrgSettings(orgId, java.util.Map.of(days, "3")),
+                "an Org Editor configures nothing");
+        assertFalse(cmds.saveOrgSettings(anotherOrgId(), java.util.Map.of(days, "3")), "never another org's");
+        assertTrue(dao.getOrganization(org.getId(), Cached.NO).orElseThrow().getSettingsOverrides().isEmpty(),
+                "a refused save writes NOTHING");
+
+        assertTrue(cmds.saveOrgSettings(orgId, java.util.Map.of(days, "3", palette, "green")),
+                "the Home page and Appearance tabs are the web dev's");
+        final Organization stored = dao.getOrganization(org.getId(), Cached.NO).orElseThrow();
+        assertEquals(stored.settingOverride(days), "3");
+        assertEquals(stored.settingOverride(palette), "green");
+        assertTrue(realPrivs(orgAdmin).saveOrgSettings(orgId, java.util.Map.of(tripsKey, "true")),
+                "the org's admin saves every tab");
+    }
+
+    /** A second organization, to prove a web dev's grant stops at their own. */
+    private String anotherOrgId() throws IOException {
+        return orgWithAdmin(savedPerson()).getId().getValue();
     }
 
     @Test

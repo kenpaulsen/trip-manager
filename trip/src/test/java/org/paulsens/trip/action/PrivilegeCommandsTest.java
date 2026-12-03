@@ -48,7 +48,7 @@ public class PrivilegeCommandsTest {
         assertTrue(PrivilegeCommands.ORG_SCOPED_BASES.contains(PrivilegeCommands.LODGING_ADMIN)
                 && PrivilegeCommands.GLOBAL_BASES.contains(PrivilegeCommands.LODGING_ADMIN)
                 && PrivilegeCommands.ORG_HUB_BASES.contains(PrivilegeCommands.LODGING_ADMIN),
-                "lodgingAdmin is both org-scoped (offers, reservations) and global (every hotel), like contentAdmin");
+                "lodgingAdmin is both org-scoped (offers, reservations) and global (every hotel), like auditAdmin");
         // viewFinances MOVED to org scope (2026-11): offered for an organization, never as a global grant, and
         // it opens no org dashboard (a finance viewer has no card there).
         assertTrue(privCmds.knownBases("ORG").contains(PrivilegeCommands.VIEW_FINANCES));
@@ -63,6 +63,52 @@ public class PrivilegeCommandsTest {
         for (final String base : privCmds.knownBases("ACCOMMODATION")) {
             assertFalse(privCmds.baseDescription(base).isBlank(), "Missing description: " + base);
         }
+    }
+
+    /**
+     * The org-site roles (2026-12): Org Editor, Org Web Dev and Documents Admin are org-scoped only; the shared
+     * site's contentAdmin and mediaAdmin, and jsWebDev (site admins grant it), are global only. A leftover
+     * org-scoped contentAdmin row grants nothing, so no org page may offer the name again.
+     */
+    @Test
+    public void theOrgSiteRolesAreOrgScopedAndTheSharedSiteEditorsGlobalOnly() {
+        for (final String base : List.of(PrivilegeCommands.EDITOR, PrivilegeCommands.WEBDEV,
+                PrivilegeCommands.DOC_ADMIN)) {
+            assertTrue(PrivilegeCommands.ORG_SCOPED_BASES.contains(base), base + " is org-scoped");
+            assertTrue(PrivilegeCommands.ORG_HUB_BASES.contains(base), base + " opens the org dashboard");
+            assertFalse(PrivilegeCommands.GLOBAL_BASES.contains(base), base + " is never global");
+            assertFalse(privCmds.baseDescription(base).isBlank(), "Missing description: " + base);
+        }
+        for (final String base : List.of(PrivilegeCommands.CONTENT_ADMIN, PrivilegeCommands.MEDIA_ADMIN,
+                PrivilegeCommands.JS_WEB_DEV)) {
+            assertTrue(PrivilegeCommands.GLOBAL_BASES.contains(base), base + " is global");
+            assertFalse(PrivilegeCommands.ORG_SCOPED_BASES.contains(base), base + " is no longer org-scoped");
+            assertFalse(PrivilegeCommands.ORG_HUB_BASES.contains(base), base + " opens no org dashboard");
+        }
+        assertEquals(PrivilegeCommands.ORG_EDITOR_BASES, List.of(PrivilegeCommands.EDITOR, PrivilegeCommands.WEBDEV),
+                "a web dev is an Org Editor too");
+        assertEquals(List.of(PrivilegeCommands.EDITOR, PrivilegeCommands.WEBDEV, PrivilegeCommands.DOC_ADMIN,
+                PrivilegeCommands.JS_WEB_DEV), List.of("editor", "webdev", "docAdmin", "jsWebDev"),
+                "the stored base names");
+    }
+
+    @Test
+    public void isOrgEditorTakesEditorOrWebDevOfThatOrganizationOnly() {
+        final String org = java.util.UUID.randomUUID().toString();
+        final String otherOrg = java.util.UUID.randomUUID().toString();
+        final Person.Id editor = TestCallers.grant(PrivilegeCommands.EDITOR, org);
+        final Person.Id webDev = TestCallers.grant(PrivilegeCommands.WEBDEV, org);
+        final Person.Id docAdmin = TestCallers.grant(PrivilegeCommands.DOC_ADMIN, org);
+        final Person.Id legacyContent = TestCallers.grant(PrivilegeCommands.CONTENT_ADMIN, org);
+
+        assertTrue(privCmds.isOrgEditor(org, editor));
+        assertTrue(privCmds.isOrgEditor(org, webDev), "webdev implies Org Editor");
+        assertFalse(privCmds.isOrgEditor(org, docAdmin), "Documents Admin edits no page");
+        assertFalse(privCmds.isOrgEditor(org, legacyContent), "a leftover org-scoped contentAdmin grants nothing");
+        assertFalse(privCmds.isOrgEditor(otherOrg, editor), "another organization's editor");
+        assertFalse(privCmds.isOrgEditor(null, editor));
+        assertFalse(privCmds.isOrgEditor(" ", editor));
+        assertFalse(privCmds.isOrgEditor(org, null));
     }
 
     @Test

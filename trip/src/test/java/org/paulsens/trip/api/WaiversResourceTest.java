@@ -37,6 +37,7 @@ public class WaiversResourceTest extends ResourceTestSupport {
 
     private String orgId;
     private Person admin;
+    private Person docAdmin;
     private Person manager;
     private Person child;
     private Person stranger;
@@ -52,6 +53,9 @@ public class WaiversResourceTest extends ResourceTestSupport {
         admin = savedPerson("Ada", "Admin");
         assertTrue(orgs.addMember(orgId, admin.getId()));
         assertTrue(orgs.setOrgAdmin(orgId, admin.getId(), true));
+        docAdmin = savedPerson("Dora", "Api");
+        assertTrue(orgs.addMember(orgId, docAdmin.getId()));
+        assertTrue(orgs.grantOrgPrivilege(orgId, docAdmin.getId(), PrivilegeCommands.DOC_ADMIN));
         manager = savedPerson("Ken", "Api");
         child = savedPerson("Lucy", "Api");
         stranger = savedPerson("Sam", "Api");
@@ -103,6 +107,7 @@ public class WaiversResourceTest extends ResourceTestSupport {
 
         final Response published = lib.publish(orgId, id, CSRF_OK, Map.of("bodyHtml", "<p>v2</p>", "note", "n"));
         assertOk(published);
+        assertEquals(body(published).get("kind"), "TRIP", "a document created with no kind is a trip document");
         assertEquals(body(published).get("currentVersion"), 2);
         assertEquals(((List<Map<String, Object>>) body(published).get("versions")).get(1).get("note"), "n");
         assertError(lib.publish(orgId, id, null, Map.of()), 403, ApiErrors.CSRF);
@@ -122,6 +127,37 @@ public class WaiversResourceTest extends ResourceTestSupport {
         assertEquals(body(retired).get("retired"), Boolean.TRUE);
         assertError(lib.update(orgId, id, null, Map.of()), 403, ApiErrors.CSRF);
         assertError(lib.update(orgId, "missing", CSRF_OK, Map.of("retired", true)), 404, ApiErrors.NOT_FOUND);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void aDocumentsAdminWritesTheSitePoliciesOfTheirOwnOrgOnly() {
+        signedInAs(docAdmin.getId());
+        final OrgWaiversResource lib = resource(new OrgWaiversResource());
+        assertError(lib.create(orgId, CSRF_OK, Map.of("kind", "COOKIES", "bodyHtml", BODY)), 400,
+                ApiErrors.VALIDATION_FAILED);
+        final Response created = lib.create(orgId, CSRF_OK, Map.of("kind", "terms", "title", "Mine",
+                "bodyHtml", "<p>Our terms.</p>"));
+        assertOk(created);
+        assertEquals(body(created).get("kind"), "TERMS");
+        assertEquals(body(created).get("title"), "Terms of Use", "a policy kind's title is fixed");
+        assertError(lib.create(orgId, CSRF_OK, Map.of("kind", "TERMS", "bodyHtml", "<p>Again.</p>")), 400,
+                ApiErrors.VALIDATION_FAILED);
+        final String id = (String) body(created).get("id");
+        final Response next = lib.publish(orgId, id, CSRF_OK, Map.of("title", "Renamed", "bodyHtml", "<p>v2</p>"));
+        assertOk(next);
+        assertEquals(body(next).get("title"), "Terms of Use");
+        assertTrue(((List<Map<String, Object>>) lib.list(orgId).getEntity()).stream()
+                .anyMatch(doc -> id.equals(doc.get("id")) && "TERMS".equals(doc.get("kind"))));
+        assertOk(lib.update(orgId, id, CSRF_OK, Map.of("retired", true)));
+
+        final Person.Id siteAdminId = Person.Id.newInstance();
+        final String otherOrg = new OrgCommands(() -> new Caller(siteAdminId, true,
+                new AuditActor("root@example.com", siteAdminId.getValue()), new PrivilegeCommands()))
+                .createOrganization("Api other " + RandomData.genAlpha(8), "AWO", null).getId().getValue();
+        assertError(lib.list(otherOrg), 403, ApiErrors.FORBIDDEN);
+        assertError(lib.create(otherOrg, CSRF_OK, Map.of("kind", "PRIVACY", "bodyHtml", BODY)), 403,
+                ApiErrors.FORBIDDEN);
     }
 
     @Test

@@ -110,9 +110,9 @@ public class AlbumLibrary {
     // ------------------------------------------------------------------ who, and from where
 
     /**
-     * Whether the caller may copy album photos into this site's library: one of its media admins, an editor of
-     * its content, or an admin of its organization. Pages gate their "Choose from Albums" button on it, and every
-     * copy asks again.
+     * Whether the caller may copy album photos into this site's library: the shared site's media or content
+     * editor (the global grants), an Org Editor of the organization whose site this is, or an admin of that
+     * organization. Pages gate their "Choose from Albums" button on it, and every copy asks again.
      */
     public boolean mayAdd() {
         return mayAdd(caller());
@@ -122,7 +122,9 @@ public class AlbumLibrary {
         if (caller == null || !caller.isAuthenticated()) {
             return false;
         }
-        return caller.hasHere(PrivilegeCommands.MEDIA_ADMIN) || caller.hasHere(PrivilegeCommands.CONTENT_ADMIN)
+        // The content half is the global grant alone: isEditorHere(CONTENT_ADMIN) would only repeat the media
+        // half's Org Editor test for this site's org.
+        return caller.isEditorHere(PrivilegeCommands.MEDIA_ADMIN) || caller.has(PrivilegeCommands.CONTENT_ADMIN)
                 || isOrgAdmin(caller, siteOrgId());
     }
 

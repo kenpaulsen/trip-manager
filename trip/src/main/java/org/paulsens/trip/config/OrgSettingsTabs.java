@@ -3,6 +3,7 @@ package org.paulsens.trip.config;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import org.paulsens.trip.model.SettingDef;
 
 /**
@@ -55,6 +56,38 @@ public final class OrgSettingsTabs {
                     KnownSettings.CHAT_REACTIONS_PALETTE));
 
     private OrgSettingsTabs() {
+    }
+
+    /**
+     * The tabs an Org Web Dev sees (owner, 2026-12-02): the site's own settings, not Trips &amp; money or Privileges.
+     * The org's admins see every tab ({@link #KEYS}).
+     */
+    public static final List<String> WEB_DEV_KEYS = List.of(PROFILE, APPEARANCE, HOME, CHAT, EMAIL);
+
+    /** The tabs shown, in page order: all of them for the org's admins, {@link #WEB_DEV_KEYS} for a web dev. */
+    public static List<String> keysFor(final boolean admin) {
+        return admin ? KEYS : WEB_DEV_KEYS;
+    }
+
+    /**
+     * The position of a tab key among the tabs SHOWN (a hidden tab is not built, so it takes no position); a blank,
+     * unknown or hidden key opens the first tab.
+     */
+    public static int indexOf(final String key, final boolean admin) {
+        final int index = (key == null) ? -1 : keysFor(admin).indexOf(key.trim());
+        return Math.max(index, 0);
+    }
+
+    /**
+     * Whether an Org Web Dev may write this setting override: one on a tab they see (Profile, Appearance with its
+     * two backgrounds, Home page, Chat), in any language. Everything else, Trips &amp; money above all, is the org
+     * admins'. {@code OrgCommands.saveOrgSettings} asks it of every key a web dev posts.
+     */
+    public static boolean webDevMayWrite(final String key) {
+        final String base = SettingDef.baseNameOf(key);
+        return Stream.of(defsFor(PROFILE), defsFor(HOME), defsFor(CHAT), appearanceDefs(),
+                        List.of(KnownSettings.SITE_BACKGROUND_COLOR, KnownSettings.SITE_BACKGROUND_URL))
+                .flatMap(List::stream).anyMatch(def -> def.getName().equals(base));
     }
 
     /** The position of a tab key; a blank or unknown key (a stale link) opens the first tab. */

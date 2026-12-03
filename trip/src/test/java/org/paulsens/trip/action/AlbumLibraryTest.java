@@ -27,6 +27,7 @@ import org.testng.annotations.Test;
 public class AlbumLibraryTest {
 
     private static final String ORG = "5f0c2a4e-9d31-4a8e-8f34-6d2f19c7b0a1";
+    private static final String OTHER_ORG = "9a7d3c1b-2e4f-4b6a-8c0d-1e2f3a4b5c6d";
 
     private final Map<String, Object> params = new HashMap<>();
     private final List<MediaItem> rows = new ArrayList<>();
@@ -106,10 +107,15 @@ public class AlbumLibraryTest {
         return new Caller(personId, false, new AuditActor("someone@example.com", personId.getValue()), priv);
     }
 
+    /** {@code mayAdd()} asked on this test's organization's own site. */
+    private boolean onOwnSite() {
+        return TenancyFixtures.onSite(TenancyFixtures.siteOf(ORG), () -> library.mayAdd());
+    }
+
     // --- who ---
 
     @Test
-    public void mediaAdminsContentEditorsAndOrgAdminsMayCopyAndNobodyElse() {
+    public void siteEditorsOrgEditorsAndOrgAdminsMayCopyAndNobodyElse() {
         Assert.assertTrue(library.mayAdd(), "A site admin holds every privilege");
         Assert.assertEquals(library.getAlbumScope(), AlbumPhotoSource.SCOPE_SITE);
 
@@ -118,6 +124,27 @@ public class AlbumLibraryTest {
         Assert.assertNull(library.getAlbumScope(), "And lists no albums: the library answers its scope only to them");
         Assert.assertFalse(library.mayAdd(null));
         Assert.assertFalse(library.mayAdd(new Caller(null, false, AuditActor.from(null), priv)), "Anonymous may not");
+
+        // A fresh Caller after every stub (plain()): a Caller memoizes its answers for the request it stands for.
+        Mockito.when(priv.check(PrivilegeCommands.EDITOR, ORG, personId)).thenReturn(true);
+        caller = plain();
+        Assert.assertTrue(onOwnSite(), "An Org Editor, on their organization's own site");
+        Assert.assertFalse(library.mayAdd(), "...but not on the shared site, where an org role counts for nothing");
+        Mockito.when(priv.check(PrivilegeCommands.EDITOR, ORG, personId)).thenReturn(false);
+        Mockito.when(priv.check(PrivilegeCommands.WEBDEV, ORG, personId)).thenReturn(true);
+        caller = plain();
+        Assert.assertTrue(onOwnSite(), "A web dev is an Org Editor too");
+        Mockito.when(priv.check(PrivilegeCommands.WEBDEV, ORG, personId)).thenReturn(false);
+        Mockito.when(priv.check(PrivilegeCommands.EDITOR, OTHER_ORG, personId)).thenReturn(true);
+        caller = plain();
+        Assert.assertFalse(onOwnSite(), "Another organization's editor may not");
+        Mockito.when(priv.check(PrivilegeCommands.EDITOR, OTHER_ORG, personId)).thenReturn(false);
+        Mockito.when(priv.check(PrivilegeCommands.CONTENT_ADMIN, null, personId)).thenReturn(true);
+        caller = plain();
+        Assert.assertTrue(library.mayAdd(), "The shared site's content editor (the global grant)");
+        Mockito.when(priv.check(PrivilegeCommands.CONTENT_ADMIN, null, personId)).thenReturn(false);
+        caller = plain();
+        Assert.assertFalse(onOwnSite());
 
         orgAdmin = true;
         Assert.assertTrue(library.mayAdd(), "An admin of this site's organization may");

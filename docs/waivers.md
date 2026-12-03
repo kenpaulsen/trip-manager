@@ -9,7 +9,7 @@ code of conduct, a photo release. "Waiver" is used loosely for all of them. Read
 | Decision | Answer |
 |---|---|
 | Format | Rich text (the site's rich-text editor, stored HTML). The traveler can download the SIGNED copy as a PDF. |
-| Ownership | Documents belong to an ORGANIZATION (its dashboard's Trip Documents card); a trip may only use its own org's documents. |
+| Ownership | Documents belong to an ORGANIZATION (its dashboard's Administrative Documents card); a trip may only use its own org's documents. |
 | Versioning | Every save publishes the next version; no published text is ever rewritten or pruned. A trip PINS a version (default: the newest when added). Publishing a new version moves no trip. |
 | Moving a pin | The trip admin decides at that moment whether signatures of the earlier version still count (`acceptOlder`, **default yes**) or everyone must sign again. |
 | Enforcement | A traveler cannot be REGISTERED until every required document is agreed. A document added or re-versioned later never un-registers anyone: it is flagged to them and to the admins. |
@@ -19,11 +19,33 @@ Assumptions recorded with the plan: a signature is per TRIP (signing for trip A 
 "required" exists (a trip that does not need a document does not add it); the signer is always the signed-in
 person (identity never changes, the family-acting rule), the traveler is the subject.
 
+## Kinds and the Administrative Documents page (owner, 2026-12-02)
+
+The org library also holds the organization's OWN optional additions to the platform's Privacy, Terms and Support
+pages. `WaiverDocument.kind` (`model/AdminDocKind`) is `TRIP` (absent in a stored row: every row written before the
+kinds reads as one), `PRIVACY`, `TERMS` or `SUPPORT`. A policy kind:
+
+- has at most ONE live (not retired) document per organization: a second create, or restoring a retired one beside
+  a live one, is refused `VALIDATION_FAILED` (`feedback.waiverCommands.policyExists`);
+- has a fixed title, the page's name (`common.privacyPolicy` / `termsOfUse` / `support`): what is typed or sent is
+  ignored, on create and on every new version;
+- is never pinned on a trip: `choicesForTrip`, `addToTrip`, `moveVersion` and `replacePins` read TRIP documents only
+  (`tripDocument`);
+- is shown on the org's OWN site below the platform text of `privacy.xhtml`, `terms.xhtml` and `support.xhtml`
+  (after the contact card), with an "Effective" date (the newest version's publish date) and the body through
+  `content/PageHtml.clean`: `WaiverCommands.publishedPolicy` / `policyHtml` / `policyPublishedAt`, a cached per-org
+  read with no caller and no gate (public text), so those pages stay stateless. With none, and on a shared host,
+  those pages render exactly as before. They are the deliberate exception to "everything is an Editable Page".
+
+The gate for the whole library (page and REST) is `WaiverCommands.canManage` = `OrgSiteRoles.canManageDocuments`:
+the org's admins or its Documents Admins (`docAdmin@org`), site admins included. The library's "Trips" count reads
+the org's trips through `OrgSet.Need.DOCUMENTS`, so a Documents Admin who may not open the Trips page still sees it.
+
 ## The model
 
 | Type | Where | What |
 |---|---|---|
-| `WaiverDocument` | `org_waivers` (PK `orgId`, SK `id`) | `title`, `retired`, `versions` (ALL of them, oldest first), `createdBy`, `created`, `version` (the row's optimistic counter, unrelated to the document's version numbers) |
+| `WaiverDocument` | `org_waivers` (PK `orgId`, SK `id`) | `title`, `kind` (above), `retired`, `versions` (ALL of them, oldest first), `createdBy`, `created`, `version` (the row's optimistic counter, unrelated to the document's version numbers) |
 | `WaiverVersion` | inline | `number` (1..n), `title`, `bodyHtml` (stored exactly as written; a publish is VALIDATED, never cleaned: `content/HtmlCheck.document` lists, by name and line, an element that is not a site page's text element, a handler, an address that is not a web, mail or phone one, a body that ends inside a tag, value or comment, and every place a browser would repair the markup (jsoup's HTML5 parser, so it reads the body as a browser does), and the publish is refused until the author fixes them; a body over `WaiverHtml.MAX_BODY` characters is refused before it is read), `sha256` of the body, `publishedBy`, `publishedAt`, `note` |
 | `TripWaiver` | `Trip.waivers` | `waiverId`, `version` (the pin), `acceptOlder` (absent reads true), `addedBy`, `added` |
 | `WaiverAcceptance` | `waiver_acceptances` (PK `tripId`, SK `personId#waiverId#00005`) | the traveler (`personId`), the document and version, its `title` and `sha256`, the signer (`signerId`, `signerName`, `signerEmail`), the traveler's `subjectName`, both attestations, `acceptedAt`, `client` (WEB/IOS/ANDROID/API), `ip`, `userAgent`, `orgId` |
@@ -62,8 +84,10 @@ site admin; or a login with no person row), `NOT_PINNED` (the version is not the
 
 ## Pages (private repo)
 
-- `admin/orgWaivers.xhtml` (org dashboard card "Trip Documents", `canManageOrg`): the library, an editor whose Save
-  creates v1 or publishes the next version, Retire/Restore, a version history with a read-only preview.
+- `admin/orgWaivers.xhtml` (org dashboard card "Administrative Documents", `waiver.canManage`): a "Site policies"
+  group (one row per policy kind: its status, Add/Edit into the shared editor with the title locked, Remove = retire,
+  and View page on the org's own site), then the trip documents (TRIP kind only); an editor whose Save creates v1 or
+  publishes the next version, Retire/Restore, a version history with a read-only preview.
 - `trip/edit.xhtml` "Required Documents" row + `WEB-INF/tripWaiversDialog.xhtml` (`waiver.canConfigure`: registration
   admin or trip manager): add, remove, and "Move to vN" with the re-sign radio. **Saved immediately** onto the stored
   trip as well as the editor's draft: a decision about other people's signatures must not hang on the page's Save.

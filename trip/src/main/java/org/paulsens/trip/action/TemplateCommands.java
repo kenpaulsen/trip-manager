@@ -27,6 +27,8 @@ import org.paulsens.trip.content.ProgrammaticContentTemplate;
 import org.paulsens.trip.content.ProgrammaticTypes;
 import org.paulsens.trip.content.RichTextRules;
 import org.paulsens.trip.content.StarterTemplates;
+import org.paulsens.trip.content.StripNotes;
+import org.paulsens.trip.content.TemplateScript;
 import org.paulsens.trip.content.TripLayout;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.Text;
@@ -146,8 +148,17 @@ public class TemplateCommands {
         return copy;
     }
 
-    /** Saves (creating or updating); {@code contentAdmin} only. Kind-specific validation applies. */
+    /** Saves (creating or updating); see {@link #mayAuthor} for who. Kind-specific validation applies. */
     public boolean saveTemplate(final ContentTemplate template) {
+        return saveTemplate(template, null);
+    }
+
+    /**
+     * {@link #saveTemplate(ContentTemplate)} from the template dialog, which can ask the author about script
+     * ({@link #scriptCleared}): {@code scriptOk} is the key of the list the author agreed to lose, "" before they
+     * were asked. Every other path passes null and is refused with the list instead.
+     */
+    public boolean saveTemplate(final ContentTemplate template, final String scriptOk) {
         if (template == null || template.getId() == null || template.getId().isBlank()) {
             return false;
         }
@@ -157,6 +168,9 @@ public class TemplateCommands {
             log.warn("Refusing template save of '{}': caller may not author it", template.getId());
             PageFeedback.error(Text.get("feedback.shared.notSaved"),
                     Text.get("feedback.templateCommands.authorOwnOrgOnly"));
+            return false;
+        }
+        if (!scriptCleared(caller, template, scriptOk)) {
             return false;
         }
         if (template.isOrgOwned() && findOrg(template.getOrgId()) == null) {
@@ -196,21 +210,84 @@ public class TemplateCommands {
     }
 
     /**
-     * Who may author a template. A global contentAdmin (or site admin, via Caller) authors everything --
-     * template bodies are raw HTML rendered unescaped, so this is script access. An ORG-scoped contentAdmin
-     * authors only templates owned by an org whose site they edit, and may never re-scope a template into
-     * (or out of) that org: the STORED row must already be that org's, or not exist -- otherwise an org
-     * editor could seize a shared template, or another org's, by saving it under their own scope. Scoping
-     * the grant to an org scopes the blast radius of that script access to the org's own site.
+     * Script in a body takes a JS Web Dev (owner, 2026-12-02; {@link TemplateScript}). For anyone else a body with
+     * script is saved only without it, and only once they have seen exactly what goes (nothing is stripped
+     * silently): the dialog asks ({@code scriptAsk}) and saves again with the list's key; any other path is refused
+     * with the list. A strip that cannot be placed exactly is refused rather than guessed.
      */
-    static boolean mayAuthor(final Caller caller, final ContentTemplate template, final ContentTemplate stored) {
-        if (caller.has(PrivilegeCommands.CONTENT_ADMIN)) {
+    private static boolean scriptCleared(final Caller caller, final ContentTemplate template, final String scriptOk) {
+        if (caller.has(PrivilegeCommands.JS_WEB_DEV)) {
             return true;
         }
-        if (!template.isOrgOwned() || !caller.has(PrivilegeCommands.CONTENT_ADMIN, template.getOrgId())) {
+        final List<String> found = TemplateScript.find(template);
+        if (found.isEmpty()) {
+            return true;
+        }
+        final String stripped = TemplateScript.strip(template);
+        if (stripped == null) {
+            // Nothing a cut could remove: asking "Remove it and save" would only lead to this same refusal.
+            PageFeedback.error(Text.get("feedback.shared.notSaved"),
+                    Text.get("feedback.templateCommands.scriptNotPlaced", String.join(" ", found)));
+            return false;
+        }
+        if (!keyOf(found).equals(scriptOk)) {
+            if (scriptOk != null) {
+                PageFeedback.callbackParam("scriptAsk", true);
+            }
+            PageFeedback.error(Text.get("feedback.shared.notSaved"),
+                    Text.get("feedback.templateCommands.scriptNeedsJsWebDev", String.join(" ", found)));
+            return false;
+        }
+        template.setBody(stripped);
+        PageFeedback.warn(StripNotes.savedNotice(found));
+        return true;
+    }
+
+    /** What a save by the signed-in user would take out of this template's body: empty for a JS Web Dev. */
+    public List<String> scriptNotes(final ContentTemplate template) {
+        return template == null || callerSource.get().has(PrivilegeCommands.JS_WEB_DEV) ? List.of()
+                : TemplateScript.find(template);
+    }
+
+    /** Names one exact list of removals, so that an author's OK covers that list and no other. */
+    public String scriptKey(final ContentTemplate template) {
+        return keyOf(scriptNotes(template));
+    }
+
+    private static String keyOf(final List<String> found) {
+        return found.isEmpty() ? "" : Integer.toHexString(found.hashCode());
+    }
+
+    /**
+     * Who may author a template (owner, 2026-12-02). A site admin authors everything. A page template (any kind but
+     * MAIL): the global {@code contentAdmin}, which also re-scopes, or the owning org's Org Web Dev. An email
+     * template: the owning org's {@code emailAdmin}; a SHARED email template is a site admin's alone. An org author
+     * may never re-scope a template into (or out of) their org: the STORED row must already be that org's, or not
+     * exist -- otherwise they could seize a shared template, or another org's, by saving it under their own scope.
+     * Script in a body is a separate gate ({@code content/TemplateScript}).
+     */
+    static boolean mayAuthor(final Caller caller, final ContentTemplate template, final ContentTemplate stored) {
+        final TemplateKind kind = stored != null ? stored.getKind() : template.getKind();
+        if (caller.isSiteAdmin() || kind != TemplateKind.MAIL && caller.has(PrivilegeCommands.CONTENT_ADMIN)) {
+            return true;
+        }
+        if (!template.isOrgOwned() || !mayAuthorIn(caller, kind, template.getOrgId())) {
             return false;
         }
         return stored == null || template.getOrgId().equals(stored.getOrgId());
+    }
+
+    /** Whether the caller may author templates of this kind in this scope (null or blank: shared). */
+    static boolean mayAuthorIn(final Caller caller, final TemplateKind kind, final String orgId) {
+        if (caller.isSiteAdmin()) {
+            return true;
+        }
+        final boolean mail = kind == TemplateKind.MAIL;
+        if (orgId == null || orgId.isBlank()) {
+            return !mail && caller.has(PrivilegeCommands.CONTENT_ADMIN);
+        }
+        return mail ? caller.has(PrivilegeCommands.EMAIL_ADMIN, orgId)
+                : caller.has(PrivilegeCommands.CONTENT_ADMIN) || caller.isOrgWebDev(orgId);
     }
 
     /**
@@ -422,7 +499,7 @@ public class TemplateCommands {
     public boolean mayCustomize(final ContentTemplate stored, final String orgId) {
         final String scope = Util.trimToNull(orgId);
         if (stored == null || scope == null || stored.isOrgOwned()
-                || !callerSource.get().has(PrivilegeCommands.CONTENT_ADMIN, scope)) {
+                || !mayAuthorIn(callerSource.get(), stored.getKind(), scope)) {
             return false;
         }
         final Organization org = findOrg(scope);
@@ -683,10 +760,17 @@ public class TemplateCommands {
         return PageFeedback.refuseAction(message);
     }
 
-    /** Whether the caller may see a template at all: everything for site staff, own-org + shared otherwise. */
+    /**
+     * Whether the caller may see a template at all: shared ones, and an organization's own to site staff and to
+     * whoever works with that kind there (its Org Editors use its page templates; its email admins its emails).
+     */
     private boolean visible(final Caller caller, final ContentTemplate template) {
-        return caller.has(PrivilegeCommands.CONTENT_ADMIN) || !template.isOrgOwned()
-                || caller.has(PrivilegeCommands.CONTENT_ADMIN, template.getOrgId());
+        if (!template.isOrgOwned() || caller.has(PrivilegeCommands.CONTENT_ADMIN)) {
+            return true;
+        }
+        return template.getKind() == TemplateKind.MAIL
+                ? caller.has(PrivilegeCommands.EMAIL_ADMIN, template.getOrgId())
+                : caller.isOrgEditor(template.getOrgId());
     }
 
     /** A row for DISPLAY (the manager's version links), read through the cache a save invalidates. */
@@ -736,7 +820,8 @@ public class TemplateCommands {
             return DAO.getInstance().getOrganizations(Cached.YES).stream()
                     // Site staff scope to any org; an org's editor only to an org whose site they edit.
                     .filter(org -> caller.has(PrivilegeCommands.CONTENT_ADMIN)
-                            || caller.has(PrivilegeCommands.CONTENT_ADMIN, org.getId().getValue()))
+                            || caller.isOrgWebDev(org.getId().getValue())
+                            || caller.has(PrivilegeCommands.EMAIL_ADMIN, org.getId().getValue()))
                     .sorted(Comparator.comparing(Organization::getName, String.CASE_INSENSITIVE_ORDER))
                     .toList();
         } catch (final RuntimeException ex) {
@@ -1173,7 +1258,7 @@ public class TemplateCommands {
         final String scope = Util.trimToNull(orgId);
         final Caller caller = callerSource.get();
         final boolean allowed = scope == null ? caller.has(PrivilegeCommands.CONTENT_ADMIN)
-                : caller.has(PrivilegeCommands.CONTENT_ADMIN, scope);
+                : caller.has(PrivilegeCommands.CONTENT_ADMIN) || caller.isOrgWebDev(scope);
         if (!allowed) {
             return new HashMap<>();
         }
@@ -1237,9 +1322,23 @@ public class TemplateCommands {
         if ("1".equals(newParam)) {
             return getTemplate("");
         }
-        final String id = Util.trimToNull(editId);
-        final ContentTemplate stored = id == null ? null : storedTemplate(id);
-        return mayAuthor(stored) ? getTemplate(id) : null;
+        return editableTemplate(editId);
+    }
+
+    /**
+     * An editable copy of a stored template the caller may author, else null: what the manager's row commands
+     * open. Their id is a posted parameter, so it is checked here, not by the row's rendered button: another
+     * organization's copy must never open in this caller's dialog.
+     */
+    public ContentTemplate editableTemplate(final String id) {
+        final String trimmed = Util.trimToNull(id);
+        return trimmed != null && mayAuthor(storedTemplate(trimmed)) ? getTemplate(trimmed) : null;
+    }
+
+    /** {@link #getHistory} of a template the caller may author, else empty (a posted id, as above). */
+    public List<ContentTemplate> editableHistory(final String id) {
+        final String trimmed = Util.trimToNull(id);
+        return trimmed != null && mayAuthor(storedTemplate(trimmed)) ? getHistory(trimmed) : List.of();
     }
 
     /**

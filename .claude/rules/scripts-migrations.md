@@ -27,7 +27,10 @@ evaluated now. `migrate/HtmlCleanCli` (run by the private repo's `scripts/html-c
 cleaning the stored page HTML would change, one verdict per trip and per page, and migrates the rows under the
 owner's per-unit approval rule (`HtmlCleanMigration`: fingerprints, `approve`, `rehearse`, `apply` that stops at the
 first unit not cleared, `verify`, `rollback`; rows are read and conditionally rewritten as text through
-`dynamo/RawRows`; `docs/migrations/html-clean.md`). The family-accounts
+`dynamo/RawRows`; `docs/migrations/html-clean.md`). `migrate/OrgEditorPrivCli` (run by the private repo's
+`scripts/migrate-org-editor-privs.sh`) moves the retired org-scoped `contentAdmin`/`mediaAdmin` holders to `editor` /
+`webdev` from an owner-edited CSV, through the audited privilege writes (`docs/migrations/org-editor-privs.md`). The
+family-accounts
 migration scripts (report/migrate/consistency) live in the private repo's `scripts/` -- see
 `docs/family-accounts.md`.
 

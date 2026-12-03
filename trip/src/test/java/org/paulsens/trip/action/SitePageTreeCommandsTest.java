@@ -782,7 +782,7 @@ public class SitePageTreeCommandsTest {
         final SitePageCommands visitor = new SitePageCommands(() -> Caller.of(null));
         final SitePageCommands reader = commandsFor(member);
         final SitePageCommands editor = new SitePageCommands(() -> TenancyFixtures.callerFor(
-                Person.builder().id(TestCallers.grant(PrivilegeCommands.CONTENT_ADMIN, orgId)).build()));
+                Person.builder().id(TestCallers.grant(PrivilegeCommands.EDITOR, orgId)).build()));
         assertTrue(editor.canEditContent(orgId));
 
         assertEquals(onSite(site, () -> visitor.hostFor("old")), "/WEB-INF/pageRedirect.xhtml");

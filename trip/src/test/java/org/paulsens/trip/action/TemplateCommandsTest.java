@@ -3,10 +3,12 @@ package org.paulsens.trip.action;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import org.mockito.Mockito;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.content.ProgrammaticTypes;
 import org.paulsens.trip.content.StarterTemplates;
+import org.paulsens.trip.content.TemplateScript;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
 import org.paulsens.trip.model.ContentInstance;
@@ -616,5 +618,201 @@ public class TemplateCommandsTest {
         Assert.assertNull(admin.deepLinkTemplate("", "no-such-template"), "an unknown id opens nothing");
         Assert.assertNull(as(false).deepLinkTemplate(null, StarterTemplates.TEXT_ONLY_ID),
                 "a row the caller may only read opens nothing");
+    }
+
+    // ------------------------------------------------------------------ who authors which kind (2026-12)
+
+    /**
+     * A caller over a privilege store that answers yes to exactly the named grants (base, scope; a null scope is
+     * global): the kind gates are tested without touching the shared store's rows.
+     */
+    private static Caller holding(final String... baseAndScope) {
+        final PrivilegeCommands privs = TestCallers.grantsNothing();
+        final Person.Id who = Person.Id.from("tpl-holder-" + System.nanoTime());
+        for (int i = 0; i < baseAndScope.length; i += 2) {
+            Mockito.when(privs.check(baseAndScope[i], baseAndScope[i + 1], who)).thenReturn(true);
+        }
+        return new Caller(who, false, new AuditActor(who.getValue() + "@example.com", who.getValue()), privs);
+    }
+
+    private static TemplateCommands as(final Caller caller) {
+        final TemplateCommands commands = new TemplateCommands();
+        commands.setCallerSource(() -> caller);
+        return commands;
+    }
+
+    private static ContentTemplate kindOf(final String id, final TemplateKind kind, final String orgId,
+            final String body) {
+        final ContentTemplate template = new ContentTemplate(id, 0, id, null, body,
+                List.of(new Placeholder("msg", Placeholder.Type.TEXT, "Msg", null, false)), null, null);
+        template.setKind(kind);
+        template.setOrgId(orgId);
+        return template;
+    }
+
+    @Test
+    public void mayAuthorInFollowsTheKind() {
+        final String acme = FakeData.ACME_ORG_ID;
+        final String beta = FakeData.BETA_ORG_ID;
+        final Caller webDev = holding(PrivilegeCommands.WEBDEV, acme);
+        final Caller editor = holding(PrivilegeCommands.EDITOR, acme);
+        final Caller mailer = holding(PrivilegeCommands.EMAIL_ADMIN, acme);
+        final Caller content = holding(PrivilegeCommands.CONTENT_ADMIN, null);
+        final Caller legacy = holding(PrivilegeCommands.CONTENT_ADMIN, acme);
+        final Caller siteAdmin = TestCallers.siteAdminHoldingNothing();
+
+        // Page templates: the global contentAdmin anywhere, the org's web dev in its own org.
+        Assert.assertTrue(TemplateCommands.mayAuthorIn(webDev, TemplateKind.STANDARD, acme));
+        Assert.assertTrue(TemplateCommands.mayAuthorIn(webDev, TemplateKind.CONTAINER, acme));
+        Assert.assertFalse(TemplateCommands.mayAuthorIn(webDev, TemplateKind.STANDARD, beta), "another org");
+        Assert.assertFalse(TemplateCommands.mayAuthorIn(webDev, TemplateKind.STANDARD, null), "shared");
+        Assert.assertFalse(TemplateCommands.mayAuthorIn(webDev, TemplateKind.MAIL, acme), "email is emailAdmin's");
+        Assert.assertFalse(TemplateCommands.mayAuthorIn(editor, TemplateKind.STANDARD, acme), "an editor authors none");
+        Assert.assertFalse(TemplateCommands.mayAuthorIn(legacy, TemplateKind.STANDARD, acme),
+                "a leftover org-scoped contentAdmin authors nothing");
+        Assert.assertTrue(TemplateCommands.mayAuthorIn(content, TemplateKind.STANDARD, null));
+        Assert.assertTrue(TemplateCommands.mayAuthorIn(content, TemplateKind.STANDARD, " "), "blank is shared");
+        Assert.assertTrue(TemplateCommands.mayAuthorIn(content, TemplateKind.STANDARD, beta));
+
+        // Email templates: the org's emailAdmin in its org; a SHARED one is a site admin's alone.
+        Assert.assertTrue(TemplateCommands.mayAuthorIn(mailer, TemplateKind.MAIL, acme));
+        Assert.assertFalse(TemplateCommands.mayAuthorIn(mailer, TemplateKind.MAIL, beta));
+        Assert.assertFalse(TemplateCommands.mayAuthorIn(mailer, TemplateKind.MAIL, null), "never a shared email");
+        Assert.assertFalse(TemplateCommands.mayAuthorIn(mailer, TemplateKind.STANDARD, acme));
+        Assert.assertFalse(TemplateCommands.mayAuthorIn(content, TemplateKind.MAIL, null),
+                "the global contentAdmin authors no email template");
+        Assert.assertFalse(TemplateCommands.mayAuthorIn(content, TemplateKind.MAIL, acme));
+        Assert.assertTrue(TemplateCommands.mayAuthorIn(siteAdmin, TemplateKind.MAIL, null));
+        Assert.assertTrue(TemplateCommands.mayAuthorIn(siteAdmin, TemplateKind.STANDARD, beta));
+    }
+
+    @Test
+    public void mayAuthorFollowsTheStoredKindAndNeverReScopes() {
+        final String acme = FakeData.ACME_ORG_ID;
+        final Caller content = holding(PrivilegeCommands.CONTENT_ADMIN, null);
+        final Caller webDev = holding(PrivilegeCommands.WEBDEV, acme);
+        final ContentTemplate sharedMail = kindOf("tc-kind-mail", TemplateKind.MAIL, null, "<p>m</p>");
+        final ContentTemplate sharedPage = kindOf("tc-kind-page", TemplateKind.STANDARD, null, "<p>p</p>");
+        final ContentTemplate acmePage = kindOf("tc-kind-acme", TemplateKind.STANDARD, acme, "<p>a</p>");
+        Assert.assertTrue(TemplateCommands.mayAuthor(content, sharedPage, null));
+        Assert.assertTrue(TemplateCommands.mayAuthor(content, acmePage, sharedPage), "contentAdmin re-scopes");
+        Assert.assertFalse(TemplateCommands.mayAuthor(content, sharedMail, null), "a shared email: site admins");
+        Assert.assertFalse(TemplateCommands.mayAuthor(content, sharedPage, sharedMail),
+                "the STORED kind decides: an email row is not re-kinded into reach");
+        Assert.assertTrue(TemplateCommands.mayAuthor(webDev, acmePage, null));
+        Assert.assertTrue(TemplateCommands.mayAuthor(webDev, acmePage, acmePage));
+        Assert.assertFalse(TemplateCommands.mayAuthor(webDev, acmePage, sharedPage), "never seizes a shared row");
+        Assert.assertFalse(TemplateCommands.mayAuthor(webDev, sharedPage, null));
+        Assert.assertTrue(TemplateCommands.mayAuthor(TestCallers.siteAdminHoldingNothing(), sharedMail, null));
+    }
+
+    /**
+     * Script in a body takes a JS Web Dev (2026-12-02). Anyone else's save of a body with script is refused until
+     * they agree to lose exactly the listed constructs (the list's key), and is then saved without them.
+     */
+    @Test
+    public void aWebDevSavesScriptOnlyStrippedAndOnlyOnceTheyAgreed() {
+        final String acme = FakeData.ACME_ORG_ID;
+        final String id = "tc-script-" + System.nanoTime();
+        final String body = "<p>{{msg}}</p><script>steal()</script><a href=\"/x\" onclick=\"go()\">x</a>";
+        final TemplateCommands webDev = as(holding(PrivilegeCommands.WEBDEV, acme));
+        try {
+            final ContentTemplate template = kindOf(id, TemplateKind.STANDARD, acme, body);
+            Assert.assertEquals(webDev.scriptNotes(template).size(), 2, "the script block and the handler");
+            final String key = webDev.scriptKey(template);
+            Assert.assertFalse(key.isEmpty());
+            Assert.assertFalse(webDev.saveTemplate(template), "no OK at all: refused with the list");
+            Assert.assertFalse(webDev.saveTemplate(template, ""), "before the author was asked");
+            Assert.assertFalse(webDev.saveTemplate(template, key + "0"), "an OK for some other list");
+            Assert.assertEquals(template.getBody(), body, "a refusal leaves the body alone");
+            Assert.assertTrue(DAO.getInstance().getTemplate(id, Cached.NO).isEmpty(), "and writes nothing");
+
+            Assert.assertTrue(webDev.saveTemplate(template, key));
+            final String stored = DAO.getInstance().getTemplate(id, Cached.NO).orElseThrow().getBody();
+            Assert.assertEquals(stored, TemplateScript.strip(kindOf(id, TemplateKind.STANDARD, acme, body)),
+                    "saved without the script");
+            Assert.assertTrue(stored.contains("{{msg}}") && stored.contains("href=\"/x\""), stored);
+            Assert.assertTrue(TemplateScript.find(webDev.getTemplate(id)).isEmpty());
+
+            final ContentTemplate clean = webDev.getTemplate(id);
+            Assert.assertEquals(webDev.scriptKey(clean), "", "a clean body needs no OK");
+            Assert.assertTrue(webDev.scriptNotes(clean).isEmpty());
+            Assert.assertTrue(webDev.saveTemplate(clean));
+            Assert.assertTrue(webDev.scriptNotes(null).isEmpty());
+        } finally {
+            DAO.getInstance().deleteTemplate(id);
+        }
+    }
+
+    /** The manager's row commands post a template id: another organization's template and history stay shut. */
+    @Test
+    public void aPostedIdOpensOnlyATemplateTheCallerMayAuthor() {
+        final String ours = "tc-own-" + System.nanoTime();
+        final String theirs = "tc-other-" + System.nanoTime();
+        final TemplateCommands admin = as(TestCallers.siteAdminHoldingNothing());
+        final TemplateCommands acmeDev = as(holding(PrivilegeCommands.WEBDEV, FakeData.ACME_ORG_ID));
+        try {
+            Assert.assertTrue(admin.saveTemplate(kindOf(ours, TemplateKind.STANDARD, FakeData.ACME_ORG_ID,
+                    "<p>a</p>")));
+            Assert.assertTrue(admin.saveTemplate(kindOf(theirs, TemplateKind.STANDARD, FakeData.CFPW_ORG_ID,
+                    "<p>secret</p>")));
+            Assert.assertEquals(acmeDev.editableTemplate(ours).getBody(), "<p>a</p>");
+            Assert.assertEquals(acmeDev.editableHistory(ours).size(), 1);
+            Assert.assertNull(acmeDev.editableTemplate(theirs), "another organization's body");
+            Assert.assertTrue(acmeDev.editableHistory(theirs).isEmpty(), "and its versions");
+            Assert.assertNull(acmeDev.editableTemplate("no-such-" + ours));
+            Assert.assertNull(acmeDev.editableTemplate(" "));
+            Assert.assertTrue(acmeDev.editableHistory(null).isEmpty());
+        } finally {
+            DAO.getInstance().deleteTemplate(ours);
+            DAO.getInstance().deleteTemplate(theirs);
+        }
+    }
+
+    /** A TEXT placeholder starting a link could be filled with script later: no cut removes it, so even an OK fails. */
+    @Test
+    public void whatNoCutRemovesIsRefusedEvenWithTheAuthorsOk() {
+        final String acme = FakeData.ACME_ORG_ID;
+        final String id = "tc-script-token-" + System.nanoTime();
+        final TemplateCommands webDev = as(holding(PrivilegeCommands.WEBDEV, acme));
+        try {
+            final ContentTemplate template = kindOf(id, TemplateKind.STANDARD, acme, "<a href=\"{{u}}\">More</a>");
+            template.setPlaceholders(List.of(new Placeholder("u", Placeholder.Type.TEXT, "U", null, false)));
+            Assert.assertFalse(webDev.scriptNotes(template).isEmpty());
+            Assert.assertFalse(webDev.saveTemplate(template, webDev.scriptKey(template)));
+            Assert.assertTrue(DAO.getInstance().getTemplate(id, Cached.NO).isEmpty(), "nothing written");
+            template.setPlaceholders(List.of(new Placeholder("u", Placeholder.Type.URL, "U", null, false)));
+            Assert.assertTrue(webDev.scriptNotes(template).isEmpty(), "a link placeholder is screened");
+        } finally {
+            DAO.getInstance().deleteTemplate(id);
+        }
+    }
+
+    @Test
+    public void aJsWebDevAndASiteAdminKeepTheirScript() {
+        final String acme = FakeData.ACME_ORG_ID;
+        final String body = "<p>{{msg}}</p><script>widget()</script><button onclick=\"go()\">b</button>";
+        final TemplateCommands jsWebDev = as(holding(PrivilegeCommands.WEBDEV, acme, PrivilegeCommands.JS_WEB_DEV,
+                null));
+        final String byJs = "tc-js-" + System.nanoTime();
+        final String byAdmin = "tc-js-admin-" + System.nanoTime();
+        try {
+            final ContentTemplate theirs = kindOf(byJs, TemplateKind.STANDARD, acme, body);
+            Assert.assertTrue(jsWebDev.scriptNotes(theirs).isEmpty(), "nothing would be removed");
+            Assert.assertEquals(jsWebDev.scriptKey(theirs), "");
+            Assert.assertTrue(jsWebDev.saveTemplate(theirs));
+            Assert.assertEquals(DAO.getInstance().getTemplate(byJs, Cached.NO).orElseThrow().getBody(), body);
+
+            Assert.assertFalse(as(holding(PrivilegeCommands.JS_WEB_DEV, null)).saveTemplate(
+                    kindOf("tc-js-alone-" + System.nanoTime(), TemplateKind.STANDARD, acme, body)),
+                    "jsWebDev alone authors nothing: it is script on top of a template the caller may author");
+
+            final TemplateCommands admin = as(true);
+            Assert.assertTrue(admin.saveTemplate(kindOf(byAdmin, TemplateKind.STANDARD, null, body)));
+            Assert.assertEquals(DAO.getInstance().getTemplate(byAdmin, Cached.NO).orElseThrow().getBody(), body);
+        } finally {
+            DAO.getInstance().deleteTemplate(byJs);
+            DAO.getInstance().deleteTemplate(byAdmin);
+        }
     }
 }

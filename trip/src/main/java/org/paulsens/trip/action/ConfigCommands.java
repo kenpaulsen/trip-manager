@@ -360,6 +360,12 @@ public class ConfigCommands {
         return OrgSettingsTabs.indexOf(key);
     }
 
+    /** {@link #orgTabIndex(String)} among the tabs this caller is shown: every tab for an org admin, fewer for a web
+     *  dev ({@code OrgSettingsTabs.keysFor}). */
+    public int orgTabIndex(final String key, final boolean admin) {
+        return OrgSettingsTabs.indexOf(key, admin);
+    }
+
     /** The generic setting rows of one org settings tab. */
     public List<SettingDef> orgTabDefs(final String key) {
         return OrgSettingsTabs.defsFor(key);

@@ -38,6 +38,27 @@ public class WaiverModelTest {
     }
 
     @Test
+    public void aDocumentWithNoKindIsATripDocument() throws Exception {
+        assertEquals(new WaiverDocument().getKind(), AdminDocKind.TRIP);
+        final WaiverDocument built = WaiverDocument.builder().id("d").build();
+        assertEquals(built.getKind(), AdminDocKind.TRIP, "the builder's null kind");
+        assertEquals(built, WaiverDocument.builder().id("d").kind(AdminDocKind.TRIP).build());
+        assertEquals(mapper.readValue("{\"id\":\"d\",\"orgId\":\"o\",\"title\":\"Old\"}", WaiverDocument.class)
+                .getKind(), AdminDocKind.TRIP, "a row stored before the kinds existed");
+        final WaiverDocument terms = WaiverDocument.builder().kind(AdminDocKind.TERMS).build();
+        assertEquals(mapper.readValue(mapper.writeValueAsString(terms), WaiverDocument.class).getKind(),
+                AdminDocKind.TERMS);
+        terms.setKind(null);
+        assertEquals(terms.getKind(), AdminDocKind.TRIP, "a session copy from before the field reads TRIP");
+        assertTrue(AdminDocKind.PRIVACY.isPolicy());
+        assertFalse(AdminDocKind.TRIP.isPolicy());
+        assertEquals(AdminDocKind.named(null), AdminDocKind.TRIP);
+        assertEquals(AdminDocKind.named(" "), AdminDocKind.TRIP);
+        assertEquals(AdminDocKind.named(" support "), AdminDocKind.SUPPORT);
+        assertNull(AdminDocKind.named("BOGUS"));
+    }
+
+    @Test
     public void aPinAcceptsOlderSignaturesUnlessToldOtherwise() throws Exception {
         final TripWaiver pin = new TripWaiver();
         assertTrue(pin.isAcceptOlder());

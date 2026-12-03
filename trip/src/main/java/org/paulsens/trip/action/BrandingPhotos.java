@@ -303,7 +303,7 @@ public class BrandingPhotos {
 
     /** Seam: the tenancy rule. Tests answer it directly rather than standing up a caller and a roster. */
     protected boolean mayManage(final String orgId) {
-        return orgs != null && orgs.canManageOrg(orgId);
+        return orgs != null && OrgSaveScope.SITE_CONFIG.allows(orgs, orgId);
     }
 
     /**

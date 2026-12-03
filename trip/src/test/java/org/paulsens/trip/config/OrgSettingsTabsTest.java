@@ -9,6 +9,7 @@ import org.paulsens.trip.model.SettingDef;
 import org.testng.annotations.Test;
 
 import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertTrue;
 
 /** The org settings page's tabs: addressed by key, and together they show every org-overridable setting once. */
@@ -44,6 +45,50 @@ public class OrgSettingsTabsTest {
         assertTrue(OrgSettingsTabs.defsFor(OrgSettingsTabs.EMAIL).isEmpty(), "Email has purpose-built controls only");
         assertTrue(OrgSettingsTabs.defsFor(null).isEmpty());
         assertTrue(OrgSettingsTabs.defsFor("nonesuch").isEmpty());
+    }
+
+    /**
+     * An Org Web Dev (2026-12) sees the site's own tabs only: never Trips &amp; money or Privileges. A hidden tab is
+     * not built, so the positions are among the tabs SHOWN, and a link to a hidden tab opens the first.
+     */
+    @Test
+    public void aWebDevSeesTheSitesOwnTabsAndPositionsCountOnlyThoseShown() {
+        assertEquals(OrgSettingsTabs.keysFor(true), OrgSettingsTabs.KEYS, "the org's admins see every tab");
+        assertEquals(OrgSettingsTabs.keysFor(false), List.of("profile", "appearance", "home", "chat", "email"));
+        assertEquals(OrgSettingsTabs.WEB_DEV_KEYS, OrgSettingsTabs.keysFor(false));
+        assertTrue(OrgSettingsTabs.KEYS.containsAll(OrgSettingsTabs.WEB_DEV_KEYS), "a web dev's tabs are real tabs");
+
+        assertEquals(OrgSettingsTabs.indexOf("chat", true), 4, "an admin's positions are the page's");
+        assertEquals(OrgSettingsTabs.indexOf("chat", false), 3, "the hidden Trips tab takes no position");
+        assertEquals(OrgSettingsTabs.indexOf(" email ", false), 4);
+        assertEquals(OrgSettingsTabs.indexOf("privileges", true), 6);
+        assertEquals(OrgSettingsTabs.indexOf("privileges", false), 0, "a hidden tab opens the first");
+        assertEquals(OrgSettingsTabs.indexOf("trips", false), 0);
+        assertEquals(OrgSettingsTabs.indexOf(null, false), 0);
+        assertEquals(OrgSettingsTabs.indexOf("", true), 0);
+    }
+
+    @Test
+    public void aWebDevMayWriteOnlyTheSettingsOfTheTabsTheySee() {
+        for (final String key : OrgSettingsTabs.WEB_DEV_KEYS) {
+            for (final SettingDef def : OrgSettingsTabs.defsFor(key)) {
+                assertTrue(OrgSettingsTabs.webDevMayWrite(def.getName()), key + ": " + def.getName());
+            }
+        }
+        for (final SettingDef def : OrgSettingsTabs.appearanceDefs()) {
+            assertTrue(OrgSettingsTabs.webDevMayWrite(def.getName()), "appearance: " + def.getName());
+        }
+        assertTrue(OrgSettingsTabs.webDevMayWrite(KnownSettings.SITE_BACKGROUND_COLOR.getName()));
+        assertTrue(OrgSettingsTabs.webDevMayWrite(KnownSettings.SITE_BACKGROUND_URL.getName()));
+        assertTrue(OrgSettingsTabs.webDevMayWrite(KnownSettings.SITE_DONATE_TEXT.getName() + "@es"),
+                "in any language");
+        for (final SettingDef def : OrgSettingsTabs.defsFor(OrgSettingsTabs.TRIPS)) {
+            assertFalse(OrgSettingsTabs.webDevMayWrite(def.getName()), "Trips & money is the admins': "
+                    + def.getName());
+        }
+        assertFalse(OrgSettingsTabs.webDevMayWrite(KnownSettings.FINANCE_TREASURER_EMAIL.getName() + "@es"));
+        assertFalse(OrgSettingsTabs.webDevMayWrite(KnownSettings.CHAT_MAIL_BASE_URL.getName()), "a site-only key");
+        assertFalse(OrgSettingsTabs.webDevMayWrite("no.such.setting"));
     }
 
     @Test

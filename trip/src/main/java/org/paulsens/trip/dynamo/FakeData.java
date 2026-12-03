@@ -774,22 +774,28 @@ public final class FakeData {
     private static final String FAKE2_DBV_KEF_EVENT_ID = "4a09a5b8-18f9-4907-874d-657d7daa63f3";
 
     /**
-     * Matt (user6), a plain Acme member, is Acme's SITE editor: {@code contentAdmin} and {@code mediaAdmin}
-     * scoped to Acme, granted through the real org grant path (Acme's allow-list admits them). He edits
-     * acme.localhost's page and library and nothing on the shared site or on beta.localhost -- the
-     * privilege-only org-editing fixture. Kevin, Acme's org ADMIN, deliberately holds neither: being an
-     * org admin does not edit content.
+     * The org-site roles (docs/org-admin.md, "Org-site roles"), granted through the real org grant path. Matt
+     * (user6), a plain Acme member, is Acme's Org Web Dev ({@code webdev}, which implies Org Editor): he edits
+     * acme.localhost's page, library, templates and site settings tabs, and nothing on the shared site or on
+     * beta.localhost. Trinity (user4) is CFPW's Org Editor and Documents Admin: the non-technical fixture, beside
+     * her People Admin grant. Kevin, Acme's org ADMIN, deliberately holds no site role: being an org admin does
+     * not edit content.
      */
     private static void seedOrgSiteEditor(final org.paulsens.trip.action.OrgCommands commands) {
         final Person matt = DAO.getInstance().getPersonByEmail(localEmail("user6"), Cached.NO);
-        if (matt == null) {
-            throw new IllegalStateException("Fake org seed: Matt (user6) is missing");
+        final Person trinity = DAO.getInstance().getPersonByEmail(localEmail("user4"), Cached.NO);
+        if (matt == null || trinity == null) {
+            throw new IllegalStateException("Fake org seed: Matt (user6) or Trinity (user4) is missing");
         }
-        for (final String base : List.of(org.paulsens.trip.action.PrivilegeCommands.CONTENT_ADMIN,
-                org.paulsens.trip.action.PrivilegeCommands.MEDIA_ADMIN)) {
-            if (!commands.grantOrgPrivilege(ACME_ORG_ID, matt.getId(), base)) {
-                throw new IllegalStateException("Fake org seed: could not grant " + base + "@Acme to Matt");
-            }
+        grantOrgRole(commands, ACME_ORG_ID, matt, org.paulsens.trip.action.PrivilegeCommands.WEBDEV);
+        grantOrgRole(commands, CFPW_ORG_ID, trinity, org.paulsens.trip.action.PrivilegeCommands.EDITOR);
+        grantOrgRole(commands, CFPW_ORG_ID, trinity, org.paulsens.trip.action.PrivilegeCommands.DOC_ADMIN);
+    }
+
+    private static void grantOrgRole(final org.paulsens.trip.action.OrgCommands commands, final String orgId,
+            final Person person, final String base) {
+        if (!commands.grantOrgPrivilege(orgId, person.getId(), base)) {
+            throw new IllegalStateException("Fake org seed: could not grant " + base + "@" + orgId);
         }
     }
 
@@ -797,7 +803,7 @@ public final class FakeData {
      * Matt (user6) is also Acme's FINANCE viewer: {@code viewFinances} scoped to Acme, through the real org grant
      * path (membership and Acme's allow-list both checked). He reads the money pages of Acme's trips and of no
      * other organization's, the org-scoped finance fixture. Matt because nothing else he holds opens a money
-     * page: he is a plain member, on no Acme trip, with no trip role there, and his two site-editor grants are
+     * page: he is a plain member, on no Acme trip, with no trip role there, and his web dev grant is
      * about Acme's site. Kevin would prove nothing as the org's admin (he can grant himself any trip role).
      */
     private static void seedOrgFinanceViewer(final org.paulsens.trip.action.OrgCommands commands) {
@@ -1171,6 +1177,7 @@ public final class FakeData {
         savePrivilege(new Privilege("contentAdmin", "Authors templates + edits every section", List.of()));
         savePrivilege(new Privilege("eventAdmin", "Edits the home-page Events section", List.of()));
         savePrivilege(new Privilege("mediaAdmin", "Edits Documents + the media library", List.of()));
+        savePrivilege(new Privilege("jsWebDev", "Saves script in templates (site admins grant this)", List.of()));
     }
 
     private static void savePrivilege(final Privilege privilege) {

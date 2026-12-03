@@ -463,12 +463,12 @@ public class PayPageCommandsTest {
         final Organization other = TenancyFixtures.org("PayEditOther", outsider);
         final OrgCommands admin = TenancyFixtures.asSiteAdmin();
         Assert.assertTrue(admin.grantOrgPrivilege(org.getId().getValue(), editor.getId(),
-                PrivilegeCommands.CONTENT_ADMIN));
+                PrivilegeCommands.EDITOR));
         Assert.assertTrue(admin.grantOrgPrivilege(other.getId().getValue(), outsider.getId(),
-                PrivilegeCommands.CONTENT_ADMIN));
+                PrivilegeCommands.EDITOR));
         final String key = pay.payPageKey(org.getId().getValue());
 
-        Assert.assertTrue(contentAs(editor).canEditPage(key, editor.getId()), "contentAdmin of this organization");
+        Assert.assertTrue(contentAs(editor).canEditPage(key, editor.getId()), "the Org Editor of this organization");
         Assert.assertFalse(contentAs(outsider).canEditPage(key, outsider.getId()), "another organization's editor");
         Assert.assertFalse(contentAs(member).canEditPage(key, member.getId()), "membership is not an edit right");
         final ContentCommands site = new ContentCommands();

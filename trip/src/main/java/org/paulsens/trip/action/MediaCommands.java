@@ -189,9 +189,9 @@ public class MediaCommands {
      * host, the shared site's rows on a shared host -- whoever asks, site admins included, so a foreign
      * org's row is never writable from any other host and the admin editor on a host can touch only that
      * host's library. The CALLER half: a global mediaAdmin (or site admin) manages every item there, an
-     * org-scoped media editor only that org's items -- discovery already hides the rest, and this is what
-     * stops a known id from reaching a foreign row; a trip's manager moderates the trip's own chat album
-     * whoever owns the rows. Ownership is the ITEM's, never the request's host.
+     * Org Editor ({@code editor} or {@code webdev}) only that org's items -- discovery already hides the rest,
+     * and this is what stops a known id from reaching a foreign row; a trip's manager moderates the trip's own
+     * chat album whoever owns the rows. Ownership is the ITEM's, never the request's host.
      */
     boolean mayManage(final MediaItem item) {
         // A receipt is managed only through its expense report (ExpenseReceipts), never as library media.
@@ -202,7 +202,10 @@ public class MediaCommands {
         if (caller.has(PrivilegeCommands.MEDIA_ADMIN)) {
             return true;
         }
-        if (item.isOrgOwned() && caller.has(PrivilegeCommands.MEDIA_ADMIN, item.getOrgId())) {
+        // An org's stylesheet rows are its Org Web Devs' (TripStylesheets), not every Org Editor's: an editor may
+        // pick a sheet for a page, never rename, hide or delete one.
+        if (item.isOrgOwned() && (isStylesheet(item) ? caller.isOrgWebDev(item.getOrgId())
+                : caller.isOrgEditor(item.getOrgId()))) {
             return true;
         }
         final String tripId = ChatPhotos.tripOfSlot(item.getSlot());
@@ -218,9 +221,9 @@ public class MediaCommands {
         return ChatPhotos.isChatSlot(item.getSlot()) || discoverable(item);
     }
 
-    /** Whether the caller may add to the library on THIS site (global, or the site's org's media editor). */
+    /** Whether the caller may add to the library on THIS site (global mediaAdmin, or the site's org's editor). */
     boolean mayUploadHere() {
-        return callerSource.get().hasHere(PrivilegeCommands.MEDIA_ADMIN);
+        return callerSource.get().isEditorHere(PrivilegeCommands.MEDIA_ADMIN);
     }
 
     /**
@@ -261,17 +264,16 @@ public class MediaCommands {
 
     /**
      * The admin's whole-album rule for one trip's chat slot, the slot-level form of {@link #mayManage}'s
-     * caller half: a global media admin, the media editor of the trip's own organization, or the trip's
-     * manager. A media editor of some OTHER organization is nobody here, which is the point: being a media
-     * administrator on the site a request came to says nothing about another tenant's trip.
+     * caller half: a global media admin, an Org Editor of the trip's own organization, or the trip's
+     * manager. An editor of some OTHER organization is nobody here, which is the point: being a media
+     * editor on the site a request came to says nothing about another tenant's trip.
      */
     public static boolean managesAlbum(final Caller caller, final Trip trip) {
         if (caller == null || trip == null) {
             return false;
         }
-        final String orgId = trip.getOrgId();
-        return caller.has(PrivilegeCommands.MEDIA_ADMIN)
-                || (orgId != null && !orgId.isBlank() && caller.has(PrivilegeCommands.MEDIA_ADMIN, orgId))
+        // isOrgEditor answers false for a null or blank org, so an org-less trip falls to the other two.
+        return caller.has(PrivilegeCommands.MEDIA_ADMIN) || caller.isOrgEditor(trip.getOrgId())
                 || caller.has(PrivilegeCommands.TRIP_MGR, trip.getId());
     }
 
@@ -758,8 +760,8 @@ public class MediaCommands {
             final String title, final String description, final String slot, final int position,
             final String uploadedBy, final Boolean hidden) {
         // The two entry points (the admin page and the upload servlet) gate media administration for the
-        // site themselves (priv.checkHere / Caller.hasHere); the key is namespaced and the row stamped with
-        // the site's org below, so what they may write is decided here whatever they asked for.
+        // site themselves (siteRoles.mediaEditorHere / Caller.isEditorHere); the key is namespaced and the row
+        // stamped with the site's org below, so what they may write is decided here whatever they asked for.
         final String bucket = bucket();
         if (bucket == null) {
             PageFeedback.error(Text.get("feedback.mediaCommands.uploadsUnavailable"),

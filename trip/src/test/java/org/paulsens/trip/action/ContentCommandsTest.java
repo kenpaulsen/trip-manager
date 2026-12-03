@@ -17,6 +17,7 @@ import org.paulsens.trip.dynamo.FakeData;
 import org.paulsens.trip.model.ContentInstance;
 import org.paulsens.trip.model.ContentRecord;
 import org.paulsens.trip.model.ContentTemplate;
+import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Placeholder;
 import org.paulsens.trip.model.TemplateKind;
@@ -104,6 +105,23 @@ public class ContentCommandsTest {
         Assert.assertEquals(stored.getTitle(), "<b>Rich</b>");
         Assert.assertEquals(content.wouldRemove(stored), List.of(), "a stored row has nothing left to remove");
         Assert.assertEquals(content.wouldRemove(null), List.of());
+    }
+
+    /** An email body's tokens are screened for mail, not for a page: no page content is made from one. */
+    @Test
+    public void noPageContentIsMadeFromAnEmailTemplate() {
+        final ContentTemplate mail = new ContentTemplate("cc-mail-tpl", 0, "CC Mail", null,
+                "<a href=\"{{u}}\">More</a>", List.of(new Placeholder("u", Placeholder.Type.TEXT, "U", null, false)),
+                null, null);
+        mail.setKind(TemplateKind.MAIL);
+        Assert.assertTrue(DAO.getInstance().saveTemplate(mail, 5));
+        final ContentCommands content = as(ADMIN, false);
+        final ContentInstance item = content.createContent("cc.section-mail", "cc-mail-tpl");
+        Assert.assertTrue(item.getValues().isEmpty(), "the email's prompts are not offered");
+        item.setTemplateId("cc-mail-tpl");
+        item.getValues().put("u", "javascript:alert(1)");
+        Assert.assertFalse(content.saveContent(item));
+        Assert.assertTrue(DAO.getInstance().getContentRecord(item.getId(), Cached.NO).isEmpty(), "nothing saved");
     }
 
     /** The drawer's Apply never removes anything without the author's OK to that exact list. */
@@ -437,8 +455,13 @@ public class ContentCommandsTest {
         Assert.assertFalse(content.canEditPage(null, EVENTS_ONLY));
     }
 
+    /**
+     * A container's Editors chips are a SITE admin's (owner, 2026-12-02), and its Allowed items a site admin's or
+     * the section's org's Org Editor's: neither an event admin nor even the global contentAdmin may set them on
+     * the shared page, and what they post keeps the stored value.
+     */
     @Test
-    public void containerConfigFieldsAreContentAdminOnly() {
+    public void containerConfigFieldsAreSiteAdminOnlyOnTheSharedPage() {
         final ContentCommands eventsOnly = as(EVENTS_ONLY, false);
         final ContentInstance sneak = eventsOnly.createContent("events", "cc-test-tpl");
         sneak.setTitle("sneaky");
@@ -448,15 +471,56 @@ public class ContentCommandsTest {
         Assert.assertTrue(eventsOnly.saveContent(sneak));
         final ContentInstance stored = as(ADMIN, false).getContent(sneak.getId());
         Assert.assertNull(stored.getEditorPrivileges(),
-                "a non-contentAdmin save must not establish editor privileges");
+                "an event admin's save must not establish editor privileges");
         Assert.assertNull(stored.getAllowedChildTemplateIds(),
                 "nor a child allow-list");
+
+        final ContentCommands contentAdmin = as(ADMIN, false);
+        stored.setEditorPrivileges(List.of(PrivilegeCommands.EVENT_ADMIN));
+        stored.setAllowedChildTemplateIds(List.of("cc-test-tpl"));
+        Assert.assertTrue(contentAdmin.saveContent(stored), "a contentAdmin edits the section itself");
+        final ContentInstance afterContentAdmin = contentAdmin.getContent(sneak.getId());
+        Assert.assertNull(afterContentAdmin.getEditorPrivileges(), "the Editors chips are a site admin's alone");
+        Assert.assertNull(afterContentAdmin.getAllowedChildTemplateIds(), "and so are a shared page's Allowed items");
+        Assert.assertFalse(contentAdmin.canSetAllowedItems("events"));
+        Assert.assertFalse(contentAdmin.canSetAllowedItems(FakeData.PAGE_KEY));
+
+        final ContentCommands siteAdmin = as(ADMIN, true);
+        Assert.assertTrue(siteAdmin.canSetAllowedItems("events"));
+        final ContentInstance latest = siteAdmin.getContent(sneak.getId());
+        latest.setEditorPrivileges(List.of(PrivilegeCommands.EVENT_ADMIN));
+        latest.setAllowedChildTemplateIds(List.of("cc-test-tpl"));
+        Assert.assertTrue(siteAdmin.saveContent(latest));
+        final ContentInstance afterSiteAdmin = siteAdmin.getContent(sneak.getId());
+        Assert.assertEquals(afterSiteAdmin.getEditorPrivileges(), List.of(PrivilegeCommands.EVENT_ADMIN));
+        Assert.assertEquals(afterSiteAdmin.getAllowedChildTemplateIds(), List.of("cc-test-tpl"));
         Assert.assertTrue(as(ADMIN, false).deleteContent(sneak.getId()));
+    }
+
+    /** On an organization's page its Org Editor sets a container's Allowed items, but never its Editors chips. */
+    @Test
+    public void anOrgEditorSetsAllowedItemsOnTheirOrgsPageButNoEditors() {
+        final String acmePage = OrgPageBootstrap.pageKey(Organization.Id.from(FakeData.ACME_ORG_ID));
+        final Person.Id orgEditor = TestCallers.grant(PrivilegeCommands.EDITOR, FakeData.ACME_ORG_ID);
+        final ContentCommands editor = as(orgEditor, false);
+        Assert.assertTrue(editor.canSetAllowedItems(acmePage));
+        Assert.assertFalse(editor.canSetAllowedItems(FakeData.PAGE_KEY), "the shared page is not their org's");
+        Assert.assertFalse(editor.canSetAllowedItems(" "));
+        final ContentInstance holder = editor.createContent(acmePage, StarterTemplates.CONTAINER_ID);
+        holder.setTitle("Org holder");
+        holder.setEditorPrivileges(List.of(PrivilegeCommands.EVENT_ADMIN));
+        holder.setAllowedChildTemplateIds(List.of(StarterTemplates.TEXT_ONLY_ID));
+        Assert.assertTrue(editor.saveContent(holder));
+        final ContentInstance stored = editor.getContent(holder.getId());
+        Assert.assertEquals(stored.getAllowedChildTemplateIds(), List.of(StarterTemplates.TEXT_ONLY_ID));
+        Assert.assertNull(stored.getEditorPrivileges(), "the Editors chips are a site admin's");
+        Assert.assertTrue(editor.canSetAllowedItems(holder.getId()), "inside the container too");
+        Assert.assertTrue(editor.deleteContent(holder.getId()));
     }
 
     @Test
     public void invalidEditorPrivilegeChipsAreDroppedOnSave() {
-        final ContentCommands admin = as(ADMIN, false);
+        final ContentCommands admin = as(ADMIN, true);
         final ContentInstance holder = admin.createContent("cc.section-chips",
                 StarterTemplates.CONTAINER_ID);
         holder.setTitle("Chips holder");
@@ -1929,23 +1993,28 @@ public class ContentCommandsTest {
     }
 
     /**
-     * A group's editor privileges are a contentAdmin's grant (guardContainerConfig): a trip manager may clone the
-     * group, but the copy carries no editors; a contentAdmin's clone keeps them.
+     * A group's editor privileges are a site admin's grant (guardContainerConfig): a trip manager, or the global
+     * contentAdmin, may clone the group, but the copy carries no editors; a site admin's clone keeps them.
      */
     @Test
-    public void aClonedGroupKeepsItsEditorsOnlyWhenAContentAdminClonesIt() {
+    public void aClonedGroupKeepsItsEditorsOnlyWhenASiteAdminClonesIt() {
         final String tripId = UUID.randomUUID().toString();
         final Person.Id manager = Person.Id.from("clone-grant-manager");
         priv.savePrivilege(priv.createPrivilege(PrivilegeCommands.TRIP_MGR, "clone grant mgr", tripId,
                 List.of(manager)));
         final String page = OrgPageBootstrap.tripPageKey(tripId);
-        final ContentCommands admin = as(ADMIN, false);
+        final ContentCommands admin = as(ADMIN, true);
         final ContentInstance group = admin.createContent(page, StarterTemplates.CONTAINER_ID);
         group.setTitle("Speakers");
         group.setEditorPrivileges(new ArrayList<>(List.of(PrivilegeCommands.EVENT_ADMIN)));
         Assert.assertTrue(admin.saveContent(group));
         Assert.assertEquals(admin.getContent(group.getId()).getEditorPrivileges(),
-                List.of(PrivilegeCommands.EVENT_ADMIN), "a contentAdmin sets them");
+                List.of(PrivilegeCommands.EVENT_ADMIN), "a site admin sets them");
+
+        final String byContentAdmin = as(ADMIN, false).cloneContent(group.getId());
+        Assert.assertTrue(admin.wasCloned(byContentAdmin), "the global contentAdmin may clone the section");
+        final List<String> dropped = admin.getContent(byContentAdmin).getEditorPrivileges();
+        Assert.assertTrue(dropped == null || dropped.isEmpty(), "but not keep its editors: " + dropped);
 
         final String byManager = as(manager, false).cloneContent(group.getId());
         Assert.assertTrue(admin.wasCloned(byManager), "a trip manager may clone the section");
@@ -1954,7 +2023,7 @@ public class ContentCommandsTest {
 
         final String byAdmin = admin.cloneContent(group.getId());
         Assert.assertEquals(admin.getContent(byAdmin).getEditorPrivileges(), List.of(PrivilegeCommands.EVENT_ADMIN),
-                "a contentAdmin's clone keeps them");
+                "a site admin's clone keeps them");
     }
 
     /**
@@ -1968,7 +2037,7 @@ public class ContentCommandsTest {
         priv.savePrivilege(priv.createPrivilege(PrivilegeCommands.TRIP_MGR, "version grant mgr", tripId,
                 List.of(manager)));
         final String page = OrgPageBootstrap.tripPageKey(tripId);
-        final ContentCommands admin = as(ADMIN, false);
+        final ContentCommands admin = as(ADMIN, true);
         final ContentInstance group = admin.createContent(page, StarterTemplates.CONTAINER_ID);
         group.setTitle("Speakers");
         group.setEditorPrivileges(new ArrayList<>(List.of(PrivilegeCommands.EVENT_ADMIN)));

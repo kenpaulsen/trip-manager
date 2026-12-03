@@ -12,6 +12,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
+import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.content.OrgPageBootstrap;
 import org.paulsens.trip.content.StarterTemplates;
@@ -20,6 +21,7 @@ import org.paulsens.trip.dynamo.FakeData;
 import org.paulsens.trip.model.ContentInstance;
 import org.paulsens.trip.model.MediaItem;
 import org.paulsens.trip.model.Organization;
+import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripPageOptions;
 import org.paulsens.trip.util.TestWaits;
@@ -384,18 +386,27 @@ public class TripStylesheetsTest {
         assertNull(sheets.createShared("Not mine", ".x{}"));
     }
 
+    /**
+     * Writing a stylesheet is the organization's admins' and its Org Web Devs': an Org Editor only chooses one
+     * (PageStylesheets.mayChoose), and another organization's web dev is nobody here.
+     */
     @Test
-    public void theGateIsTheOrgsAdminsAndMediaAdmins() throws Exception {
+    public void theGateIsTheOrgsAdminsAndWebDevs() throws Exception {
         final OrgCommands orgs = Mockito.mock(OrgCommands.class);
         Mockito.when(orgs.canManageOrg("admin-org")).thenReturn(true);
-        Mockito.when(orgs.canViewOrgMedia("media-org")).thenReturn(true);
+        final Person.Id who = Person.Id.newInstance();
+        final PrivilegeCommands priv = TestCallers.grantsNothing();
+        Mockito.when(priv.check(PrivilegeCommands.WEBDEV, "webdev-org", who)).thenReturn(true);
+        Mockito.when(priv.check(PrivilegeCommands.EDITOR, "editor-org", who)).thenReturn(true);
         final TripStylesheets real = new TripStylesheets();
         final Field field = TripStylesheets.class.getDeclaredField("orgs");
         field.setAccessible(true);
         field.set(real, orgs);
+        real.setCallerSource(() -> new Caller(who, false, AuditActor.from(null), priv));
         assertTrue(real.canEdit("admin-org"), "an org admin");
-        assertTrue(real.canEdit("media-org"), "a media admin");
-        assertFalse(real.canEdit("other-org"), "anyone else");
+        assertTrue(real.canEdit("webdev-org"), "an Org Web Dev");
+        assertFalse(real.canEdit("editor-org"), "an Org Editor chooses a sheet but does not write one");
+        assertFalse(real.canEdit("other-org"), "anyone else, another organization's web dev included");
         assertFalse(real.canEdit(" "));
     }
 

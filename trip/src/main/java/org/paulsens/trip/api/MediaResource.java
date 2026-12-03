@@ -50,9 +50,10 @@ import org.paulsens.trip.site.SiteContext;
  * never confirmed leaves an unlisted object reachable at its URL, the same partial state the JSF path already
  * reports as "partly uploaded"; it shows nowhere and an admin can remove it.
  *
- * <p>Everything except the slot and single-item reads needs {@code mediaAdmin}, matching the admin page.
- * Those two reads serve any signed-in caller but show only what public pages would show, unless the caller
- * holds {@code mediaAdmin} -- redaction by privilege, same rule as everywhere else on this API.
+ * <p>Everything except the slot and single-item reads needs media editing on this site (the global
+ * {@code mediaAdmin}, or an Org Editor on their org's own site), matching the admin page. Those two reads serve
+ * any signed-in caller but show only what public pages would show, unless the caller edits media here --
+ * redaction by privilege, same rule as everywhere else on this API.
  *
  * <p>Caller-chosen keys are validated server-side: a key is a public URL path; {@code profilePics/},
  * {@code chat/} and {@code badgeImages/} belong to features that index their prefixes, and {@code org/...}
@@ -176,7 +177,7 @@ public class MediaResource extends BaseResource {
 
     /**
      * Whether the caller administers the album a chat slot names ({@code MediaCommands.managesAlbum}: a
-     * global media admin, the media editor of the trip's OWN organization, or the trip's manager). Read
+     * global media admin, an Org Editor of the trip's OWN organization, or the trip's manager). Read
      * fresh: the answer opens another tenant's hidden photos.
      */
     boolean managesSlotAlbum(final String slot) {
@@ -187,15 +188,12 @@ public class MediaResource extends BaseResource {
 
     /**
      * Media administration for the SITE this request is for: a global mediaAdmin anywhere, or on an
-     * organization's own site its org-scoped media editor. Which ITEMS such an editor may then change is
-     * the commands' ownership rule ({@code MediaCommands.mayManage}): a foreign row reads as absent.
+     * organization's own site its Org Editors ({@code Caller.isEditorHere}). Which ITEMS such an editor may
+     * then change is the commands' ownership rule ({@code MediaCommands.mayManage}): a foreign row reads as
+     * absent.
      */
     private boolean mediaAdminHere() {
-        if (privileges().has(ApiPrivileges.MEDIA_ADMIN)) {
-            return true;
-        }
-        final SiteContext site = SiteContext.current();
-        return site.isOrg() && privileges().has(ApiPrivileges.MEDIA_ADMIN, site.orgId().getValue());
+        return caller().isEditorHere(ApiPrivileges.MEDIA_ADMIN);
     }
 
     /**

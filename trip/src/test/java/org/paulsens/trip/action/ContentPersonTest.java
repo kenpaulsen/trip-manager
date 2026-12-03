@@ -51,8 +51,9 @@ public class ContentPersonTest {
                 .forEach(current -> DAO.getInstance().saveContent(current, 5));
         priv.savePrivilege(priv.createPrivilege(PrivilegeCommands.CONTENT_ADMIN, "person-card global", null,
                 List.of(GLOBAL_EDITOR)));
-        priv.savePrivilege(priv.createPrivilege(PrivilegeCommands.CONTENT_ADMIN, "person-card acme",
-                FakeData.ACME_ORG_ID, List.of(ACME_EDITOR)));
+        // Added to the row, never replacing it: other classes hold Acme's Org Editor row too.
+        priv.savePrivilege(priv.getOrCreate(PrivilegeCommands.EDITOR, FakeData.ACME_ORG_ID, "person-card acme")
+                .withNewPerson(ACME_EDITOR));
         // The class owns its people: the seeded personas' cells and memberships are other tests' to change.
         priv.savePrivilege(priv.createPrivilege(PrivilegeCommands.EVENT_ADMIN, "person-card events", null,
                 List.of(EVENTS_EDITOR)));

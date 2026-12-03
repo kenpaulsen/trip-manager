@@ -260,8 +260,8 @@ public class AlbumPhotoSource {
     /**
      * Whether {@code caller} may open this trip's album. Someone on the roster, or a holder of {@code tripView}
      * or {@code tripMgr} for the trip (the rule of the album's own page; a site admin holds both); or someone who
-     * already manages the whole album ({@link MediaCommands#managesAlbum}: a media admin, globally or of the
-     * trip's organization); or an admin of the trip's organization, whose trips these are (owner, 2026-11-17: an
+     * already manages the whole album ({@link MediaCommands#managesAlbum}: a global media admin or an Org Editor
+     * of the trip's organization); or an admin of the trip's organization, whose trips these are (owner, 2026-11-17: an
      * organization's branding and library pick from all of its albums).
      *
      * <p>A chat guest is deliberately NOT admitted here, although {@link ChatAlbumAccess} lets them READ the

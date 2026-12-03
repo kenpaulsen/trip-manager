@@ -21,6 +21,7 @@ import org.paulsens.trip.audit.Audit;
 import org.paulsens.trip.audit.AuditEventBuilder;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
+import org.paulsens.trip.config.OrgSettingsTabs;
 import org.paulsens.trip.content.OrgPageBootstrap;
 import org.paulsens.trip.content.StarterTemplates;
 import org.paulsens.trip.dynamo.DAO;
@@ -285,13 +286,18 @@ public class OrgCommands {
      * authorization; a blank name is still refused, and the rename is audited like any other edit.
      */
     public boolean saveOrganization(final Organization org) {
-        final Caller current = caller();
-        if (org == null || org.getVersion() == 0L) {
+        if (org == null || org.getId() == null || org.getVersion() == 0L) {
             return fail(Text.get("feedback.shared.unableToSave"), Text.get("feedback.orgCommands.unknownOrg"));
         }
         if (!canManageOrg(org.getId().getValue())) {
             return fail(Text.get("feedback.shared.notAllowed"), Text.get("feedback.orgCommands.editNeedsAdmin"));
         }
+        return saveAuthorized(org);
+    }
+
+    /** {@link #saveOrganization} once the caller is known to be allowed this edit (see {@link OrgSaveScope}). */
+    boolean saveAuthorized(final Organization org) {
+        final Caller current = caller();
         final Organization stored = findOrganization(org.getId().getValue());
         if (stored == null) {
             return fail(Text.get("feedback.shared.unableToSave"), Text.get("feedback.orgCommands.unknownOrg"));
@@ -884,7 +890,7 @@ public class OrgCommands {
             return false;
         }
         final Caller current = caller();
-        return current.has(PrivilegeCommands.MEDIA_ADMIN) || current.has(PrivilegeCommands.MEDIA_ADMIN, orgId);
+        return current.has(PrivilegeCommands.MEDIA_ADMIN) || current.isOrgEditor(orgId);
     }
 
     /** The org People page: admins get the controls, peopleAdmin holders a read-only browse. */
@@ -1318,17 +1324,18 @@ public class OrgCommands {
     }
 
     /** Message keys of the org-scoped privilege bases' display names (the trip roster's labels). */
-    private static final Map<String, String> ORG_PRIV_NAMES = Map.of(
-            PrivilegeCommands.PEOPLE_ADMIN, "feedback.orgCommands.privPeopleAdmin",
-            PrivilegeCommands.ADD_TRIP, "feedback.orgCommands.privCreateTrips",
-            PrivilegeCommands.ADD_CONFERENCE, "feedback.orgCommands.privCreateConferences",
-            PrivilegeCommands.EMAIL_ADMIN, "feedback.orgCommands.privEmailAdmin",
-            PrivilegeCommands.PAYMENTS_ADMIN, "feedback.orgCommands.privPaymentsAdmin",
-            PrivilegeCommands.CONTENT_ADMIN, "feedback.orgCommands.privContentEditor",
-            PrivilegeCommands.MEDIA_ADMIN, "feedback.orgCommands.privMediaEditor",
-            PrivilegeCommands.AUDIT_ADMIN, "feedback.orgCommands.privAuditViewer",
-            PrivilegeCommands.LODGING_ADMIN, "feedback.orgCommands.privLodgingAdmin",
-            PrivilegeCommands.VIEW_FINANCES, "feedback.orgCommands.roleFinanceViewer");
+    private static final Map<String, String> ORG_PRIV_NAMES = Map.ofEntries(
+            Map.entry(PrivilegeCommands.PEOPLE_ADMIN, "feedback.orgCommands.privPeopleAdmin"),
+            Map.entry(PrivilegeCommands.ADD_TRIP, "feedback.orgCommands.privCreateTrips"),
+            Map.entry(PrivilegeCommands.ADD_CONFERENCE, "feedback.orgCommands.privCreateConferences"),
+            Map.entry(PrivilegeCommands.EMAIL_ADMIN, "feedback.orgCommands.privEmailAdmin"),
+            Map.entry(PrivilegeCommands.PAYMENTS_ADMIN, "feedback.orgCommands.privPaymentsAdmin"),
+            Map.entry(PrivilegeCommands.EDITOR, "feedback.orgCommands.privOrgEditor"),
+            Map.entry(PrivilegeCommands.WEBDEV, "feedback.orgCommands.privOrgWebDev"),
+            Map.entry(PrivilegeCommands.DOC_ADMIN, "feedback.orgCommands.privDocAdmin"),
+            Map.entry(PrivilegeCommands.AUDIT_ADMIN, "feedback.orgCommands.privAuditViewer"),
+            Map.entry(PrivilegeCommands.LODGING_ADMIN, "feedback.orgCommands.privLodgingAdmin"),
+            Map.entry(PrivilegeCommands.VIEW_FINANCES, "feedback.orgCommands.roleFinanceViewer"));
 
     /** The display name of an org-scoped privilege base ("People Admin"), or the base itself when unnamed. */
     static String orgPrivName(final String base) {
@@ -1730,7 +1737,7 @@ public class OrgCommands {
             fresh.setMailDomains(cleanDomains(domains));
         }
         fresh.setDefaultMailDomain(chosenDefault(fresh, defaultDomain));
-        return saveOrganization(fresh);
+        return OrgSaveScope.SITE_CONFIG.save(this, fresh);
     }
 
     /** Whether the org currently allows shared sites to show its content (the profile checkbox's seed). */
@@ -1782,7 +1789,7 @@ public class OrgCommands {
             fresh.setSharedSiteRegisterTarget(target == SharedSiteRegisterTarget.DETAIL_PAGE ? null : target.name());
         }
         fresh.setDefaultMailDomain(chosenDefault(fresh, defaultDomain));
-        if (!saveOrganization(fresh)) {
+        if (!OrgSaveScope.SITE_CONFIG.save(this, fresh)) {
             return false;
         }
         if (fresh.getSlug() != null) {
@@ -2654,10 +2661,10 @@ public class OrgCommands {
         return (rendered == null) ? "" : rendered.subject();
     }
 
-    /** The rendered body HTML for the preview pane; see {@link #previewPaymentMailSubject}. */
+    /** The body for the preview pane, which shows it unescaped: through mail's allowlist, as the approval's is. */
     public String previewPaymentMailBody(final Trip trip) {
         final MailCommands.ManagedMail rendered = renderSamplePaymentMail(trip);
-        return (rendered == null) ? "" : rendered.body();
+        return (rendered == null) ? "" : RichTextHtml.clean(rendered.body());
     }
 
     private MailCommands.ManagedMail renderSamplePaymentMail(final Trip trip) {
@@ -2796,11 +2803,14 @@ public class OrgCommands {
      * is a setting name and its new override, blank meaning inherit. Refuses (growl, nothing written) a key
      * that is not org-overridable -- the map is posted from a browser, so the server decides what an org may
      * touch -- and a value that does not parse as the setting's declared type. Applied onto a FRESH read
-     * and written only when something actually changed; site admins and the org's own admins may save.
+     * and written only when something actually changed; site admins, the org's own admins, and (its site's
+     * settings only) its Org Web Devs may save.
      */
     public boolean saveOrgSettings(final String orgId, final Map<String, String> values) {
         final Caller current = caller();
-        if (!canManageOrg(orgId)) {
+        // An Org Web Dev may write only the settings on the tabs they see (OrgSettingsTabs.webDevMayWrite).
+        if (!canManageOrg(orgId) && !(current.isOrgWebDev(orgId) && (values == null
+                || values.keySet().stream().allMatch(OrgSettingsTabs::webDevMayWrite)))) {
             return fail(Text.get("feedback.shared.notAllowed"), Text.get("feedback.orgCommands.settingsAdmins"));
         }
         final Organization fresh = freshOrg(orgId);

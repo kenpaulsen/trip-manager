@@ -2,7 +2,9 @@ package org.paulsens.trip.action;
 
 import java.util.List;
 import org.mockito.Mockito;
+import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.model.Organization;
+import org.paulsens.trip.model.Person;
 import org.testng.Assert;
 import org.testng.annotations.Test;
 
@@ -11,12 +13,36 @@ public class OrgOwnedListsTest {
 
     private static final String ORG = "org-owned-lists-org";
 
+    /** An org bean whose caller is no admin of the org and holds exactly the named org-scoped grant, if any. */
+    private static OrgCommands orgsFor(final String orgBase) {
+        final OrgCommands orgs = Mockito.mock(OrgCommands.class);
+        final Person.Id who = Person.Id.newInstance();
+        final PrivilegeCommands privs = TestCallers.grantsNothing();
+        if (orgBase != null) {
+            Mockito.when(privs.check(orgBase, ORG, who)).thenReturn(true);
+        }
+        Mockito.when(orgs.canManageOrg(ORG)).thenReturn(false);
+        Mockito.when(orgs.caller()).thenReturn(new Caller(who, false, AuditActor.from(null), privs));
+        return orgs;
+    }
+
     @Test
     public void aCallerWhoMayNotManageTheOrgIsRefusedWithTheCallersOwnSentence() {
-        final OrgCommands orgs = Mockito.mock(OrgCommands.class);
-        Mockito.when(orgs.canManageOrg(ORG)).thenReturn(false);
+        final OrgCommands orgs = orgsFor(null);
         Assert.assertNull(OrgOwnedLists.editable(orgs, ORG, "Only its admins can."));
         Mockito.verify(orgs, Mockito.never()).freshOrg(ORG);
+        final OrgCommands editor = orgsFor(PrivilegeCommands.EDITOR);
+        Assert.assertNull(OrgOwnedLists.editable(editor, ORG, "refused"), "an Org Editor configures no site");
+        Mockito.verify(editor, Mockito.never()).freshOrg(ORG);
+    }
+
+    /** The org's Org Web Dev edits its named lists (brand colors, palettes) as its admins do (SITE_CONFIG). */
+    @Test
+    public void anOrgWebDevGetsAFreshCopyToo() {
+        final OrgCommands orgs = orgsFor(PrivilegeCommands.WEBDEV);
+        final Organization org = new Organization();
+        Mockito.when(orgs.freshOrg(ORG)).thenReturn(org);
+        Assert.assertSame(OrgOwnedLists.editable(orgs, ORG, "refused"), org);
     }
 
     @Test

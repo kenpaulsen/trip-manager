@@ -162,6 +162,41 @@ public class PageStylesheetsTest {
         assertNull(TenancyFixtures.reread(org).getPageStylesheets());
     }
 
+    /**
+     * Choosing an organization page's sheet is an Org Editor's call (owner, 2026-12; web devs are editors too), and
+     * the choice is stored though the editor is no admin of the organization. Another organization's editor chooses
+     * nothing here, and a trip page's choice stays its organization's admins' and its managers'.
+     */
+    @Test
+    public void anOrgsEditorsChooseItsPagesSheetButNotAnotherOrgsOrATrips() {
+        final Organization org = TenancyFixtures.org("Editor looks");
+        final Organization other = TenancyFixtures.org("Editor elsewhere");
+        final String about = orgKey(org, "about");
+        final MediaItem item = sheet(org.getId().getValue(), "text/css");
+        final Person.Id editor = TestCallers.grant(PrivilegeCommands.EDITOR, org.getId().getValue());
+        final Person.Id webDev = TestCallers.grant(PrivilegeCommands.WEBDEV, org.getId().getValue());
+        final Person.Id outsider = TestCallers.grant(PrivilegeCommands.EDITOR, other.getId().getValue());
+
+        final PageStylesheets asEditor = new PageStylesheets(() -> TestCallers.person(editor));
+        assertTrue(asEditor.mayChoose(about));
+        assertTrue(asEditor.link(about, item.getId()), "saved, though the editor is no admin of the organization");
+        assertEquals(TenancyFixtures.reread(org).getPageStylesheets(), Map.of("about", media.getUrl(item)));
+        assertTrue(asEditor.unlink(about));
+        assertNull(TenancyFixtures.reread(org).getPageStylesheets());
+
+        final PageStylesheets asWebDev = new PageStylesheets(() -> TestCallers.person(webDev));
+        assertTrue(asWebDev.mayChoose(about), "a web dev is an Org Editor too");
+
+        final PageStylesheets asOutsider = new PageStylesheets(() -> TestCallers.person(outsider));
+        assertFalse(asOutsider.mayChoose(about), "another organization's editor");
+        assertFalse(asOutsider.link(about, item.getId()));
+        assertNull(TenancyFixtures.reread(org).getPageStylesheets());
+
+        final String tripPage = OrgPageBootstrap.tripPageKey(TenancyFixtures.tripOwnedBy(org).getId());
+        assertFalse(asEditor.mayChoose(tripPage), "a trip page's choice is its organization's admins' and managers'");
+        assertFalse(asWebDev.mayChoose(tripPage));
+    }
+
     @Test
     public void aTripsPageKeepsItsChoiceOnTheTripAndItsManagersMayMakeIt() throws IOException {
         final Organization org = TenancyFixtures.org("Trip looks");

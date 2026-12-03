@@ -118,7 +118,9 @@ public class ContentCommands {
      * per declared placeholder and a position after the section's existing instances.
      */
     public ContentInstance createContent(final String section, final String templateId) {
-        final ContentTemplate template = DAO.getInstance().getTemplate(templateId, Cached.NO).orElse(null);
+        // An email body is no page template (its tokens are not screened for a page): treated as unknown.
+        final ContentTemplate template = DAO.getInstance().getTemplate(templateId, Cached.NO)
+                .filter(t -> t.getKind() != TemplateKind.MAIL).orElse(null);
         final ContentInstance created = blank();
         created.setSection(section);
         if (template != null) {
@@ -339,19 +341,35 @@ public class ContentCommands {
     }
 
     /**
-     * Only a contentAdmin may change a container's admin-only config: its editor privileges (never its
-     * own editors) and its child-template allow-list. A contentAdmin's chips are free-typed, so they are
-     * sanitized instead: names matching no stored privilege are IGNORED on save by design (the dialog
-     * flags them red while editing).
+     * A container's config. Its Editors chips (who else may edit its children) are a SITE admin's (owner,
+     * 2026-12-02: the shared privileges are being phased out, so no global grant reaches them); its Allowed items
+     * are a site admin's or the section's org's Org Editor's. Chips are free-typed, so they are sanitized: names
+     * matching no stored privilege are IGNORED on save by design (the dialog flags them red while editing).
+     * Whatever the caller may not change keeps its stored value.
      */
     private void guardContainerConfig(final Caller caller, final ContentInstance instance) {
-        if (caller.has(PrivilegeCommands.CONTENT_ADMIN)) {
+        if (caller.isSiteAdmin()) {
             sanitizeEditorPrivileges(instance);
             return;
         }
         final ContentInstance stored = DAO.getInstance().getContent(instance.getId(), Cached.NO).orElse(null);
         instance.setEditorPrivileges(stored == null ? null : stored.getEditorPrivileges());
-        instance.setAllowedChildTemplateIds(stored == null ? null : stored.getAllowedChildTemplateIds());
+        if (!canSetAllowedItems(caller, instance.getSection())) {
+            instance.setAllowedChildTemplateIds(stored == null ? null : stored.getAllowedChildTemplateIds());
+        }
+    }
+
+    /** Whether the signed-in user may set the Allowed items of a container in this section (the drawer's gate). */
+    public boolean canSetAllowedItems(final String section) {
+        return canSetAllowedItems(callerSource.get(), section);
+    }
+
+    private boolean canSetAllowedItems(final Caller caller, final String section) {
+        if (caller.isSiteAdmin()) {
+            return true;
+        }
+        final Organization.Id org = section == null || section.isBlank() ? null : orgOf(section, containerOf(section));
+        return org != null && caller.isOrgEditor(org.getValue());
     }
 
     private void sanitizeEditorPrivileges(final ContentInstance instance) {
@@ -510,6 +528,12 @@ public class ContentCommands {
     private String validateForSave(final ContentInstance instance) {
         if (instance.getId() != null && instance.getId().equals(instance.getSection())) {
             return Text.get("feedback.contentCommands.insideItself");
+        }
+        final ContentTemplate current = instance.getTemplateId() == null ? null
+                : currentTemplate(instance.getTemplateId(), Cached.NO);
+        if (current != null && current.getKind() == TemplateKind.MAIL) {
+            // TemplateScript lets an email's tokens start an address (Java fills them): never on a page.
+            return Text.get("feedback.contentCommands.mailTemplate");
         }
         final String requiredProblem = validateRequired(instance);
         if (requiredProblem != null) {
@@ -1724,8 +1748,8 @@ public class ContentCommands {
      * {@code section} at {@code position}, with {@code values}. A seeded placeholder's copy keeps the seed as its
      * author (with the seed's "Show until"), so it stays hidden from visitors and its first save publishes it,
      * exactly as the original's would ({@link #publishIfSeededPlaceholder}). A group's editor privileges are a
-     * contentAdmin's grant ({@link #guardContainerConfig}), so a copy keeps them only for a language version of the
-     * same page ({@code keepGrants} true) or when a contentAdmin makes it. Every other copy drops them, a Clone in
+     * site admin's grant ({@link #guardContainerConfig}), so a copy keeps them only for a language version of the
+     * same page ({@code keepGrants} true) or when a site admin makes it. Every other copy drops them, a Clone in
      * the same section of the same page included, as anyone else's own save of the copy would.
      */
     static ContentInstance copyOf(final Caller caller, final ContentInstance row, final String id,
@@ -1733,7 +1757,7 @@ public class ContentCommands {
         final String author = OrgPageBootstrap.isSeededPlaceholder(row) ? row.getModifiedBy()
                 : caller.auditActor().email();
         final boolean grants = row.getEditorPrivileges() != null
-                && (keepGrants || caller.has(PrivilegeCommands.CONTENT_ADMIN));
+                && (keepGrants || caller.isSiteAdmin());
         return new ContentInstance(id, section, row.getTitle(),
                 row.getTemplateId(), row.getTemplateVersion(), values, row.getEventDate(),
                 position, 0, null, author,
@@ -2097,7 +2121,7 @@ public class ContentCommands {
         }
         final ContentInstance container = containerOf(section);
         final Organization.Id org = orgOf(section, container);
-        if (org != null && priv.check(PrivilegeCommands.CONTENT_ADMIN, org.getValue(), userId)) {
+        if (org != null && priv.isOrgEditor(org.getValue(), userId)) {
             return true;
         }
         final String trip = tripOf(section, container);
@@ -2207,7 +2231,8 @@ public class ContentCommands {
 
     /**
      * The server-side gate every mutation re-checks: a global contentAdmin (or site admin, via Caller)
-     * edits everything; an ORG-scoped contentAdmin edits sections of that org's own page and nothing else
+     * edits everything; an Org Editor ({@code editor} or {@code webdev}) edits sections of that org's own page and
+     * nothing else
      * -- {@link #orgOf} answers null for the shared and marketing pages, so an org grant can never reach
      * them, or another org's page; a container's editor-privilege holders edit that container's children.
      */
@@ -2217,7 +2242,7 @@ public class ContentCommands {
         }
         final ContentInstance container = containerOf(section);
         final Organization.Id org = orgOf(section, container);
-        if (org != null && caller.has(PrivilegeCommands.CONTENT_ADMIN, org.getValue())) {
+        if (org != null && caller.isOrgEditor(org.getValue())) {
             return true;
         }
         final String trip = tripOf(section, container);

@@ -199,7 +199,7 @@ public class BrandColors {
             colors.set(index, made);
         }
         fresh.setBrandColors(colors);
-        if (!orgs.saveOrganization(fresh)) {
+        if (!OrgSaveScope.SITE_CONFIG.save(orgs, fresh)) {
             return false;
         }
         orgs.audit(callerSource.get(), fresh, "Brand color '" + cleanName + "' (" + newId + ") "
@@ -226,7 +226,7 @@ public class BrandColors {
         }
         final BrandColor removed = colors.remove(index);
         fresh.setBrandColors(colors.isEmpty() ? null : colors);
-        if (!orgs.saveOrganization(fresh)) {
+        if (!OrgSaveScope.SITE_CONFIG.save(orgs, fresh)) {
             return false;
         }
         orgs.audit(callerSource.get(), fresh, "Brand color '" + removed.name() + "' (" + id + ") deleted");

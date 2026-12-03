@@ -42,8 +42,8 @@ public class MailTemplateVersionsTest {
      */
     private static final Pattern INFORMAL_CROATIAN =
             Pattern.compile("(?iU)\\b(pogledaj|izvrši|pročitaj|potpiši|ažuriraj|tvoj\\w*)\\b");
-    /** A content editor for Beta Corp's site only. */
-    private static final Person.Id BETA_EDITOR = Person.Id.from("mtv-beta-editor");
+    /** Beta Corp's email admin: its MAIL templates are theirs (2026-12), not its site editors'. */
+    private static final Person.Id BETA_MAILER = Person.Id.from("mtv-beta-editor");
 
     private final TemplateCommands templates = as(TestCallers.siteAdmin());
 
@@ -52,8 +52,8 @@ public class MailTemplateVersionsTest {
         DAO.getInstance();
         FakeData.addFakeData();
         final PrivilegeCommands priv = new PrivilegeCommands();
-        priv.savePrivilege(priv.createPrivilege(PrivilegeCommands.CONTENT_ADMIN, "beta content", BETA,
-                List.of(BETA_EDITOR)));
+        priv.savePrivilege(priv.getOrCreate(PrivilegeCommands.EMAIL_ADMIN, BETA, "beta email")
+                .withNewPerson(BETA_MAILER));
     }
 
     private static TemplateCommands as(final Caller caller) {
@@ -62,8 +62,8 @@ public class MailTemplateVersionsTest {
         return commands;
     }
 
-    private static TemplateCommands betaEditor() {
-        return as(TestCallers.person(BETA_EDITOR));
+    private static TemplateCommands betaMailer() {
+        return as(TestCallers.person(BETA_MAILER));
     }
 
     /** A MAIL row saved straight through the DAO, in {@code orgId}'s scope (null: shared). */
@@ -202,10 +202,10 @@ public class MailTemplateVersionsTest {
         Assert.assertTrue(versions.get(0).isEditable(), "...and site staff edit them");
         Assert.assertFalse(versions.get(0).isAddable());
 
-        final List<TemplateCommands.LanguageVersion> asBetaEditor = betaEditor().versionsOf(invite, BETA);
-        Assert.assertTrue(asBetaEditor.get(0).isWritten());
-        Assert.assertFalse(asBetaEditor.get(0).isEditable(), "the shared version is as read-only as its template");
-        Assert.assertFalse(asBetaEditor.get(0).isAddable());
+        final List<TemplateCommands.LanguageVersion> asBetaMailer = betaMailer().versionsOf(invite, BETA);
+        Assert.assertTrue(asBetaMailer.get(0).isWritten());
+        Assert.assertFalse(asBetaMailer.get(0).isEditable(), "the shared version is as read-only as its template");
+        Assert.assertFalse(asBetaMailer.get(0).isAddable());
     }
 
     /** The version rows never list as templates of their own: they sit under their template. */
@@ -224,7 +224,7 @@ public class MailTemplateVersionsTest {
         try {
             mail(id, "Shared", null);
             Assert.assertEquals(templates.customize(id, BETA), betaCopy);
-            final TemplateCommands editor = betaEditor();
+            final TemplateCommands editor = betaMailer();
             final ContentTemplate own = DAO.getInstance().getTemplate(betaCopy, Cached.NO).orElseThrow();
             Assert.assertTrue(editor.versionsOf(own, BETA).get(0).isAddable(), "Beta's own row: Beta may add");
 
@@ -265,7 +265,7 @@ public class MailTemplateVersionsTest {
             final ContentTemplate planted = new ContentTemplate(id + "@es", 0, "Beta's", "x", "<p>x</p>",
                     List.of(), null, null, TemplateKind.MAIL, null, null, null);
             planted.setOrgId(BETA);
-            Assert.assertFalse(betaEditor().saveTemplate(planted));
+            Assert.assertFalse(betaMailer().saveTemplate(planted));
             Assert.assertFalse(templates.saveTemplate(planted), "not even site staff: the scope is the template's");
             Assert.assertTrue(DAO.getInstance().getTemplate(id + "@es", Cached.NO).isEmpty());
             planted.setOrgId(null);
@@ -273,7 +273,7 @@ public class MailTemplateVersionsTest {
             final ContentTemplate orphan = new ContentTemplate("no-such-" + id + "@es", 0, "Beta's", "x",
                     "<p>x</p>", List.of(), null, null, TemplateKind.MAIL, null, null, null);
             orphan.setOrgId(BETA);
-            Assert.assertFalse(betaEditor().saveTemplate(orphan),
+            Assert.assertFalse(betaMailer().saveTemplate(orphan),
                     "no template to translate: the version id cannot be claimed before its template exists");
         } finally {
             delete(id + "@es", id);

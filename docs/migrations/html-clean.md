@@ -25,6 +25,10 @@ The 2026-11-17 production scan found no script, no event handler and no script a
 2. **A new global-only privilege, `webDeveloper` ("Web Developer"),** holds raw HTML and script in template
    bodies. `contentAdmin` (global and per organization) keeps authoring templates and loses script. A site admin
    holds it implicitly, as with every privilege. Not built yet (stage 2).
+   **Superseded 2026-12-02:** the privilege is `jsWebDev` ("JS Web Dev", global, site admins grant), and an
+   organization's templates are its Org Web Dev's (`webdev@org`), not `contentAdmin`'s (`../org-admin.md`, "Org-site
+   roles"). Its save rule is built: `content/TemplateScript` names and cuts exactly script (not the whole allowlist),
+   after the author has seen the list (`../content-templates.md`, "Who may do what").
 3. **The OWASP Java HTML Sanitizer** does the parsing and writing for the new wide profile. The hand-written
    `action/RichTextHtml` modes (reminders, notes, event notes) stay as they are.
 4. **A frame may show any https site,** for everyone (the documented behavior before this work).
@@ -188,5 +192,5 @@ browser reads it as markup. Both are closed (nothing is put back inside a tag or
 ## Still to come
 
 - Stage 1, what is left: the deploy, then the apply itself (owner-run), with the production snapshots around both.
-- Stage 2: `webDeveloper`, the template save rule (refuse what the cleaner would drop unless the caller holds it,
-  then stamp the version), cleaning of composed output.
+- Stage 2: cleaning of composed output. (The template save rule shipped 2026-12-02 as `jsWebDev` and
+  `content/TemplateScript`, which cuts script only, after asking.)

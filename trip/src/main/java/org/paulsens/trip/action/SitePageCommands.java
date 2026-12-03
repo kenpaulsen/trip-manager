@@ -54,9 +54,9 @@ import org.paulsens.trip.web.RequestLocale;
  * starts with the starter pages ({@link #ensureStarterPages}).
  *
  * <p>Two audiences, two gates. The MENU (which pages, links and menus exist, their titles, where each sits and
- * in what order) belongs to the org's admins ({@link OrgCommands#canManageOrg}); a page's CONTENT is edited on
- * the org's site in the ordinary content edit mode, which stays privilege-only ({@code contentAdmin} for the
- * org, docs/org-admin.md "Org-site editors"). So an org admin can add, rename, move and delete pages, and the
+ * in what order) belongs to the org's admins and its Org Editors ({@link OrgSaveScope#SITE_PAGES}); a page's
+ * CONTENT is edited on the org's site in the ordinary content edit mode, which stays privilege-only (Org Editor,
+ * docs/org-admin.md "Org-site roles"). So an org admin can add, rename, move and delete pages, and the
  * Menus and Pages page tells them when someone else has to write the words. Deleting a page deletes its content
  * too, without the content privilege (owner decision 2026-11-13: managing the list includes removing a page),
  * and each deleted row gets its own audit line, as a content editor's delete does.
@@ -68,7 +68,8 @@ import org.paulsens.trip.web.RequestLocale;
  *
  * <p>Identity, never position: every row command names the page by its {@link SitePage#name()}, fixed at
  * creation. Reads go through the cached org; writes re-read it uncached, apply the change and save through
- * {@link OrgCommands#saveOrganization} (its authorization and optimistic version check), then audit what changed.
+ * {@link OrgSaveScope#SITE_PAGES} (only the page fields, then {@link OrgCommands#saveOrganization}'s optimistic
+ * version check), then audit what changed.
  */
 @Slf4j
 @Named("orgPages")
@@ -157,10 +158,10 @@ public class SitePageCommands {
         return switch (page.who()) {
             case EVERYONE -> true;
             case SIGNED_IN -> current.isAuthenticated();
-            case ORG_ADMINS -> orgs.canManageOrg(orgId);
+            case ORG_ADMINS -> OrgSaveScope.SITE_PAGES.allows(orgs, orgId);
             case SITE_ADMINS -> isSiteAdmin();
             // A row naming no privilege is the admins' alone: the gate was asked for, so it never reads as open.
-            case PRIVILEGE -> orgs.canManageOrg(orgId)
+            case PRIVILEGE -> OrgSaveScope.SITE_PAGES.allows(orgs, orgId)
                     || page.privilege() != null && current.has(page.privilege(), orgId);
         };
     }
@@ -265,7 +266,7 @@ public class SitePageCommands {
 
     /** Who may open a redirecting page's own content at all: the site's content editors and the org's admins. */
     private boolean mayPassRedirect(final String orgId) {
-        return canEditContent(orgId) || orgs.canManageOrg(orgId);
+        return canEditContent(orgId) || OrgSaveScope.SITE_PAGES.allows(orgs, orgId);
     }
 
     /** Whether this request shows a redirecting page's own content: an editor's or admin's edit mode or postback. */
@@ -1234,7 +1235,7 @@ public class SitePageCommands {
                 .replaceAll("^[^a-z]+|-+$", "");
         final String base = slug.isEmpty() ? "page" : slug.substring(0, Math.min(slug.length(), 36))
                 .replaceAll("-+$", "");
-        if (!orgs.canManageOrg(orgId)) {
+        if (!OrgSaveScope.SITE_PAGES.allows(orgs, orgId)) {
             // Which addresses a site uses is its managers' to learn.
             return "";
         }
@@ -1504,8 +1505,8 @@ public class SitePageCommands {
 
     /**
      * Sets whether the PAGE called {@code name} shows the sidebar: a {@link Sidebar} name, null or blank for the
-     * organization's default. The page's own toolbar calls it; like every other row setting it is the org
-     * admins' ({@link OrgCommands#canManageOrg}).
+     * organization's default. The page's own toolbar calls it; like every other row setting it is the site's
+     * managers' ({@link OrgSaveScope#SITE_PAGES}).
      */
     public boolean setSidebar(final String orgId, final String name, final String choice) {
         final Sidebar side = Sidebar.from(choice);
@@ -1590,7 +1591,7 @@ public class SitePageCommands {
         if (fresh.getSitePagesSeededAt() != null) {
             return true;
         }
-        if (!orgs.canManageOrg(orgId)) {
+        if (!OrgSaveScope.SITE_PAGES.allows(orgs, orgId)) {
             return false;
         }
         final List<String> added = addStarters(fresh);
@@ -1598,7 +1599,7 @@ public class SitePageCommands {
             return false;
         }
         fresh.setSitePagesSeededAt(LocalDateTime.now());
-        if (!orgs.saveOrganization(fresh)) {
+        if (!OrgSaveScope.SITE_PAGES.save(orgs, fresh)) {
             // Somebody else's save won: forget this request's list, so the page redrawn now shows theirs.
             forget(fresh);
             return false;
@@ -1663,7 +1664,7 @@ public class SitePageCommands {
         }
         pages.add(SiteMenu.newRowIndex(pages, entry.parent()), entry.withTitle(cleanTitle));
         fresh.setSitePages(SiteMenu.stored(pages));
-        if (!orgs.saveOrganization(fresh)) {
+        if (!OrgSaveScope.SITE_PAGES.save(orgs, fresh)) {
             // Somebody else's save won: forget this request's list, so the page redrawn now shows theirs.
             forget(fresh);
             return false;
@@ -1737,7 +1738,7 @@ public class SitePageCommands {
             // A deleted page's stylesheet choice goes with it: a new page of the same name starts plain.
             dropStylesheet(fresh, before.name());
         }
-        if (!orgs.saveOrganization(fresh)) {
+        if (!OrgSaveScope.SITE_PAGES.save(orgs, fresh)) {
             // Somebody else's save won: forget this request's list, so the page redrawn now shows theirs.
             forget(fresh);
             return false;
@@ -1824,7 +1825,7 @@ public class SitePageCommands {
      * ({@link #getMenuTop}) and the page host never come through here.
      */
     private List<SitePage> adminTree(final String orgId) {
-        return orgs.canManageOrg(orgId) ? tree(orgId) : List.of();
+        return OrgSaveScope.SITE_PAGES.allows(orgs, orgId) ? tree(orgId) : List.of();
     }
 
     /**
@@ -1909,7 +1910,7 @@ public class SitePageCommands {
 
     /** A fresh org the caller may manage, or null (with a growl). */
     private Organization editable(final String orgId) {
-        if (!orgs.canManageOrg(orgId)) {
+        if (!OrgSaveScope.SITE_PAGES.allows(orgs, orgId)) {
             PageFeedback.refuse(Text.get("feedback.shared.notAllowed"),
                     Text.get("feedback.sitePageCommands.adminsOnly"));
             return null;

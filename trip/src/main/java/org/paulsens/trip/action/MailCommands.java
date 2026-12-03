@@ -462,11 +462,14 @@ public class MailCommands {
         return (rendered == null) ? "" : rendered.subject();
     }
 
-    /** The body half of {@link #renderManagedSubjectForOrg}. */
+    /**
+     * The body half of {@link #renderManagedSubjectForOrg}, through mail's allowlist: a page shows it unescaped, and an
+     * organization's email admin writes the body while a traveler's own words fill some of its tokens.
+     */
     public String renderManagedBodyForOrg(final String templateId, final String orgId,
             final Map<String, Object> values) {
         final ManagedMail rendered = renderManagedTemplateForOrg(templateId, orgId, values);
-        return (rendered == null) ? "" : rendered.body();
+        return (rendered == null) ? "" : RichTextHtml.clean(rendered.body());
     }
 
     /**

@@ -457,10 +457,19 @@ public class AlbumPhotoSourceTest {
     @Test
     public void anAlbumsManagersAndItsOrganizationsAdminsMayOpenItWithoutBeingOnTheTrip() {
         final Trip stranger = trips.get("stranger");
-        Mockito.when(priv.check(PrivilegeCommands.MEDIA_ADMIN, ORG, memberId)).thenReturn(true);
+        // A fresh Caller after every stub: a Caller memoizes its answers for the request it stands for.
+        Mockito.when(priv.check(PrivilegeCommands.EDITOR, ORG, memberId)).thenReturn(true);
         Assert.assertTrue(source.mayOpen(new Caller(memberId, false, AuditActor.from(null), priv), stranger),
-                "The organization's media admin already manages the whole album");
-        Mockito.when(priv.check(PrivilegeCommands.MEDIA_ADMIN, ORG, memberId)).thenReturn(false);
+                "The organization's Org Editor already manages the whole album");
+        Mockito.when(priv.check(PrivilegeCommands.EDITOR, ORG, memberId)).thenReturn(false);
+        Mockito.when(priv.check(PrivilegeCommands.WEBDEV, ORG, memberId)).thenReturn(true);
+        Assert.assertTrue(source.mayOpen(new Caller(memberId, false, AuditActor.from(null), priv), stranger),
+                "...and so does its web dev, who is an Org Editor too");
+        Mockito.when(priv.check(PrivilegeCommands.WEBDEV, ORG, memberId)).thenReturn(false);
+        Mockito.when(priv.check(PrivilegeCommands.EDITOR, OTHER_ORG, memberId)).thenReturn(true);
+        Assert.assertFalse(source.mayOpen(new Caller(memberId, false, AuditActor.from(null), priv), stranger),
+                "Another organization's editor is nobody on this trip's album");
+        Mockito.when(priv.check(PrivilegeCommands.EDITOR, OTHER_ORG, memberId)).thenReturn(false);
         Assert.assertFalse(source.mayOpen(new Caller(memberId, false, AuditActor.from(null), priv), stranger));
 
         orgAdmins.add(ORG);

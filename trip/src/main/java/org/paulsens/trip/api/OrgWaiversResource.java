@@ -17,13 +17,16 @@ import java.util.List;
 import java.util.Map;
 import org.paulsens.trip.action.WaiverCommands;
 import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.model.AdminDocKind;
 import org.paulsens.trip.model.WaiverDocument;
 import org.paulsens.trip.model.WaiverVersion;
 
 /**
- * An organization's document library (org admins only), a THIN wrapper over {@link WaiverCommands}: list, read
- * a version, create, publish the next version, retire. There is no delete and no edit-in-place -- every change
- * of title or text is a new version, because signatures name versions. See {@code docs/waivers.md}.
+ * An organization's document library (its admins and Documents Admins), a THIN wrapper over
+ * {@link WaiverCommands}: list, read a version, create, publish the next version, retire. There is no delete and
+ * no edit-in-place -- every change of title or text is a new version, because signatures name versions. Every
+ * document carries its {@code kind} (TRIP, or a policy page's addition: PRIVACY, TERMS, SUPPORT). See
+ * {@code docs/waivers.md}.
  */
 @Path("orgs/{orgId}/waivers")
 @TripApi
@@ -41,7 +44,10 @@ public class OrgWaiversResource extends BaseResource {
         return new WaiverCommands(this::caller);
     }
 
-    /** {@code [{id, title, retired, currentVersion, versions:[{number, title, publishedAt, publishedBy, note}]}]}. */
+    /**
+     * {@code [{id, title, kind, retired, currentVersion, versions:[{number, title, publishedAt, publishedBy,
+     * note}]}]}.
+     */
     @GET
     @Produces({V1, MediaType.APPLICATION_JSON})
     public Response list(@PathParam("orgId") final String orgId) {
@@ -79,7 +85,10 @@ public class OrgWaiversResource extends BaseResource {
         return ok(out);
     }
 
-    /** Body {@code {title, bodyHtml, note?}}; answers the new document's summary. */
+    /**
+     * Body {@code {title, bodyHtml, note?, kind?}} ({@code kind} defaults to TRIP; a policy kind's title is its
+     * fixed one, and a second live one of that kind is refused); answers the new document's summary.
+     */
     @POST
     @Consumes({V1, MediaType.APPLICATION_JSON})
     @Produces({V1, MediaType.APPLICATION_JSON})
@@ -88,8 +97,12 @@ public class OrgWaiversResource extends BaseResource {
         if (csrfMissing(csrf)) {
             return error(403, ApiErrors.CSRF, Text.get("api.shared.csrfMissing", CSRF_HEADER));
         }
-        return answer(waivers().createDocument(orgId, JsonBody.str(body, "title"), JsonBody.str(body, "bodyHtml"),
-                JsonBody.str(body, "note")));
+        final AdminDocKind kind = AdminDocKind.named(JsonBody.str(body, "kind"));
+        if (kind == null) {
+            return error(400, ApiErrors.VALIDATION_FAILED, Text.get("api.orgWaivers.unknownKind"));
+        }
+        return answer(waivers().createDocument(orgId, kind, JsonBody.str(body, "title"),
+                JsonBody.str(body, "bodyHtml"), JsonBody.str(body, "note")));
     }
 
     /** Body {@code {bodyHtml, title?, note?}} ({@code title} defaults to the current one): the next version. */
@@ -139,6 +152,7 @@ public class OrgWaiversResource extends BaseResource {
         final Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", doc.getId());
         out.put("title", doc.getTitle());
+        out.put("kind", doc.getKind().name());
         out.put("retired", doc.isRetired());
         out.put("currentVersion", doc.getCurrentNumber());
         final List<Map<String, Object>> versions = new ArrayList<>();

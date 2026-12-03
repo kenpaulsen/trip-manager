@@ -65,7 +65,7 @@ public class OrgPageBootstrapTest {
         Assert.assertEquals(OrgPageBootstrap.pageKeyOf(org, "board"), "page:org:" + ORG.getValue() + ":board");
         Assert.assertEquals(OrgPageBootstrap.pageKeyOf(marketing, "board"), "page:unitetrip:board");
         Assert.assertEquals(OrgPageBootstrap.orgOf(OrgPageBootstrap.pageKeyOf(org, "our-team")), ORG,
-                "an org's every page names its org, so its contentAdmin can edit it");
+                "an org's every page names its org, so its Org Editor can edit it");
     }
 
     /**

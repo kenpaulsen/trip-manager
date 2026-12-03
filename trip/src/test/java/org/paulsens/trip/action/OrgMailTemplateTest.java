@@ -192,6 +192,14 @@ public class OrgMailTemplateTest {
             Assert.assertEquals(mail.renderManagedSubjectForOrg("no-such-" + id, ACME, Map.of()), "",
                     "a missing template previews empty rather than erroring");
             Assert.assertEquals(mail.renderManagedBodyForOrg("no-such-" + id, ACME, Map.of()), "");
+
+            // A page shows the preview unescaped: whatever a stored body holds, it previews through mail's allowlist.
+            final ContentTemplate stored = DAO.getInstance().getTemplate(acmeCopyId, Cached.NO).orElseThrow();
+            stored.setBody("<p>Hi {{who}}</p><img src=\"x\" onerror=\"alert(1)\"><a href=\"javascript:x\">a</a>");
+            DAO.getInstance().saveTemplate(stored, 5);
+            final String preview = mail.renderManagedBodyForOrg(id, ACME, Map.of("who", "X"));
+            Assert.assertTrue(preview.contains("Hi X") && !preview.contains("onerror")
+                    && !preview.contains("javascript"), preview);
             Assert.assertFalse(mail.sendManagedTemplateForOrg("no-such-" + id, ACME, Map.of(),
                     "x@example.org", "f@example.org", null, null, AuditActor.system()));
             Assert.assertFalse(mail.sendManagedTemplateForOrg(id, ACME, Map.of(), " ",

@@ -665,6 +665,52 @@ public class SitePageCommandsTest {
                 .canEditContent(orgId), "nobody signed in");
     }
 
+    /**
+     * The Editable Pages list is the org's admins' AND its Org Editors' (2026-12, {@link OrgSaveScope#SITE_PAGES}):
+     * an Org Editor (or web dev) adds, moves, deletes and seeds pages, sees an admins-only page, and writes the
+     * words; an Org Editor of another organization, or a plain member, does none of it.
+     */
+    @Test
+    public void anOrgEditorManagesTheListAndAnOutsiderIsRefused() throws Exception {
+        final Person orgAdmin = savedPerson();
+        final Organization org = hostedOrgWithAdmin(orgAdmin);
+        final String orgId = org.getId().getValue();
+        final Person.Id editorId = TestCallers.grant(PrivilegeCommands.EDITOR, orgId);
+        final Person.Id webDevId = TestCallers.grant(PrivilegeCommands.WEBDEV, orgId);
+        final Person.Id foreignId = TestCallers.grant(PrivilegeCommands.EDITOR,
+                orgWithAdmin(savedPerson()).getId().getValue());
+        final SitePageCommands editor = new SitePageCommands(() -> TestCallers.person(editorId));
+        final SitePageCommands webDev = new SitePageCommands(() -> TestCallers.person(webDevId));
+        final SitePageCommands foreign = new SitePageCommands(() -> TestCallers.person(foreignId));
+
+        assertTrue(editor.addPageIn(orgId, "Mission", "mission", null));
+        assertTrue(webDev.addLinkIn(orgId, "Give", "https://example.org/give", null), "a web dev is an editor too");
+        assertTrue(editor.addPageIn(orgId, "Staff", "staff", null));
+        assertTrue(editor.setAccess(orgId, "staff", "ORG_ADMINS", null));
+        assertTrue(names(editor.pagesOf(orgId)).containsAll(List.of("mission", "staff")));
+        assertTrue(editor.canView(orgId, editor.pageOf(orgId, "staff")), "an admins-only page is the editor's too");
+        assertTrue(editor.canEditContent(orgId), "and they write its words");
+        assertTrue(editor.moveBy(orgId, "mission", 1), "past the admins-only page they may see");
+        assertTrue(editor.removeEntry(orgId, "staff"));
+
+        assertFalse(foreign.addPageIn(orgId, "Nope", "nope", null), "another organization's editor");
+        assertFalse(foreign.removeEntry(orgId, "mission"));
+        assertFalse(foreign.canEditContent(orgId));
+        assertFalse(commandsFor(savedPerson()).addPageIn(orgId, "Nope", "nope", null), "an outsider");
+        assertFalse(names(editor.pagesOf(orgId)).contains("nope"), "a refused add writes nothing");
+
+        // Seeding the starters is managing the list, so the editor may do it on a site never seeded.
+        final Organization unseeded = reread(orgWithAdmin(savedPerson()));
+        unseeded.setSlug("pages" + RandomData.genAlpha(10).toLowerCase());
+        assertTrue(dao.saveOrganization(unseeded));
+        final String unseededId = unseeded.getId().getValue();
+        assertFalse(editor.ensureStarterPages(unseededId), "not their organization");
+        final Person.Id unseededEditor = TestCallers.grant(PrivilegeCommands.EDITOR, unseededId);
+        assertTrue(new SitePageCommands(() -> TestCallers.person(unseededEditor)).ensureStarterPages(unseededId));
+        assertNotNull(reread(unseeded).getSitePagesSeededAt());
+        assertEquals(reread(unseeded).getAdminIds(), unseeded.getAdminIds(), "a role's save carries only the pages");
+    }
+
     @Test
     public void aSiteHasAPageLimitAndAnUnknownOrgIsRefused() throws Exception {
         final Person orgAdmin = savedPerson();

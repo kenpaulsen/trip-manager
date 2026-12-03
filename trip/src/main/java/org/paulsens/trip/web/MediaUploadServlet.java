@@ -26,9 +26,10 @@ import org.paulsens.trip.i18n.Text;
  * its JSF form must never go multipart -- Tomcat's {@code maxPartCount} default of 10 counts ordinary fields,
  * and a JSF ajax postback already spends most of that budget.
  *
- * <p>Requests must carry the same-origin {@link #CSRF_HEADER}, a signed-in session, and the
- * {@code mediaAdmin} privilege. The slot is checked against {@link #ALLOWED_SLOTS} so this endpoint cannot
- * write arbitrary slots -- anything else stays an admin-page operation.
+ * <p>Requests must carry the same-origin {@link #CSRF_HEADER}, a signed-in session, and media editing on
+ * this site (the global {@code mediaAdmin}, or an Org Editor on their org's own site). The slot is checked
+ * against {@link #ALLOWED_SLOTS} so this endpoint cannot write arbitrary slots -- anything else stays an
+ * admin-page operation.
  */
 @Slf4j
 public class MediaUploadServlet extends HttpServlet {
@@ -60,9 +61,9 @@ public class MediaUploadServlet extends HttpServlet {
             error(resp, 401, "not_authenticated", Text.get("api.shared.signInRequired"));
             return;
         }
-        // Global media admins upload anywhere; an org's media editor only on that org's own site (the
+        // Global media admins upload anywhere; an org's Org Editors only on that org's own site (the
         // upload is stamped with the site's org -- see MediaCommands.siteOrgId).
-        if (!caller.hasHere(PrivilegeCommands.MEDIA_ADMIN)) {
+        if (!caller.isEditorHere(PrivilegeCommands.MEDIA_ADMIN)) {
             error(resp, 403, "forbidden", Text.get("api.media.adminRequired"));
             return;
         }

@@ -189,6 +189,43 @@ public final class Caller {
     }
 
     /**
+     * Org Editor of this organization: {@code editor@org}, or {@code webdev@org}, which implies it. The ONE place
+     * that implication is written (docs/org-admin.md, "Org-site roles"); a site admin passes, as with every
+     * privilege. A null or blank org is nobody's.
+     */
+    public boolean isOrgEditor(final String orgId) {
+        return orgId != null && !orgId.isBlank()
+                && PrivilegeCommands.ORG_EDITOR_BASES.stream().anyMatch(base -> has(base, orgId));
+    }
+
+    /** Org Web Dev of this organization ({@code webdev@org}); a site admin passes. */
+    public boolean isOrgWebDev(final String orgId) {
+        return orgId != null && !orgId.isBlank() && has(PrivilegeCommands.WEBDEV, orgId);
+    }
+
+    /**
+     * {@link #isOrgEditor} for the organization whose own site this request is for, or the GLOBAL grant named
+     * (the shared site's editor: {@code mediaAdmin} or {@code contentAdmin}). An org role counts for nothing on
+     * a shared site, as with {@link #hasHere}.
+     */
+    public boolean isEditorHere(final String globalName) {
+        if (has(globalName)) {
+            return true;
+        }
+        final SiteContext site = SiteContext.current();
+        return site.isOrg() && isOrgEditor(site.orgId().getValue());
+    }
+
+    /** {@link #isEditorHere} for Org Web Dev: the global {@code contentAdmin}, or this org site's web dev. */
+    public boolean isWebDevHere() {
+        if (has(PrivilegeCommands.CONTENT_ADMIN)) {
+            return true;
+        }
+        final SiteContext site = SiteContext.current();
+        return site.isOrg() && isOrgWebDev(site.orgId().getValue());
+    }
+
+    /**
      * Whether this caller holds the named privilege, optionally scoped to a trip or an organization.
      *
      * <p>A site administrator holds everything, checked first. Without that short-circuit an administrator is

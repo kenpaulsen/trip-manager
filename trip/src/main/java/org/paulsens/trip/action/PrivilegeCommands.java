@@ -45,10 +45,34 @@ public class PrivilegeCommands {
     public static final String PRIVILEGE_ADMIN = "privilegeAdmin";
     public static final String CONFIG_ADMIN = "configAdmin";
     public static final String AUDIT_ADMIN = "auditAdmin";
+    /** GLOBAL only: the shared site's media library. An organization's library is {@link #EDITOR}'s. */
     public static final String MEDIA_ADMIN = "mediaAdmin";
-    /** Edits content templates and ALL template-driven page sections. Template bodies are raw HTML rendered
-     *  unescaped on public pages, so grant this like you would grant script access. */
+    /** GLOBAL only: the shared site's content and templates. An organization's own are {@link #EDITOR}'s (the
+     *  words) and {@link #WEBDEV}'s (the templates). */
     public static final String CONTENT_ADMIN = "contentAdmin";
+    /**
+     * Org Editor, org-scoped (2026-12): the non-technical site editor. Writes the words of the organization's
+     * pages with the templates it has, manages its media library, its trips' photo albums and its Editable Pages
+     * list. Replaced the org-scoped {@code contentAdmin} and {@code mediaAdmin}. {@link #WEBDEV} implies it; the
+     * one place that says so is {@link OrgSiteRoles}.
+     */
+    public static final String EDITOR = "editor";
+    /**
+     * Org Web Dev, org-scoped (2026-12): everything {@link #EDITOR} has, plus the organization's templates (not
+     * its email templates, which are {@link #EMAIL_ADMIN}'s), its stylesheets and the site's own settings tabs.
+     * Script in a template takes {@link #JS_WEB_DEV} as well.
+     */
+    public static final String WEBDEV = "webdev";
+    /** Documents Admin, org-scoped (2026-12): the Administrative Documents page (trip documents and the
+     *  organization's additions to the Privacy, Terms and Support pages). The org's admins manage it too. */
+    public static final String DOC_ADMIN = "docAdmin";
+    /**
+     * JS Web Dev, GLOBAL only and granted by site admins (2026-12): may save script in a template they may
+     * already author. One sign-in cookie covers every *.unitetrip.com site, so a script on one organization's
+     * site runs as whoever opens it; that is why no organization can grant this. See
+     * {@code content/TemplateScript}.
+     */
+    public static final String JS_WEB_DEV = "jsWebDev";
     /** Edits the home-page Events section (fills placeholder values only; cannot author templates). */
     public static final String EVENT_ADMIN = "eventAdmin";
     public static final String EMAIL_ADMIN = "emailAdmin";
@@ -120,16 +144,18 @@ public class PrivilegeCommands {
     public static final List<String> TRIP_SCOPED_BASES = List.of(TRIP_MGR, TRIP_FIN_ADMIN, TRIP_FIN_VIEW,
             TRIP_VIEW, CHAT_MGR, REGISTRATION_ADMIN, CHECKIN_STAFF);
     /**
-     * The org-scoped grants. {@link #CONTENT_ADMIN}, {@link #MEDIA_ADMIN} and {@link #AUDIT_ADMIN} are BOTH
-     * here and global: the global row edits every site (reads every trail), the org-scoped row ({@code
-     * contentAdmin} + the org UUID) edits that one organization's own site -- its page, its templates, its
-     * media library, its audit trail -- and nothing shared. The org-site editing decision is
-     * privilege-only: an org's admins do not edit content, or read the trail, by being admins.
-     * {@link #VIEW_FINANCES} is here and NOT global: the finances of the org's trips, and of no other org's.
+     * The org-scoped grants. {@link #AUDIT_ADMIN} and {@link #LODGING_ADMIN} are BOTH here and global. Editing
+     * an organization's site is privilege-only ({@link #EDITOR}, {@link #WEBDEV}): its admins do not edit
+     * content, or read the trail, by being admins. {@link #VIEW_FINANCES} is here and NOT global: the finances
+     * of the org's trips, and of no other org's. The org-scoped {@code contentAdmin} and {@code mediaAdmin}
+     * were retired 2026-12 ({@code docs/org-admin.md}); a leftover row grants nothing.
      */
     public static final List<String> ORG_SCOPED_BASES =
-            List.of(PEOPLE_ADMIN, ADD_TRIP, ADD_CONFERENCE, EMAIL_ADMIN, PAYMENTS_ADMIN, CONTENT_ADMIN, MEDIA_ADMIN,
+            List.of(PEOPLE_ADMIN, ADD_TRIP, ADD_CONFERENCE, EMAIL_ADMIN, PAYMENTS_ADMIN, EDITOR, WEBDEV, DOC_ADMIN,
                     AUDIT_ADMIN, LODGING_ADMIN, VIEW_FINANCES);
+    /** The grants that make someone an Org Editor of an organization: {@link #WEBDEV} implies {@link #EDITOR}. The
+     *  one list both {@link Caller#isOrgEditor} and {@link #isOrgEditor} read. */
+    public static final List<String> ORG_EDITOR_BASES = List.of(EDITOR, WEBDEV);
     /**
      * Bases scoped to ONE accommodation (a global hotel, not a trip or an org): the hotel-level grant behind
      * the lodging admin page. {@link #knownBases} answers it for the kind {@code ACCOMMODATION}.
@@ -152,7 +178,7 @@ public class PrivilegeCommands {
      * is org-scoped only, and offering it here would mint a row that grants nothing.
      */
     public static final List<String> GLOBAL_BASES = List.of(PRIVILEGE_ADMIN, CONFIG_ADMIN, AUDIT_ADMIN,
-            SITE_DEPLOYER, CONTENT_ADMIN, MEDIA_ADMIN, EVENT_ADMIN, LODGING_ADMIN);
+            SITE_DEPLOYER, CONTENT_ADMIN, MEDIA_ADMIN, EVENT_ADMIN, LODGING_ADMIN, JS_WEB_DEV);
 
     /**
      * One-line description per canonical base, defaulted into a new row's description by the privilege
@@ -177,8 +203,15 @@ public class PrivilegeCommands {
             java.util.Map.entry(CONFIG_ADMIN, "See and manage site settings"),
             java.util.Map.entry(AUDIT_ADMIN, "See the audit trail (an organization's own, when scoped to one)"),
             java.util.Map.entry(SITE_DEPLOYER, "Deploy committed changes to AWS"),
-            java.util.Map.entry(CONTENT_ADMIN, "Edit templates and template-driven page content"),
-            java.util.Map.entry(MEDIA_ADMIN, "Manage the media library"),
+            java.util.Map.entry(CONTENT_ADMIN, "Edit the shared site's templates and template-driven content"),
+            java.util.Map.entry(MEDIA_ADMIN, "Manage the shared site's media library"),
+            java.util.Map.entry(EDITOR,
+                    "Edit the organization's site: page text, media, photo albums and Editable Pages"),
+            java.util.Map.entry(WEBDEV,
+                    "Everything an Org Editor does, plus templates, stylesheets and the site's settings"),
+            java.util.Map.entry(DOC_ADMIN,
+                    "Manage the organization's Administrative Documents: trip documents and site policies"),
+            java.util.Map.entry(JS_WEB_DEV, "Save script in templates (site admins grant this)"),
             java.util.Map.entry(EVENT_ADMIN, "Edit the home page's Events section"),
             java.util.Map.entry(VIEW_FINANCES,
                     "View the finances of the organization's trips: reports and budgets (read-only)"),
@@ -345,6 +378,13 @@ public class PrivilegeCommands {
                         + (holders.isEmpty() ? " (no holders)" : "; held by " + String.join(", ", holders)))
                 .log();
         return deleted;
+    }
+
+    /** Whether {@code personId} is an Org Editor of this organization ({@link #ORG_EDITOR_BASES}; no site-admin
+     *  short-circuit, like {@link #check}). */
+    public boolean isOrgEditor(final String orgId, final Person.Id personId) {
+        return orgId != null && !orgId.isBlank()
+                && ORG_EDITOR_BASES.stream().anyMatch(base -> check(base, orgId, personId));
     }
 
     /** True if {@code personId} holds the named privilege ({@code scopeId} null/blank == global). */

@@ -321,8 +321,9 @@ public class PageStylesheets {
     /**
      * Whether the caller may choose the page's stylesheet: what changing the page's own settings takes. A trip's
      * page: the organization's admins (the editor's Use button; the trip's managers pick in the Trip Page dialog,
-     * and keep the right here as its owners). An
-     * organization's page: its admins (the Editable Pages page). A shared page: site admins.
+     * and keep the right here as its owners). An organization's page: its admins and its Org Editors (the Editable
+     * Pages page; choosing an existing sheet is an editor's call, WRITING one stays the web dev's,
+     * {@code TripStylesheets.canEdit}). A shared page: site admins.
      */
     public boolean mayChoose(final String pageKey) {
         return mayChoose(ownerOf(pageKey));
@@ -333,7 +334,7 @@ public class PageStylesheets {
         return switch (owner.kind()) {
             case TRIP -> orgs.canManageOrg(owner.orgId())
                     || caller.has(PrivilegeCommands.TRIP_MGR, owner.tripId());
-            case ORG -> orgs.canManageOrg(owner.orgId());
+            case ORG -> OrgSaveScope.SITE_PAGES.allows(orgs, owner.orgId());
             case SHARED -> caller.isSiteAdmin();
             case NONE -> false;
         };
@@ -501,7 +502,9 @@ public class PageStylesheets {
             links.put(owner.name(), url);
         }
         fresh.setPageStylesheets(links.isEmpty() ? null : links);
-        return orgs.saveOrganization(fresh);
+        // The Editable Pages scope, not saveOrganization: an Org Editor (whom mayChoose admits) saves this field
+        // and no other of the row; the org's admins still save through the whole-row path.
+        return OrgSaveScope.SITE_PAGES.save(orgs, fresh);
     }
 
     private boolean writeShared(final Owner owner, final String url) {

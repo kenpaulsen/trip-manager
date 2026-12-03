@@ -9,6 +9,7 @@ import org.mockito.Mockito;
 import org.paulsens.trip.action.MediaCommands;
 import org.paulsens.trip.action.PersonCommands;
 import org.paulsens.trip.action.TenancyFixtures;
+import org.paulsens.trip.action.TestCallers;
 import org.paulsens.trip.api.dto.MediaItemDto;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.model.MediaItem;
@@ -166,18 +167,18 @@ public class MediaResourceTest extends ResourceTestSupport {
     }
 
     /**
-     * F10, the album half: being a media admin on the site a request came to says nothing about another
-     * organization's trip. An org's media editor asking for a foreign trip's album is an ordinary caller
+     * F10, the album half: being a media editor on the site a request came to says nothing about another
+     * organization's trip. An org's Org Editor asking for a foreign trip's album is an ordinary caller
      * there (absent, since they are not on it), and gets the whole album only for a trip of their own org.
      */
     @Test
-    public void anOrgsMediaEditorDoesNotGetAnotherOrganizationsTripAlbum() throws Exception {
+    public void anOrgsEditorDoesNotGetAnotherOrganizationsTripAlbum() throws Exception {
         org.paulsens.trip.dynamo.DAO.getInstance();
         org.paulsens.trip.dynamo.FakeData.addFakeData();
         final Person.Id editor = Person.Id.newInstance();
         final org.paulsens.trip.action.PrivilegeCommands priv = new org.paulsens.trip.action.PrivilegeCommands();
-        Assert.assertTrue(priv.savePrivilege(priv.getOrCreate("mediaAdmin",
-                org.paulsens.trip.dynamo.FakeData.ACME_ORG_ID, "acme media").withNewPerson(editor), null));
+        Assert.assertTrue(priv.savePrivilege(priv.getOrCreate(org.paulsens.trip.action.PrivilegeCommands.EDITOR,
+                org.paulsens.trip.dynamo.FakeData.ACME_ORG_ID, "acme editor").withNewPerson(editor), null));
         final org.paulsens.trip.model.Trip theirs = albumTrip(org.paulsens.trip.dynamo.FakeData.BETA_ORG_ID);
         final org.paulsens.trip.model.Trip ours = albumTrip(org.paulsens.trip.dynamo.FakeData.ACME_ORG_ID);
         final MediaItem hiddenPhoto = item("m-h", "chat/t/a.jpg", true);
@@ -516,27 +517,30 @@ public class MediaResourceTest extends ResourceTestSupport {
     }
 
     /**
-     * An org-scoped mediaAdmin is a media administrator on that org's own site only: the admin branch of
-     * the API on the org host, an ordinary caller on the shared site.
+     * An Org Editor ({@code editor}, or {@code webdev}, which implies it) is a media administrator on that org's
+     * own site only: the admin branch of the API on the org host, an ordinary caller on the shared site and on
+     * another organization's site.
      */
     @Test
-    public void anOrgScopedMediaAdminAdministersOnlyOnItsOrgsSite() throws Exception {
-        final Person.Id editor = Person.Id.from("api-acme-media-editor");
-        final org.paulsens.trip.action.PrivilegeCommands priv = new org.paulsens.trip.action.PrivilegeCommands();
+    public void anOrgsEditorAdministersMediaOnlyOnItsOrgsSite() throws Exception {
         org.paulsens.trip.dynamo.DAO.getInstance();
         org.paulsens.trip.dynamo.FakeData.addFakeData();
-        priv.savePrivilege(priv.createPrivilege(org.paulsens.trip.action.PrivilegeCommands.MEDIA_ADMIN, "acme",
-                org.paulsens.trip.dynamo.FakeData.ACME_ORG_ID, List.of(editor)));
-        signedInAs(editor);
-        Mockito.when(media.getAll()).thenReturn(List.of());
-        assertError(resource.list(), 403, ApiErrors.FORBIDDEN);
-
-        final MediaResource onAcme = resource(new MediaResource());
         final org.paulsens.trip.site.SiteContext acme = org.paulsens.trip.site.SiteContext.org(
                 org.paulsens.trip.model.Organization.Id.from(org.paulsens.trip.dynamo.FakeData.ACME_ORG_ID),
                 "acme", "acme.localhost");
-        final Response listed = onSite(acme, onAcme::list);
-        assertOk(listed);
+        final org.paulsens.trip.site.SiteContext beta = org.paulsens.trip.site.SiteContext.org(
+                org.paulsens.trip.model.Organization.Id.from(org.paulsens.trip.dynamo.FakeData.BETA_ORG_ID),
+                "beta", "beta.localhost");
+        Mockito.when(media.getAll()).thenReturn(List.of());
+        for (final String role : List.of(org.paulsens.trip.action.PrivilegeCommands.EDITOR,
+                org.paulsens.trip.action.PrivilegeCommands.WEBDEV)) {
+            signedInAs(TestCallers.grant(role, org.paulsens.trip.dynamo.FakeData.ACME_ORG_ID));
+            assertError(resource(new MediaResource()).list(), 403, ApiErrors.FORBIDDEN);
+            final MediaResource onAcme = resource(new MediaResource());
+            assertOk(onSite(acme, onAcme::list));
+            final MediaResource onBeta = resource(new MediaResource());
+            assertError(onSite(beta, onBeta::list), 403, ApiErrors.FORBIDDEN);
+        }
     }
 
     /** Expense receipts are served only by their own gated servlet: absent here even to a media admin. */

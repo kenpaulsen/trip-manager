@@ -72,7 +72,7 @@ public class BrandingUploadCommands extends PhotoUploadBean {
             error(Text.get("feedback.brandingUploadCommands.unknownImage"));
             return;
         }
-        if (!orgs.canManageOrg(orgId)) {
+        if (!OrgSaveScope.SITE_CONFIG.allows(orgs, orgId)) {
             error(Text.get("feedback.brandingUploadCommands.notAllowed"));
             return;
         }
@@ -93,7 +93,7 @@ public class BrandingUploadCommands extends PhotoUploadBean {
 
     @Override
     protected UploadGate authorization() {
-        return (role() != null && orgs.canManageOrg(orgId())) ? UploadGate.allow()
+        return (role() != null && OrgSaveScope.SITE_CONFIG.allows(orgs, orgId())) ? UploadGate.allow()
                 : UploadGate.deny(Text.get("feedback.brandingUploadCommands.notAllowed"));
     }
 
@@ -146,7 +146,7 @@ public class BrandingUploadCommands extends PhotoUploadBean {
     public boolean applyCrop(final CroppedImage crop) {
         final BrandingRole role = role();
         final String orgId = orgId();
-        if (role == null || !orgs.canManageOrg(orgId)) {
+        if (role == null || !OrgSaveScope.SITE_CONFIG.allows(orgs, orgId)) {
             error(Text.get("feedback.brandingUploadCommands.notAllowed"));
             return false;
         }
@@ -314,7 +314,7 @@ public class BrandingUploadCommands extends PhotoUploadBean {
             return Optional.empty();
         }
         final Optional<BrandingRole> role = BrandingRole.of(parsed.role());
-        if (role.isEmpty() || !orgs.canManageOrg(orgId)) {
+        if (role.isEmpty() || !OrgSaveScope.SITE_CONFIG.allows(orgs, orgId)) {
             error(Text.get("feedback.brandingUploadCommands.notAllowed"));
             return Optional.empty();
         }

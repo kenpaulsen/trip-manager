@@ -18,6 +18,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
@@ -47,9 +48,10 @@ import org.primefaces.extensions.event.CompleteEvent;
  * rendered {@code <link>} carries {@code ?r=N} (browsers drop their day-old copy), and the CDN path is invalidated
  * (CloudFront's cache key ignores query strings). Renaming changes the title alone; the address never moves.
  *
- * <p><b>Who edits.</b> Site admins, the organization's admins and its {@code mediaAdmin} holders
- * ({@code OrgCommands.canManageOrg} or {@code canViewOrgMedia}); a trip manager only picks. A stylesheet
- * restyles every page of the org that links it, so it is the org's call, like the library. The shared site's pages
+ * <p><b>Who edits.</b> Site admins, the organization's admins and its Org Web Devs
+ * ({@code OrgCommands.canManageOrg} or {@code Caller.isOrgWebDev}); an Org Editor or a trip manager only picks. A
+ * stylesheet restyles every page of the org that links it, so it is the org's call, and a designer's, not every
+ * editor's. The shared site's pages
  * take theirs from the shared library ({@code stylesheets/{slug}.css}, no organization), which site admins alone keep.
  *
  * <p><b>Local mode.</b> The library's own write path needs a bucket; here the bytes fall back to an in-memory
@@ -88,6 +90,8 @@ public class TripStylesheets {
 
     @Inject
     private OrgCommands orgs;
+
+    private Supplier<Caller> callerSource = Caller::bound;
 
     private final LocalObjectStore localStore = new LocalObjectStore(LOCAL_STORE_MAX_BYTES);
 
@@ -160,7 +164,12 @@ public class TripStylesheets {
 
     /** Seam for tests. */
     protected boolean mayEdit(final String orgId) {
-        return orgs.canManageOrg(orgId) || orgs.canViewOrgMedia(orgId);
+        return orgs.canManageOrg(orgId) || callerSource.get().isOrgWebDev(orgId);
+    }
+
+    /** Seam for tests: the caller the web dev half of {@link #mayEdit} asks. */
+    void setCallerSource(final Supplier<Caller> source) {
+        this.callerSource = source;
     }
 
     /**

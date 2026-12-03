@@ -22,9 +22,12 @@ import org.paulsens.trip.audit.AuditEventBuilder;
 import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.content.HtmlCheck;
+import org.paulsens.trip.content.PageHtml;
 import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.dynamo.TripWindow;
 import org.paulsens.trip.i18n.Formats;
 import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.model.AdminDocKind;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
@@ -39,8 +42,11 @@ import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedExce
  * registration page, the admin registrations page and the REST resource. See {@code docs/waivers.md}.
  *
  * <ul>
- *   <li><b>Org library</b> -- documents belong to an organization and are authored by its admins
- *       ({@link OrgCommands#canManageOrg}). Every edit publishes the next version; no text is ever rewritten.</li>
+ *   <li><b>Org library</b> (the Administrative Documents page) -- documents belong to an organization and are
+ *       authored by its admins and Documents Admins ({@link OrgSiteRoles#canManageDocuments}). Every edit
+ *       publishes the next version; no text is ever rewritten. Besides TRIP documents the library holds the
+ *       org's own additions to its site's Privacy, Terms and Support pages ({@link AdminDocKind}): one live each,
+ *       never pinned on a trip, read by those public pages through {@link #publishedPolicy}.</li>
  *   <li><b>Trip pins</b> -- a trip's registration admin or manager picks which of the trip's org's documents it
  *       requires, and which version; moving a pin is when they decide whether older signatures still count.</li>
  *   <li><b>Signing</b> -- the signer is always the signed-in person, signing for themselves or someone they
@@ -60,6 +66,7 @@ public class WaiverCommands {
     private final Supplier<Caller> callerSource;
     private final Supplier<OrgCommands> orgSource;
     private final Supplier<AuditCommands> auditSource;
+    private final Supplier<OrgSiteRoles> rolesSource;
 
     public WaiverCommands() {
         this(Caller::current);
@@ -72,9 +79,28 @@ public class WaiverCommands {
 
     WaiverCommands(final Supplier<Caller> callerSource, final Supplier<OrgCommands> orgSource,
             final Supplier<AuditCommands> auditSource) {
+        this(callerSource, orgSource, auditSource, () -> rolesFor(callerSource, orgSource));
+    }
+
+    /** Test seam: the org-site roles judged for the caller ({@code canManageDocuments}). */
+    WaiverCommands(final Supplier<Caller> callerSource, final Supplier<OrgCommands> orgSource,
+            final Supplier<AuditCommands> auditSource, final Supplier<OrgSiteRoles> rolesSource) {
         this.callerSource = callerSource;
         this.orgSource = orgSource;
         this.auditSource = auditSource;
+        this.rolesSource = rolesSource;
+    }
+
+    /**
+     * The roles bean judged for THIS bean's caller, not the injected {@code siteRoles} (whose caller is the bound
+     * request's): the REST edge and the tests build this bean for an explicit caller.
+     */
+    private static OrgSiteRoles rolesFor(final Supplier<Caller> callerSource,
+            final Supplier<OrgCommands> orgSource) {
+        final OrgSiteRoles roles = new OrgSiteRoles();
+        roles.setCallerSource(callerSource);
+        roles.setOrgs(orgSource.get());
+        return roles;
     }
 
     // ================================================================== vocabulary
@@ -171,17 +197,93 @@ public class WaiverCommands {
 
     // ================================================================== org library
 
-    /** Whether the signed-in user may author this organization's documents. */
+    /** Whether the signed-in user may author this organization's documents: its admins and Documents Admins. */
     public boolean canManage(final String orgId) {
-        return orgSource.get().canManageOrg(orgId);
+        return rolesSource.get().canManageDocuments(orgId);
     }
 
-    /** The org's documents, title order, retired ones included; empty for anyone who may not manage them. */
+    /**
+     * The org's documents of every kind, title order, retired ones included; empty for anyone who may not manage
+     * them.
+     */
     public List<WaiverDocument> documents(final String orgId) {
         if (!canManage(orgId)) {
             return List.of();
         }
         return DAO.getInstance().getWaiverDocuments(orgId, Cached.YES);
+    }
+
+    /** The org's TRIP documents only (the library page's trip table), retired ones included. */
+    public List<WaiverDocument> tripDocuments(final String orgId) {
+        return documents(orgId).stream().filter(doc -> doc.getKind() == AdminDocKind.TRIP).toList();
+    }
+
+    /** The policy kinds, in the order the library page lists them. */
+    public List<AdminDocKind> getPolicyKinds() {
+        return List.of(AdminDocKind.PRIVACY, AdminDocKind.TERMS, AdminDocKind.SUPPORT);
+    }
+
+    /**
+     * The fixed title of a policy kind's document, in the reader's language: the name of the page it adds to
+     * (the shared vocabulary's "Privacy Policy", "Terms of Use", "Support"). Null for TRIP, whose title is typed.
+     */
+    public String policyTitle(final AdminDocKind kind) {
+        if (kind == null) {
+            return null;
+        }
+        return switch (kind) {
+            case PRIVACY -> Text.get("common.privacyPolicy");
+            case TERMS -> Text.get("common.termsOfUse");
+            case SUPPORT -> Text.get("common.support");
+            case TRIP -> null;
+        };
+    }
+
+    /** The org's live (not retired) document of a policy kind, or null; null too for a caller who may not manage. */
+    public WaiverDocument policyDocument(final String orgId, final AdminDocKind kind) {
+        if (kind == null || !kind.isPolicy() || !canManage(orgId)) {
+            return null;
+        }
+        return livePolicy(DAO.getInstance().getWaiverDocuments(orgId, Cached.YES), kind).orElse(null);
+    }
+
+    /**
+     * The newest published version of the org's live addition to a policy page, or empty: what the public
+     * Privacy, Terms and Support pages show below the platform text. Public text, so no gate and no caller: only
+     * the cached per-org read, which an anonymous visitor's page may make without a session.
+     */
+    public Optional<WaiverVersion> publishedPolicy(final String orgId, final AdminDocKind kind) {
+        if (orgId == null || orgId.isBlank() || kind == null || !kind.isPolicy()) {
+            return Optional.empty();
+        }
+        return livePolicy(DAO.getInstance().getWaiverDocuments(orgId, Cached.YES), kind)
+                .map(WaiverDocument::getCurrent);
+    }
+
+    /** {@link #publishedPolicy}'s body through the page cleaner, for an unescaped output; null when none. */
+    public String policyHtml(final String orgId, final AdminDocKind kind) {
+        return publishedPolicy(orgId, kind).map(text -> PageHtml.clean(text.getBodyHtml())).orElse(null);
+    }
+
+    /** When {@link #publishedPolicy}'s version was published (its "Effective" date); null when none. */
+    public LocalDateTime policyPublishedAt(final String orgId, final AdminDocKind kind) {
+        return publishedPolicy(orgId, kind).map(WaiverVersion::getPublishedAt).orElse(null);
+    }
+
+    /**
+     * The live document of a policy kind among {@code docs}. There is at most one by rule; should two ever be live
+     * (a lost race between two creators), the one published last wins, so every reader agrees.
+     */
+    private static Optional<WaiverDocument> livePolicy(final List<WaiverDocument> docs, final AdminDocKind kind) {
+        return docs.stream()
+                .filter(doc -> !doc.isRetired() && doc.getKind() == kind && doc.getCurrent() != null)
+                .max(Comparator.comparing(WaiverCommands::publishedAtOf)
+                        .thenComparing(WaiverDocument::getId));
+    }
+
+    private static LocalDateTime publishedAtOf(final WaiverDocument doc) {
+        final LocalDateTime at = doc.getCurrent().getPublishedAt();
+        return (at == null) ? LocalDateTime.MIN : at;
     }
 
     /** One of the org's documents; null when unknown or not manageable by the caller. */
@@ -201,13 +303,24 @@ public class WaiverCommands {
         return (number <= 0) ? doc.getCurrent() : doc.version(number);
     }
 
-    /** How many of the org's recent trips pin this document (the library's "used by" column). */
+    /**
+     * How many of the org's recent trips pin this document (the library's "used by" column). Read through the
+     * DOCUMENTS need, not the Trips page's: a Documents Admin who may not open that page still sees the count.
+     */
     public int tripsUsing(final String orgId, final String id) {
         if (!canManage(orgId)) {
             return 0;
         }
+        final List<Trip> trips;
+        try {
+            trips = DAO.getInstance().listTrips(OrgSet.one(orgId, orgSource.get(), OrgSet.Need.DOCUMENTS),
+                    TripWindow.recent(200), Cached.YES);
+        } catch (final RuntimeException ex) {
+            log.error("Failed to list the trips of org {}", orgId, ex);
+            return 0;
+        }
         int count = 0;
-        for (final Trip trip : new TripCommands(orgSource).getTripsForOrg(orgId, 200)) {
+        for (final Trip trip : trips) {
             if (trip.waiver(id) != null) {
                 count++;
             }
@@ -215,23 +328,39 @@ public class WaiverCommands {
         return count;
     }
 
-    /** A new document at version 1. */
+    /** A new TRIP document at version 1. */
     public Result createDocument(final String orgId, final String title, final String bodyHtml, final String note) {
+        return createDocument(orgId, AdminDocKind.TRIP, title, bodyHtml, note);
+    }
+
+    /**
+     * A new document of {@code kind} at version 1. A policy kind's title is its fixed one ({@link #policyTitle},
+     * whatever was typed), and an organization may hold only one live document of each policy kind: a second is
+     * refused, so the author edits the one there is.
+     */
+    public Result createDocument(final String orgId, final AdminDocKind kind, final String title,
+            final String bodyHtml, final String note) {
         if (!canManage(orgId)) {
             return refusal(Result.NOT_ALLOWED, Text.get("api.orgWaivers.adminRequired"));
         }
-        final String problem = problemWith(title, bodyHtml, note);
+        final AdminDocKind docKind = (kind == null) ? AdminDocKind.TRIP : kind;
+        final String docTitle = docKind.isPolicy() ? policyTitle(docKind) : title;
+        final String problem = problemWith(docTitle, bodyHtml, note);
         if (problem != null) {
             return refusal(Result.VALIDATION_FAILED, problem);
+        }
+        if (docKind.isPolicy() && livePolicyExists(orgId, docKind, null)) {
+            return refusal(Result.VALIDATION_FAILED, Text.get("feedback.waiverCommands.policyExists", docTitle));
         }
         final Caller caller = callerSource.get();
         final LocalDateTime now = LocalDateTime.now();
         final WaiverDocument doc = WaiverDocument.builder()
                 .orgId(orgId)
-                .title(title.trim())
+                .kind(docKind)
+                .title(docTitle.trim())
                 .createdBy(caller.personId())
                 .created(now)
-                .versions(List.of(newVersion(1, title, bodyHtml, note, caller.personId(), now)))
+                .versions(List.of(newVersion(1, docTitle, bodyHtml, note, caller.personId(), now)))
                 .build();
         return store(doc, "Created document '" + doc.getTitle() + "' (version 1).",
                 Text.get("feedback.waiverCommands.created", doc.getTitle()), caller);
@@ -239,18 +368,20 @@ public class WaiverCommands {
 
     /**
      * Publishes the next version: a changed title or text. The previous versions stay exactly as they were, and
-     * no trip moves -- each trip keeps the version it pinned until its administrator moves it.
+     * no trip moves -- each trip keeps the version it pinned until its administrator moves it. A policy kind's
+     * title is fixed: whatever was sent, the document keeps the one it has.
      */
     public Result publishVersion(final String orgId, final String id, final String title, final String bodyHtml,
             final String note) {
         if (!canManage(orgId)) {
             return refusal(Result.NOT_ALLOWED, Text.get("api.orgWaivers.adminRequired"));
         }
-        final String problem = problemWith(title, bodyHtml, note);
+        final WaiverDocument fresh = DAO.getInstance().getWaiverDocument(orgId, id, Cached.NO).orElse(null);
+        final String docTitle = (fresh != null && fresh.getKind().isPolicy()) ? fresh.getTitle() : title;
+        final String problem = problemWith(docTitle, bodyHtml, note);
         if (problem != null) {
             return refusal(Result.VALIDATION_FAILED, problem);
         }
-        final WaiverDocument fresh = DAO.getInstance().getWaiverDocument(orgId, id, Cached.NO).orElse(null);
         if (fresh == null) {
             return refusal(Result.NOT_FOUND, Text.get("feedback.waiverCommands.documentGone"));
         }
@@ -258,13 +389,13 @@ public class WaiverCommands {
         // Stored as written: the publish already listed anything that keeps it from being (problemWith), and a
         // cleaner here would cut what the author wrote without a word.
         final String stored = bodyHtml.trim();
-        if (current != null && stored.equals(current.getBodyHtml()) && title.trim().equals(current.getTitle())) {
+        if (current != null && stored.equals(current.getBodyHtml()) && docTitle.trim().equals(current.getTitle())) {
             return refusal(Result.VALIDATION_FAILED, Text.get("feedback.waiverCommands.nothingChanged"));
         }
         final Caller caller = callerSource.get();
         final int next = fresh.getCurrentNumber() + 1;
-        fresh.getVersions().add(newVersion(next, title, bodyHtml, note, caller.personId(), LocalDateTime.now()));
-        fresh.setTitle(title.trim());
+        fresh.getVersions().add(newVersion(next, docTitle, bodyHtml, note, caller.personId(), LocalDateTime.now()));
+        fresh.setTitle(docTitle.trim());
         return store(fresh, "Published version " + next + " of '" + fresh.getTitle() + "'.",
                 Text.get("feedback.waiverCommands.published", String.valueOf(next), fresh.getTitle()), caller);
     }
@@ -281,6 +412,10 @@ public class WaiverCommands {
         if (fresh.isRetired() == retired) {
             return new Result(Result.OK, null, fresh);
         }
+        if (!retired && fresh.getKind().isPolicy() && livePolicyExists(orgId, fresh.getKind(), fresh.getId())) {
+            return refusal(Result.VALIDATION_FAILED,
+                    Text.get("feedback.waiverCommands.policyExists", fresh.getTitle()));
+        }
         fresh.setRetired(retired);
         return store(fresh, (retired ? "Retired" : "Restored") + " document '" + fresh.getTitle() + "'.",
                 retired ? Text.get("feedback.waiverCommands.retiredDocument", fresh.getTitle())
@@ -291,34 +426,56 @@ public class WaiverCommands {
     // (the jsft command parser cannot branch on a returned record, so the pages call these)
 
     /**
-     * The library page's Save: version 1 of a new document when {@code id} is blank, else the next version.
+     * The library page's Save: version 1 of a new document of {@code kind} (blank is TRIP) when {@code id} is
+     * blank, else the next version.
      *
      * @return the document's id when saved, null after growling the refusal.
      */
-    public String saveFromPage(final String orgId, final String id, final String title, final String bodyHtml,
-            final String note) {
+    public String saveFromPage(final String orgId, final String id, final String kind, final String title,
+            final String bodyHtml, final String note) {
+        final AdminDocKind docKind = AdminDocKind.named(kind);
+        if (docKind == null) {
+            PageFeedback.error(Text.get("feedback.shared.notSaved"), Text.get("api.orgWaivers.unknownKind"));
+            return null;
+        }
         final Result result = (id == null || id.isBlank())
-                ? createDocument(orgId, title, bodyHtml, note) : publishVersion(orgId, id, title, bodyHtml, note);
+                ? createDocument(orgId, docKind, title, bodyHtml, note)
+                : publishVersion(orgId, id, title, bodyHtml, note);
         if (result.ok()) {
-            PageFeedback.info(Text.get("common.saved"),
-                    Text.get("feedback.waiverCommands.savedTripsKeep", result.message()));
+            // Only a trip document has trips that keep a version; a policy page shows the new text at once.
+            PageFeedback.info(Text.get("common.saved"), result.document().getKind().isPolicy() ? result.message()
+                    : Text.get("feedback.waiverCommands.savedTripsKeep", result.message()));
             return result.document().getId();
         }
         PageFeedback.error(Text.get("feedback.shared.notSaved"), result.message());
         return null;
     }
 
-    /** The library page's Retire / Restore button. */
+    /** The library page's Retire / Restore button (a policy row's Remove is a retire). */
     public void retireFromPage(final String orgId, final String id, final boolean retired) {
         final Result result = setRetired(orgId, id, retired);
         if (result.ok()) {
             PageFeedback.info(retired ? Text.get("common.retired")
-                    : Text.get("common.restored"),
-                    retired ? Text.get("feedback.waiverCommands.retiredDetail")
-                            : Text.get("feedback.waiverCommands.restoredDetail"));
+                    : Text.get("common.restored"), retireDetail(result.document().getKind().isPolicy(), retired));
         } else {
             PageFeedback.error(Text.get("feedback.waiverCommands.notChanged"), result.message());
         }
+    }
+
+    /** What a retire or restore means: to the trips for a trip document, to its site page for a policy one. */
+    private static String retireDetail(final boolean policy, final boolean retired) {
+        if (policy) {
+            return retired ? Text.get("feedback.waiverCommands.policyRemovedDetail")
+                    : Text.get("feedback.waiverCommands.policyRestoredDetail");
+        }
+        return retired ? Text.get("feedback.waiverCommands.retiredDetail")
+                : Text.get("feedback.waiverCommands.restoredDetail");
+    }
+
+    /** Whether the org holds a live document of a policy kind other than {@code exceptId}, read fresh. */
+    private static boolean livePolicyExists(final String orgId, final AdminDocKind kind, final String exceptId) {
+        return DAO.getInstance().getWaiverDocuments(orgId, Cached.NO).stream()
+                .anyMatch(doc -> !doc.isRetired() && doc.getKind() == kind && !doc.getId().equals(exceptId));
     }
 
     /** The trip dialog's buttons: growl the refusal, or a short confirmation. */
@@ -445,13 +602,14 @@ public class WaiverCommands {
         return rows;
     }
 
-    /** The trip org's documents a configurer may still add: not retired, not already required. */
+    /** The trip org's TRIP documents a configurer may still add: not retired, not already required. */
     public List<WaiverDocument> choicesForTrip(final Trip trip) {
         if (!canConfigure(trip) || trip.getOrgId() == null) {
             return List.of();
         }
         return DAO.getInstance().getWaiverDocuments(trip.getOrgId(), Cached.YES).stream()
-                .filter(doc -> !doc.isRetired() && trip.waiver(doc.getId()) == null)
+                .filter(doc -> doc.getKind() == AdminDocKind.TRIP && !doc.isRetired()
+                        && trip.waiver(doc.getId()) == null)
                 .toList();
     }
 
@@ -466,7 +624,7 @@ public class WaiverCommands {
         if (!canConfigure(trip)) {
             return Text.get("api.tripWaivers.adminOrManagerRequired");
         }
-        final WaiverDocument doc = orgDocument(trip, waiverId);
+        final WaiverDocument doc = tripDocument(trip, waiverId);
         if (doc == null || doc.isRetired()) {
             return Text.get("feedback.waiverCommands.documentNotAvailable");
         }
@@ -488,7 +646,7 @@ public class WaiverCommands {
             return Text.get("api.tripWaivers.adminOrManagerRequired");
         }
         final TripWaiver pin = trip.waiver(waiverId);
-        final WaiverDocument doc = orgDocument(trip, waiverId);
+        final WaiverDocument doc = tripDocument(trip, waiverId);
         if (pin == null || doc == null || doc.version(version) == null) {
             return Text.get("feedback.waiverCommands.versionNotAvailable");
         }
@@ -528,7 +686,7 @@ public class WaiverCommands {
         }
         final Map<String, TripWaiver> byId = new LinkedHashMap<>();
         for (final TripWaiver pin : (wanted == null) ? List.<TripWaiver>of() : wanted) {
-            final WaiverDocument doc = orgDocument(trip, pin.getWaiverId());
+            final WaiverDocument doc = tripDocument(trip, pin.getWaiverId());
             if (doc == null || doc.version(pin.getVersion()) == null) {
                 return Text.get("feedback.waiverCommands.unknownPin", pin.getWaiverId(),
                         String.valueOf(pin.getVersion()));
@@ -573,6 +731,15 @@ public class WaiverCommands {
             return null;
         }
         return DAO.getInstance().getWaiverDocument(trip.getOrgId(), waiverId, Cached.YES).orElse(null);
+    }
+
+    /**
+     * {@link #orgDocument} when it is a TRIP document, else null: every path that attaches a document to a trip
+     * reads through this, so a policy page's text can never be pinned on a trip.
+     */
+    private static WaiverDocument tripDocument(final Trip trip, final String waiverId) {
+        final WaiverDocument doc = orgDocument(trip, waiverId);
+        return (doc == null || doc.getKind() != AdminDocKind.TRIP) ? null : doc;
     }
 
     private static String titleAt(final WaiverDocument doc, final int version) {

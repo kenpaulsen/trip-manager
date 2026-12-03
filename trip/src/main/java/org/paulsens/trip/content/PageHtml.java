@@ -406,6 +406,12 @@ public final class PageHtml {
                 || (!DATA_RESERVED.contains(name) && DATA_RESERVED_PREFIXES.stream().noneMatch(name::startsWith));
     }
 
+    /** A {@code data-} attribute name a script on the site's pages acts on (so one an author may not type). */
+    public static boolean isReservedData(final String name) {
+        return !DATA_IN_USE.contains(name)
+                && (DATA_RESERVED.contains(name) || DATA_RESERVED_PREFIXES.stream().anyMatch(name::startsWith));
+    }
+
     private static String pageId(final String element, final String attribute, final String value) {
         return ID.matcher(value).matches() && !PAGE_IDS.contains(value) ? value : null;
     }

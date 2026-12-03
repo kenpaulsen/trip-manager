@@ -560,7 +560,7 @@ public class CustomPalettes {
         }
         palettes.add(made);
         fresh.setCustomPalettes(palettes);
-        if (!orgs.saveOrganization(fresh)) {
+        if (!OrgSaveScope.SITE_CONFIG.save(orgs, fresh)) {
             return null;
         }
         orgs.audit(callerSource.get(), fresh, "Color palette '" + made.name() + "' (" + id + ") created from "
@@ -596,7 +596,7 @@ public class CustomPalettes {
         }
         palettes.set(index, made);
         fresh.setCustomPalettes(palettes);
-        if (!orgs.saveOrganization(fresh)) {
+        if (!OrgSaveScope.SITE_CONFIG.save(orgs, fresh)) {
             return false;
         }
         orgs.audit(callerSource.get(), fresh, "Color palette '" + made.name() + "' (" + id + ") saved");
@@ -669,7 +669,7 @@ public class CustomPalettes {
         if (inUse) {
             fresh.getSettingsOverrides().remove(setting);
         }
-        if (!orgs.saveOrganization(fresh)) {
+        if (!OrgSaveScope.SITE_CONFIG.save(orgs, fresh)) {
             return null;
         }
         orgs.audit(callerSource.get(), fresh, "Color palette '" + removed.name() + "' (" + id + ") deleted"

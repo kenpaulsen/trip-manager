@@ -41,8 +41,13 @@ public final class OrgSet {
         MAIL,
         /** Working in it at all: a member, anyone the org hub admits, or a site admin. */
         MEMBER,
-        /** Its media library: a site admin, a global or org {@code mediaAdmin}, or an org admin. */
-        MEDIA;
+        /** Its media library: a site admin, a global {@code mediaAdmin}, an Org Editor, or an org admin. */
+        MEDIA,
+        /**
+         * Its Administrative Documents: its admins and its Documents Admins ({@code docAdmin}), site admins
+         * included. Lets a Documents Admin count which trips pin a document without opening the Trips page.
+         */
+        DOCUMENTS;
 
         boolean allows(final OrgCommands org, final Caller caller, final String orgId) {
             return switch (this) {
@@ -53,6 +58,8 @@ public final class OrgSet {
                 case MEMBER -> caller != null && (caller.isSiteAdmin() || org.isMember(orgId, caller.personId())
                         || org.canViewOrgHub(orgId));
                 case MEDIA -> org.canViewOrgMedia(orgId) || org.canManageOrg(orgId);
+                case DOCUMENTS -> org.canManageOrg(orgId)
+                        || caller != null && caller.has(PrivilegeCommands.DOC_ADMIN, orgId);
             };
         }
     }
