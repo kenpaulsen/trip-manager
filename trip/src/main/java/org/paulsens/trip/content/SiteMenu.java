@@ -48,9 +48,10 @@ public final class SiteMenu {
     /** How many page-to-page redirects one request follows before giving up. */
     static final int MAX_HOPS = 5;
 
-    /** The view of {@link SitePage#LEGACY_PATH}, and the start of the parameter that names its page. */
+    /** The view of {@link SitePage#LEGACY_PATH}, and the name of the parameter that names its page. */
     private static final String LEGACY_VIEW = SitePage.LEGACY_PATH.substring(0, SitePage.LEGACY_PATH.indexOf('?'));
-    private static final String LEGACY_PARAMETER = SitePage.LEGACY_PATH.substring(LEGACY_VIEW.length() + 1);
+    private static final String LEGACY_NAME = SitePage.LEGACY_PATH.substring(LEGACY_VIEW.length() + 1,
+            SitePage.LEGACY_PATH.length() - 1);
 
     /**
      * Every path the page host answers at besides {@link SitePage#PATH}: the view of {@link #LEGACY_VIEW} under
@@ -415,11 +416,25 @@ public final class SiteMenu {
      * an absolute http(s) URL or a path on this site, the link rule ({@link ContentRenderer#requireLinkUrl})
      * without its page fragments. Never another scheme, a protocol-relative {@code //host} or a bare word, and
      * never an address holding a blank, a control character or a backslash: one that reaches a Location header
-     * or a browser's address parser must mean to both exactly what it reads as here.
+     * or a browser's address parser must mean to both exactly what it reads as here. For the same reason an
+     * http(s) address names its site: {@code https:/p/a}, {@code https:a} and {@code https:///p/a} parse as
+     * http(s), but a browser resolves them against the page it is on, so each is a page of THIS site that no
+     * check here would read as one.
      */
     public static String linkUrl(final String raw) {
         final String url = ContentRenderer.requireLinkUrl(raw);
-        return url.startsWith("#") || url.chars().anyMatch(SiteMenu::isUnsafe) ? "" : url;
+        final boolean refused = url.startsWith("#") || url.chars().anyMatch(SiteMenu::isUnsafe)
+                || !url.isEmpty() && !url.startsWith("/") && !namesItsSite(url);
+        return refused ? "" : url;
+    }
+
+    /**
+     * Whether the http(s) {@code url} is written {@code scheme://site...}. The site is asked for as the URI's
+     * authority, not its host: {@link URI} reads no host from a name with an underscore or a letter outside
+     * ASCII, and links to such sites are stored today.
+     */
+    private static boolean namesItsSite(final String url) {
+        return ABSOLUTE.matcher(url).matches() && URI.create(url).getRawAuthority() != null;
     }
 
     private static boolean isUnsafe(final int ch) {
@@ -491,8 +506,11 @@ public final class SiteMenu {
 
     /** The first value of the page-name parameter in {@code query}, decoded; "" when it has none. */
     private static String parameter(final String query) {
-        return Arrays.stream(query.split("&")).filter(pair -> pair.startsWith(LEGACY_PARAMETER))
-                .map(pair -> decoded(pair.substring(LEGACY_PARAMETER.length()))).findFirst().orElse("");
+        // Split at the "=" first and decode each side after, the order a server reads a pair in: the NAME may be
+        // percent-encoded too ("%6Eame=a"), and read raw it would hide the page behind an address.
+        return Arrays.stream(query.split("&")).map(pair -> pair.split("=", 2))
+                .filter(pair -> pair.length == 2 && LEGACY_NAME.equals(decoded(pair[0])))
+                .map(pair -> decoded(pair[1])).findFirst().orElse("");
     }
 
     /** {@code text} percent-decoded as a server reads it; "" for one that does not decode. */

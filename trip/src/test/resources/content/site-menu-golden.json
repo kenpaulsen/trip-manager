@@ -1,0 +1,1082 @@
+{
+  "about" : "Golden answers of content/SiteMenu for fixed stored lists. SiteMenuGoldenTest holds SiteMenu to them; the private repo's scripts/site_pages_lib.py holds its Python port of SiteMenu to the same file (--self-test). Add a case as a name and a 'stored' list, then regenerate the answers: mvn test -pl trip -Dtest=SiteMenuGoldenTest -Dsitemenu.golden.write=true. A changed answer is a changed rule: change the Python port with it.",
+  "cases" : [ {
+    "name" : "no list",
+    "stored" : [ ],
+    "normalized" : [ {
+      "name" : "@home"
+    }, {
+      "name" : "@about"
+    }, {
+      "name" : "@trips"
+    }, {
+      "name" : "@admin"
+    }, {
+      "name" : "@help"
+    }, {
+      "name" : "@donate",
+      "parent" : "@help"
+    }, {
+      "name" : "@pay",
+      "parent" : "@help"
+    } ],
+    "storedAs" : [ {
+      "name" : "@home",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@about",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@trips",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@admin",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@help",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@donate",
+      "placement" : "HIDDEN",
+      "parent" : "@help"
+    }, {
+      "name" : "@pay",
+      "placement" : "HIDDEN",
+      "parent" : "@help"
+    } ],
+    "newRowIndex" : {
+      "" : 5,
+      "@about" : 5,
+      "@help" : 5
+    }
+  }, {
+    "name" : "a list from before the tree",
+    "stored" : [ {
+      "name" : "mission",
+      "title" : "Mission",
+      "url" : null,
+      "placement" : "ABOUT",
+      "titles" : {
+        "es" : "Misión"
+      }
+    }, {
+      "name" : "link-0a1b2c3d",
+      "title" : "Partner",
+      "url" : "https://example.org/",
+      "placement" : "HELP"
+    }, {
+      "name" : "novena-day1",
+      "title" : "Day 1",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "odd",
+      "title" : "Odd placement",
+      "placement" : "FOOTER",
+      "access" : "ORG_ADMINS",
+      "sidebar" : "HIDE"
+    } ],
+    "normalized" : [ {
+      "name" : "@home"
+    }, {
+      "name" : "@about"
+    }, {
+      "name" : "@trips"
+    }, {
+      "name" : "@admin"
+    }, {
+      "name" : "@help"
+    }, {
+      "name" : "mission",
+      "title" : "Mission",
+      "placement" : "ABOUT",
+      "titles" : {
+        "es" : "Misión"
+      },
+      "parent" : "@about"
+    }, {
+      "name" : "link-0a1b2c3d",
+      "title" : "Partner",
+      "url" : "https://example.org/",
+      "placement" : "HELP",
+      "parent" : "@help"
+    }, {
+      "name" : "novena-day1",
+      "title" : "Day 1",
+      "placement" : "HIDDEN",
+      "hidden" : true
+    }, {
+      "name" : "odd",
+      "title" : "Odd placement",
+      "placement" : "FOOTER",
+      "access" : "ORG_ADMINS",
+      "sidebar" : "HIDE",
+      "hidden" : true
+    }, {
+      "name" : "@donate",
+      "parent" : "@help"
+    }, {
+      "name" : "@pay",
+      "parent" : "@help"
+    } ],
+    "storedAs" : [ {
+      "name" : "@home",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@about",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@trips",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@admin",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@help",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "mission",
+      "title" : "Mission",
+      "placement" : "HIDDEN",
+      "titles" : {
+        "es" : "Misión"
+      },
+      "hidden" : true
+    }, {
+      "name" : "link-0a1b2c3d",
+      "title" : "Partner",
+      "url" : "https://example.org/",
+      "placement" : "HIDDEN",
+      "hidden" : true
+    }, {
+      "name" : "novena-day1",
+      "title" : "Day 1",
+      "placement" : "HIDDEN",
+      "hidden" : true
+    }, {
+      "name" : "odd",
+      "title" : "Odd placement",
+      "placement" : "HIDDEN",
+      "access" : "ORG_ADMINS",
+      "sidebar" : "HIDE",
+      "hidden" : true
+    }, {
+      "name" : "@donate",
+      "placement" : "HIDDEN",
+      "parent" : "@help"
+    }, {
+      "name" : "@pay",
+      "placement" : "HIDDEN",
+      "parent" : "@help"
+    } ],
+    "newRowIndex" : {
+      "" : 9,
+      "@about" : 9,
+      "@help" : 9
+    }
+  }, {
+    "name" : "a tree as stored",
+    "stored" : [ {
+      "name" : "@home",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@about",
+      "title" : "Who we are",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "mission",
+      "title" : "Mission",
+      "placement" : "ABOUT",
+      "titles" : {
+        "es" : "Misión"
+      },
+      "parent" : "@about"
+    }, {
+      "name" : "menu.0a1b2c3d",
+      "title" : "Resources",
+      "placement" : "HIDDEN",
+      "kind" : "MENU"
+    }, {
+      "name" : "guide",
+      "title" : "Guide",
+      "placement" : "HIDDEN",
+      "parent" : "menu.0a1b2c3d"
+    }, {
+      "name" : "novena-day1",
+      "title" : "Day 1",
+      "placement" : "HIDDEN",
+      "hidden" : true
+    }, {
+      "name" : "@trips",
+      "placement" : "HIDDEN",
+      "hidden" : true
+    }, {
+      "name" : "@admin",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@help",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "link-0a1b2c3d",
+      "title" : "Partner",
+      "url" : "https://example.org/",
+      "placement" : "HELP",
+      "parent" : "@help"
+    }, {
+      "name" : "@donate",
+      "placement" : "HIDDEN",
+      "parent" : "@help"
+    }, {
+      "name" : "@pay",
+      "placement" : "HIDDEN",
+      "parent" : "@help"
+    } ],
+    "normalized" : [ {
+      "name" : "@home",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@about",
+      "title" : "Who we are",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "mission",
+      "title" : "Mission",
+      "placement" : "ABOUT",
+      "titles" : {
+        "es" : "Misión"
+      },
+      "parent" : "@about"
+    }, {
+      "name" : "menu.0a1b2c3d",
+      "title" : "Resources",
+      "placement" : "HIDDEN",
+      "kind" : "MENU"
+    }, {
+      "name" : "guide",
+      "title" : "Guide",
+      "placement" : "HIDDEN",
+      "parent" : "menu.0a1b2c3d"
+    }, {
+      "name" : "novena-day1",
+      "title" : "Day 1",
+      "placement" : "HIDDEN",
+      "hidden" : true
+    }, {
+      "name" : "@trips",
+      "placement" : "HIDDEN",
+      "hidden" : true
+    }, {
+      "name" : "@admin",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@help",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "link-0a1b2c3d",
+      "title" : "Partner",
+      "url" : "https://example.org/",
+      "placement" : "HELP",
+      "parent" : "@help"
+    }, {
+      "name" : "@donate",
+      "placement" : "HIDDEN",
+      "parent" : "@help"
+    }, {
+      "name" : "@pay",
+      "placement" : "HIDDEN",
+      "parent" : "@help"
+    } ],
+    "storedAs" : [ {
+      "name" : "@home",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@about",
+      "title" : "Who we are",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "mission",
+      "title" : "Mission",
+      "placement" : "ABOUT",
+      "titles" : {
+        "es" : "Misión"
+      },
+      "parent" : "@about"
+    }, {
+      "name" : "menu.0a1b2c3d",
+      "title" : "Resources",
+      "placement" : "HIDDEN",
+      "kind" : "MENU"
+    }, {
+      "name" : "guide",
+      "title" : "Guide",
+      "placement" : "HIDDEN",
+      "parent" : "menu.0a1b2c3d"
+    }, {
+      "name" : "novena-day1",
+      "title" : "Day 1",
+      "placement" : "HIDDEN",
+      "hidden" : true
+    }, {
+      "name" : "@trips",
+      "placement" : "HIDDEN",
+      "hidden" : true
+    }, {
+      "name" : "@admin",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@help",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "link-0a1b2c3d",
+      "title" : "Partner",
+      "url" : "https://example.org/",
+      "placement" : "HELP",
+      "parent" : "@help"
+    }, {
+      "name" : "@donate",
+      "placement" : "HIDDEN",
+      "parent" : "@help"
+    }, {
+      "name" : "@pay",
+      "placement" : "HIDDEN",
+      "parent" : "@help"
+    } ],
+    "newRowIndex" : {
+      "" : 10,
+      "@about" : 10,
+      "menu.0a1b2c3d" : 10,
+      "@help" : 10
+    }
+  }, {
+    "name" : "a tree with rows added the old way and built-ins moved",
+    "stored" : [ {
+      "name" : "@help",
+      "title" : "Support"
+    }, {
+      "name" : "@pay",
+      "parent" : "@help"
+    }, {
+      "name" : "faq",
+      "title" : "FAQ",
+      "parent" : "@help",
+      "placement" : "HELP"
+    }, {
+      "name" : "@home"
+    }, {
+      "name" : "about",
+      "title" : "About Us",
+      "placement" : "ABOUT"
+    }, {
+      "name" : "contact",
+      "title" : "Contact",
+      "placement" : "HELP",
+      "hidden" : true
+    }, {
+      "name" : "metrics",
+      "title" : "Metrics",
+      "placement" : "HIDDEN",
+      "access" : "SITE_ADMINS"
+    }, {
+      "name" : "top",
+      "title" : "Top",
+      "placement" : "HIDDEN",
+      "redirect" : "about"
+    }, {
+      "name" : "moved-out",
+      "title" : "Moved out of About",
+      "placement" : "ABOUT",
+      "hidden" : true,
+      "parent" : "@about"
+    } ],
+    "normalized" : [ {
+      "name" : "@help",
+      "title" : "Support"
+    }, {
+      "name" : "@pay",
+      "parent" : "@help"
+    }, {
+      "name" : "faq",
+      "title" : "FAQ",
+      "placement" : "HELP",
+      "parent" : "@help"
+    }, {
+      "name" : "@home"
+    }, {
+      "name" : "@about"
+    }, {
+      "name" : "@trips"
+    }, {
+      "name" : "@admin"
+    }, {
+      "name" : "about",
+      "title" : "About Us",
+      "placement" : "ABOUT",
+      "parent" : "@about"
+    }, {
+      "name" : "contact",
+      "title" : "Contact",
+      "placement" : "HELP",
+      "parent" : "@help",
+      "hidden" : true
+    }, {
+      "name" : "metrics",
+      "title" : "Metrics",
+      "placement" : "HIDDEN",
+      "access" : "SITE_ADMINS"
+    }, {
+      "name" : "top",
+      "title" : "Top",
+      "placement" : "HIDDEN",
+      "redirect" : "about"
+    }, {
+      "name" : "moved-out",
+      "title" : "Moved out of About",
+      "placement" : "ABOUT",
+      "parent" : "@about",
+      "hidden" : true
+    }, {
+      "name" : "@donate",
+      "parent" : "@help"
+    } ],
+    "storedAs" : [ {
+      "name" : "@help",
+      "title" : "Support",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@pay",
+      "placement" : "HIDDEN",
+      "parent" : "@help"
+    }, {
+      "name" : "faq",
+      "title" : "FAQ",
+      "placement" : "HELP",
+      "parent" : "@help"
+    }, {
+      "name" : "@home",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@about",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@trips",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@admin",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "about",
+      "title" : "About Us",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "contact",
+      "title" : "Contact",
+      "placement" : "HIDDEN",
+      "hidden" : true
+    }, {
+      "name" : "metrics",
+      "title" : "Metrics",
+      "placement" : "HIDDEN",
+      "access" : "SITE_ADMINS"
+    }, {
+      "name" : "top",
+      "title" : "Top",
+      "placement" : "HIDDEN",
+      "redirect" : "about"
+    }, {
+      "name" : "moved-out",
+      "title" : "Moved out of About",
+      "placement" : "HIDDEN",
+      "parent" : "@about",
+      "hidden" : true
+    }, {
+      "name" : "@donate",
+      "placement" : "HIDDEN",
+      "parent" : "@help"
+    } ],
+    "newRowIndex" : {
+      "" : 12,
+      "@help" : 12,
+      "@about" : 12
+    }
+  }, {
+    "name" : "three levels, and a sub-menu",
+    "stored" : [ {
+      "name" : "@home"
+    }, {
+      "name" : "@about"
+    }, {
+      "name" : "@trips"
+    }, {
+      "name" : "@admin"
+    }, {
+      "name" : "@help"
+    }, {
+      "name" : "menu.11111111",
+      "title" : "Guides",
+      "kind" : "MENU",
+      "parent" : "@about"
+    }, {
+      "name" : "deep",
+      "title" : "Deep",
+      "parent" : "menu.11111111",
+      "access" : "PRIVILEGE",
+      "privilege" : "createConferences"
+    }, {
+      "name" : "menu.22222222",
+      "title" : "Top menu",
+      "kind" : "MENU",
+      "hidden" : true
+    }, {
+      "name" : "menu.33333333",
+      "title" : "Lost its kind",
+      "parent" : "menu.22222222"
+    }, {
+      "name" : "leaf",
+      "title" : "Leaf",
+      "url" : "/pay",
+      "parent" : "menu.33333333"
+    }, {
+      "name" : "@donate",
+      "parent" : "@help"
+    }, {
+      "name" : "@pay",
+      "parent" : "@help"
+    } ],
+    "normalized" : [ {
+      "name" : "@home"
+    }, {
+      "name" : "@about"
+    }, {
+      "name" : "@trips"
+    }, {
+      "name" : "@admin"
+    }, {
+      "name" : "@help"
+    }, {
+      "name" : "menu.11111111",
+      "title" : "Guides",
+      "kind" : "MENU",
+      "parent" : "@about"
+    }, {
+      "name" : "deep",
+      "title" : "Deep",
+      "access" : "PRIVILEGE",
+      "parent" : "menu.11111111",
+      "privilege" : "createConferences"
+    }, {
+      "name" : "menu.22222222",
+      "title" : "Top menu",
+      "kind" : "MENU",
+      "hidden" : true
+    }, {
+      "name" : "menu.33333333",
+      "title" : "Lost its kind",
+      "parent" : "menu.22222222"
+    }, {
+      "name" : "leaf",
+      "title" : "Leaf",
+      "url" : "/pay",
+      "parent" : "menu.33333333"
+    }, {
+      "name" : "@donate",
+      "parent" : "@help"
+    }, {
+      "name" : "@pay",
+      "parent" : "@help"
+    } ],
+    "storedAs" : [ {
+      "name" : "@home",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@about",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@trips",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@admin",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@help",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "menu.11111111",
+      "title" : "Guides",
+      "placement" : "HIDDEN",
+      "kind" : "MENU",
+      "parent" : "@about"
+    }, {
+      "name" : "deep",
+      "title" : "Deep",
+      "placement" : "HIDDEN",
+      "access" : "PRIVILEGE",
+      "parent" : "menu.11111111",
+      "privilege" : "createConferences"
+    }, {
+      "name" : "menu.22222222",
+      "title" : "Top menu",
+      "placement" : "HIDDEN",
+      "kind" : "MENU",
+      "hidden" : true
+    }, {
+      "name" : "menu.33333333",
+      "title" : "Lost its kind",
+      "placement" : "HIDDEN",
+      "parent" : "menu.22222222"
+    }, {
+      "name" : "leaf",
+      "title" : "Leaf",
+      "url" : "/pay",
+      "placement" : "HIDDEN",
+      "parent" : "menu.33333333"
+    }, {
+      "name" : "@donate",
+      "placement" : "HIDDEN",
+      "parent" : "@help"
+    }, {
+      "name" : "@pay",
+      "placement" : "HIDDEN",
+      "parent" : "@help"
+    } ],
+    "newRowIndex" : {
+      "" : 10,
+      "@about" : 10,
+      "@help" : 10,
+      "menu.11111111" : 10,
+      "menu.22222222" : 10,
+      "menu.33333333" : 10
+    }
+  }, {
+    "name" : "a malformed list is repaired",
+    "stored" : [ {
+      "name" : "@admin",
+      "hidden" : true,
+      "access" : "ORG_ADMINS",
+      "parent" : "@help"
+    }, {
+      "name" : "@donate",
+      "title" : "Give",
+      "hidden" : true
+    }, {
+      "name" : "dup",
+      "title" : "First"
+    }, {
+      "name" : "dup",
+      "title" : "Second"
+    }, {
+      "name" : "",
+      "title" : "No name"
+    }, {
+      "title" : "No name at all"
+    }, {
+      "name" : "orphan",
+      "title" : "Orphan",
+      "parent" : "menu.deadbeef",
+      "placement" : "ABOUT"
+    }, {
+      "name" : "in-home",
+      "title" : "In Home",
+      "parent" : "@home"
+    }, {
+      "name" : "in-page",
+      "title" : "In a page",
+      "parent" : "dup"
+    }, {
+      "name" : "@future",
+      "title" : "A newer build's row",
+      "parent" : "@about"
+    }, {
+      "name" : "newer",
+      "title" : "A newer kind",
+      "kind" : "BANNER",
+      "parent" : "@about",
+      "placement" : "ABOUT"
+    }, {
+      "name" : "menu.aaaaaaaa",
+      "title" : "A",
+      "kind" : "MENU"
+    }, {
+      "name" : "menu.bbbbbbbb",
+      "title" : "B",
+      "kind" : "MENU",
+      "parent" : "menu.aaaaaaaa"
+    }, {
+      "name" : "menu.cccccccc",
+      "title" : "C: a menu too deep",
+      "kind" : "MENU",
+      "parent" : "menu.bbbbbbbb"
+    }, {
+      "name" : "under-c",
+      "title" : "Under C",
+      "parent" : "menu.cccccccc"
+    }, {
+      "name" : "menu.dddddddd",
+      "title" : "D: a loop",
+      "kind" : "MENU",
+      "parent" : "menu.eeeeeeee"
+    }, {
+      "name" : "menu.eeeeeeee",
+      "title" : "E: a loop",
+      "kind" : "MENU",
+      "parent" : "menu.dddddddd"
+    }, {
+      "name" : "blank-parent",
+      "title" : "Blank parent",
+      "parent" : "  ",
+      "placement" : " HELP "
+    } ],
+    "normalized" : [ {
+      "name" : "@home"
+    }, {
+      "name" : "@about"
+    }, {
+      "name" : "@trips"
+    }, {
+      "name" : "@admin"
+    }, {
+      "name" : "@help"
+    }, {
+      "name" : "@donate",
+      "title" : "Give",
+      "parent" : "@help",
+      "hidden" : true
+    }, {
+      "name" : "dup",
+      "title" : "First"
+    }, {
+      "name" : "orphan",
+      "title" : "Orphan",
+      "placement" : "HIDDEN",
+      "hidden" : true
+    }, {
+      "name" : "in-home",
+      "title" : "In Home",
+      "placement" : "HIDDEN",
+      "hidden" : true
+    }, {
+      "name" : "in-page",
+      "title" : "In a page",
+      "placement" : "HIDDEN",
+      "hidden" : true
+    }, {
+      "name" : "@future",
+      "title" : "A newer build's row",
+      "placement" : "HIDDEN",
+      "hidden" : true
+    }, {
+      "name" : "newer",
+      "title" : "A newer kind",
+      "placement" : "HIDDEN",
+      "kind" : "BANNER",
+      "hidden" : true
+    }, {
+      "name" : "menu.aaaaaaaa",
+      "title" : "A",
+      "kind" : "MENU"
+    }, {
+      "name" : "menu.bbbbbbbb",
+      "title" : "B",
+      "kind" : "MENU",
+      "parent" : "menu.aaaaaaaa"
+    }, {
+      "name" : "menu.cccccccc",
+      "title" : "C: a menu too deep",
+      "placement" : "HIDDEN",
+      "kind" : "MENU",
+      "hidden" : true
+    }, {
+      "name" : "under-c",
+      "title" : "Under C",
+      "parent" : "menu.cccccccc"
+    }, {
+      "name" : "menu.dddddddd",
+      "title" : "D: a loop",
+      "placement" : "HIDDEN",
+      "kind" : "MENU",
+      "hidden" : true
+    }, {
+      "name" : "menu.eeeeeeee",
+      "title" : "E: a loop",
+      "kind" : "MENU",
+      "parent" : "menu.dddddddd"
+    }, {
+      "name" : "blank-parent",
+      "title" : "Blank parent",
+      "placement" : " HELP ",
+      "parent" : "@help"
+    }, {
+      "name" : "@pay",
+      "parent" : "@help"
+    } ],
+    "storedAs" : [ {
+      "name" : "@home",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@about",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@trips",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@admin",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@help",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@donate",
+      "title" : "Give",
+      "placement" : "HIDDEN",
+      "parent" : "@help",
+      "hidden" : true
+    }, {
+      "name" : "dup",
+      "title" : "First",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "orphan",
+      "title" : "Orphan",
+      "placement" : "HIDDEN",
+      "hidden" : true
+    }, {
+      "name" : "in-home",
+      "title" : "In Home",
+      "placement" : "HIDDEN",
+      "hidden" : true
+    }, {
+      "name" : "in-page",
+      "title" : "In a page",
+      "placement" : "HIDDEN",
+      "hidden" : true
+    }, {
+      "name" : "@future",
+      "title" : "A newer build's row",
+      "placement" : "HIDDEN",
+      "hidden" : true
+    }, {
+      "name" : "newer",
+      "title" : "A newer kind",
+      "placement" : "HIDDEN",
+      "kind" : "BANNER",
+      "hidden" : true
+    }, {
+      "name" : "menu.aaaaaaaa",
+      "title" : "A",
+      "placement" : "HIDDEN",
+      "kind" : "MENU"
+    }, {
+      "name" : "menu.bbbbbbbb",
+      "title" : "B",
+      "placement" : "HIDDEN",
+      "kind" : "MENU",
+      "parent" : "menu.aaaaaaaa"
+    }, {
+      "name" : "menu.cccccccc",
+      "title" : "C: a menu too deep",
+      "placement" : "HIDDEN",
+      "kind" : "MENU",
+      "hidden" : true
+    }, {
+      "name" : "under-c",
+      "title" : "Under C",
+      "placement" : "HIDDEN",
+      "parent" : "menu.cccccccc"
+    }, {
+      "name" : "menu.dddddddd",
+      "title" : "D: a loop",
+      "placement" : "HIDDEN",
+      "kind" : "MENU",
+      "hidden" : true
+    }, {
+      "name" : "menu.eeeeeeee",
+      "title" : "E: a loop",
+      "placement" : "HIDDEN",
+      "kind" : "MENU",
+      "parent" : "menu.dddddddd"
+    }, {
+      "name" : "blank-parent",
+      "title" : "Blank parent",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@pay",
+      "placement" : "HIDDEN",
+      "parent" : "@help"
+    } ],
+    "newRowIndex" : {
+      "" : 19,
+      "@about" : 19,
+      "@help" : 5,
+      "menu.aaaaaaaa" : 19,
+      "menu.bbbbbbbb" : 19,
+      "menu.cccccccc" : 19,
+      "menu.dddddddd" : 19,
+      "menu.eeeeeeee" : 19
+    }
+  }, {
+    "name" : "rows listed before the menus that hold them",
+    "stored" : [ {
+      "name" : "@home"
+    }, {
+      "name" : "early-leaf",
+      "title" : "Listed before its too-deep menu",
+      "parent" : "menu.cccc0003"
+    }, {
+      "name" : "menu.cccc0003",
+      "title" : "Third",
+      "kind" : "MENU",
+      "parent" : "menu.cccc0002"
+    }, {
+      "name" : "menu.cccc0002",
+      "title" : "Second",
+      "kind" : "MENU",
+      "parent" : "menu.cccc0001"
+    }, {
+      "name" : "in-second",
+      "title" : "In the second",
+      "parent" : "menu.cccc0002",
+      "placement" : "ABOUT"
+    }, {
+      "name" : "menu.cccc0001",
+      "title" : "First",
+      "kind" : "MENU"
+    }, {
+      "name" : "@donate",
+      "parent" : "@help",
+      "hidden" : true
+    }, {
+      "name" : "help-page",
+      "title" : "In Help, after Donate",
+      "parent" : "@help"
+    }, {
+      "name" : "@pay",
+      "parent" : "@help"
+    }, {
+      "name" : "last",
+      "title" : "Last",
+      "url" : "/pay",
+      "parent" : "@help"
+    } ],
+    "normalized" : [ {
+      "name" : "@home"
+    }, {
+      "name" : "@about"
+    }, {
+      "name" : "@trips"
+    }, {
+      "name" : "@admin"
+    }, {
+      "name" : "@help"
+    }, {
+      "name" : "early-leaf",
+      "title" : "Listed before its too-deep menu",
+      "placement" : "HIDDEN",
+      "hidden" : true
+    }, {
+      "name" : "menu.cccc0003",
+      "title" : "Third",
+      "placement" : "HIDDEN",
+      "kind" : "MENU",
+      "hidden" : true
+    }, {
+      "name" : "menu.cccc0002",
+      "title" : "Second",
+      "kind" : "MENU",
+      "parent" : "menu.cccc0001"
+    }, {
+      "name" : "in-second",
+      "title" : "In the second",
+      "placement" : "ABOUT",
+      "parent" : "menu.cccc0002"
+    }, {
+      "name" : "menu.cccc0001",
+      "title" : "First",
+      "kind" : "MENU"
+    }, {
+      "name" : "@donate",
+      "parent" : "@help",
+      "hidden" : true
+    }, {
+      "name" : "help-page",
+      "title" : "In Help, after Donate",
+      "parent" : "@help"
+    }, {
+      "name" : "@pay",
+      "parent" : "@help"
+    }, {
+      "name" : "last",
+      "title" : "Last",
+      "url" : "/pay",
+      "parent" : "@help"
+    } ],
+    "storedAs" : [ {
+      "name" : "@home",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@about",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@trips",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@admin",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@help",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "early-leaf",
+      "title" : "Listed before its too-deep menu",
+      "placement" : "HIDDEN",
+      "hidden" : true
+    }, {
+      "name" : "menu.cccc0003",
+      "title" : "Third",
+      "placement" : "HIDDEN",
+      "kind" : "MENU",
+      "hidden" : true
+    }, {
+      "name" : "menu.cccc0002",
+      "title" : "Second",
+      "placement" : "HIDDEN",
+      "kind" : "MENU",
+      "parent" : "menu.cccc0001"
+    }, {
+      "name" : "in-second",
+      "title" : "In the second",
+      "placement" : "HIDDEN",
+      "parent" : "menu.cccc0002"
+    }, {
+      "name" : "menu.cccc0001",
+      "title" : "First",
+      "placement" : "HIDDEN",
+      "kind" : "MENU"
+    }, {
+      "name" : "@donate",
+      "placement" : "HIDDEN",
+      "parent" : "@help",
+      "hidden" : true
+    }, {
+      "name" : "help-page",
+      "title" : "In Help, after Donate",
+      "placement" : "HELP",
+      "parent" : "@help"
+    }, {
+      "name" : "@pay",
+      "placement" : "HIDDEN",
+      "parent" : "@help"
+    }, {
+      "name" : "last",
+      "title" : "Last",
+      "url" : "/pay",
+      "placement" : "HELP",
+      "parent" : "@help"
+    } ],
+    "newRowIndex" : {
+      "" : 14,
+      "@about" : 14,
+      "@help" : 14,
+      "menu.cccc0003" : 14,
+      "menu.cccc0002" : 14,
+      "menu.cccc0001" : 14
+    }
+  } ]
+}

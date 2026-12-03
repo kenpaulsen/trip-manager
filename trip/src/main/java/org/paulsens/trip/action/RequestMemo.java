@@ -20,10 +20,10 @@ final class RequestMemo {
     private RequestMemo() {
     }
 
-    /** The current Faces request's map, or null outside a Faces request. */
+    /** The current Faces request's map, or null outside a Faces request (and for a context that has none). */
     static Map<String, Object> facesRequestMap() {
         final FacesContext ctx = FacesContext.getCurrentInstance();
-        return ctx == null ? null : ctx.getExternalContext().getRequestMap();
+        return ctx == null || ctx.getExternalContext() == null ? null : ctx.getExternalContext().getRequestMap();
     }
 
     /** {@link #get(Map, String, Supplier)} on the current Faces request's map. */

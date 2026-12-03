@@ -721,12 +721,16 @@ and the stored data keep the old name on purpose (`SitePage`, `Organization.site
 `SitePagePolicyIT`, `starter-site-pages.json`, the `seed-starter-site-pages` scripts): renaming a stored attribute would
 orphan every org row's list, and nothing a reader sees depends on those names.
 
-`Organization.sitePages` is the org site's menu beyond Home and Trips: an ordered list of `SitePage` entries,
-each a PAGE (an editable content page, `/p/{name}`, content under `page:org:{orgId}:{name}`, the
-named-page key) or a LINK (any http(s) URL or site path). Each has a placement: the About submenu (shown only
-when it has entries), the Help submenu (above Donate and Make Payment, each entry with an icon), or HIDDEN
-(served, reached only by a link, such as the steps of a multi-page guide). A page's NAME is its address and
-content key, fixed at creation.
+`Organization.sitePages` is the org site's whole menu, stored as a flat list that is read as a TREE ("The menu
+tree" below holds the rules). A `SitePage` row is one of four kinds: a PAGE (an editable content page,
+`/p/{name}`, content under `page:org:{orgId}:{name}`, the named-page key), a LINK (any http(s) URL or site
+path), a custom MENU that holds other rows, or one of the menu's seven BUILT-IN rows (Home, About, Trips, Admin,
+Help, and Donate and Make Payment inside Help). A row sits where its `parent` says (none for the menu bar;
+siblings keep their list order) and is left out of the menu by `hidden`, while a page stays served at its
+address (the steps of a multi-page guide); `access` with `privilege` says who may see it, and a page's
+`redirect` sends its readers elsewhere. The `placement` (ABOUT, HELP or HIDDEN) is what a list stored before
+the tree is read by, and since then only a mirror each write keeps for a rolled-back build: nothing commands
+by it. A page's NAME is its address and content key, fixed at creation.
 
 **The page address.** `/p/{name}` (`SitePage.PATH`) is a route, not a second page: the live `web.xml` maps the
 Faces Servlet to `/p/*`, and `jsf/TripViewHandler` answers `page.xhtml` and no other view on that servlet path,
@@ -740,7 +744,7 @@ without both handlers; `SitePageRoutingPwIT` (webtests) and `TripViewHandlerTest
 
 - **The product's own site is the exception to that Help menu** (issue medjugorje#41): the platform org takes
   no payments, so its Help never lists Make Payment, and Help shows there only once it holds something: a
-  Help-placed page or link, or the org's own donate link (its Donate entry). Every other org site shows Help
+  page or link shown in Help, or the org's own donate link (its Donate entry). Every other org site shows Help
   with Make Payment (unless its admins hide that row). The rule is written once, in the menu bar's own list
   (`SitePageCommands.getMenuTop` / `menuChildren`, whose built-in rows ask `paymentInHelp`, `tripsInMenu` and the
   donate link); `helpMenuShown(orgId)` is that list's answer for the Help row, and `isPaymentInHelp`,
@@ -935,7 +939,8 @@ admin page (Menus & Pages) edits it through the writes by name below. The comman
   them (`entryCount`: the pages and links the viewer may manage), for privilege holders who are not admins, and
   the metrics card finds its dashboard.
 - **One read of the list per request.** `storedRows(orgId)` and `tree(orgId)` are worked out once per Faces
-  request (request attributes), since a page asks a dozen questions of the tree for every row it draws. A write
+  request (`action/RequestMemo`, the one per-request memo), since a page asks a dozen questions of the tree for
+  every row it draws. A write
   made through `#{orgPages}` replaces the request's list with WHAT IT STORED (`wrote`), so the panel drawn after
   a save shows the save even if the cache still answers with the row from before it (a read right after a
   write can be stale in production).
@@ -950,11 +955,14 @@ admin page (Menus & Pages) edits it through the writes by name below. The comman
   that is the page's own access (`canView`), asked by `hostFor` on every request.
 - **Redirects.** A page may send its readers to another page of the site or to an address a menu link could
   carry (http(s) or a path on the site). `setRedirect` refuses the page itself, a loop, an unknown page and a
-  target whose own redirect leads nowhere. **A page's address is the page** (`SiteMenu.pageNameOf`): a
+  target whose own redirect leads nowhere. An http(s) address must name its site (`https://host...`):
+  `https:/p/name` and `https:name` are refused, since a browser resolves them against the page it is on.
+  **A page's address is the page** (`SiteMenu.pageNameOf`): a
   redirect typed as `/p/name`, or as the page host's view under any mapping the Faces Servlet has
   (`/page.jsf?name=name`, `/page.xhtml`, `/page.faces`, `/faces/page.xhtml`: a mapping added to `web.xml` is
-  added to `SiteMenu.HOST_VIEW`), with whatever else rides on it (other parameters, a fragment, path parameters,
-  percent-encoding, `.` and `..` segments), is stored as the page NAME, and a stored value of that form
+  added to `SiteMenu.HOST_VIEW`), with whatever else rides on it (other parameters, a fragment, path
+  parameters, percent-encoding, of the parameter's name too, `.` and `..` segments), is stored as the page
+  NAME, and a stored value of that form
   is followed as a page hop, so the loop check and the five-hop limit apply to it (as an opaque URL it would
   pass both and 302 for ever). The same holds behind the site's OWN origin: an absolute http(s) URL whose host
   the request router reads as this organization's site (`SiteIndex.resolve`: its subdomain or its custom

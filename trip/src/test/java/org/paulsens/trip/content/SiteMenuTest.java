@@ -301,11 +301,14 @@ public class SiteMenuTest {
         assertNull(SiteMenu.pageNameOf(null));
         for (final String address : List.of("/p/mission", "/page.jsf?name=mission", "/p/mission?lang=es",
                 "/p/mission#top", "/p/mission;jsessionid=x", "/p/%6Dission", "/page.jsf?lang=es&name=mission",
-                "/page.jsf?name=mission%20", "/page.jsf?name=mission&edit=true#top")) {
+                "/page.jsf?name=mission%20", "/page.jsf?name=mission&edit=true#top",
+                // The parameter's NAME percent-encoded: a server decodes it before it reads the page name.
+                "/page.jsf?%6Eame=mission", "/page.jsf?lang=es&n%61me=mission", "/faces/page.xhtml?%6eame=mission")) {
             assertEquals(SiteMenu.pageNameOf(address), "mission", address);
         }
         for (final String other : List.of("/p/", "/p/a/b", "/p/Mission", "/page.jsf", "/page.jsf?id=mission",
-                "/trip/pay.jsf", "/pages/mission", "https://example.org/p/mission", "/p/%zz", "Not A Page")) {
+                "/trip/pay.jsf", "/pages/mission", "https://example.org/p/mission", "/p/%zz", "Not A Page",
+                "/page.jsf?name", "/page.jsf?%zzname=mission", "/page.jsf?xname=mission")) {
             assertNull(SiteMenu.pageNameOf(other), other);
         }
 
@@ -392,6 +395,21 @@ public class SiteMenuTest {
                     bad);
         }
         assertEquals(SiteMenu.linkUrl("/trip/pay.jsf?trip=1&x=%20y#part"), "/trip/pay.jsf?trip=1&x=%20y#part");
+        // An http(s) address that names no site: a browser resolves it against the page it is on, so
+        // "https:/p/mission" on the site IS /p/mission, behind an address no loop check reads as that page.
+        for (final String relative : List.of("https:/p/mission", "https:mission", "https:///p/mission",
+                "HTTP:/page.jsf?name=mission", "https:?name=mission")) {
+            assertEquals(SiteMenu.linkUrl(relative), "", relative);
+            assertNull(SiteMenu.pageNameOf(relative, host -> true), relative);
+            assertEquals(SiteMenu.resolveRedirect(List.of(), page("mission", null).withRedirect(relative)),
+                    Optional.empty(), relative);
+        }
+        // Every address that does name its site stands as it did, whatever java.net.URI makes of the host.
+        for (final String kept : List.of("https://example.org", "HTTPS://EXAMPLE.org/x?y=1#z",
+                "http://localhost:8080/x", "https://user@example.org/x", "https://[::1]/x", "https://1.2.3.4/x",
+                "https://my_site.example.org/x", "https://m\u00FCnchen.example/x", "https://example.org./x")) {
+            assertEquals(SiteMenu.linkUrl(kept), kept, kept);
+        }
         assertEquals(SiteMenu.linkUrl("#top"), "", "a fragment alone is no address either");
     }
 

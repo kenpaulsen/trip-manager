@@ -357,6 +357,50 @@ public class SitePageTreeCommandsTest {
         assertEquals(names(admin.childrenOf(orgId, "@help")), List.of("@pay", "@donate"));
     }
 
+    /**
+     * A step is one VISIBLE place. The hidden pages and links of the top level are on the shelf, not in the bar
+     * the admin page draws, so Earlier and Later step over them: the last bar row has no Later, and a row is
+     * never "moved" past a neighbor nobody sees (a save and an audit line for nothing).
+     */
+    @Test
+    public void earlierAndLaterStepOverTheShelvedRowsOfTheTopLevel() throws Exception {
+        final Person orgAdmin = savedPerson();
+        final Organization org = hostedOrgWithAdmin(orgAdmin);
+        final String orgId = org.getId().getValue();
+        final SitePageCommands admin = commandsFor(orgAdmin);
+        // A list from before the tree with two out-of-menu pages: they read as hidden top-level rows, after Help.
+        store(org, List.of(new SitePage("day-1", "Day 1", null, "HIDDEN"),
+                new SitePage("day-2", "Day 2", null, "HIDDEN")));
+        assertEquals(names(admin.barOf(orgId)), List.of("@home", "@about", "@trips", "@admin", "@help"));
+        assertEquals(names(admin.shelfOf(orgId)), List.of("day-1", "day-2"));
+
+        assertFalse(admin.canMoveBy(orgId, "@help", 1), "Help is the last row of the bar");
+        final Object version = reread(org).getVersion();
+        assertTrue(admin.moveBy(orgId, "@help", 1), "the end of the bar is a no-op, still a success");
+        assertEquals(reread(org).getVersion(), version, "and nothing was saved for it");
+        assertFalse(admin.canMoveBy(orgId, "day-1", 1), "a shelf row has no place to step from");
+
+        // A new menu lands at the end of the top level, after the shelved pages: ONE step takes it past Help.
+        assertTrue(admin.addMenu(orgId, "Resources", null));
+        final String menu = admin.barOf(orgId).getLast().name();
+        assertEquals(names(admin.barOf(orgId)), List.of("@home", "@about", "@trips", "@admin", "@help", menu));
+        assertTrue(admin.canMoveBy(orgId, menu, -1));
+        assertFalse(admin.canMoveBy(orgId, menu, 1));
+        assertTrue(admin.moveBy(orgId, menu, -1));
+        assertEquals(names(admin.barOf(orgId)), List.of("@home", "@about", "@trips", "@admin", menu, "@help"),
+                "one click, one visible place");
+
+        // A shelved row BETWEEN two bar rows is stepped over in both directions, and stays where it is.
+        assertTrue(admin.moveTo(orgId, "day-1", null, "@help"));
+        assertEquals(names(admin.treeOf(orgId)),
+                List.of("@home", "@about", "@trips", "@admin", menu, "day-1", "@help", "day-2"));
+        assertTrue(admin.moveBy(orgId, menu, 1));
+        assertEquals(names(admin.barOf(orgId)), List.of("@home", "@about", "@trips", "@admin", "@help", menu));
+        assertTrue(admin.moveBy(orgId, menu, -1));
+        assertEquals(names(admin.barOf(orgId)), List.of("@home", "@about", "@trips", "@admin", menu, "@help"));
+        assertEquals(names(admin.shelfOf(orgId)), List.of("day-1", "day-2"), "the shelf is as it was");
+    }
+
     // ------------------------------------------------------------------ titles
 
     @Test
@@ -871,10 +915,17 @@ public class SitePageTreeCommandsTest {
 
         final List<String> circle = List.of(
                 "Cannot send visitors there: That would send visitors in a circle, back to this page.");
-        for (final String self : List.of("/p/a", "/page.jsf?name=a", "/p/a?lang=es", "/p/a;x=1", "/p/%61")) {
+        for (final String self : List.of("/p/a", "/page.jsf?name=a", "/p/a?lang=es", "/p/a;x=1", "/p/%61",
+                "/page.jsf?%6Eame=a")) {
             assertEquals(TestFaces.growlsOf(new HashMap<>(), () -> assertFalse(admin.setRedirect(orgId, "a", self))),
                     circle, self);
         }
+        // An http(s) address with no site in it is the browser's own page address again: no address at all.
+        for (final String relative : List.of("https:/p/a", "https:a", "https:///p/a", "https:/p/metrics")) {
+            assertFalse(admin.setRedirect(orgId, "a", relative), relative);
+            assertFalse(admin.addLinkIn(orgId, "Link", relative, null), relative);
+        }
+        assertNull(admin.rowOf(orgId, "a").redirect());
         assertTrue(admin.setRedirect(orgId, "a", "/p/b"));
         assertEquals(admin.rowOf(orgId, "a").redirect(), "b", "stored as the page it is");
         assertEquals(admin.redirectMode(orgId, admin.rowOf(orgId, "a")), "page");

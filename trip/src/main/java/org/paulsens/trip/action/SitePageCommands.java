@@ -1077,7 +1077,18 @@ public class SitePageCommands {
     public boolean canMoveBy(final String orgId, final String name, final int delta) {
         final List<SitePage> rows = adminTree(orgId);
         final SitePage row = listedRow(rows, name);
-        return row != null && !onShelf(rows, row) && stepTo(listedIn(rows, row.parent()), row, delta) >= 0;
+        return row != null && !onShelf(rows, row) && stepTo(stepSiblings(rows, row), row, delta) >= 0;
+    }
+
+    /**
+     * The rows a step of {@code row} counts: the rows of its menu that the caller's tree lists, as the admin
+     * page draws them. At the top level that is the bar, without the hidden pages and links, which wait on the
+     * shelf ({@link #barOf}): stepping "past" one of those would be a save and an audit line for a move nobody
+     * sees.
+     */
+    private List<SitePage> stepSiblings(final List<SitePage> rows, final SitePage row) {
+        final List<SitePage> siblings = listedIn(rows, row.parent());
+        return row.parent() == null ? siblings.stream().filter(sibling -> !isShelved(sibling)).toList() : siblings;
     }
 
     /**
@@ -1140,22 +1151,10 @@ public class SitePageCommands {
      * a change only on the next page load.
      */
     private List<SitePage> menuOf(final String orgId, final String parent) {
-        return menuMemo(orgId).computeIfAbsent(parent == null ? "" : parent,
-                key -> shownIn(orgId, tree(orgId), parent));
-    }
-
-    /** This request's menus of {@code orgId}, by the menu's name; a map nobody keeps when there is no request. */
-    @SuppressWarnings("unchecked")
-    private static Map<String, List<SitePage>> menuMemo(final String orgId) {
-        final Map<String, Object> request = requestMap();
-        return request == null ? new HashMap<>()
-                : (Map<String, List<SitePage>>) request.computeIfAbsent(MENU_MEMO + orgId, key -> new HashMap<>());
-    }
-
-    /** The Faces request's attributes, or null outside a Faces request. */
-    private static Map<String, Object> requestMap() {
-        final FacesContext ctx = FacesContext.getCurrentInstance();
-        return ctx == null || ctx.getExternalContext() == null ? null : ctx.getExternalContext().getRequestMap();
+        // One map per organization under one key (the menus by name), so a write forgets them all at once; a
+        // map nobody keeps when there is no request.
+        final Map<String, List<SitePage>> menus = RequestMemo.get(MENU_MEMO + orgId, HashMap::new);
+        return menus.computeIfAbsent(parent == null ? "" : parent, key -> shownIn(orgId, tree(orgId), parent));
     }
 
     private List<SitePage> shownIn(final String orgId, final List<SitePage> rows, final String parent) {
@@ -1282,16 +1281,12 @@ public class SitePageCommands {
      * for the page to select it: a link and a menu get a generated name. "" when the request added none.
      */
     public String addedName() {
-        final FacesContext ctx = FacesContext.getCurrentInstance();
-        return ctx != null && ctx.getExternalContext().getRequestMap().get(ADDED_NAME) instanceof String name
-                ? name : "";
+        final Map<String, Object> request = RequestMemo.facesRequestMap();
+        return request != null && request.get(ADDED_NAME) instanceof String name ? name : "";
     }
 
     private static void rememberAdded(final String name) {
-        final FacesContext ctx = FacesContext.getCurrentInstance();
-        if (ctx != null) {
-            ctx.getExternalContext().getRequestMap().put(ADDED_NAME, name);
-        }
+        RequestMemo.put(RequestMemo.facesRequestMap(), ADDED_NAME, name);
     }
 
     // ------------------------------------------------------------------ writes: the menu tree
@@ -1331,7 +1326,7 @@ public class SitePageCommands {
 
     private boolean stepped(final List<SitePage> rows, final int index, final int delta) {
         final SitePage row = rows.get(index);
-        final List<SitePage> siblings = listedIn(rows, row.parent());
+        final List<SitePage> siblings = stepSiblings(rows, row);
         // A row on the shelf has no place to step from: the shelf lists what is in no menu the caller sees, a
         // hidden page of the top level or a row inside a menu that is not theirs to arrange.
         final int to = onShelf(rows, row) ? -1 : stepTo(siblings, row, delta);
@@ -1599,15 +1594,8 @@ public class SitePageCommands {
             return false;
         }
         fresh.setSitePagesSeededAt(LocalDateTime.now());
-        if (!OrgSaveScope.SITE_PAGES.save(orgs, fresh)) {
-            // Somebody else's save won: forget this request's list, so the page redrawn now shows theirs.
-            forget(fresh);
-            return false;
-        }
-        wrote(fresh);
-        orgs.audit(callerSource.get(), fresh, "Starter Editable Pages seeded for the site '" + fresh.getSlug() + "': "
+        return stored(fresh, "Starter Editable Pages seeded for the site '" + fresh.getSlug() + "': "
                 + (added.isEmpty() ? "none added" : String.join(", ", added)));
-        return true;
     }
 
     // ------------------------------------------------------------------ internals
@@ -1664,14 +1652,10 @@ public class SitePageCommands {
         }
         pages.add(SiteMenu.newRowIndex(pages, entry.parent()), entry.withTitle(cleanTitle));
         fresh.setSitePages(SiteMenu.stored(pages));
-        if (!OrgSaveScope.SITE_PAGES.save(orgs, fresh)) {
-            // Somebody else's save won: forget this request's list, so the page redrawn now shows theirs.
-            forget(fresh);
+        if (!stored(fresh, auditKind(entry) + cleanTitle + "' (" + entry.name() + ") added"
+                + (entry.parent() == null ? "" : " to " + entry.parent()))) {
             return false;
         }
-        wrote(fresh);
-        orgs.audit(callerSource.get(), fresh, auditKind(entry) + cleanTitle + "' (" + entry.name() + ") added"
-                + (entry.parent() == null ? "" : " to " + entry.parent()));
         rememberAdded(entry.name());
         if (seed && !seedStarterText(OrgPageBootstrap.pageKey(fresh.getId(), entry.name()))) {
             return PageFeedback.refuse(Text.get("feedback.sitePageCommands.addedWithoutContent"),
@@ -1738,14 +1722,22 @@ public class SitePageCommands {
             // A deleted page's stylesheet choice goes with it: a new page of the same name starts plain.
             dropStylesheet(fresh, before.name());
         }
+        return stored(fresh, auditKind(before) + auditTitle(before) + "' (" + before.name() + ") " + what
+                + changes(before, SiteMenu.find(pages, before.name())));
+    }
+
+    /**
+     * Saves {@code fresh}, whose list a command just edited, and audits it with {@code auditLine}: the one end
+     * of every write. False when somebody else's save won; this request's list is then forgotten, so the page
+     * redrawn now shows theirs.
+     */
+    private boolean stored(final Organization fresh, final String auditLine) {
         if (!OrgSaveScope.SITE_PAGES.save(orgs, fresh)) {
-            // Somebody else's save won: forget this request's list, so the page redrawn now shows theirs.
             forget(fresh);
             return false;
         }
         wrote(fresh);
-        orgs.audit(callerSource.get(), fresh, auditKind(before) + auditTitle(before) + "' (" + before.name() + ") "
-                + what + changes(before, SiteMenu.find(pages, before.name())));
+        orgs.audit(callerSource.get(), fresh, auditLine);
         return true;
     }
 
@@ -1833,7 +1825,7 @@ public class SitePageCommands {
      * once per request, like the list it reads ({@link #storedRows}).
      */
     private List<SitePage> tree(final String orgId) {
-        return memo(TREE_MEMO + orgId, () -> SiteMenu.normalize(storedRows(orgId)));
+        return RequestMemo.get(TREE_MEMO + orgId, () -> SiteMenu.normalize(storedRows(orgId)));
     }
 
     /**
@@ -1843,25 +1835,7 @@ public class SitePageCommands {
      * be stale).
      */
     private List<SitePage> storedRows(final String orgId) {
-        return memo(ROWS_MEMO + orgId, () -> entries(orgs.findOrganization(orgId)));
-    }
-
-    /** The request's {@code key}, worked out by {@code source} the first time; always by it outside a request. */
-    @SuppressWarnings("unchecked")
-    private static List<SitePage> memo(final String key, final Supplier<List<SitePage>> source) {
-        final Map<String, Object> request = requestMap();
-        if (request == null) {
-            return source.get();
-        }
-        // Looked up and then put, never computeIfAbsent: the tree's source reads the stored list through this
-        // same map, and a map may not be changed from inside its own computation.
-        final Object held = request.get(key);
-        if (held != null) {
-            return (List<SitePage>) held;
-        }
-        final List<SitePage> rows = source.get();
-        request.put(key, rows);
-        return rows;
+        return RequestMemo.get(ROWS_MEMO + orgId, () -> entries(orgs.findOrganization(orgId)));
     }
 
     /**
@@ -1870,21 +1844,16 @@ public class SitePageCommands {
      */
     private static void wrote(final Organization saved) {
         forget(saved);
-        final Map<String, Object> request = requestMap();
-        if (request != null) {
-            request.put(ROWS_MEMO + saved.getId().getValue(), entries(saved));
-        }
+        RequestMemo.put(RequestMemo.facesRequestMap(), ROWS_MEMO + saved.getId().getValue(), entries(saved));
     }
 
     /** Drops everything this request worked out from {@code org}'s list, so the next question reads it anew. */
     private static void forget(final Organization org) {
-        final Map<String, Object> request = requestMap();
-        if (request != null) {
-            final String orgId = org.getId().getValue();
-            request.remove(ROWS_MEMO + orgId);
-            request.remove(TREE_MEMO + orgId);
-            request.remove(MENU_MEMO + orgId);
-        }
+        final Map<String, Object> request = RequestMemo.facesRequestMap();
+        final String orgId = org.getId().getValue();
+        RequestMemo.forget(request, ROWS_MEMO + orgId);
+        RequestMemo.forget(request, TREE_MEMO + orgId);
+        RequestMemo.forget(request, MENU_MEMO + orgId);
     }
 
     /** The tag of the site's default language: the one a row's own {@code title} is written in. */
