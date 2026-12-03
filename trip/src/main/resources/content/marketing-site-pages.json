@@ -15,7 +15,7 @@
           "primaryText": "Create an account",
           "primaryUrl": "/account/createAccount.jsf",
           "secondaryText": "Why UniteTrip",
-          "secondaryUrl": "/page.jsf?name=why-unitetrip"
+          "secondaryUrl": "/p/why-unitetrip"
         }
       },
       {
@@ -163,7 +163,7 @@
           "primaryText": "Create an account",
           "primaryUrl": "/account/createAccount.jsf",
           "secondaryText": "See pricing",
-          "secondaryUrl": "/page.jsf?name=pricing"
+          "secondaryUrl": "/p/pricing"
         }
       },
       {
@@ -251,7 +251,7 @@
           "heading": "Payments go straight to you",
           "body": "<p>Connect your organization's own Stripe or PayPal account. Stripe takes cards, US bank accounts, Apple Pay and Google Pay, and every payment lands in a ledger for the trip and the traveler.</p><p>UniteTrip adds no fee of its own to any payment.</p>",
           "linkText": "See pricing",
-          "linkUrl": "/page.jsf?name=pricing"
+          "linkUrl": "/p/pricing"
         }
       },
       {

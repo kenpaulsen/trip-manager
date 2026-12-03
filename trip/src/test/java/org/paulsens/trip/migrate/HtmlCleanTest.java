@@ -174,7 +174,7 @@ public class HtmlCleanTest {
         store.records.add(new ContentRecord("b", instance("b", "page:trip-index", "T", CLEAN), List.of()));
         store.records.add(new ContentRecord("c", instance("c", "page:org:unknown:home", "T", CLEAN), List.of()));
         final HtmlClean.Plan plan = new HtmlClean(store).plan();
-        Assert.assertEquals(unit(plan, "page:org:" + ORG + ":board").url(), "https://acme.example/page.jsf?name=board");
+        Assert.assertEquals(unit(plan, "page:org:" + ORG + ":board").url(), "https://acme.example/p/board");
         Assert.assertEquals(unit(plan, "page:trip-index").url(), "");
         Assert.assertEquals(unit(plan, "page:org:unknown:home").url(), "");
     }

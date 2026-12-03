@@ -135,6 +135,8 @@ public class SerializationCompatibilityTest {
                     r -> r.getUserId().getValue()),
             of(Transaction.class, SerializationCompatibilityTest::transaction, t -> t.getUserId().getValue()),
             of(Organization.class, SerializationCompatibilityTest::organization, Organization::getName),
+            of(SitePage.class, () -> new SitePage("mission", "Our Mission", null, "ABOUT", Map.of("es", "Mision"),
+                    "PRIVILEGE", "HIDE", null, "@about", Boolean.TRUE, "contentAdmin", "about"), SitePage::name),
             of(Family.class, SerializationCompatibilityTest::family, Family::getId),
             of(ContentInstance.class, SerializationCompatibilityTest::contentInstance, ContentInstance::getId),
             of(ContentTemplate.class, SerializationCompatibilityTest::contentTemplate, ContentTemplate::getId),

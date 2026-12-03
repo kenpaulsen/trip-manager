@@ -6,16 +6,31 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.io.Serial;
 import java.io.Serializable;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.regex.Pattern;
 import org.paulsens.trip.util.Util;
 
 /**
- * One entry of an organization site's menu ({@link Organization#getSitePages()}): either a PAGE -- an editable
- * content page served at {@code /page.jsf?name={name}} whose sections live under {@code page:org:{orgId}:{name}}
- * -- or a LINK to any URL (a hosted donate button, a partner's site). A null {@link #url} is what makes it a page,
- * so there is no separate kind to drift out of step with it.
+ * One row of an organization site's menu tree ({@link Organization#getSitePages()}): a PAGE -- an editable
+ * content page served at {@code /p/{name}} whose sections live under {@code page:org:{orgId}:{name}}
+ * -- a LINK to any URL (a hosted donate button, a partner's site), a custom MENU that holds other rows, or one of
+ * the menu's BUILT-IN rows ({@link BuiltIn}: Home, About, Trips, Admin, Help, and Help's Donate and Make Payment).
+ * Every row stored before menus existed is a page or a link, told apart by its {@link #url} alone; ask
+ * {@link #isPage()} rather than testing the URL, because a menu and a built-in row have no URL either.
+ *
+ * <p>A custom menu is known by its {@link #kind} AND by the shape of its name ({@link #isMenuId}), which no page
+ * name can have: a menu row that lost its kind (an older build rewrote the list) is still a menu, never a page
+ * whose content could be served or deleted.
+ *
+ * <p>The tree is the flat stored list plus each row's {@link #parent}: siblings keep their list order. The rules
+ * of that tree, and the reading of rows stored before it existed (by their {@link #placement}), are
+ * {@code content.SiteMenu}'s; this record only carries the fields. Every field the tree added is absent on a row
+ * that does not use it, so an older row is stored exactly as it was.
  *
  * <p>The {@link #name} is the page's address and the key of its content: it is fixed once created, because
  * renaming it would orphan every section stored under the old key. The {@link #placement} is stored as a
@@ -34,21 +49,176 @@ import org.paulsens.trip.util.Util;
  * @param name      the page's address and content key, {@code [a-z][a-z0-9-]{0,39}}; unique within the org
  * @param title     the menu label and the page's browser title, in the site's default language
  * @param url       the target of a LINK; null for a PAGE
- * @param placement where the menu shows it, a {@link Placement} name
+ * @param placement where the menu showed it before the tree, a {@link Placement} name: still what an older row
+ *                  is read by, and mirrored on write so a rolled-back build shows a sane menu
  * @param titles    language tag to the title in that language; never null, empty when there are none
  * @param access    who may see the page, an {@link Access} name; null (every older row) for everyone
  * @param sidebar   whether the page shows the sidebar, a {@link Sidebar} name; null (every older row) follows the
  *                  organization's default
+ * @param kind      {@link #KIND_MENU} for a custom menu; null for every other row
+ * @param parent    the {@link #name} of the menu row holding this one; null at the top level
+ * @param hidden    {@link Boolean#TRUE} for a row left out of the menu (still served by its address); null otherwise
+ * @param privilege the org-scoped privilege base a reader must hold, read with {@link Access#PRIVILEGE}
+ * @param redirect  where a page sends its readers instead of showing its content: another page's name in the same
+ *                  organization, or a URL; null for none
  */
 public record SitePage(String name, String title, String url, String placement,
         @JsonInclude(JsonInclude.Include.NON_EMPTY) Map<String, String> titles,
         @JsonInclude(JsonInclude.Include.NON_NULL) String access,
-        @JsonInclude(JsonInclude.Include.NON_NULL) String sidebar) implements Serializable {
+        @JsonInclude(JsonInclude.Include.NON_NULL) String sidebar,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String kind,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String parent,
+        @JsonInclude(JsonInclude.Include.NON_NULL) @JsonProperty("hidden") Boolean hidden,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String privilege,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String redirect) implements Serializable {
     @Serial
     private static final long serialVersionUID = 1L; // Pinned: SerializationCompatibilityTest says when to bump.
 
-    /** The address of a PAGE, before its {@link #name}: ONE copy, so a menu link and a link in copy agree. */
-    public static final String PATH = "/page.jsf?name=";
+    /**
+     * The address of a PAGE, before its {@link #name}: ONE copy, so a menu link and a link in copy agree. The
+     * short form {@code /p/{name}}, a route onto the same view ({@code jsf.TripViewHandler}); it has no query
+     * string, so anything appended to it goes through {@link #withQuery}.
+     */
+    public static final String PATH = "/p/";
+
+    /** The address of the page called {@code name} on its own site: the ONE place that joins the two. */
+    public static String pathOf(final String name) {
+        return PATH + name;
+    }
+
+    /**
+     * The address every page had before {@link #PATH}, which keeps rendering: stored content, old mail and other
+     * sites still link it. Nothing the site generates uses it; the analytics snippet reads it
+     * ({@code orgPages.legacyPagePath}) to report both spellings of a page as one.
+     */
+    public static final String LEGACY_PATH = "/page.jsf?name=";
+
+    /** {@code address} with the query pair {@code pair} ({@code edit=true}) added, whichever form it has. */
+    public static String withQuery(final String address, final String pair) {
+        return address + (address.indexOf('?') < 0 ? "?" : "&") + pair;
+    }
+
+    /** The {@link #kind} of a custom menu. */
+    public static final String KIND_MENU = "MENU";
+
+    /** What a link's generated name starts with: a well-formed page name, told from a page by its URL. */
+    public static final String LINK_PREFIX = "link-";
+
+    /**
+     * What a custom menu's generated name starts with. The dot is the point: no page name holds one
+     * ({@code OrgPageBootstrap.isPageName}), so a menu can never be mistaken for a page, whatever else its row
+     * lost.
+     */
+    public static final String MENU_PREFIX = "menu.";
+
+    private static final Pattern MENU_ID = Pattern.compile(Pattern.quote(MENU_PREFIX) + "[0-9a-f]{8}");
+
+    /** A fresh generated name: {@code prefix} and eight hex digits. */
+    private static String generated(final String prefix) {
+        return prefix + UUID.randomUUID().toString().substring(0, 8);
+    }
+
+    /** A fresh name for a link: {@code link-} and eight hex digits. */
+    public static String newLinkId() {
+        return generated(LINK_PREFIX);
+    }
+
+    /** A fresh name for a custom menu: {@code menu.} and eight hex digits. */
+    public static String newMenuId() {
+        return generated(MENU_PREFIX);
+    }
+
+    /** Whether {@code name} has the shape of {@link #newMenuId()}. */
+    public static boolean isMenuId(final String name) {
+        return name != null && MENU_ID.matcher(name).matches();
+    }
+
+    /**
+     * What the name of every built-in row starts with. No page name can ({@code OrgPageBootstrap.isPageName}), so
+     * a built-in row can never collide with a page's address, and a name a newer build reserved is recognizable.
+     */
+    public static final String RESERVED_PREFIX = "@";
+
+    /**
+     * The menu's built-in rows. They are rows like any other so an organization can rename, reorder and hide them,
+     * but what they show is the application's, they are never removed, and each stays where it belongs: the first
+     * five at the top level, Donate and Make Payment inside Help.
+     */
+    public enum BuiltIn {
+        HOME("@home", "common.home", true, false),
+        /** The About menu: holds the organization's own rows. */
+        ABOUT("@about", "common.about", true, true),
+        TRIPS("@trips", "common.trips", true, false),
+        /** Never hidden: hiding it would lock the admins out of the page that shows it again. */
+        ADMIN("@admin", "common.admin", false, false),
+        /** The Help menu: holds the organization's own rows, and {@link #DONATE} and {@link #PAY}. */
+        HELP("@help", "common.help", true, true),
+        DONATE("@donate", "common.donate", true, false),
+        PAY("@pay", "common.makePayment", true, false);
+
+        private final String id;
+        private final String labelKey;
+        private final boolean hideable;
+        private final boolean holdsChildren;
+
+        BuiltIn(final String id, final String labelKey, final boolean hideable, final boolean holdsChildren) {
+            this.id = id;
+            this.labelKey = labelKey;
+            this.hideable = hideable;
+            this.holdsChildren = holdsChildren;
+        }
+
+        /** The row's {@link SitePage#name()}. */
+        public String id() {
+            return id;
+        }
+
+        /** The message key of the label the row shows while the organization has given it no title. */
+        public String labelKey() {
+            return labelKey;
+        }
+
+        public boolean hideable() {
+            return hideable;
+        }
+
+        /**
+         * Whether the row takes a "who can see it": every one but Admin, for the reason it is never hidden. What
+         * Admin shows is already each reader's own.
+         */
+        public boolean restrictable() {
+            return hideable;
+        }
+
+        /** Whether an organization may put its own rows inside: About and Help only. */
+        public boolean holdsChildren() {
+            return holdsChildren;
+        }
+
+        /** The {@link #id} of the built-in this one always sits in; null for a top-level one. */
+        public String parentId() {
+            return this == DONATE || this == PAY ? HELP.id : null;
+        }
+
+        public boolean isTopLevel() {
+            return parentId() == null;
+        }
+
+        /** The top-level built-ins, in the order the menu has always shown them. */
+        public static List<BuiltIn> topLevel() {
+            return Arrays.stream(values()).filter(BuiltIn::isTopLevel).toList();
+        }
+
+        /** The built-in whose {@link #id} is {@code name}, or null. */
+        public static BuiltIn from(final String name) {
+            for (final BuiltIn value : values()) {
+                if (value.id.equals(name)) {
+                    return value;
+                }
+            }
+            return null;
+        }
+    }
 
     /** Where an Editable Page appears in the menu. */
     public enum Placement {
@@ -84,7 +254,12 @@ public record SitePage(String name, String title, String url, String placement,
         /** The organization's admins (and site admins, who manage every organization). */
         ORG_ADMINS,
         /** Site admins only; only a site admin may set it, change such an entry, or delete it. */
-        SITE_ADMINS;
+        SITE_ADMINS,
+        /**
+         * The organization's admins and whoever holds the row's {@link SitePage#privilege()} for the organization.
+         * Declared last: a build older than it reads the name as {@link #SITE_ADMINS}, which is closed.
+         */
+        PRIVILEGE;
 
         /** The stored name back as an access: null or blank is {@link #EVERYONE}, an unknown name fails closed. */
         public static Access from(final String stored) {
@@ -134,7 +309,12 @@ public record SitePage(String name, String title, String url, String placement,
             @JsonProperty("placement") final String placement,
             @JsonProperty("titles") final Map<String, String> titles,
             @JsonProperty("access") final String access,
-            @JsonProperty("sidebar") final String sidebar) {
+            @JsonProperty("sidebar") final String sidebar,
+            @JsonProperty("kind") final String kind,
+            @JsonProperty("parent") final String parent,
+            @JsonProperty("hidden") final Boolean hidden,
+            @JsonProperty("privilege") final String privilege,
+            @JsonProperty("redirect") final String redirect) {
         this.name = name;
         this.title = title;
         this.url = Util.trimToNull(url);
@@ -144,6 +324,18 @@ public record SitePage(String name, String title, String url, String placement,
         this.access = Access.from(access) == Access.EVERYONE ? null : Access.from(access).name();
         // DEFAULT is stored as nothing, like an open page's access: an older row reads exactly as it did.
         this.sidebar = Sidebar.from(sidebar) == Sidebar.DEFAULT ? null : Sidebar.from(sidebar).name();
+        this.kind = Util.trimToNull(kind);
+        this.parent = Util.trimToNull(parent);
+        // Only TRUE is stored, so a row nobody hid is exactly what it was before rows could be hidden.
+        this.hidden = Boolean.TRUE.equals(hidden) ? Boolean.TRUE : null;
+        this.privilege = Util.trimToNull(privilege);
+        this.redirect = Util.trimToNull(redirect);
+    }
+
+    /** A top-level page or link as stored before the menu tree: no kind, parent, hiding, privilege or redirect. */
+    public SitePage(final String name, final String title, final String url, final String placement,
+            final Map<String, String> titles, final String access, final String sidebar) {
+        this(name, title, url, placement, titles, access, sidebar, null, null, null, null, null);
     }
 
     /** An entry following the organization's sidebar default, with an access and per-language titles. */
@@ -172,20 +364,75 @@ public record SitePage(String name, String title, String url, String placement,
         return own == null ? title : own;
     }
 
-    /** This entry with other per-language titles (blanks dropped); everything else unchanged. */
-    public SitePage withTitles(final Map<String, String> newTitles) {
-        return new SitePage(name, title, url, placement, newTitles, access, sidebar);
+    /** A custom menu called {@code name} ({@link #newMenuId()}), at the top level. */
+    public static SitePage menu(final String name, final String title) {
+        return new SitePage(name, title, null, null, null, null, null, KIND_MENU, null, null, null, null);
     }
 
-    /** This entry with another access; everything else unchanged. */
+    /**
+     * The row of a built-in the organization has not touched: no title (it shows {@link BuiltIn#labelKey()}),
+     * where the built-in belongs.
+     */
+    public static SitePage builtIn(final BuiltIn which) {
+        return new SitePage(which.id(), null, null, null, null, null, null, null, which.parentId(), null, null,
+                null);
+    }
+
+    /** This entry with another title; everything else unchanged. */
+    public SitePage withTitle(final String newTitle) {
+        return new SitePage(name, newTitle, url, placement, titles, access, sidebar, kind, parent, hidden,
+                privilege, redirect);
+    }
+
+    /** This entry with other per-language titles (blanks dropped); everything else unchanged. */
+    public SitePage withTitles(final Map<String, String> newTitles) {
+        return new SitePage(name, title, url, placement, newTitles, access, sidebar, kind, parent, hidden,
+                privilege, redirect);
+    }
+
+    /**
+     * This entry with another access. The privilege stays only while the access is {@link Access#PRIVILEGE}: one
+     * left behind would come back to life, unseen, the next time the row was restricted by privilege.
+     */
     public SitePage withAccess(final Access newAccess) {
         return new SitePage(name, title, url, placement, titles, newAccess == null ? null : newAccess.name(),
-                sidebar);
+                sidebar, kind, parent, hidden, newAccess == Access.PRIVILEGE ? privilege : null, redirect);
     }
 
     /** This entry with another sidebar choice; everything else unchanged. */
     public SitePage withSidebar(final Sidebar newSidebar) {
-        return new SitePage(name, title, url, placement, titles, access, newSidebar == null ? null : newSidebar.name());
+        return new SitePage(name, title, url, placement, titles, access,
+                newSidebar == null ? null : newSidebar.name(), kind, parent, hidden, privilege, redirect);
+    }
+
+    /** This entry with another legacy placement (null for none); everything else unchanged. */
+    public SitePage withPlacement(final Placement newPlacement) {
+        return new SitePage(name, title, url, newPlacement == null ? null : newPlacement.name(), titles, access,
+                sidebar, kind, parent, hidden, privilege, redirect);
+    }
+
+    /** This entry inside the menu row called {@code newParent}, or at the top level for null. */
+    public SitePage withParent(final String newParent) {
+        return new SitePage(name, title, url, placement, titles, access, sidebar, kind, newParent, hidden,
+                privilege, redirect);
+    }
+
+    /** This entry left out of the menu, or back in it; everything else unchanged. */
+    public SitePage withHidden(final boolean nowHidden) {
+        return new SitePage(name, title, url, placement, titles, access, sidebar, kind, parent, nowHidden,
+                privilege, redirect);
+    }
+
+    /** This entry asking its readers for another privilege (null for none); everything else unchanged. */
+    public SitePage withPrivilege(final String newPrivilege) {
+        return new SitePage(name, title, url, placement, titles, access, sidebar, kind, parent, hidden,
+                newPrivilege, redirect);
+    }
+
+    /** This entry sending its readers to {@code newRedirect} (null for nowhere); everything else unchanged. */
+    public SitePage withRedirect(final String newRedirect) {
+        return new SitePage(name, title, url, placement, titles, access, sidebar, kind, parent, hidden,
+                privilege, newRedirect);
     }
 
     /**
@@ -206,10 +453,64 @@ public record SitePage(String name, String title, String url, String placement,
         }
     }
 
-    /** True for a LINK entry (it has a URL), false for an editable content page. */
+    /** True for a LINK entry: a leaf with a URL. Never a menu or a built-in row, whatever they carry. */
     @JsonIgnore
     public boolean isLink() {
-        return url != null;
+        return url != null && isEntry();
+    }
+
+    /**
+     * True for a page or a link, the rows an organization's page list held before the menu tree: no kind, and a
+     * name that is neither reserved nor a menu's.
+     */
+    @JsonIgnore
+    public boolean isEntry() {
+        return kind == null && !isReserved() && !isMenuId(name);
+    }
+
+    /**
+     * True for a row this build can show and change: a page, a link, a custom menu or a built-in. Anything else
+     * (a kind or a reserved name a newer build wrote) is kept stored, hidden and inert.
+     */
+    @JsonIgnore
+    public boolean isKnown() {
+        return isEntry() || isMenu() || builtIn() != null;
+    }
+
+    /**
+     * True for an editable content page: the only kind of row that has content under its name, an address and a
+     * stylesheet. A row of a kind this build does not know is not one, so nothing serves or deletes content for it.
+     */
+    @JsonIgnore
+    public boolean isPage() {
+        return url == null && isEntry();
+    }
+
+    /**
+     * True for a custom menu: by its kind, or by a name only a menu has ({@link #isMenuId}). A built-in row is
+     * asked through {@link #builtIn()}, whatever kind it carries.
+     */
+    @JsonIgnore
+    public boolean isMenu() {
+        return !isReserved() && (KIND_MENU.equals(kind) || isMenuId(name) && kind == null);
+    }
+
+    /** The built-in this row is, or null: decided by the name alone, which no other row can take. */
+    @JsonIgnore
+    public BuiltIn builtIn() {
+        return BuiltIn.from(name);
+    }
+
+    /** Whether the name is one only the application gives: a built-in's, or one a newer build reserved. */
+    @JsonIgnore
+    public boolean isReserved() {
+        return name != null && name.startsWith(RESERVED_PREFIX);
+    }
+
+    /** Whether the row is left out of the menu. */
+    @JsonIgnore
+    public boolean isHidden() {
+        return hidden != null;
     }
 
     /** The resolved placement. */
@@ -232,6 +533,7 @@ public record SitePage(String name, String title, String url, String placement,
 
     /** This entry with another title and placement (the URL too for a link); the name never changes. */
     public SitePage withDetails(final String newTitle, final String newUrl, final Placement newPlacement) {
-        return new SitePage(name, newTitle, isLink() ? newUrl : null, newPlacement.name(), titles, access, sidebar);
+        return new SitePage(name, newTitle, isLink() ? newUrl : null, newPlacement.name(), titles, access, sidebar,
+                kind, parent, hidden, privilege, redirect);
     }
 }

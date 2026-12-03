@@ -181,7 +181,7 @@ public final class LegacyPages {
             return Decision.PASS;
         }
         final String name = sitePages.get(path);
-        return name != null && siteHasPage.test(name) ? Decision.redirect(SitePage.PATH + name) : Decision.NOT_FOUND;
+        return name != null && siteHasPage.test(name) ? Decision.redirect(SitePage.pathOf(name)) : Decision.NOT_FOUND;
     }
 
     /** Whether {@code path} (canonical) is one of the hand-written pages: it is, or is under, a prefix. */
@@ -219,15 +219,17 @@ public final class LegacyPages {
 
     private String sitePageUrlOf(final String name, final HttpServletRequest request) {
         final Organization target = orgWithSlug(linkOutSlug(LocalMode.isLocal()));
-        return holdsPage(target, name)
-                ? SiteCommands.orgSiteRoot(target, request) + SitePage.PATH + name
-                        + langParam(RequestContext.currentLanguage(), new ConfigCommands().siteLanguages(target),
-                                RequestLocale.choiceOf(request, new ConfigCommands().siteLanguages()).orElse(null))
-                : null;
+        if (!holdsPage(target, name)) {
+            return null;
+        }
+        final String page = SiteCommands.orgSiteRoot(target, request) + SitePage.pathOf(name);
+        final String lang = langParam(RequestContext.currentLanguage(), new ConfigCommands().siteLanguages(target),
+                RequestLocale.choiceOf(request, new ConfigCommands().siteLanguages()).orElse(null));
+        return lang.isEmpty() ? page : SitePage.withQuery(page, lang);
     }
 
     /**
-     * The {@code &lang=} a link-out carries: the visitor's language, when they CHOSE it on this host and it is the
+     * The {@code lang=} pair a link-out carries: the visitor's language, when they CHOSE it on this host and it is the
      * language this page is in ({@code choice}, null for none; not a stale cookie or a pick this site does not offer),
      * and the other site offers it among two or more. The choice is a cookie of this host, which the other
      * organization's domain never sees, so without it that site follows its own cookie or the browser even against
@@ -236,7 +238,7 @@ public final class LegacyPages {
      */
     static String langParam(final Language current, final List<Language> offered, final Language choice) {
         return current == choice && offered.size() > 1 && offered.contains(current)
-                ? "&" + RequestLocale.CHOICE + "=" + current.getTag()
+                ? RequestLocale.CHOICE + "=" + current.getTag()
                 : "";
     }
 
@@ -248,7 +250,7 @@ public final class LegacyPages {
     /** Whether {@code org} has an Editable Page (not a link) called {@code name}; false for no org. */
     static boolean holdsPage(final Organization org, final String name) {
         return org != null && org.getSitePages() != null
-                && org.getSitePages().stream().anyMatch(page -> !page.isLink() && page.name().equals(name));
+                && org.getSitePages().stream().anyMatch(page -> page.isPage() && page.name().equals(name));
     }
 
     /** The organization whose site {@code slug} names; null for none or an unreadable list. */

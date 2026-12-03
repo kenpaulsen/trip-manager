@@ -301,7 +301,7 @@ public class PageStylesheets {
         }
         if (org.getSitePages() != null) {
             for (final SitePage page : org.getSitePages()) {
-                if (name.equals(page.name())) {
+                if (page.isPage() && name.equals(page.name())) {
                     return page.title();
                 }
             }

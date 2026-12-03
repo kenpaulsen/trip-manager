@@ -100,7 +100,7 @@ public class MetricsCommands {
         final SitePageCommands pages = new SitePageCommands(callerSource);
         final SitePage page = pages.pageOf(orgId, PAGE_NAME);
         // An open page at that address is the organization's own "metrics" page, not the gated dashboard.
-        return page == null || page.isLink() || page.who() == SitePage.Access.EVERYONE ? null
+        return page == null || !page.isPage() || page.who() == SitePage.Access.EVERYONE ? null
                 : pages.viewUrl(orgId, page);
     }
 

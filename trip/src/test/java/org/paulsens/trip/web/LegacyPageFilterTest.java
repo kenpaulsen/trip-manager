@@ -97,7 +97,7 @@ public class LegacyPageFilterTest {
     @Test
     public void onAnOrgHostTheOrgsOwnSitePageIsWhereAHandWrittenPageGoes() throws Exception {
         get(loaded(), ACME, "/board/index.jsf");
-        Mockito.verify(response).sendRedirect("/page.jsf?name=board");
+        Mockito.verify(response).sendRedirect("/p/board");
         Mockito.verifyNoInteractions(chain);
     }
 
@@ -113,7 +113,7 @@ public class LegacyPageFilterTest {
     @Test
     public void onASharedHostALinkOutPageGoesToTheLinkOutOrgsSite() throws Exception {
         get(loaded(), SHARED, "/medjugorje/about/mission.jsf");
-        Mockito.verify(response).sendRedirect("http://acme.localhost:8080/page.jsf?name=mission");
+        Mockito.verify(response).sendRedirect("http://acme.localhost:8080/p/mission");
         Mockito.verifyNoInteractions(chain);
     }
 

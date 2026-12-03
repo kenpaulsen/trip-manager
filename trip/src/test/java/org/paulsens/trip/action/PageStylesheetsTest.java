@@ -305,15 +305,15 @@ public class PageStylesheetsTest {
         final SitePageCommands pages = new SitePageCommands(() -> TenancyFixtures.callerFor(admin));
         final PageStylesheets styles = new PageStylesheets(() -> TenancyFixtures.callerFor(admin));
         final MediaItem item = sheet(orgId, "text/css");
-        assertTrue(pages.addPage(orgId, "Team", "team", "ABOUT"));
+        assertTrue(pages.addPageIn(orgId, "Team", "team", "@about"));
         assertTrue(styles.link(orgKey(org, "team"), item.getId()));
         assertTrue(styles.link(orgKey(org, OrgPageBootstrap.HOME_PAGE), item.getId()));
         assertTrue(styles.usedBy(item).contains("Team"), styles.usedBy(item).toString());
 
-        assertTrue(pages.deletePage(orgId, "team"));
+        assertTrue(pages.removeEntry(orgId, "team"));
         assertEquals(TenancyFixtures.reread(org).getPageStylesheets(), Map.of("home", media.getUrl(item)),
                 "the other pages keep theirs");
-        assertTrue(pages.addPage(orgId, "Team", "team", "ABOUT"));
+        assertTrue(pages.addPageIn(orgId, "Team", "team", "@about"));
         assertNull(styles.linkFor(orgKey(org, "team")));
     }
 

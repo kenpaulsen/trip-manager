@@ -1640,7 +1640,7 @@ public class ContentCommands {
      * THE delete cascade, ungated (callers check their own right first): the row's children, if it has any (a
      * container's), then the row itself, each through the DAO's surgical single-row delete and each with its
      * own audit line, so the trail names every row that was destroyed. Shared with
-     * {@code SitePageCommands.deletePage}, which deletes a whole page this way. Children are read uncached and
+     * {@code SitePageCommands.removeEntry}, which deletes a whole page this way. Children are read uncached and
      * for every row, not only a CONTAINER's: a row whose template no longer resolves must not leave its
      * children behind.
      *
@@ -1833,7 +1833,7 @@ public class ContentCommands {
     /**
      * Deletes a whole language version of a page: every row in it, each through {@link #deleteWithChildren} so
      * the trail names every row. Only a VERSION key is accepted: a page's own key is the one every reader falls
-     * back to, and removing it is the Editable Pages page's job ({@code SitePageCommands.deletePage}), not this.
+     * back to, and removing it is the Editable Pages page's job ({@code SitePageCommands.removeEntry}), not this.
      *
      * @return whether every row was deleted
      */

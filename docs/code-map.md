@@ -24,8 +24,9 @@ sections) and `contentTemplate` (TemplateCommands -- the template manager; see `
 touching either -- MAIL-kind templates are runtime-editable email copy rendered by `MailCommands.sendManagedTemplate`,
 tokens filled by Java only), `family` (FamilyCommands -- family accounts; the create-and-link security boundary, see
 `docs/family-accounts.md`), `support` (SupportChatCommands -- the support:main channel; requests post without
-membership), `orgPages` (SitePageCommands -- an org site's own pages and menu links, `admin/orgPages.xhtml`,
-`page.xhtml`; `canView`/`hostFor`, the Editable Pages view gate), `metrics` (MetricsCommands -- the metrics
+membership), `orgPages` (SitePageCommands -- an org site's menu tree, its pages and links: Menus & Pages
+(`admin/orgPages.xhtml`), the site menu (`WEB-INF/menu.xhtml`), `page.xhtml`; `canView`/`hostFor`, the Editable
+Pages view gate; `docs/org-admin.md` "The menu tree"), `metrics` (MetricsCommands -- the metrics
 dashboard: who may see it, the hub card's link, each `metric-graph`'s data; `docs/metrics.md`), `legacyPages`
 (LegacyPageCommands -- the shared menu's links to the hand-written pages another organization now holds as Editable
 Pages, from `web/LegacyPages`; see `docs/org-admin.md` "Hand-written shared pages"), `payPage` (PayPageCommands -- the

@@ -104,7 +104,7 @@ starter dashboard's nine graphs read four hashes per server, not twelve.
 
 ## The dashboard
 
-- **An Editable Page**, `metrics`, on every organization's site (`/page.jsf?name=metrics`), out of the menu
+- **An Editable Page**, `metrics`, on every organization's site (`/p/metrics`), out of the menu
   (HIDDEN) and gated to site admins (`SitePage.Access.SITE_ADMINS`, `docs/org-admin.md`, "Who can see a page").
   It is a starter page (`content/starter-site-pages.json`, `everySite`, so the platform org's site gets it too;
   in local mode only Acme's and Beta's sites have one, because `FakeData` seeds the platform site's marketing pages

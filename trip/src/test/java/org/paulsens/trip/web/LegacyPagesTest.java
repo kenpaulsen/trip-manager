@@ -53,7 +53,7 @@ public class LegacyPagesTest {
     private static final Predicate<String> HAS_ALL = name -> true;
     private static final Predicate<String> HAS_NONE = name -> false;
     private static final Function<String, String> NOWHERE = name -> null;
-    private static final Function<String, String> CFPW = name -> "https://cfpw.example.org/page.jsf?name=" + name;
+    private static final Function<String, String> CFPW = name -> "https://cfpw.example.org/p/" + name;
 
     static LegacyPages data() throws IOException {
         return LegacyPages.parse(stream(DATA));
@@ -86,9 +86,9 @@ public class LegacyPagesTest {
     public void onAnOrgHostAHandWrittenPageIsTheOrgsSitePageOfThatName() throws IOException {
         final LegacyPages pages = data();
         Assert.assertEquals(pages.decide("/board", ACME, HAS_ALL, CFPW),
-                new LegacyPages.Decision(LegacyPages.Kind.REDIRECT, "/page.jsf?name=board"));
+                new LegacyPages.Decision(LegacyPages.Kind.REDIRECT, "/p/board"));
         Assert.assertEquals(pages.decide("/dm/day1", ACME, "dm-day1"::equals, CFPW).location(),
-                "/page.jsf?name=dm-day1", "never the link-out site: this host's own page");
+                "/p/dm-day1", "never the link-out site: this host's own page");
     }
 
     @Test
@@ -122,9 +122,9 @@ public class LegacyPagesTest {
     public void onASharedHostALinkOutPageRedirectsToTheLinkOutSite() throws IOException {
         final LegacyPages pages = data();
         Assert.assertEquals(pages.decide("/dm", SHARED, HAS_NONE, CFPW),
-                new LegacyPages.Decision(LegacyPages.Kind.REDIRECT, "https://cfpw.example.org/page.jsf?name=dm"));
+                new LegacyPages.Decision(LegacyPages.Kind.REDIRECT, "https://cfpw.example.org/p/dm"));
         Assert.assertEquals(pages.decide("/passport", SHARED, HAS_NONE, CFPW).location(),
-                "https://cfpw.example.org/page.jsf?name=passport", "link-out need not be under a prefix");
+                "https://cfpw.example.org/p/passport", "link-out need not be under a prefix");
     }
 
     @Test
@@ -162,7 +162,7 @@ public class LegacyPagesTest {
         Mockito.when(request.getServerPort()).thenReturn(8080);
         final Function<String, String> resolver = data().linkOutUrl(request);
         Assert.assertEquals(resolver.apply(FakeData.ACME_SITE_PAGE),
-                "http://acme.localhost:8080/page.jsf?name=" + FakeData.ACME_SITE_PAGE);
+                "http://acme.localhost:8080/p/" + FakeData.ACME_SITE_PAGE);
         Assert.assertNull(resolver.apply("dm"), "a page acme does not have: no link out");
         Assert.assertNull(LegacyPages.NONE.linkOutUrl(request).apply("mission"), "no link-out org");
     }
@@ -174,14 +174,14 @@ public class LegacyPagesTest {
         Mockito.when(request.getServerName()).thenReturn("localhost");
         Mockito.when(request.getServerPort()).thenReturn(80);
         Assert.assertEquals(pages.href("/medjugorje/about/mission.jsf", SHARED, request),
-                "http://acme.localhost/page.jsf?name=mission");
+                "http://acme.localhost/p/mission");
         Assert.assertEquals(pages.href("/dm", SHARED, request), "/dm", "acme has no dm page: the old address");
         Assert.assertEquals(pages.href("/medjugorje/links.jsf", SHARED, request), "/medjugorje/links.jsf");
         Assert.assertEquals(pages.href("/medjugorje/about/mission.jsf", ACME, request),
                 "/medjugorje/about/mission.jsf", "an org host never links out");
         Assert.assertNull(pages.href(null, SHARED, request));
         Assert.assertEquals(pages.href("/medjugorje/about/mission.jsf", SHARED, null),
-                "https://acme.unitetrip.com/page.jsf?name=mission", "off a request: the production address");
+                "https://acme.unitetrip.com/p/mission", "off a request: the production address");
     }
 
     @Test
@@ -194,6 +194,9 @@ public class LegacyPagesTest {
                 new SitePage("biy", "Bible", null, "HIDDEN")));
         Assert.assertFalse(LegacyPages.holdsPage(org, "dm"), "a LINK entry has no page to show");
         Assert.assertTrue(LegacyPages.holdsPage(org, "biy"), "a hidden page is still a page");
+        org.setSitePages(List.of(SitePage.menu("dm", "Divine Mercy"), SitePage.builtIn(SitePage.BuiltIn.HELP)));
+        Assert.assertFalse(LegacyPages.holdsPage(org, "dm"), "nor has a menu");
+        Assert.assertFalse(LegacyPages.holdsPage(org, "@help"));
     }
 
     @Test
@@ -243,10 +246,13 @@ public class LegacyPagesTest {
     @Test
     public void aLinkOutCarriesTheLanguageTheVisitorChoseWheneverTheOtherSiteOffersIt() {
         final List<Language> offered = List.of(Language.English, Language.Spanish, Language.Croatian);
-        final String param = "&" + RequestLocale.CHOICE + "=";
+        final String param = RequestLocale.CHOICE + "=";
         Assert.assertEquals(LegacyPages.langParam(Language.Spanish, offered, Language.Spanish), param + "es");
         Assert.assertEquals(LegacyPages.langParam(Language.English, offered, Language.English), param + "en",
                 "its default too: that site may otherwise follow its own cookie or the browser");
+        Assert.assertEquals(SitePage.withQuery("https://cfpw.example.org/p/dm",
+                LegacyPages.langParam(Language.Spanish, offered, Language.Spanish)),
+                "https://cfpw.example.org/p/dm?lang=es", "the short address has no query string of its own");
         Assert.assertEquals(LegacyPages.langParam(Language.Spanish, offered, null), "",
                 "an inferred language is not sent: that site would remember it as a pick");
         Assert.assertEquals(LegacyPages.langParam(Language.English, offered, Language.Spanish), "",

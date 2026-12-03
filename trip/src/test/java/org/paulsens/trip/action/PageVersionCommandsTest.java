@@ -140,6 +140,8 @@ public class PageVersionCommandsTest {
         Assert.assertEquals(versions.editUrl("/page.jsf", "name=about&edit=true&version=hr", "es"),
                 "/page.jsf?name=about&version=es&edit=true");
         Assert.assertEquals(versions.editUrl("/index.jsf", null, "hr"), "/index.jsf?version=hr&edit=true");
+        Assert.assertEquals(versions.editUrl("/p/about", "edit=true&version=hr", "es"), "/p/about?version=es&edit=true",
+                "an Editable Page's short address carries its name in the path");
         Assert.assertEquals(versions.editUrl("//evil.example/page.jsf", null, "hr"), "/?version=hr&edit=true",
                 "a protocol-relative request URI never becomes a link to another host");
         Assert.assertEquals(versions.ownKey(PAGE + "@hr"), PAGE);
@@ -164,6 +166,13 @@ public class PageVersionCommandsTest {
                     "each written language, never Croatian (nothing written), and the address with no language");
             Assert.assertEquals(on(Language.English, () -> PageVersionCommands.alternates(page, url, null)).get(0),
                     new PageVersionCommands.Alternate("en", url + "?lang=en"));
+            final String shortUrl = "http://beta.localhost:8080/p/pv-alternates";
+            Assert.assertEquals(on(Language.English,
+                    () -> PageVersionCommands.alternates(page, shortUrl, "lang=es&edit=true")), List.of(
+                    new PageVersionCommands.Alternate("en", shortUrl + "?lang=en"),
+                    new PageVersionCommands.Alternate("es", shortUrl + "?lang=es"),
+                    new PageVersionCommands.Alternate("x-default", shortUrl)),
+                    "on the short address the alternates are short too");
             Assert.assertEquals(PageVersionCommands.alternates(page, url, null), List.of(),
                     "the shared site offers one language");
             Assert.assertEquals(versions.alternates(page), List.of(), "off a page request");

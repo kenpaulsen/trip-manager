@@ -658,7 +658,8 @@ no script, no DNS step, no deploy (wildcard DNS and the wildcard certificate alr
   org's and the shared site's) `background.jpg` are different objects -- the key layout and the write rule
   are under "Media" in "Org-site editors" below.
 - **Local fixtures**: CFPW has NO slug (shared-tier, as in production); Acme (`acme.localhost`) and Beta
-  Corp (`beta.localhost`, `FakeData.BETA_ORG_ID`) are the two hosted orgs; `fake-acme-doc` is Acme's
+  Corp (`beta.localhost`, `FakeData.BETA_ORG_ID`) are the two hosted orgs with members (Gamma Guild,
+  `gamma.localhost`, is a third with none: the menu-tree fixture); `fake-acme-doc` is Acme's
   library document; Matt (user6) is Acme's SITE editor (`contentAdmin`+`mediaAdmin` scoped to Acme) and
   Kevin (user3) its org admin WITHOUT the grant. `OwnedFixturePolicyIT` ratchets which webtests may
   reference the seeded orgs.
@@ -720,21 +721,36 @@ and the stored data keep the old name on purpose (`SitePage`, `Organization.site
 orphan every org row's list, and nothing a reader sees depends on those names.
 
 `Organization.sitePages` is the org site's menu beyond Home and Trips: an ordered list of `SitePage` entries,
-each a PAGE (an editable content page, `/page.jsf?name={name}`, content under `page:org:{orgId}:{name}`, the
+each a PAGE (an editable content page, `/p/{name}`, content under `page:org:{orgId}:{name}`, the
 named-page key) or a LINK (any http(s) URL or site path). Each has a placement: the About submenu (shown only
 when it has entries), the Help submenu (above Donate and Make Payment, each entry with an icon), or HIDDEN
 (served, reached only by a link, such as the steps of a multi-page guide). A page's NAME is its address and
 content key, fixed at creation.
 
+**The page address.** `/p/{name}` (`SitePage.PATH`) is a route, not a second page: the live `web.xml` maps the
+Faces Servlet to `/p/*`, and `jsf/TripViewHandler` answers `page.xhtml` and no other view on that servlet path,
+handing the page the path's one segment as its name (`orgPages.requestedName()`); any other path under `/p/`
+is a 404, and `jsf/TripResourceHandler` keeps resources from being served there. The handler goes around
+Mojarra's own derivation on purpose (it strips the mapping prefix with a plain `startsWith`, so `/page.xhtml`
+would become `age.xhtml`). `/page.jsf?name={name}` (`SitePage.LEGACY_PATH`) still renders, since stored content
+and old links use it, and names `/p/{name}` as its canonical address; the site itself writes only the short
+form (`orgPages.pageUrl`, `editUrl`, `SitePage.withQuery` for anything appended). The mapping must never be kept
+without both handlers; `SitePageRoutingPwIT` (webtests) and `TripViewHandlerTest` hold the rule.
+
 - **The product's own site is the exception to that Help menu** (issue medjugorje#41): the platform org takes
   no payments, so its Help never lists Make Payment, and Help shows there only once it holds something: a
-  Help-placed page or link, or the org's own donate link (its Donate entry). Every other org site always shows
-  Help with Make Payment. The rule is written once, in `SitePageCommands.paymentInHelp` and `helpMenuShown`
-  (`isPaymentInHelp` / `isHelpMenuShown` for the current host); `menu.xhtml` and the Editable Pages preview on
-  `admin/orgPages.xhtml` both read it, so they cannot disagree. `MarketingSitePagesPwIT` holds it in the browser.
+  Help-placed page or link, or the org's own donate link (its Donate entry). Every other org site shows Help
+  with Make Payment (unless its admins hide that row). The rule is written once, in the menu bar's own list
+  (`SitePageCommands.getMenuTop` / `menuChildren`, whose built-in rows ask `paymentInHelp`, `tripsInMenu` and the
+  donate link); `helpMenuShown(orgId)` is that list's answer for the Help row, and `isPaymentInHelp`,
+  `isTripsInMenu` and `isHelpMenuShown` put the same questions for the hosts that have no tree. The Menus & Pages
+  replica on `admin/orgPages.xhtml` asks the menu's question too (`inMenu`): a row the menu leaves out is drawn
+  ghosted with the reason (`absentReason`: an empty menu, Donate with no donate link, Trips or Make Payment on a
+  site that has none), never as live. `MarketingSitePagesPwIT` holds the menu's rule and those summaries in the
+  browser, `OrgSitePagesPwIT` that the replica's live rows are the real bar's entries.
 
 - **Everything is an Editable Page on an org site** (issue medjugorje#124): an org site's content pages exist only
-  as these entries. `/board/index.jsf` on an org host redirects to `/page.jsf?name=board`; it renders
+  as these entries. `/board/index.jsf` on an org host redirects to `/p/board`; it renders
   `page:shared:board` on a shared host only. `SitePagePolicyIT` keeps every other page from hosting
   `WEB-INF/contentPage.xhtml` (`docs/content-templates.md`, "Named pages").
 - **Starter pages**: a new site starts with About Us (`about`) and Board of Directors (`board`), both in the
@@ -750,14 +766,14 @@ content key, fixed at creation.
   whose row is already marked, which the CFPW cut-over sets).
   Each starter's menu entry carries its title in every starter language (the JSON's English `title` and its
   `titles`), built for the site's default language (`StarterPage.entry(Language)`): that language's title is the
-  entry's `title` and the rest its `titles`, as the Editable Pages dialog edits them. The same script adds the missing
+  entry's `title` and the rest its `titles`, as the Menus & Pages panel edits them. The same script adds the missing
   ones to already seeded sites, listing an entry left with the English title on a non-English site. The content
   is English only: a seeded `@es` / `@hr` version would keep outranking the org's later rewrite of the English
   page for those readers (`PageVersions.resolve` serves any version with rows).
-- **The list is the org admins'** (`admin/orgPages.xhtml`, "Editable Pages", a hub card and a link on the settings
-  page's Home tab; `SitePageCommands` as `#{orgPages}`: add a page or a link, settings dialog, up/down,
-  delete with confirmation). The table is grouped by menu, and Up/Down swap an entry with its neighbor IN
-  THE SAME MENU, so every click changes what visitors see. **The words are a content editor's**: a page is
+- **The menu is the org admins'** (`admin/orgPages.xhtml`, "Menus & Pages", a hub card and a link on the settings
+  page's Home tab; `SitePageCommands` as `#{orgPages}`). The page is a replica of the site's menu beside one
+  settings panel ("The Menus & Pages page" below); every change is stored as it is made, so every click
+  changes what visitors see. **The words are a content editor's**: a page is
   edited in place on the org's site, the ordinary privilege-only edit mode (`contentAdmin` for the org, the
   gate `ContentCommands.canEdit`), and the admin page says which the viewer has. The View/Edit link to the org's
   own site is built from the org in hand by `SiteCommands.orgSiteRoot(org, request)`, so a localhost admin
@@ -769,20 +785,23 @@ content key, fixed at creation.
   ... deleted". The confirmation says the page and everything on it are deleted.
 - A new page gets one starter text block unless content already sits under its key (then adopted as-is).
 - **Each page may have its own stylesheet** (2026-11-26; `content-templates.md`, "A page's own stylesheet"): the
-  settings dialog's Stylesheet menu (the org's library stylesheets, or None) and the page's own Styles editor ("Use
-  on this page") make the same choice, stored on the org row by page name (`Organization.pageStylesheets`, the home
+  page's own Styles editor ("Use on this page") makes the choice (the org's library stylesheets, or none; the
+  Stylesheet menu of the old settings dialog went with the dialog, 2026-12-02), stored on the org row by page
+  name (`Organization.pageStylesheets`, the home
   page's under `home`). Deleting a page drops its entry.
 - **Two names are reserved** (`OrgPageBootstrap.isReservedPageName`): `home`, the home page's own, and `pay`,
-  the How to pay page's (below). `SitePageCommands.addPage` refuses both, so no Editable Page can open a second door
+  the How to pay page's (below). `SitePageCommands.addPageIn` refuses both, so no Editable Page can open a second door
   onto either key. A LINK to `/pay` is still fine: a link has a generated name and no content.
 - `page.xhtml` renders only a PAGE the CURRENT org site lists, and hands the content host the STORED name (so
   `?name=mission%20` is the page, never a 500); anything else (a shared host, a link, a deleted or malformed
   name) gets `WEB-INF/noSuchPage.xhtml`, chosen at build time, which answers HTTP 404 through `/notFound`
   (`SitePageCommands.answerNotFound`). Signed in, the name survives postbacks in `viewScope.pageName` (pinned
   by `contentPage.xhtml`).
-- The address of a new page follows its title in the dialog (one client-side implementation in the page;
-  the server only checks the result). An address typed by hand stops following, and a refused Save keeps it
-  (`viewScope.dlgNameTouched`); the dialog's kind (page or link) is pinned when it opens (`viewScope.dlgIsLink`).
+- The address of a new page follows its title in the Add dialog: leaving the title asks the server for an address
+  the site does not use yet (`suggestName`, handed back as a callback parameter), so the rule is written once, in
+  Java. An address typed by hand stops following (`mtTree.addressTyped`), and a refused Create keeps the dialog
+  open with what was typed; what the dialog adds, and into which menu, is pinned when it opens
+  (`viewScope.addMode`, `viewScope.addInto`).
 - The shared sites keep their hand-written pages and literal menus, with the two rules below.
 - **Who can see a page** (`SitePage.access`, 2026-11-24): Everyone (every page stored before the gate, which
   stores nothing), Anyone with an account (ANY account: someone from another organization, or anyone who signs up
@@ -793,8 +812,9 @@ content key, fixed at creation.
   home with the reason, before any content is read; transient, so an anonymous refusal mints no session), and the menu
   lists only pages its reader may open. A stored name a newer build wrote reads as Site admins only: an unknown gate
   fails closed. A site admins' page belongs to site admins: only a site admin may choose that level, and an org admin's
-  list (and the menu preview) leaves such a page out and refuses a change, move or delete of it, so the gate cannot be
-  lowered from under them. A link is never gated. The metrics dashboard (`docs/metrics.md`) is the first such page, a
+  tree leaves such a row out and refuses a change, move or delete of it, so the gate cannot be
+  lowered from under them. On a link or a menu the same setting decides only who the menu lists the row for
+  ("The menu tree" below). The metrics dashboard (`docs/metrics.md`) is the first such page, a
   starter on every site; the hub's Metrics card ("Run this organization", `metrics.hubUrl`) links to it for site admins.
   What the gate does NOT cover: files and pictures on a gated page are served from the public media CDN, so anyone
   holding their own link opens them (the help card says so). A change of access or sidebar is named in the audit
@@ -807,17 +827,158 @@ content key, fixed at creation.
   `SettingDef.choiceLabel`: "Shown unless a page hides it", "Hidden unless a page shows it", "Hidden on every
   page"), the last hiding it on every page whatever a page says. There is
   deliberately no forced on. ONE rule, `SitePageCommands.showSidebar`, read by `page.xhtml` (the `showSidebar`
-  ui:param `mainTemplate` already honors); the Editable Pages dialog offers Default/Show/Hide, naming what the
-  default is now, and only a note when the organization forces it off. The metrics dashboard starts hidden.
+  ui:param `mainTemplate` already honors). The choice is made ON the page: the "Page sidebar" menu in its
+  bottom-right toolbar (`WEB-INF/contentPage.xhtml`, `sidebarMenu`) offers the organization's default (naming
+  what it is now), Show and Hide, marks the one in force and calls `setSidebar` with the page's name, then
+  reloads the page, whose layout is built with it. It shows for whoever `setSidebar` answers, the org's admins
+  (`org.canManageOrg`), content editors or not, and an organization that forces the sidebar off gets a note
+  there instead (`sidebarForced`). `PageSidebarPwIT` holds it. The metrics dashboard starts hidden.
+- **A redirecting page says so to whoever passes the redirect.** A content editor or an org admin who opens
+  such a page's own content (`edit=true`, below under "Redirects") gets a note above it, `redirectNote` in
+  `WEB-INF/contentPage.xhtml`: "Visitors are sent to ...", or the warning wording when the redirect leads nowhere
+  and visitors therefore see the page. Who is shown it, whether it warns and what it names are one Java question
+  each (`redirectNoteShown`, `redirectNoteBroken`, `redirectNoteTarget`), answered alike for an org admin and for
+  an editor who is not one: they read the stored list, not the admin tree (which is empty for an editor), and
+  name the target page by its title only when the caller may see it. A reader is never shown the note.
+  `PageRedirectPwIT` holds it.
 - **A title per language** (`SitePage.titles`, `docs/i18n.md`, "Short texts an organization writes per
-  language"): on a site offering more than one language the dialog shows one more title field per other offered
-  language under the title, blank meaning the title above. The menu and the page's browser title read
-  `orgPages.titleOf(page)`. A save without titles (`saveDialog` with null) keeps the ones stored; a title in
-  another language is held to the same length rule. A dialog save replaces the titles of the other languages the
-  site offers. A stored title for the default language (left from before the default changed; the dialog has no
-  field for it) is kept unless the save changes the main title, which then replaces it. A stored title for a
-  language the site does not offer is kept, so a starter's translations are still there when the site adds that
+  language"): on a site offering more than one language the panel shows one more title field per other offered
+  language under the title, blank meaning the title above, each stored as it changes
+  (`setTitleIn`). The menu and the page's browser title read
+  `orgPages.titleOf(page)`. A title in another language is held to the same length rule. A stored title for the
+  default language (left from before the default changed; the panel has no field for it) is kept unless the main
+  title is changed (`rename`), which then replaces it. A stored title for a language the site does not offer is
+  out of the panel's reach and kept, so a starter's translations are still there when the site adds that
   language.
+
+### The menu tree (2026-12-02)
+
+The flat list is an org-editable menu tree. The model, every write and every read are in `SitePageCommands`
+(`#{orgPages}`) and `content/SiteMenu`. The site's menu draws the tree ("The menu a reader gets" below); the
+admin page (Menus & Pages) edits it through the writes by name below. The commands that spoke in placements
+(the page list's `addPage`, `saveDialog`, `movePage` and the rest) went with the page list, 2026-12-02.
+
+- **The Menus & Pages page** (`medjugorje/webapp/admin/orgPages.xhtml`, row markup
+  `WEB-INF/orgMenuRow.xhtml`, script `trip-js/menuTree.js`). On the left a mock browser frame holds a replica
+  of the menu bar (`barOf`), the OPEN menu with its one sub-menu level (`childrenOf`) and a "Not in the menu"
+  shelf (`shelfOf`: hidden top-level pages and links, and stranded rows, below); a hidden row inside a menu stays
+  where it is, ghosted, and so does a row the site's menu leaves out for another reason (`absentReason`). On the
+  right one panel edits the selected row, and each field is stored when it changes: title and titles per
+  language, a link's address, who can see it, a page's redirect, "Show in the menu", Earlier / Later / Move
+  to, Add a sub-menu, Delete. The view holds ONE scalar for all of it, the selected row's NAME
+  (`viewScope.mtSel`); the open menu, the path and the panel are worked out from it on every request. A drag
+  is one call, `moveTo(orgId, name, parent, before)`, and the script knows no rule: the server refuses and
+  says why, and the replica is redrawn from what is stored either way. Every drag has a keyboard twin in the
+  panel. The site's real menu bar on the same page is built with the view, so it follows on the next full
+  page load; the hint under the replica says so. A drag by mouse starts as soon as the pointer moves; a
+  finger's starts after a long press, because the rows carry no `touch-action` and a finger that moves at
+  once scrolls the page (`OrgSitePagesPwIT` drives both with real touches).
+- **Stranded rows wait on the shelf.** A row only site admins see is no row of an org admin's tree. When
+  that row is a MENU, the rows inside it that the org admin may manage would leave the tree with it; they
+  are listed on the shelf instead (`shelfOf`, `isStranded`: the caller may manage the row, but not every row
+  above it), a sub-menu and its own rows each as a chip. There a row is whole (selected, renamed, hidden,
+  restricted, deleted), and Move to takes it into a menu of the org admin's tree or onto the menu bar, a
+  sub-menu with what it holds. It has no Earlier or Later (the order inside a menu the caller cannot see is
+  not theirs to arrange; a hidden top-level page on the shelf has none either), nothing is added beside or
+  into it (`addTargetOf` answers the menu bar, `canHold` false) and it is no Move to target. Nothing on the
+  page names the menu that holds it: the panel says only that the row is in no menu the caller manages.
+  What an org admin still cannot see: the site admins' menu itself, and a row only site admins see wherever
+  it sits. A name such a row holds still reads as taken (`addressHeld`), and a menu the org admin CAN see
+  that holds only such rows refuses removal with its own message ("This menu holds something only a site
+  admin can see..."), since to him it looks empty.
+
+- `SitePage` gained optional fields, each absent on a row that does not use it, so an older row is stored as
+  it was: `kind` (`MENU` for a custom menu, named `menu.` + 8 hex, a shape no page name can take, so a row is
+  a menu by its name as well as its kind), `parent` (the row holding it; siblings keep list order), `hidden`
+  (only `true` is stored), `privilege` (read with `Access.PRIVILEGE`: the org's admins and holders of that
+  org-scoped privilege; an older build reads it as site admins only) and `redirect`. Built-in rows have names
+  no page can take (`SitePage.BuiltIn`: `@home`, `@about`, `@trips`, `@admin`, `@help`, and `@donate` and
+  `@pay` inside Help).
+- Ask `isPage()`, `isLink()`, `isMenu()` or `isEntry()` (a page or a link), never `url == null`: a menu and a
+  built-in row have no URL either, and no content. A row of a kind this build does not know (`!isKnown()`) is
+  kept, hidden and inert: no page is served for it and no command reaches it.
+- `content/SiteMenu` (pure, no Faces) holds the rules: `normalize` reads ANY stored list as the tree, `misfit`
+  and `mayHold` say what may sit where (three levels, one sub-menu level, built-ins fixed in their menu),
+  `move` is the one move, and `resolveRedirect` follows page-to-page redirects.
+- **The legacy HIDDEN rule.** A list with no built-in row is one no tree build saved (`isTreeShaped`), and
+  only there does a parentless row's HIDDEN placement mean hidden. Once a tree is stored, `hidden` alone says
+  so, and HIDDEN is just "not in the About or Help an older build knows".
+- **A write stores the tree.** Every command loads `normalize(stored)`, edits it and stores
+  `SiteMenu.stored(rows)`: the tree with each row's legacy placement mirrored beside it (ABOUT or HELP for a
+  shown page or link directly in that built-in, HIDDEN for everything else), so a rolled-back build still
+  shows the About and Help menus it would have. An organization nobody has edited since keeps the list it
+  had. The first write of any kind stores the seven built-in rows.
+- **Placements are read and mirrored, never commanded.** The two things kept for one release are the read
+  rule (`SiteMenu.normalize`, which reads a list stored before the tree) and the mirrored `placement` a write
+  stores beside the tree. `SiteMenu.at` places a STARTER page, which is defined with a placement, in a list
+  that is already a tree (ABOUT and HELP: into that menu, shown; HIDDEN: top level, hidden).
+- **Writes by name**: `addMenu`, `addPageIn`, `addLinkIn`, `moveTo` (the one move: into a menu, before a row
+  of it), `moveBy`, `rename`, `setTitleIn`, `setHidden`, `setAccess`, `setRedirect`, `setSidebar`,
+  `setLinkUrl`, `removeEntry`. Each refuses with a growl and returns false, and audits what changed. A site
+  holds at most 60 pages and links (`MAX_PAGES`) and 20 menus of its own (`MAX_MENUS`). Admin is never hidden
+  and never restricted; a built-in is never removed, and a menu only once it is empty. A blank title on a
+  built-in restores the application's own label. A row only site admins see is no row of an org admin's tree,
+  links and menus included. A command that changes nothing (a step at the end of a menu, a row dropped where
+  it was, a setting set to what it is) answers true and writes nothing: no save, no audit line.
+  `removeEntry` deletes a page's content with it (the cascade above).
+- **The admin tree's reads are the managers' alone.** `treeOf`, `childrenOf`, `barOf`, `shelfOf`, `rowOf`,
+  `canHold`, `addTargetOf`, `isStranded`, `inMenu`, `absentReason`, `redirectPages`, `moveTargets`,
+  `canMoveToTop`, `canMoveBy`, `moveRefusal`, `suggestName`, and the menu or page that `pathLabel`,
+  `redirectLabel` and `redirectBroken` look up, all read through `adminTree(orgId)`: the tree
+  for a caller who may manage THAT organization (`OrgCommands.canManageOrg`), no row for anyone else,
+  whatever id the page hands in. Never route a reader's path through it: the menu (`getMenuTop`,
+  `menuChildren`, `hrefOf`, `titleOf`, `labelOf`), the page host (`currentPage`, `hostFor`, `canView`) and
+  the sidebar rule (`showSidebar`, `sidebarFor`) read the tree directly, for anonymous readers too. `pagesOf`
+  and `pageOf` (the stored pages and links) answer anyone as well: the hub's Menus & Pages card counts with
+  them (`entryCount`: the pages and links the viewer may manage), for privilege holders who are not admins, and
+  the metrics card finds its dashboard.
+- **One read of the list per request.** `storedRows(orgId)` and `tree(orgId)` are worked out once per Faces
+  request (request attributes), since a page asks a dozen questions of the tree for every row it draws. A write
+  made through `#{orgPages}` replaces the request's list with WHAT IT STORED (`wrote`), so the panel drawn after
+  a save shows the save even if the cache still answers with the row from before it (a read right after a
+  write can be stale in production).
+- **One address rule**, `SiteMenu.linkUrl`: what a link may lead to and a page may redirect to. It is the
+  content link rule (`ContentRenderer.requireLinkUrl`) minus page fragments, and it refuses any address
+  holding a blank, a control character or a backslash, so nothing typed there can split a `Location` header or
+  be read as another host. A STORED link is read through the same rule by `hrefOf`, `viewUrl` and
+  `addressOf`, so an address a script or a restore wrote that no link may have (`javascript:`, a tab that a
+  browser would strip into `//host`) never reaches a page, and the menu lists no entry for it.
+- **Menu bar only.** Hiding or restricting a MENU decides what the menu bar lists (`getMenuTop`,
+  `menuChildren`): its rows leave the bar with it. It never decides who opens a page inside it by address;
+  that is the page's own access (`canView`), asked by `hostFor` on every request.
+- **Redirects.** A page may send its readers to another page of the site or to an address a menu link could
+  carry (http(s) or a path on the site). `setRedirect` refuses the page itself, a loop, an unknown page and a
+  target whose own redirect leads nowhere. **A page's address is the page** (`SiteMenu.pageNameOf`): a
+  redirect typed as `/p/name`, or as the page host's view under any mapping the Faces Servlet has
+  (`/page.jsf?name=name`, `/page.xhtml`, `/page.faces`, `/faces/page.xhtml`: a mapping added to `web.xml` is
+  added to `SiteMenu.HOST_VIEW`), with whatever else rides on it (other parameters, a fragment, path parameters,
+  percent-encoding, `.` and `..` segments), is stored as the page NAME, and a stored value of that form
+  is followed as a page hop, so the loop check and the five-hop limit apply to it (as an opaque URL it would
+  pass both and 302 for ever). The same holds behind the site's OWN origin: an absolute http(s) URL whose host
+  the request router reads as this organization's site (`SiteIndex.resolve`: its subdomain or its custom
+  domain) is that page. Any other host's address is an outside address, like any site that might send a
+  reader back. **Each hop asks the reader's
+  access** (`resolveRedirect(list, page, maySee)`, given `canView` by `hostFor`, `hrefOf` and the menu): the
+  walk stops at the first page on the way the reader may not see and answers that page, so the reader is sent
+  to its address and gets its refusal or its sign-in there, never the target it guards. Serving fails
+  closed: `hostFor` answers 404 first, then the page's own access, then `WEB-INF/pageRedirect.xhtml` (a
+  transient 302 to `redirectUrl(name)`) when
+  `SiteMenu.resolveRedirect` finds a target, and the content otherwise, so a broken redirect or a stored value
+  the rule refuses shows the page instead of a dead end. Only a content editor or an org admin passes the
+  redirect, and only when asking for the content (`edit=true`, or a postback of the page). The menu bar
+  links a redirecting page straight to its target, and lists it only for a reader who may see both.
+- **The menu a reader gets.** `getMenuTop()` is the current org site's bar for THIS reader and
+  `menuChildren(row)` a menu's rows: not hidden, `canView` passes, an empty menu left out (About, Help and
+  custom ones alike), Trips left out on the product's own site, Donate only with a donate link and Make
+  Payment only where the site takes payments (`paymentInHelp`), and a link only while its stored address is
+  one a link may have. Admin is always listed; its own items decide per reader whether it draws. Both are
+  worked out once per request (a request attribute, dropped by a write of the tree made through `#{orgPages}`
+  in that request): the menu template's loop variable is the list re-read by index, so every attribute of
+  every entry asks again. The template is `medjugorje/webapp/WEB-INF/menu.xhtml` with `WEB-INF/menu/`; it
+  gates nothing the list already decided, and an entry's component id is `menuIdOf(row)` (the row's name;
+  the JSTL `fn:replace` reads its pattern as a regular expression and made every name of one length one id).
+- Local fixture: Gamma Guild (`FakeData.GAMMA_ORG_ID`, `gamma.localhost`) is stored as a tree with every new
+  shape; Acme and Beta keep the list shape from before the tree ("Local-mode fixtures" below).
 
 ### Hand-written shared pages (2026-11-21)
 
@@ -832,7 +993,7 @@ this repo names no path and no organization):
   name that stands for it. `linkOut`: `slug` (and `localSlug`, used instead in local mode) names the organization
   the shared site links out to, and `paths` which addresses do.
 - **On an organization's host** (and the marketing and unknown hosts) every address under a prefix answers like
-  `/board`: a 302 to `/page.jsf?name={mapped name}` when THAT org has an Editable Page (not a link) of the name, else
+  `/board`: a 302 to `/p/{mapped name}` when THAT org has an Editable Page (not a link) of the name, else
   404 through `/notFound`. An address with no mapped name is always 404 there.
 - **On a shared host** an address in `linkOut.paths` 302s to the Editable Page of its name on the link-out
   organization's site, addressed like the admin pages address it (`SiteCommands.orgSiteRoot`: custom domain,
@@ -1223,7 +1384,7 @@ org's Home tab turns its tag and banner on; only the placeholder marketing host 
 visitor's consent: the
 `trip_consent` cookie (`1`/`0`, one year) that `WEB-INF/consentBanner.xhtml` sets, read straight off the
 request so an anonymous page stays sessionless; no id means no tag and no banner. The page view carries no
-personal data: `page_location` is the origin and path only (plus an Editable Page's `?name=` on `/page.jsf`),
+personal data: `page_location` is the origin and path only (an Editable Page's old address reports as `/p/x`),
 `page_referrer` is cut at `?`/`#`, and `page_title` is that same path, never `document.title` (several pages put a
 person's name or a transaction note in their title). `topbar.xhtml` (logo or
 wordmark), `footer.xhtml`, `menu.xhtml` (the shared site's Overview / Links / Help entries hidden, an org
@@ -1561,6 +1722,15 @@ signed in:
 Invite acceptance already produces a membership through the org People page's add path.
 
 ## Local-mode fixtures (`FakeData`)
+
+Gamma Guild (`GAMMA_ORG_ID`, slug `gamma`) is the menu-tree fixture: its page list is stored as a tree with a
+renamed Trips ("Journeys"), a custom menu "Resources" (`GAMMA_MENU_ID`) holding a link, a page gated on
+`peopleAdmin` (`staff-notes`; nobody is seeded with it there), a redirecting page (`our-story` to `about`) and a
+sub-menu "Guides" with one page, plus a hidden page (`novena-day-1`), a donate link (`GAMMA_DONATE_URL`) and a
+Help link added after the tree was stored, so its Help reads Donate, Make Payment, Contact Us: the built-in
+rows above the organization's own, the opposite of a list from before the tree. It has no member and no org admin: the
+`admin` persona manages it as a site admin, so no seeded person gains an organization by it. Acme's and Beta's
+lists are seeded in the shape from before the tree, and must keep reading correctly without a write.
 
 Acme trip `3f7a9c15…` (Kevin on the roster -- demonstrates the removal guard), `emailAdmin@CFPW` → user2,
 `peopleAdmin@CFPW` → user4, and Acme's allow-list excludes `paymentsAdmin` (Kevin cannot grant it).

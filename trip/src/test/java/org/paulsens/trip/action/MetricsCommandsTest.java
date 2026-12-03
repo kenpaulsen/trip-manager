@@ -167,19 +167,19 @@ public class MetricsCommandsTest {
         final String slug = "metrics" + RandomData.genAlpha(10).toLowerCase();
         assertTrue(new OrgCommands(TestCallers::siteAdminHoldingNothing).saveOrgEdits(orgId, org.getName(), null,
                 null, null, null, slug));
-        assertEquals(admin.hubUrl(orgId), "https://" + slug + ".unitetrip.com/page.jsf?name=metrics");
+        assertEquals(admin.hubUrl(orgId), "https://" + slug + ".unitetrip.com/p/metrics");
         final String held = TestWaits.captureStdout(() -> assertFalse(new SitePageCommands(
-                () -> TestCallers.holdingNothing(orgAdmin)).addPage(orgId, "Metrics", "metrics", "ABOUT"),
+                () -> TestCallers.holdingNothing(orgAdmin)).addPageIn(orgId, "Metrics", "metrics", "@about"),
                 "the dashboard holds the address, though the org admin's list does not show it"));
         assertTrue(held.contains(Text.get("feedback.sitePageCommands.addressHeld")), held);
-        assertFalse(held.contains("/page.jsf?name=metrics"), "no link to a page that would only refuse them: " + held);
+        assertFalse(held.contains("/p/metrics"), "no link to a page that would only refuse them: " + held);
         final SitePageCommands siteAdmin = new SitePageCommands(TestCallers::siteAdminHoldingNothing);
-        final String inUse = TestWaits.captureStdout(() -> assertFalse(siteAdmin.addPage(orgId, "Metrics", "metrics",
-                "ABOUT")));
-        assertTrue(inUse.contains("/page.jsf?name=metrics"), "a site admin's own clash names the page: " + inUse);
-        assertTrue(siteAdmin.deletePage(orgId, "metrics"));
+        final String inUse = TestWaits.captureStdout(() -> assertFalse(siteAdmin.addPageIn(orgId, "Metrics",
+                "metrics", "@about")));
+        assertTrue(inUse.contains("/p/metrics"), "a site admin's own clash names the page: " + inUse);
+        assertTrue(siteAdmin.removeEntry(orgId, "metrics"));
         assertNull(admin.hubUrl(orgId), "its dashboard deleted");
-        assertTrue(siteAdmin.addPage(orgId, "Metrics", "metrics", "ABOUT"));
+        assertTrue(siteAdmin.addPageIn(orgId, "Metrics", "metrics", "@about"));
         assertNull(admin.hubUrl(orgId), "an open page at that address is the organization's own, not the dashboard");
     }
 

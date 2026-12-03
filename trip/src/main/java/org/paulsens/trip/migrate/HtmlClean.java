@@ -20,6 +20,7 @@ import org.paulsens.trip.model.ContentInstance;
 import org.paulsens.trip.model.ContentRecord;
 import org.paulsens.trip.model.ContentTemplate;
 import org.paulsens.trip.model.Placeholder;
+import org.paulsens.trip.model.SitePage;
 import org.paulsens.trip.model.TodoItem;
 import org.paulsens.trip.model.Trip;
 
@@ -177,7 +178,7 @@ public final class HtmlClean {
 
     /**
      * Where an organization's own page ({@code page:org:{orgId}:{name}}) is shown: its site's front page for
-     * {@code home}, else {@code /page.jsf?name=}. Blank for any other key (the shared hosts' pages), which the
+     * {@code home}, else {@code /p/}. Blank for any other key (the shared hosts' pages), which the
      * screenshot comparison then judges value by value instead of as a page.
      */
     private String pageUrl(final String pageKey) {
@@ -186,7 +187,7 @@ public final class HtmlClean {
         if (base.isEmpty()) {
             return "";
         }
-        return "home".equals(parts[3]) ? base + "/" : base + "/page.jsf?name=" + parts[3];
+        return "home".equals(parts[3]) ? base + "/" : base + SitePage.pathOf(parts[3]);
     }
 
     private static Map<String, String> sectionsById(final List<ContentRecord> records) {

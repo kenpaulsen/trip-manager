@@ -133,11 +133,11 @@ One named page of an organization is NOT an Editable Page: `page:org:{uuid}:pay`
 (`OrgPageBootstrap.isReservedPageName`).
 
 **Everything is an Editable Page on an org site** (owner decision 2026-11-13, issue medjugorje#124). An org site's
-named pages exist only as `Organization.sitePages` entries, served by `page.xhtml` (`/page.jsf?name={name}`)
+named pages exist only as `Organization.sitePages` entries, served by `page.xhtml` (`/p/{name}`)
 and managed on its Editable Pages admin page (`docs/org-admin.md`, "Editable Pages"). Before this, the hand-written
 `board/index.xhtml` rendered `page:org:{uuid}:board` without being in that list, so an admin adding an Editable Page
 named `board` silently took its rows over. Now `/board/index.jsf` on an org host only redirects to
-`/page.jsf?name=board` (same key, so no row moved), and every new site starts with a `board` Editable Page (the
+`/p/board` (same key, so no row moved), and every new site starts with a `board` Editable Page (the
 starter pages, `OrgPageBootstrap.starterPages()`).
 
 **Adding a page**: on an org site, add an Editable Page; never a new host file. The only hosts of
@@ -1002,7 +1002,7 @@ stays inside its frame rather than reaching the window's edges.
 page's stylesheet is a setting OF THAT PAGE, stored with whoever owns it: a trip's page on the trip
 (`Trip.page.stylesheetUrl`, also the Trip Page dialog's menu; `conference.md`, "Look and feel"); an organization's
 pages, its home included, on the organization row by page name (`Organization.pageStylesheets`; the home page has no
-Editable Pages entry, so it cannot live there; the Editable Pages settings dialog's Stylesheet menu writes it too);
+Editable Pages entry, so it cannot live there);
 the shared site's own pages (its home and `page:shared:*`) in the `site.pageStylesheets` setting, by page key. Any
 other key (a container, a trip's sub-page, the placeholder marketing host's pages, a trip with no organization) has
 no owner and so no stylesheet: a lookup miss never falls through to the shared library (`PageStylesheets.ownerOf`).

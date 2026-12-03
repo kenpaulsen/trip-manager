@@ -174,7 +174,7 @@ public final class MarketingPageBootstrap {
                                 + "shared between organizations.</p>", templateVersion),
                 question(parent, 5, "What does it cost?",
                         "<p>Nothing while UniteTrip is in early access. Your payment processor's own fee is the "
-                                + "only cost. See <a href=\"" + SitePage.PATH + PRICING_PAGE + "\">Pricing</a> for "
+                                + "only cost. See <a href=\"" + SitePage.pathOf(PRICING_PAGE) + "\">Pricing</a> for "
                                 + "what is included.</p>", templateVersion));
     }
 

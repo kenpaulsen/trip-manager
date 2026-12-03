@@ -27,6 +27,7 @@ import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.content.MarketingPageBootstrap;
 import org.paulsens.trip.content.OrgPageBootstrap;
+import org.paulsens.trip.content.SiteMenu;
 import org.paulsens.trip.content.StarterTemplates;
 import org.paulsens.trip.metrics.DemoMetrics;
 import org.paulsens.trip.model.Address;
@@ -45,6 +46,7 @@ import org.paulsens.trip.model.ProcessorType;
 import org.paulsens.trip.model.Registration;
 import org.paulsens.trip.model.RegistrationOption;
 import org.paulsens.trip.model.ReminderSend;
+import org.paulsens.trip.model.SitePage;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripEvent;
 import org.paulsens.trip.model.TripKind;
@@ -562,6 +564,7 @@ public final class FakeData {
         seedOrg(BETA_ORG_ID, "Beta Corp", "Beta", "beta", admin.getId());
         seedOrg(PLATFORM_ORG_ID, "UniteTrip", "UniteTrip", Organization.PLATFORM_SLUG, admin.getId());
         seedOrg(EXTERNAL_ORG_ID, "Queen of Peace Medjugorje Centre", "QPMC", null, admin.getId());
+        seedOrg(GAMMA_ORG_ID, "Gamma Guild", "Gamma", GAMMA_SLUG, admin.getId());
         final org.paulsens.trip.action.OrgCommands commands = seedAdmin(admin);
         addFakePeopleToCfpw(commands);
         if (!commands.setOrgAdmin(CFPW_ORG_ID, admin.getId(), true)) {
@@ -593,12 +596,13 @@ public final class FakeData {
                 () -> new org.paulsens.trip.action.Caller(admin.getId(), true,
                         org.paulsens.trip.audit.AuditActor.system(),
                         new org.paulsens.trip.action.PrivilegeCommands()));
-        for (final String orgId : List.of(ACME_ORG_ID, BETA_ORG_ID)) {
+        for (final String orgId : List.of(ACME_ORG_ID, BETA_ORG_ID, GAMMA_ORG_ID)) {
             if (!commands.ensureHomePage(orgId) || !pages.ensureStarterPages(orgId)) {
                 throw new IllegalStateException("Fake org seed: could not seed the site of " + orgId);
             }
         }
-        seedSitePages(pages);
+        seedSitePages();
+        seedGammaMenu();
         // Beta's page also lists Spanish trips, and there are none: the one place a Spanish section's EMPTY state
         // renders locally (Beta keeps no trip at all; the browser tests rely on that).
         saveContent(new ContentInstance("beta-trips-es",
@@ -611,13 +615,115 @@ public final class FakeData {
     public static final String ACME_SITE_PAGE = "mission";
 
     /**
-     * Acme's own Editable Pages beside its starters, through the real commands as the admin: one more PAGE in the
-     * About menu (with its starter text) and one LINK in the Help menu, so acme.localhost shows both menus.
+     * Acme's own Editable Pages beside its starters: one more PAGE in the About menu (with its starter text) and
+     * one LINK in the Help menu, so acme.localhost shows both menus. Written straight onto the org row, in the
+     * shape every list had before the menu tree (placements, no built-in rows): Acme and Beta are the local
+     * organizations whose menus must read correctly WITHOUT ever having been saved as a tree, and the commands
+     * store the tree on their first write.
      */
-    private static void seedSitePages(final org.paulsens.trip.action.SitePageCommands pages) {
-        if (!pages.addPage(ACME_ORG_ID, "Our Mission", ACME_SITE_PAGE, "ABOUT")
-                || !pages.addLink(ACME_ORG_ID, "Partner Site", "https://example.org/", "HELP")) {
-            throw new IllegalStateException("Fake org seed: could not seed Acme's Editable Pages");
+    private static void seedSitePages() {
+        final List<SitePage> added = List.of(new SitePage(ACME_SITE_PAGE, "Our Mission", null, "ABOUT"),
+                new SitePage(SitePage.newLinkId(), "Partner Site", "https://example.org/", "HELP"));
+        appendSitePages(ACME_ORG_ID, added, false);
+    }
+
+    /**
+     * A third hosted organization ("Gamma Guild", site gamma.localhost) whose menu is stored as the TREE, with
+     * every shape the tree added. It has no member and no admin of its own: the {@code admin} persona manages it
+     * as a site admin, so no seeded person gains an organization, an Admin menu or a dashboard by it.
+     */
+    public static final String GAMMA_ORG_ID = "d3a9f6c4-8b17-4e52-9c0d-6f1e2a7b4d85";
+    public static final String GAMMA_SLUG = "gamma";
+    /** Gamma's custom top-level menu ("Resources") and the sub-menu inside it ("Guides"). */
+    public static final String GAMMA_MENU_ID = "menu.6a3e1c90";
+    public static final String GAMMA_SUBMENU_ID = "menu.6a3e1c91";
+    /** Gamma's pages: in the sub-menu; hidden at the top level; restricted to a privilege; and redirecting. */
+    public static final String GAMMA_SUBMENU_PAGE = "packing";
+    public static final String GAMMA_HIDDEN_PAGE = "novena-day-1";
+    public static final String GAMMA_PRIVILEGE_PAGE = "staff-notes";
+    public static final String GAMMA_REDIRECT_PAGE = "our-story";
+    /** The page {@link #GAMMA_REDIRECT_PAGE} sends its readers to: the About Us starter. */
+    public static final String GAMMA_REDIRECT_TARGET = "about";
+    /** What Gamma calls its Trips menu: a renamed built-in row. */
+    public static final String GAMMA_TRIPS_TITLE = "Journeys";
+
+    /**
+     * Gamma's menu beside its starters (About Us and the Board in About, the dashboard out of the menu): Trips
+     * renamed, a custom menu holding a link, a page only People Admins see (a privilege nobody is seeded with
+     * there, so only its admins open it), a redirecting page and a sub-menu with one page, and a page out of
+     * the menu. Its Help holds a link added AFTER the tree was stored, so it sits below Donate and Make Payment
+     * (on a list from before the tree an organization's Help entries sit above them): the fixture for those two
+     * rows showing where the tree has them. Fixed names throughout, so a test can name any row.
+     */
+    private static void seedGammaMenu() {
+        final SitePage staff = new SitePage(GAMMA_PRIVILEGE_PAGE, "Staff Notes", null, null)
+                .withAccess(SitePage.Access.PRIVILEGE)
+                .withPrivilege(org.paulsens.trip.action.PrivilegeCommands.PEOPLE_ADMIN);
+        final List<SitePage> added = List.of(
+                SitePage.builtIn(SitePage.BuiltIn.TRIPS).withTitle(GAMMA_TRIPS_TITLE),
+                SitePage.menu(GAMMA_MENU_ID, "Resources"),
+                new SitePage("link-6a3e1c92", "Partner Site", "https://example.org/", null)
+                        .withParent(GAMMA_MENU_ID),
+                staff.withParent(GAMMA_MENU_ID),
+                new SitePage(GAMMA_REDIRECT_PAGE, "Our Story", null, null).withParent(GAMMA_MENU_ID)
+                        .withRedirect(GAMMA_REDIRECT_TARGET),
+                SitePage.menu(GAMMA_SUBMENU_ID, "Guides").withParent(GAMMA_MENU_ID),
+                new SitePage(GAMMA_SUBMENU_PAGE, "Packing List", null, null).withParent(GAMMA_SUBMENU_ID),
+                new SitePage(GAMMA_HIDDEN_PAGE, "Novena Day 1", null, null).withHidden(true),
+                new SitePage("link-6a3e1c93", "Contact Us", "https://example.org/contact", null)
+                        .withParent(SitePage.BuiltIn.HELP.id()));
+        appendSitePages(GAMMA_ORG_ID, added, true);
+        seedGammaDonateLink();
+    }
+
+    /** Where Gamma's Donate entry leads: the setting that lets its Donate row show at all. */
+    public static final String GAMMA_DONATE_URL = "https://example.com/gamma-give";
+
+    /** Gamma's donate link, written straight onto the row like Beta's branding ({@link #seedBetaBranding}). */
+    private static void seedGammaDonateLink() {
+        try {
+            final Organization gamma = DAO.getInstance()
+                    .getOrganization(Organization.Id.from(GAMMA_ORG_ID), Cached.NO).orElseThrow();
+            gamma.getSettingsOverrides().put("site.donate.url", GAMMA_DONATE_URL);
+            if (!DAO.getInstance().saveOrganization(gamma)) {
+                throw new IllegalStateException("Fake org seed: could not save Gamma Guild's donate link");
+            }
+        } catch (final IOException ex) {
+            throw new IllegalStateException("Fake org seed: could not save Gamma Guild's donate link", ex);
+        }
+    }
+
+    /**
+     * Appends {@code added} to an organization's seeded list and gives each new PAGE its starter text; with
+     * {@code asTree} the list is read and stored as the menu tree, else left in the shape it has.
+     */
+    private static void appendSitePages(final String orgId, final List<SitePage> added, final boolean asTree) {
+        try {
+            final Organization owner = DAO.getInstance().getOrganization(Organization.Id.from(orgId), Cached.NO)
+                    .orElseThrow();
+            final List<SitePage> rows = new ArrayList<>(asTree ? SiteMenu.normalize(owner.getSitePages())
+                    : owner.getSitePages());
+            for (final SitePage row : added) {
+                // A built-in row the tree already holds (Trips) is replaced where it stands, never doubled.
+                final int held = SiteMenu.indexOf(rows, row.name());
+                if (held >= 0) {
+                    rows.set(held, row);
+                } else {
+                    rows.add(row);
+                }
+            }
+            owner.setSitePages(asTree ? SiteMenu.stored(rows) : rows);
+            if (!DAO.getInstance().saveOrganization(owner)) {
+                throw new IllegalStateException("Fake org seed: could not save the Editable Pages of " + orgId);
+            }
+            for (final SitePage row : added) {
+                if (row.isPage() && !org.paulsens.trip.action.SitePageCommands.seedStarterText(
+                        OrgPageBootstrap.pageKey(owner.getId(), row.name()))) {
+                    throw new IllegalStateException("Fake org seed: no starter text for " + row.name());
+                }
+            }
+        } catch (final IOException ex) {
+            throw new IllegalStateException("Fake org seed: could not save the Editable Pages of " + orgId, ex);
         }
     }
 
