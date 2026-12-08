@@ -355,8 +355,7 @@ public class MailRoutes {
     /** The table, behind a seam so a test can refuse or fail a write; production is the {@code DAO} facade. */
     interface Store {
         /** Makes sure the datastore exists; called outside the reconcile lock. */
-        default void open() {
-        }
+        void open();
 
         List<MailRouteDAO.RouteRow> list();
 

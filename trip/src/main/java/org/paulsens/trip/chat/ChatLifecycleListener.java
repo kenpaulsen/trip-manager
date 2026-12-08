@@ -39,13 +39,9 @@ public class ChatLifecycleListener implements ServletContextListener {
             log.error("Unable to start the schedulers; chat digests and scheduled trip messages will not be sent",
                     ex);
         }
-        try {
-            // In the background and single-flight like every other reconcile; inline only in local mode.
-            MailRoutes.getInstance().requestReconcile();
-        } catch (final RuntimeException ex) {
-            log.error("Unable to start the mail forwarding reconcile; routes update at the next organization save",
-                    ex);
-        }
+        // In the background and single-flight like every other reconcile (inline only in local mode). Never throws:
+        // a reconcile logs and remembers its own failure, and a spawn that cannot start is logged where it fails.
+        MailRoutes.getInstance().requestReconcile();
         // A removed chat photo takes its comment thread with it, whichever path removed it (message
         // moderation or the admin media page) — both fire the REMOVED media event.
         MediaEvents.onPrefix(ChatPhotos.KEY_PREFIX, PhotoChatCommands::onMediaChange);

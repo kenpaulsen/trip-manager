@@ -174,6 +174,63 @@ public class OrgSendingAddressTest {
     }
 
     @Test
+    public void thePageHelpersNameWhatEachChoiceStandsFor() {
+        final Organization acme = org("Acme", "acme", "office@acme.example");
+        final String id = acme.getId().getValue();
+        final org.paulsens.trip.model.Trip trip = org.paulsens.trip.model.Trip.builder().id("t-" + id).build();
+        trip.setOrgId(id);
+        assertEquals(mail.sendingAddressOf(id), "Acme <acme@unitetrip.com>");
+        assertEquals(mail.sendingAddressForTrip(trip), "Acme <acme@unitetrip.com>");
+        assertNull(mail.sendingAddressForTrip(null), "no trip: the caller's site From");
+        assertNull(mail.sendingAddressOf(" "));
+        assertEquals(mail.aliasOfOrg(id), "acme@unitetrip.com");
+        assertEquals(mail.aliasOfOrg("nobody"), "");
+        assertEquals(mail.storedMode(id), "");
+        assertEquals(mail.sourceOf(id), OrgSendingAddress.ALIAS);
+        assertEquals(mail.sourceOf("nobody"), "site");
+        assertFalse(mail.contactSendable(id));
+        assertEquals(mail.forwardTarget(id), "office@acme.example");
+        assertEquals(mail.forwardTarget(org("Shared tier", null, "x@else.example").getId().getValue()), "",
+                "no alias, nothing forwarded");
+
+        final List<Map<String, Object>> asAdmin = mail.choices(id, false);
+        assertEquals(asAdmin.stream().map(item -> item.get("value")).toList(),
+                List.of("", OrgSendingAddress.CONTACT, OrgSendingAddress.ALIAS, OrgSendingAddress.NOREPLY));
+        assertEquals(asAdmin.get(1).get("disabled"), true, "the contact cannot be chosen until it is sendable");
+        assertEquals(asAdmin.get(2).get("disabled"), false);
+        assertEquals(mail.choices(id, true).size(), 5, "a site admin also gets Custom");
+        final List<Map<String, Object>> bare = mail.choices(org("Bare", null, null).getId().getValue(), false);
+        assertEquals(bare.get(1).get("disabled"), true, "no contact at all");
+        assertEquals(bare.get(2).get("disabled"), true, "no slug, no alias");
+
+        acme.setMailFromMode(OrgSendingAddress.NOREPLY);
+        assertEquals(mail.sourceOf(id), OrgSendingAddress.NOREPLY);
+        assertEquals(mail.storedMode(id), OrgSendingAddress.NOREPLY);
+        acme.setMailFromMode("retired-choice");
+        assertEquals(mail.sendingAddress(acme), "Acme <acme@unitetrip.com>", "an unknown stored choice is automatic");
+        acme.setMailFromMode(null);
+        acme.setCustomDomain("acme.example");
+        final OrgSendingAddress withAcmeDomain = new OrgSendingAddress(
+                () -> List.of("acme.example", BASE), List::of, () -> BASE, () -> orgs, Set::of);
+        assertEquals(withAcmeDomain.sourceOf(id), OrgSendingAddress.CONTACT);
+        assertTrue(withAcmeDomain.contactSendable(id));
+    }
+
+    @Test
+    public void composersAreRefusedAForeignMailboxOnTheBaseDomain() {
+        final Organization acme = org("Acme", "acme", null);
+        org("Beta", "beta", null);
+        final org.paulsens.trip.model.Trip trip = org.paulsens.trip.model.Trip.builder().id("t-checked").build();
+        trip.setOrgId(acme.getId().getValue());
+        assertEquals(mail.checked(acme, "Acme <acme@unitetrip.com>"), "Acme <acme@unitetrip.com>");
+        assertNull(mail.checked(acme, "Acme <beta@unitetrip.com>"), "another org's alias is refused");
+        assertNull(mail.checked(acme, null), "the composer already refused");
+        assertNull(mail.checkedForTrip(trip, "x <beta@unitetrip.com>"));
+        assertEquals(mail.checkedForTrip(null, "x <beta@unitetrip.com>"), "x <beta@unitetrip.com>",
+                "an org-less trip is site mail");
+    }
+
+    @Test
     public void theSendingChoiceIsTheAdminsAndCustomIsASiteAdmins() throws IOException {
         final Person admin = TenancyFixtures.savedPerson("sendchoice");
         final Organization acme = TenancyFixtures.orgWithAdmin(admin);
@@ -192,6 +249,9 @@ public class OrgSendingAddressTest {
         assertTrue(real.saveSendingChoice(TenancyFixtures.asSiteAdmin(), orgId, OrgSendingAddress.CUSTOM,
                 "Acme Office", "office", "example.com"));
         assertEquals(stored(acme).getMailFrom(), "Acme Office <office@example.com>");
+        assertFalse(real.saveSendingChoice(TenancyFixtures.asSiteAdmin(), orgId, OrgSendingAddress.CUSTOM,
+                "", "postmaster", "unitetrip.com"), "a role mailbox is never anyone's custom From");
+        assertEquals(stored(acme).getMailFrom(), "Acme Office <office@example.com>", "and nothing was saved");
         assertTrue(real.saveSendingChoice(asAdmin, orgId, "", null, null, null));
         assertNull(stored(acme).getMailFromMode(), "blank is automatic");
 
