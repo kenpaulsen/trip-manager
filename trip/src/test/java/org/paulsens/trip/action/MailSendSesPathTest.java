@@ -208,6 +208,27 @@ public class MailSendSesPathTest {
                         + "leaving it unset lets SES use the identity's own MAIL FROM domain");
     }
 
+    /**
+     * The bug behind every "Email address is not verified" in the audit trail until 2026-12-08: the Reply-To was
+     * copied into ReturnPath, which SES verifies like the From, so an organization contact on an unverified domain
+     * failed the whole send. Reply-To is never verified and must survive; ReturnPath must stay unset.
+     */
+    @Test
+    public void anUnverifiedReplyToIsKeptAndNeverBecomesTheReturnPath() {
+        Mockito.clearInvocations(ses);
+        Mockito.when(ses.sendEmail(ArgumentMatchers.any(SendEmailRequest.class))).thenReturn(okResponse());
+
+        Assert.assertNotNull(mail.send("f@example.org", "to@example.org", null, "carlos@unverified.example",
+                "S", "B", AuditActor.system()));
+
+        final ArgumentCaptor<SendEmailRequest> req = ArgumentCaptor.forClass(SendEmailRequest.class);
+        Mockito.verify(ses).sendEmail(req.capture());
+        Assert.assertEquals(req.getValue().replyToAddresses(), List.of("carlos@unverified.example"),
+                "the Reply-To is where the traveler's answer goes, so it must be kept as given");
+        Assert.assertNull(req.getValue().returnPath(),
+                "an unverified ReturnPath makes SES refuse the whole message");
+    }
+
     /** An unusable Reply-To is dropped like an unusable recipient, rather than failing the whole send. */
     @Test
     public void anUnusableReplyToIsDroppedRatherThanFailingTheSend() {

@@ -239,18 +239,17 @@ public class MailCommands {
         // notice (registration moved/cancelled, new registration, transaction, account created) passes null
         // here, because those slots have a From and a recipient setting but no Reply-To setting to read --
         // so this one line is what decides whether those five notices send at all.
-        final Collection<String> replyToAddresses = splitEmail(replyTo);
-        final SendEmailRequest.Builder builder = SendEmailRequest.builder()
+        // ReturnPath is deliberately NEVER set. SES verifies it exactly like the From, and it used to be copied
+        // from the Reply-To -- an organization's contact email, which is ANY address -- so every traveler mail of
+        // an organization whose contact sat off our verified domains failed with "Email address is not verified"
+        // (19 lost mails before 2026-12-08). Unset, SES handles bounces on the identity's own MAIL FROM domain and
+        // forwards its notice to the From. Reply-To itself is never verified and stays as given.
+        final SendEmailRequest req = SendEmailRequest.builder()
                 .source(from.trim())
                 .destination(dest)
                 .message(Message.builder().body(body).subject(subject).build())
-                .replyToAddresses(replyToAddresses);
-        if (!replyToAddresses.isEmpty()) {
-            // The envelope sender, which is where bounces go. Left UNSET when there is no Reply-To so SES
-            // uses the identity's own MAIL FROM domain -- setting it to "" would fail the send the same way.
-            builder.returnPath(replyToAddresses.iterator().next());
-        }
-        final SendEmailRequest req = builder.build();
+                .replyToAddresses(splitEmail(replyTo))
+                .build();
         // The explicit parameter wins; current() is only the fallback. It resolves correctly here because the
         // send now blocks on the calling thread -- the audit below is written on this same thread, so the
         // capture-before-the-async-boundary dance the CF era needed (and once got wrong, anonymizing every

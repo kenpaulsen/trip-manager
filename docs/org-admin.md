@@ -420,7 +420,12 @@ Rules that outlast the UI:
 
 - **From is never `org`**: SES only sends from verified identities, so an arbitrary org domain as From
   would fail every send. From slots resolve `org` as `site` defensively.
-- **Recipients/Reply-To take any well-formed address** -- an org's contact email is often external.
+- **Recipients/Reply-To take any well-formed address** -- an org's contact email is often external. SES
+  verifies only the From and the envelope sender (ReturnPath), never a Reply-To (proved against the SES
+  mailbox simulator, 2026-12-08).
+- **ReturnPath is never set** (`MailCommands.send`). It once copied the Reply-To, so every traveler mail of
+  an organization whose contact sat off the verified domains failed with "Email address is not verified".
+  Unset, SES handles bounces on the identity's MAIL FROM domain and forwards its notice to the From.
 - Senders resolve through `MailAddressCommands.from(def)` / `.recipient(def, trip)` /
   `.replyTo(def, trip)` (pages: `mailAddr.fromFor/recipientFor/replyToFor` with the setting key) --
   **never read these settings raw**: the value may be a sentinel, not an address.
