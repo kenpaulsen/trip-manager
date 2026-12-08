@@ -31,6 +31,7 @@ import software.amazon.awssdk.services.ses.SesClient;
 import software.amazon.awssdk.services.ses.model.Body;
 import software.amazon.awssdk.services.ses.model.Content;
 import software.amazon.awssdk.services.ses.model.Destination;
+import software.amazon.awssdk.services.ses.model.IdentityType;
 import software.amazon.awssdk.services.ses.model.Message;
 import software.amazon.awssdk.services.ses.model.RawMessage;
 import software.amazon.awssdk.services.ses.model.SendEmailRequest;
@@ -84,14 +85,16 @@ public class MailCommands {
         this.client = client;
     }
 
-    /** {@link #verifiedSendingDomains()} memo. Instance-level: production reads it only through {@link
-     *  #siteVerifiedDomains}, i.e. through the ONE CDI instance, so per-instance is one SES call per window. */
-    private volatile List<String> verifiedDomains;
-    private volatile long verifiedDomainsLoadedAt;
+    /** The SES memos. Instance-level: production reads them only through {@link #siteVerifiedDomains} and {@link
+     *  #siteVerifiedAddresses}, i.e. through the ONE CDI instance, so per-instance is one SES call per window. */
+    private final VerifiedMemo verifiedDomains = new VerifiedMemo(IdentityType.DOMAIN);
+    private final VerifiedMemo verifiedAddresses = new VerifiedMemo(IdentityType.EMAIL_ADDRESS);
     private static final long VERIFIED_DOMAINS_TTL_MS = 10 * 60 * 1000L;
     /** The local-mode stand-in for SES's verified domains ({@link #siteVerifiedDomains}); tests compare to it. */
     public static final List<String> LOCAL_SENDING_DOMAINS =
             List.of("centerforpeacewest.com", "example.com", "unitetrip.com", "visitqueenofpeace.com");
+    /** The local-mode stand-in for SES's individually verified addresses ({@link #siteVerifiedAddresses}). */
+    public static final List<String> LOCAL_SENDING_ADDRESSES = List.of("office@example.org");
 
     /**
      * The domain identities SES has VERIFIED for sending, sorted -- what every From-domain dropdown and sending
@@ -110,20 +113,51 @@ public class MailCommands {
      * than emptying a dropdown mid-edit. Needs {@code ses:ListIdentities} + {@code
      * ses:GetIdentityVerificationAttributes} on the task role.
      */
-    public synchronized List<String> verifiedSendingDomains() {
-        final long now = System.currentTimeMillis();
-        if (verifiedDomains != null && now - verifiedDomainsLoadedAt < verifiedDomainsTtlMs()) {
-            return verifiedDomains;
+    public List<String> verifiedSendingDomains() {
+        return verifiedDomains.get();
+    }
+
+    /**
+     * The single ADDRESSES SES has verified (identities verified one mailbox at a time rather than by domain),
+     * lowercased and sorted: what lets an organization's external Contact Email be its From once a site admin
+     * vouches for it (docs/org-admin.md, "The organization's sending address"). Local mode answers {@link
+     * #LOCAL_SENDING_ADDRESSES}; the SES path has the domain list's memo and serve-stale behavior.
+     */
+    public static List<String> siteVerifiedAddresses() {
+        return FakeData.isLocal() ? LOCAL_SENDING_ADDRESSES
+                : Beans.get(MailCommands.class).verifiedSendingAddresses();
+    }
+
+    /** The SES path of {@link #siteVerifiedAddresses}; see {@link #verifiedSendingDomains()}. */
+    public List<String> verifiedSendingAddresses() {
+        return verifiedAddresses.get();
+    }
+
+    /** One identity type's verified list: memoized for {@link #verifiedDomainsTtlMs}, stale on a failure. */
+    private final class VerifiedMemo {
+        private final IdentityType type;
+        private List<String> value;
+        private long loadedAt;
+
+        VerifiedMemo(final IdentityType type) {
+            this.type = type;
         }
-        try {
-            verifiedDomains = fetchVerifiedDomains();
-            verifiedDomainsLoadedAt = now;
-        } catch (final RuntimeException ex) {
-            log.error("Unable to list verified SES domains{}",
-                    verifiedDomains != null ? " (serving stale)" : "", ex);
-            return verifiedDomains != null ? verifiedDomains : List.of();
+
+        synchronized List<String> get() {
+            final long now = System.currentTimeMillis();
+            if (value != null && now - loadedAt < verifiedDomainsTtlMs()) {
+                return value;
+            }
+            try {
+                value = fetchVerified(type);
+                loadedAt = now;
+            } catch (final RuntimeException ex) {
+                log.error("Unable to list verified SES identities of type {}{}", type,
+                        value != null ? " (serving stale)" : "", ex);
+                return value != null ? value : List.of();
+            }
+            return value;
         }
-        return verifiedDomains;
     }
 
     /**
@@ -140,14 +174,12 @@ public class MailCommands {
         return VERIFIED_DOMAINS_TTL_MS;
     }
 
-    private List<String> fetchVerifiedDomains() {
+    private List<String> fetchVerified(final IdentityType type) {
         final List<String> identities = new ArrayList<>();
         String token = null;
         do {
             final String nextToken = token;
-            final var page = client.listIdentities(b -> b
-                    .identityType(software.amazon.awssdk.services.ses.model.IdentityType.DOMAIN)
-                    .nextToken(nextToken));
+            final var page = client.listIdentities(b -> b.identityType(type).nextToken(nextToken));
             identities.addAll(page.identities());
             token = page.nextToken();
         } while (token != null && !token.isBlank());

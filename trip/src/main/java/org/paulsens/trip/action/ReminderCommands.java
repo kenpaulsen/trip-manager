@@ -955,8 +955,8 @@ public class ReminderCommands {
             return false;
         }
         final OrgCommands orgs = new OrgCommands(callerSource);
-        final String from = new MailAddressCommands().composeFromAddress(name, local, domain,
-                orgs.mailDomainsForTrip(trip));
+        final String from = new OrgSendingAddress().checkedForTrip(trip,
+                new MailAddressCommands().composeFromAddress(name, local, domain, orgs.mailDomainsForTrip(trip)));
         if (from == null) {
             return false;
         }

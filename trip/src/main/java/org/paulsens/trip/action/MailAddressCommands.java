@@ -33,8 +33,11 @@ import org.paulsens.trip.util.EmailAddresses;
  *
  * <p>SES only enforces verification on the FROM identity, so From slots are composed against
  * {@link MailCommands#siteVerifiedDomains()} while recipient and Reply-To slots accept any well-formed
- * address (an organization's contact email is often external). From slots never honor {@code org} for the
- * same reason: an unverified org domain as From would fail every send.
+ * address (an organization's contact email is often external). A From slot's {@code org} is NOT the contact
+ * email: it is the organization's SENDING address ({@link OrgSendingAddress}: its alias on the org-site domain
+ * unless its contact may be sent as), resolved only where the organization is in hand ({@link #tripFrom},
+ * {@link #orgFrom}); {@link #from} alone resolves it as the site, having no organization to ask. Resolving an
+ * organization's address reads SES's verified lists, memoized ten minutes (a fixed list in local mode).
  */
 @Slf4j
 @Named("mailAddr")
@@ -83,20 +86,20 @@ public class MailAddressCommands {
 
     private static final List<Slot> SLOTS = List.of(
             new Slot(KnownSettings.REG_MAIL_FROM, "registrationMail", "from",
-                    true, false),
+                    true, true),
             new Slot(KnownSettings.REG_MAIL_REPLY_TO, "registrationMail", "replyTo",
                     false, true),
             new Slot(KnownSettings.REG_NOTIFY_EMAIL, "registrationNotices", "to", false, true),
-            new Slot(KnownSettings.REG_NOTIFY_FROM, "registrationNotices", "from", true, false),
+            new Slot(KnownSettings.REG_NOTIFY_FROM, "registrationNotices", "from", true, true),
             new Slot(KnownSettings.ACCOUNT_NOTIFY_EMAIL, "accountNotices", "to",
                     false, false),
             new Slot(KnownSettings.ACCOUNT_NOTIFY_FROM, "accountNotices", "from",
                     true, false),
             new Slot(KnownSettings.TX_NOTIFY_EMAIL, "transactionNotices", "to", false, true),
-            new Slot(KnownSettings.TX_NOTIFY_FROM, "transactionNotices", "from", true, false),
+            new Slot(KnownSettings.TX_NOTIFY_FROM, "transactionNotices", "from", true, true),
             new Slot(KnownSettings.LOGIN_MAIL_FROM, "loginCodes", "from", true, false),
             new Slot(KnownSettings.LOGIN_MAIL_REPLY_TO, "loginCodes", "replyTo", false, false),
-            new Slot(KnownSettings.CHAT_MAIL_FROM, "chatMail", "from", true, false),
+            new Slot(KnownSettings.CHAT_MAIL_FROM, "chatMail", "from", true, true),
             new Slot(KnownSettings.CHAT_MAIL_REPLY_TO, "chatMail", "replyTo", false, true),
             new Slot(KnownSettings.SUPPORT_MAIL_FROM, "supportRequests", "from", true, false),
             new Slot(KnownSettings.SUPPORT_MAIL_REPLY_TO, "supportRequests", "replyTo", false, false),
@@ -109,6 +112,7 @@ public class MailAddressCommands {
 
     private final Supplier<ConfigCommands> configSource;
     private final Supplier<List<String>> domainsSource;
+    private final Supplier<OrgSendingAddress> orgMail = OrgSendingAddress::new;
 
     public MailAddressCommands() {
         // Lazy on purpose: resolution paths never touch SES; only the Settings page and applyEdits do.
@@ -165,13 +169,38 @@ public class MailAddressCommands {
 
     // ------------------------------------------------------------------ resolution (senders call these)
 
-    /** The From value for this slot: the Site email for {@code site} (or a stray {@code org}), else literal. */
+    /** The From value for this slot with no organization in hand: the Site email for {@code site} or {@code org}. */
     public String from(final SettingDef def) {
         final String value = raw(def);
         if (SITE.equalsIgnoreCase(value) || ORG.equalsIgnoreCase(value)) {
             return siteFrom();
         }
         return value;
+    }
+
+    /**
+     * The From value for this slot for mail about {@code trip}: {@code org} is the trip's organization's sending
+     * address ({@link OrgSendingAddress#sendingAddress}), falling back to the Site email for an org-less trip or
+     * an organization with none; {@code site} and literals as {@link #from}.
+     */
+    public String tripFrom(final SettingDef def, final Trip trip) {
+        return orgFrom(def, ownerOf(trip));
+    }
+
+    /** {@link #tripFrom} with the ORGANIZATION in hand (an org invite): {@code org} is its sending address. */
+    public String orgFrom(final SettingDef def, final Organization org) {
+        final String value = raw(def);
+        if (ORG.equalsIgnoreCase(value)) {
+            final String own = orgMail.get().sendingAddress(org);
+            return own != null ? own : siteFrom();
+        }
+        return SITE.equalsIgnoreCase(value) ? siteFrom() : value;
+    }
+
+    /** The trip's organization's sending address, else the Site email: a From with no setting of its own. */
+    public String tripSender(final Trip trip) {
+        final String own = orgMail.get().sendingAddressForTrip(trip);
+        return own != null ? own : siteFrom();
     }
 
     /**
@@ -228,6 +257,10 @@ public class MailAddressCommands {
 
     public String fromFor(final String key) {
         return from(requireDef(key));
+    }
+
+    public String tripFromFor(final String key, final Trip trip) {
+        return tripFrom(requireDef(key), trip);
     }
 
     public String recipientFor(final String key, final Trip trip) {
@@ -317,11 +350,14 @@ public class MailAddressCommands {
         final List<Map<String, String>> options = new java.util.ArrayList<>();
         options.add(Map.of("label", Text.get("feedback.mailAddressCommands.modeDefault", defaultLabel(slot)), "value",
                 ""));
-        if (slot.isOrgAllowed()) {
+        if (slot.isOrgAllowed() && !slot.isFrom()) {
             options.add(Map.of("label",
                     Text.get("feedback.mailAddressCommands.modeFacilitators"),
                     "value", FACILITATORS));
-            options.add(Map.of("label", Text.get("feedback.mailAddressCommands.modeOrganization"), "value", ORG));
+        }
+        if (slot.isOrgAllowed()) {
+            options.add(Map.of("label", Text.get(slot.isFrom() ? "feedback.mailAddressCommands.modeOrganizationFrom"
+                    : "feedback.mailAddressCommands.modeOrganization"), "value", ORG));
         }
         options.add(Map.of("label", Text.get("labels.setting.site.mail.email.label"), "value", SITE));
         options.add(Map.of("label", Text.get("common.custom"), "value", "custom"));
@@ -330,6 +366,9 @@ public class MailAddressCommands {
 
     private static String defaultLabel(final Slot slot) {
         final String value = slot.getDef().getDefaultValue();
+        if (slot.isFrom() && ORG.equalsIgnoreCase(value)) {
+            return Text.get("feedback.mailAddressCommands.organizationAddress");
+        }
         if (FACILITATORS.equalsIgnoreCase(value)) {
             return Text.get("feedback.mailAddressCommands.tripFacilitators");
         }
@@ -409,8 +448,8 @@ public class MailAddressCommands {
             return "";
         }
         if (FACILITATORS.equals(mode)) {
-            // Facilitators need a trip in hand, which is exactly the org-allowed slots.
-            return slot.isOrgAllowed() ? FACILITATORS
+            // Facilitators need a trip in hand, which is exactly the org-allowed slots, and are never a From.
+            return slot.isOrgAllowed() && !slot.isFrom() ? FACILITATORS
                     : fail(Text.get("feedback.mailAddressCommands.noFacilitatorsOption", where));
         }
         if (ORG.equals(mode)) {

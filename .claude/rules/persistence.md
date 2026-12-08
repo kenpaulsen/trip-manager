@@ -49,7 +49,11 @@ paths:
   `docs/waivers.md`. Trip reminders add `ReminderDAO` (`trip_reminders`, PK tripId, SK sk: the one versioned `PLAN` row
   and one `SEND#reminderId#date#personId` row per send, CLAIMED write-once (the claim that sends a reminder at most
   once), then rewritten only with its outcome and by account deletion's scrub of a name and address; uncached,
-  deleted with the trip) -- `docs/reminders.md`.
+  deleted with the trip) -- `docs/reminders.md`. Inbound mail forwarding adds `MailRouteDAO` (`mail_routes`, PK
+  `address`; UNCACHED; route rows are PLAIN attributes `orgId`/`target`/`updated`, not `content` JSON, because the
+  private infra's Lambdas read them; the put is `attribute_not_exists OR orgId = :me`, one owner per address, a lost
+  condition answering false; the `#status` row is the sync Lambda's alone and is only read here) -- written only by
+  `mail/MailRoutes`.
 - Row plumbing is shared, never re-spelled in a DAO: `JsonRows` is the one JSON row codec (`parse`, `parseAll`,
   `scanAll` for a consistent table scan, `get`/`tryGet` point reads).
 - `Persistence.queryPartition(table, pkName, pk)` is the one whole-partition query; it follows pagination.

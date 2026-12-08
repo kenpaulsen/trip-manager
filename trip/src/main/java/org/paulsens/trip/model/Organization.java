@@ -72,6 +72,23 @@ public final class Organization implements Serializable {
     private String defaultMailDomain;
 
     /**
+     * Which address this org's mail goes out From (docs/org-admin.md, "The organization's sending address"):
+     * {@code contact}, {@code alias}, {@code noreply} or {@code custom}; null = automatic (the contact when it
+     * may be sent from, else the alias). Read only through {@code OrgSendingAddress}, which falls back to the
+     * automatic choice whenever the stored one is no longer sendable. Org admins pick among the first three;
+     * {@code custom} is a site admin's. Setter-populated, outside the 8-arg creator like {@link #paymentDefaults}.
+     */
+    private String mailFromMode;
+    /** The site admin's literal From ("Name &lt;addr&gt;") for {@code mailFromMode=custom}; null = none. */
+    private String mailFrom;
+    /**
+     * Exact addresses a site admin vouches this org may send AS -- what lets an external Contact Email (verified
+     * in SES one address at a time) be the From. Kept apart from {@link #mailDomains} so an address never shows
+     * up in a domain dropdown. Null or empty = none; site-admin only, like the domain allow-list.
+     */
+    private List<String> mailAddresses;
+
+    /**
      * The org's subdomain label on the org-site base domain: slug {@code acme} makes
      * {@code acme.unitetrip.com} serve this org's site. {@code null} (or blank) means the org has no
      * subdomain site (the shared-site service tier). Site-admin only -- a slug is a public namespace grant,

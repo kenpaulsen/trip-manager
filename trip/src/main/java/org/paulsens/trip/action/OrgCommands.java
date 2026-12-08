@@ -459,7 +459,7 @@ public class OrgCommands {
         // customized one -- resolved from the org in hand, never from the host the admin happens to be on.
         final boolean sent = mailSource.get().sendManagedTemplateForOrg(StarterTemplates.ORG_INVITE_ID, orgId,
                 ReaderLanguage.ofInvitee(org), values, addr,
-                addresses.from(KnownSettings.REG_MAIL_FROM), replyTo, null, current.auditActor());
+                addresses.orgFrom(KnownSettings.REG_MAIL_FROM, org), replyTo, null, current.auditActor());
         if (!sent) {
             return fail(Text.get("feedback.shared.notSent"), Text.get("feedback.orgCommands.inviteNotSent"));
         }
@@ -1560,6 +1560,11 @@ public class OrgCommands {
         return addr;
     }
 
+    /** The organizations' own sending addresses and the base-domain tenancy rule (docs/org-admin.md). */
+    private static OrgSendingAddress orgMail() {
+        return new OrgSendingAddress();
+    }
+
     /** The shared sending domains (every org may use them), as configured; never null. */
     public List<String> sharedSendingDomains() {
         return MailAddressCommands.sharedDomains(new ConfigCommands());
@@ -1596,7 +1601,9 @@ public class OrgCommands {
      * the trips API's payment settings, so they enforce what the page's composer offers.
      */
     public boolean isOrgFromSendable(final String orgId, final String from) {
-        return mailAddr().isSendable(from, allowedDomains(findOrganization(orgId)));
+        final Organization org = findOrganization(orgId);
+        return orgMail().isOwnAddress(org, from)
+                || mailAddr().isSendable(from, allowedDomains(org)) && orgMail().fromProblem(org, from) == null;
     }
 
     /** The org's preferred domain when it is still allowed, else "" (the composer picks the first). */
@@ -1668,13 +1675,13 @@ public class OrgCommands {
         final List<String> candidates = candidates(org);
         final List<String> restricted = (org == null) ? null : org.getMailDomains();
         if (restricted == null || restricted.isEmpty()) {
-            return candidates;
+            return orgMail().withAliasDomain(org, candidates);
         }
         final java.util.Set<String> wanted = restricted.stream()
                 .filter(domain -> domain != null && !domain.isBlank())
                 .map(domain -> domain.trim().toLowerCase(Locale.ROOT))
                 .collect(java.util.stream.Collectors.toSet());
-        return candidates.stream().filter(wanted::contains).toList();
+        return orgMail().withAliasDomain(org, candidates.stream().filter(wanted::contains).toList());
     }
 
     /** The shared domains plus the org's custom domain (none for a null org), as SES verifies them. */
@@ -1939,6 +1946,10 @@ public class OrgCommands {
             return fail(Text.get("feedback.orgCommands.slugReserved"),
                     Text.get("feedback.orgCommands.slugIsReserved", wanted));
         }
+        final String mailbox = orgMail().slugProblem(org, wanted);
+        if (mailbox != null) {
+            return fail(Text.get("feedback.orgCommands.slugReserved"), mailbox);
+        }
         final boolean taken = DAO.getInstance().getOrganizations(Cached.NO).stream()
                 .anyMatch(other -> !other.getId().equals(org.getId()) && wanted.equals(other.getSlug()));
         if (taken) {
@@ -2039,7 +2050,9 @@ public class OrgCommands {
      * resource) must ask the same question.
      */
     public boolean isMergeFromSendable(final String from) {
-        return mailAddr().isSendable(from, mergeMailDomains());
+        final Organization org = mailingOrg();
+        return orgMail().isOwnAddress(org, from)
+                || mailAddr().isSendable(from, allowedDomains(org)) && orgMail().fromProblem(org, from) == null;
     }
 
     /** The org's preferred domain for the merge composer, or "" when none applies. */
@@ -2047,29 +2060,16 @@ public class OrgCommands {
         return preferredDomain(mailingOrg());
     }
 
-    /**
-     * The mail-merge From seed. The org's contact address when SES can actually SEND as it -- that is the
-     * address people expect to see, and it needs no Reply-To to work. Otherwise (the common case: a parish
-     * gmail or an unverified domain) the Site email seeds the composer and the contact address becomes the
-     * Reply-To instead, via {@link #mergeReplyToSeed}. Typing an unverified From here used to be accepted
-     * by the page and then refused by SES at send time, with nothing explaining why.
-     */
+    /** The mail-merge From seed: the mailing org's sending address ({@link OrgSendingAddress}), else the Site email. */
     public String mergeFromSeed() {
-        final Organization org = mailingOrg();
-        final String contact = (org == null) ? null : org.getContactEmail();
-        final MailAddressCommands addr = mailAddr();
-        return addr.isSendable(contact, allowedDomains(org)) ? contact : addr.siteFrom();
+        final String own = orgMail().sendingAddress(mailingOrg());
+        return own != null ? own : mailAddr().siteFrom();
     }
 
-    /** The merge Reply-To seed: the org's contact address when it could NOT be the From, else the From. */
+    /** The merge Reply-To seed: the org's contact address (replies reach a person whatever the From), else From. */
     public String mergeReplyToSeed() {
-        final Organization org = mailingOrg();
-        final String contact = (org == null) ? null : org.getContactEmail();
-        final MailAddressCommands addr = mailAddr();
-        if (contact != null && !contact.isBlank() && !addr.isSendable(contact, allowedDomains(org))) {
-            return MailAddressCommands.addressOf(contact);
-        }
-        return MailAddressCommands.addressOf(mergeFromSeed());
+        final String contact = mailAddr().contactEmailOf(mailingOrg());
+        return contact != null ? contact : MailAddressCommands.addressOf(mergeFromSeed());
     }
 
     /**
@@ -2077,7 +2077,7 @@ public class OrgCommands {
      * mailbox is malformed or the domain is not one this caller may send from.
      */
     public String composeMergeFrom(final String name, final String local, final String domain) {
-        return mailAddr().composeFromAddress(name, local, domain, mergeMailDomains());
+        return orgMail().checked(mailingOrg(), mailAddr().composeFromAddress(name, local, domain, mergeMailDomains()));
     }
 
     /** The org's {@link #MAIL_TRIP_WINDOW} latest-ending trips, whose rosters an emailAdmin there may mail. */
@@ -2532,12 +2532,17 @@ public class OrgCommands {
     }
 
     /** The payment From a trip inherits (the ladder minus its own override): the org default while the org may send
-     *  from it, else the site's {@code payment.mail.from}, else the Site email. Also PaymentMailer's fallback. */
+     *  from it, else the org's sending address ({@link OrgSendingAddress}), else the site's {@code payment.mail.from},
+     *  else the Site email. Also PaymentMailer's fallback. */
     public String inheritedPaymentFrom(final Trip trip) {
         final Organization owner = ownerOf(trip);
         final String orgFrom = (owner == null) ? null : owner.getPaymentDefaults().getMailFrom();
-        if (orgFrom != null && !orgFrom.isBlank() && mailAddr().isSendable(orgFrom, allowedDomains(owner))) {
+        if (orgFrom != null && !orgFrom.isBlank() && isOrgFromSendable(owner.getId().getValue(), orgFrom)) {
             return orgFrom;
+        }
+        final String own = orgMail().sendingAddress(owner);
+        if (own != null) {
+            return own;
         }
         final String site = new ConfigCommands().getString(KnownSettings.PAYMENT_MAIL_FROM);
         return (site == null || site.isBlank()) ? mailAddr().siteFrom() : site;
@@ -2581,8 +2586,8 @@ public class OrgCommands {
             trip.getPaymentConfig().setMailFrom(null);
             return publishFromOk(true);
         }
-        final String composed = mailAddr()
-                .composeFromAddress(name, local, domain, mailDomainsForTrip(trip));
+        final String composed = orgMail().checked(ownerOf(trip),
+                mailAddr().composeFromAddress(name, local, domain, mailDomainsForTrip(trip)));
         if (composed == null) {
             return publishFromOk(false);
         }

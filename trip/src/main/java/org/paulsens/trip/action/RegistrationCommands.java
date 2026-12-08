@@ -454,14 +454,15 @@ public class RegistrationCommands {
         try {
             final String office = addresses.recipientFor("reg.notify.email", trip);
             final Locale officeLanguage = ReaderLanguage.ofStaffAddress(office, trip);
-            mail.send(addresses.fromFor("reg.notify.from"), office, null, null,
+            mail.send(addresses.tripFromFor("reg.notify.from", trip), office, null, null,
                     Text.forLocale(officeLanguage, "mail.reg.notify.subject", trip.getTitle()),
                     partySummary(registered, trip, officeLanguage), actor);
             // In the registrant's own language (the email's version in it, when one is written).
             mail.sendManagedTemplateForOrg("registration-received", trip.getOrgId() == null ? "" : trip.getOrgId(),
                     org.paulsens.trip.i18n.ReaderLanguage.of(me, trip), receivedMailValues(trip, registered),
                     me == null ? null : me.getEmail(),
-                    addresses.fromFor("reg.mail.from"), addresses.replyToFor("reg.mail.replyTo", trip), null, actor);
+                    addresses.tripFromFor("reg.mail.from", trip), addresses.replyToFor("reg.mail.replyTo", trip), null,
+                    actor);
         } catch (final RuntimeException ex) {
             log.error("Registration mail for trip {} failed after the rows were saved", trip.getId(), ex);
         }
@@ -986,7 +987,7 @@ public class RegistrationCommands {
                     org.paulsens.trip.content.StarterTemplates.REGISTRATION_APPROVED_ID, trip.getOrgId(),
                     org.paulsens.trip.i18n.ReaderLanguage.of(person, trip),
                     approvedMailValues(trip, person, confirmed), approvalRecipients(person),
-                    addresses.fromFor(org.paulsens.trip.config.KnownSettings.REG_MAIL_FROM.getName()),
+                    addresses.tripFromFor(org.paulsens.trip.config.KnownSettings.REG_MAIL_FROM.getName(), trip),
                     addresses.replyToFor(
                             org.paulsens.trip.config.KnownSettings.REG_MAIL_REPLY_TO.getName(), trip),
                     null, org.paulsens.trip.audit.AuditActor.current());
@@ -1055,7 +1056,7 @@ public class RegistrationCommands {
                 org.paulsens.trip.config.KnownSettings.REG_NOTIFY_EMAIL.getName(), trip);
         final Locale locale = ReaderLanguage.ofStaffAddress(office, trip);
         mailSource.get().send(
-                addresses.fromFor(org.paulsens.trip.config.KnownSettings.REG_NOTIFY_FROM.getName()), office,
+                addresses.tripFromFor(org.paulsens.trip.config.KnownSettings.REG_NOTIFY_FROM.getName(), trip), office,
                 null, null, Text.forLocale(locale, "mail.reg.cancelled.subject", trip.getTitle()),
                 Text.forLocale(locale, "mail.reg.cancelled.body", AuditCommands.describe(person),
                         trip.getTitle() == null ? Text.forLocale(locale, "common.unknownTrip") : trip.getTitle()),

@@ -36,7 +36,14 @@ its starter text once per organization; `docs/org-admin.md`, "The pay
 page"), `org` (OrgCommands -- organizations, THE tenancy boundary: membership, org-scoped privileges + the
 per-org allow-list, processor configs, the payment-config ladder; see `docs/org-admin.md` and `docs/payments.md` before
 touching), `tripPartners` (OrgTripPartners -- the organizations an org shares its public trips with, named by site
-address on the Profile tab; `docs/org-admin.md`, "Trip partners"), `payment` (PaymentCommands -- the whole payment
+address on the Profile tab; `docs/org-admin.md`, "Trip partners"), `orgMail` (OrgSendingAddress -- the address an
+organization mails From (its contact, its `<slug>@` alias, the shared no-reply or a site admin's custom From), the
+tenancy rule on the org-site base domain, and `inboundRoutes`, which addresses are forwarded to which contact;
+`docs/org-admin.md`, "The organization's sending address"), `mailRoutes` (`mail/MailRoutes` -- keeps the
+`mail_routes` table in step with `inboundRoutes` after every organization save and at startup, single-flight in the
+background, inline in local mode; reads the inbound sync's status row for the account's static forwarding names
+and for the Mail forwarding panel on `admin/organizations.xhtml`, whose Resync is `publishNow`; same doc),
+`payment` (PaymentCommands -- the whole payment
 flow in Java: quote/start/complete/cancel + reconciliation + paymentsAdmin sandbox; see `docs/payments.md`), `site`
 (SiteCommands -- the request's resolved `SiteContext`: shared /
 org / marketing host, its page key, org name, org-site URLs; the ONLY sanctioned window onto which site a request is for

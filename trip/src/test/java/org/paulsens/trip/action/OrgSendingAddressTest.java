@@ -1,0 +1,210 @@
+package org.paulsens.trip.action;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.paulsens.trip.cache.Cached;
+import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.model.Organization;
+import org.paulsens.trip.model.Person;
+import org.testng.annotations.BeforeMethod;
+import org.testng.annotations.Test;
+
+import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
+import static org.testng.Assert.assertNotNull;
+import static org.testng.Assert.assertNull;
+import static org.testng.Assert.assertTrue;
+
+/**
+ * {@link OrgSendingAddress}: which address an organization mails From, and the tenancy rule on the org-site base
+ * domain. Resolution runs against fixed lists (the seam constructor), so each case states the SES picture it needs;
+ * the saves run in local mode against the fake store.
+ */
+public class OrgSendingAddressTest {
+    private static final String BASE = "unitetrip.com";
+    private static final List<String> DOMAINS =
+            List.of("centerforpeacewest.com", "unitetrip.com", "visitqueenofpeace.com");
+    private static final List<String> ADDRESSES = List.of("parish@gmail.example");
+
+    private final List<Organization> orgs = new ArrayList<>();
+    private Set<String> routed = Set.of();
+    private final OrgSendingAddress mail = new OrgSendingAddress(() -> DOMAINS, () -> ADDRESSES, () -> BASE,
+            () -> orgs, () -> routed);
+
+    /** TestNG runs every method on ONE instance: each case starts from no organizations and no routes. */
+    @BeforeMethod
+    public void reset() {
+        orgs.clear();
+        routed = Set.of();
+    }
+
+    private Organization org(final String name, final String slug, final String contact) {
+        final Organization org = Organization.builder().name(name).contactEmail(contact).build();
+        org.setSlug(slug);
+        orgs.add(org);
+        return org;
+    }
+
+    @Test
+    public void anExternalContactSendsFromTheAliasAndKeepsTheContactForReplies() {
+        final Organization carlos = org("Carlos y Ada", "vyvm", "carlos@cm-rodriguez.example");
+        assertFalse(mail.isContactSendable(carlos), "neither the address nor its domain is verified");
+        assertEquals(mail.sendingAddress(carlos), "Carlos y Ada <vyvm@unitetrip.com>");
+        assertEquals(mail.aliasOf(carlos), "vyvm@unitetrip.com");
+    }
+
+    @Test
+    public void aContactOnTheOrgsOwnCustomDomainIsTheAutomaticFrom() {
+        final Organization cfpw = org("Center for Peace West", "cfpw", "info@centerforpeacewest.com");
+        cfpw.setCustomDomain("centerforpeacewest.com");
+        assertTrue(mail.isContactSendable(cfpw));
+        assertEquals(mail.sendingAddress(cfpw), "Center for Peace West <info@centerforpeacewest.com>");
+        cfpw.setMailFromMode(OrgSendingAddress.ALIAS);
+        assertEquals(mail.sendingAddress(cfpw), "Center for Peace West <cfpw@unitetrip.com>", "a choice wins");
+        cfpw.setMailFromMode(OrgSendingAddress.NOREPLY);
+        assertEquals(mail.sendingAddress(cfpw), "Center for Peace West <no-reply@unitetrip.com>");
+    }
+
+    @Test
+    public void verifiedIsNotEnoughWithoutTheSiteAdminVouching() {
+        final Organization parish = org("Parish", "parish", "Parish@Gmail.Example");
+        final Organization shared = org("Shared", "shared", "anyone@visitqueenofpeace.com");
+        assertFalse(mail.isContactSendable(parish), "SES verified it for everyone, not for this org");
+        assertFalse(mail.isContactSendable(shared), "a shared domain is everyone's, not this org's");
+        parish.setMailAddresses(List.of("parish@gmail.example"));
+        assertTrue(mail.isContactSendable(parish), "vouched for, case-insensitively");
+        assertEquals(mail.sendingAddress(parish), "Parish <parish@gmail.example>");
+        parish.setMailAddresses(List.of("someone-else@gmail.example"));
+        assertFalse(mail.isContactSendable(parish));
+        parish.setMailFromMode(OrgSendingAddress.CONTACT);
+        assertEquals(mail.sendingAddress(parish), "Parish <parish@unitetrip.com>",
+                "a stored choice that stopped being sendable falls back to automatic instead of failing every send");
+    }
+
+    @Test
+    public void noSlugAndNoSendableContactMeansTheSiteFrom() {
+        assertNull(mail.sendingAddress(org("Shared tier", null, "x@elsewhere.example")));
+        assertNull(mail.sendingAddress(null));
+        final OrgSendingAddress offSes = new OrgSendingAddress(() -> List.of("visitqueenofpeace.com"),
+                List::of, () -> BASE, () -> orgs, Set::of);
+        assertNull(offSes.aliasOf(org("Acme", "acme", null)), "no alias while SES does not verify the base domain");
+        assertNull(offSes.noReplyAddress());
+    }
+
+    @Test
+    public void onTheBaseDomainAnOrgSendsOnlyAsItself() {
+        final Organization acme = org("Acme", "acme", "office@acme.example");
+        org("Beta", "beta", "office@beta.example");
+        assertNull(mail.fromProblem(acme, "Acme <acme@unitetrip.com>"));
+        assertNull(mail.fromProblem(acme, "ACME@UNITETRIP.COM"), "case is ignored");
+        assertNull(mail.fromProblem(acme, "no-reply@unitetrip.com"), "the shared no-reply is everyone's");
+        assertNotNull(mail.fromProblem(acme, "beta@unitetrip.com"), "another org's alias");
+        assertNotNull(mail.fromProblem(acme, "postmaster@unitetrip.com"), "a reserved mailbox");
+        assertNotNull(mail.fromProblem(acme, "unclaimed@unitetrip.com"),
+                "unclaimed today, but it may be another org's slug tomorrow");
+        assertNull(mail.fromProblem(acme, "anything@visitqueenofpeace.com"), "other domains are the allow-list's");
+        assertNull(mail.fromProblem(null, "beta@unitetrip.com"), "site-level mail is the site admin's own");
+        acme.setMailFrom("Acme Tours <tours@unitetrip.com>");
+        assertNull(mail.fromProblem(acme, "tours@unitetrip.com"), "a site admin's custom address is the org's");
+        assertTrue(mail.isOwnAddress(acme, "tours@unitetrip.com"));
+        assertTrue(mail.isOwnAddress(acme, "acme@unitetrip.com"));
+        assertFalse(mail.isOwnAddress(acme, "beta@unitetrip.com"));
+    }
+
+    @Test
+    public void customAddressesAndSlugsCannotTakeAReservedOrClaimedMailbox() {
+        final Organization acme = org("Acme", "acme", "office@acme.example");
+        final Organization beta = org("Beta", "beta", "office@beta.example");
+        beta.setMailFrom("Beta Tours <tours@unitetrip.com>");
+        routed = Set.of("ken");
+        assertNotNull(mail.customProblem(acme, "beta@unitetrip.com"), "another org's alias");
+        assertNotNull(mail.customProblem(acme, "tours@unitetrip.com"), "another org's custom address");
+        assertNotNull(mail.customProblem(acme, "abuse@unitetrip.com"));
+        assertNotNull(mail.customProblem(acme, "ken@unitetrip.com"), "the account's own forwarding route");
+        assertNotNull(mail.customProblem(acme, "a@unverified.example"));
+        assertNull(mail.customProblem(acme, "acme-trips@unitetrip.com"));
+        assertNull(mail.customProblem(acme, "parish@gmail.example"), "a single verified address");
+        assertNotNull(mail.slugProblem(acme, "Tours"), "the alias would be Beta's custom address");
+        assertNotNull(mail.slugProblem(acme, "postmaster"));
+        assertNotNull(mail.slugProblem(acme, "ken"));
+        assertNull(mail.slugProblem(acme, "acme-two"));
+        assertNull(mail.slugProblem(acme, " "));
+        assertNull(mail.aliasOf(org("Kens", "ken", null)), "a slug that names a route never becomes an alias");
+    }
+
+    @Test
+    public void aStaleCustomFromFallsBackRatherThanSendingAsSomeoneElse() {
+        final Organization acme = org("Acme, Inc.", "acme", "office@acme.example");
+        acme.setMailFromMode(OrgSendingAddress.CUSTOM);
+        acme.setMailFrom("Acme, Inc. <a@unverified.example>");
+        assertEquals(mail.sendingAddress(acme), "\"Acme, Inc.\" <acme@unitetrip.com>",
+                "an unverified custom From is skipped, and a comma in the name is quoted");
+        acme.setMailFrom("Acme Trips <trips@unitetrip.com>");
+        assertEquals(mail.sendingAddress(acme), "Acme Trips <trips@unitetrip.com>");
+        org("Beta", "trips", null);
+        assertEquals(mail.sendingAddress(acme), "\"Acme, Inc.\" <acme@unitetrip.com>",
+                "once another org's alias, never sent as");
+    }
+
+    @Test
+    public void inboundRoutesForwardEachAliasToItsContact() {
+        final Organization acme = org("Acme", "acme", "Office@Acme.example");
+        acme.setMailFrom("Acme Trips <trips@unitetrip.com>");
+        org("No contact", "nocontact", null);
+        org("Loops", "loops", "loops@unitetrip.com");
+        org("Shared tier", null, "x@elsewhere.example");
+        final Map<String, OrgSendingAddress.Route> routes = mail.inboundRoutes(orgs);
+        assertEquals(routes.keySet(), Set.of("acme@unitetrip.com", "trips@unitetrip.com"),
+                "no contact, a contact on the base domain (a loop), and no slug all have no route");
+        assertEquals(routes.get("acme@unitetrip.com").target(), "office@acme.example");
+        assertEquals(routes.get("trips@unitetrip.com").orgId(), acme.getId().getValue());
+    }
+
+    @Test
+    public void theAliasDomainIsAlwaysOfferedToAnOrgThatHasAnAlias() {
+        final Organization acme = org("Acme", "acme", null);
+        assertEquals(mail.withAliasDomain(acme, List.of("visitqueenofpeace.com")),
+                List.of("unitetrip.com", "visitqueenofpeace.com"));
+        assertEquals(mail.withAliasDomain(org("Shared", null, null), List.of("visitqueenofpeace.com")),
+                List.of("visitqueenofpeace.com"));
+        assertEquals(mail.withAliasDomain(acme, DOMAINS), DOMAINS);
+    }
+
+    @Test
+    public void theSendingChoiceIsTheAdminsAndCustomIsASiteAdmins() throws IOException {
+        final Person admin = TenancyFixtures.savedPerson("sendchoice");
+        final Organization acme = TenancyFixtures.orgWithAdmin(admin);
+        final String orgId = acme.getId().getValue();
+        final OrgSendingAddress real = new OrgSendingAddress();
+        final OrgCommands asAdmin = TenancyFixtures.orgsFor(admin);
+        assertTrue(real.saveSendingChoice(asAdmin, orgId, OrgSendingAddress.NOREPLY, null, null, null));
+        assertEquals(stored(acme).getMailFromMode(), OrgSendingAddress.NOREPLY);
+        assertFalse(real.saveSendingChoice(asAdmin, orgId, OrgSendingAddress.CUSTOM, "A", "a", "example.com"),
+                "an org admin cannot set a custom From");
+        assertFalse(real.saveSendingChoice(asAdmin, orgId, OrgSendingAddress.CONTACT, null, null, null),
+                "nor choose a contact SES cannot send as");
+        assertFalse(real.saveSendingChoice(asAdmin, orgId, "bogus", null, null, null));
+        assertFalse(real.saveSendingChoice(TenancyFixtures.orgsFor(TenancyFixtures.savedPerson("stranger")), orgId,
+                OrgSendingAddress.ALIAS, null, null, null), "a stranger cannot choose at all");
+        assertTrue(real.saveSendingChoice(TenancyFixtures.asSiteAdmin(), orgId, OrgSendingAddress.CUSTOM,
+                "Acme Office", "office", "example.com"));
+        assertEquals(stored(acme).getMailFrom(), "Acme Office <office@example.com>");
+        assertTrue(real.saveSendingChoice(asAdmin, orgId, "", null, null, null));
+        assertNull(stored(acme).getMailFromMode(), "blank is automatic");
+
+        assertFalse(real.saveMailAddresses(asAdmin, orgId, "office@example.org"), "the allow-list is site-admin only");
+        assertFalse(real.saveMailAddresses(TenancyFixtures.asSiteAdmin(), orgId, "not an address"));
+        assertTrue(real.saveMailAddresses(TenancyFixtures.asSiteAdmin(), orgId, "Office@Example.org\n\n"));
+        assertEquals(stored(acme).getMailAddresses(), List.of("office@example.org"));
+        assertEquals(real.storedMailAddresses(orgId), "office@example.org");
+        assertTrue(real.saveMailAddresses(TenancyFixtures.asSiteAdmin(), orgId, " "));
+        assertNull(stored(acme).getMailAddresses());
+    }
+
+    private static Organization stored(final Organization org) {
+        return DAO.getInstance().getOrganization(org.getId(), Cached.NO).orElseThrow();
+    }
+}

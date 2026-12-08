@@ -29,7 +29,8 @@ import software.amazon.awssdk.services.dynamodb.model.QueryResponse;
  *
  * <ul>
  *   <li>A conditional put on an existing key FAILS rather than overwriting, and an {@code attribute_exists}
- *       or {@code #attr = :value} put on a MISSING key fails rather than creating it.</li>
+ *       or {@code #attr = :value} put on a MISSING key fails rather than creating it; {@code
+ *       attribute_not_exists(#k) OR #attr = :value} creates, or replaces only a row whose attribute matches.</li>
  *   <li>Keys sort as STRINGS, not numbers — zero-padding is load-bearing.</li>
  *   <li>{@code scanIndexForward(false)} returns a partition newest-first.</li>
  *   <li>Unaliased reserved words in expressions are rejected the way DynamoDB would.</li>
@@ -126,7 +127,14 @@ public class InMemoryPersistence implements Persistence {
             Map.entry(ExpenseReportDAO.EXPENSES_TABLE, new TableKeys(ExpenseReportDAO.TRIP_ID, null)),
             Map.entry(WaiverDAO.WAIVERS_TABLE, new TableKeys(WaiverDAO.ORG_ID, WaiverDAO.ID)),
             Map.entry(WaiverDAO.ACCEPTANCES_TABLE, new TableKeys(WaiverDAO.TRIP_ID, WaiverDAO.SK)),
-            Map.entry(ReminderDAO.REMINDERS_TABLE, new TableKeys(ReminderDAO.TRIP_ID, ReminderDAO.ITEM)));
+            Map.entry(ReminderDAO.REMINDERS_TABLE, new TableKeys(ReminderDAO.TRIP_ID, ReminderDAO.ITEM)),
+            // Forwarding routes are written in local mode (every organization save reconciles them), and their
+            // one-owner-per-address put must be honestly refusable or the takeover guard is untestable.
+            Map.entry(MailRouteDAO.MAIL_ROUTES_TABLE, new TableKeys(MailRouteDAO.ADDRESS, null)));
+
+    /** "Create, or replace only my own row": {@code attribute_not_exists(#a) OR #o = :me} (the mail routes' put). */
+    private static final java.util.regex.Pattern ABSENT_OR_EQUAL = java.util.regex.Pattern.compile(
+            "^\\s*attribute_not_exists\\((#\\w+)\\)\\s+OR\\s+(#\\w+)\\s*=\\s*(:\\w+)\\s*$");
 
     /** table -> (pk -> (sk -> item)). sk is "" for PK-only tables. */
     private final Map<String, Map<String, Map<String, Map<String, AttributeValue>>>> store =
@@ -158,6 +166,19 @@ public class InMemoryPersistence implements Persistence {
                         .computeIfAbsent(pk, k -> new ConcurrentHashMap<>());
 
         final String condition = put.conditionExpression();
+        final java.util.regex.Matcher absentOrEqual = ABSENT_OR_EQUAL.matcher(condition == null ? "" : condition);
+        if (absentOrEqual.matches()) {
+            if (put.expressionAttributeNames() == null
+                    || !put.expressionAttributeNames().containsKey(absentOrEqual.group(1))) {
+                throw new IllegalArgumentException("ValidationException: unresolved alias in condition: " + condition);
+            }
+            if (partition.containsKey(sk) && !aliasedEquals(put, partition.get(sk), absentOrEqual.group(2),
+                    absentOrEqual.group(3))) {
+                rejections.incrementAndGet();
+                throw ConditionalCheckFailedException.builder().message("condition failed: " + condition).build();
+            }
+            return store(partition, sk, item);
+        }
         final boolean notExists = condition != null && condition.contains("attribute_not_exists");
         if (notExists && partition.containsKey(sk)) {
             rejections.incrementAndGet();
@@ -174,6 +195,11 @@ public class InMemoryPersistence implements Persistence {
             rejections.incrementAndGet();
             throw ConditionalCheckFailedException.builder().message("condition failed: " + condition).build();
         }
+        return store(partition, sk, item);
+    }
+
+    private static PutItemResponse store(final Map<String, Map<String, AttributeValue>> partition, final String sk,
+            final Map<String, AttributeValue> item) {
         partition.put(sk, new HashMap<>(item));
         final PutItemResponse.Builder response = PutItemResponse.builder();
         response.sdkHttpResponse(SdkHttpResponse.builder().statusCode(200).build());
@@ -380,10 +406,19 @@ public class InMemoryPersistence implements Persistence {
             throw new IllegalArgumentException(
                     "InMemoryPersistence cannot evaluate condition: " + put.conditionExpression());
         }
+        return aliasedEquals(put, existing, matcher.group(1), matcher.group(2));
+    }
+
+    /**
+     * Whether the existing row's attribute named by {@code nameAlias} equals the value {@code valueAlias} stands
+     * for; a missing row never does. An alias the request does not define fails loudly, as DynamoDB would.
+     */
+    private static boolean aliasedEquals(final PutItemRequest put, final Map<String, AttributeValue> existing,
+            final String nameAlias, final String valueAlias) {
         final String attr = put.expressionAttributeNames() == null
-                ? null : put.expressionAttributeNames().get(matcher.group(1));
+                ? null : put.expressionAttributeNames().get(nameAlias);
         final AttributeValue expected = put.expressionAttributeValues() == null
-                ? null : put.expressionAttributeValues().get(matcher.group(2));
+                ? null : put.expressionAttributeValues().get(valueAlias);
         if (attr == null || expected == null) {
             throw new IllegalArgumentException("ValidationException: unresolved alias in condition: "
                     + put.conditionExpression());

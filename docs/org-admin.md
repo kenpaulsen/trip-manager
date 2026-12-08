@@ -418,8 +418,10 @@ mode; needs `ses:ListIdentities` + `ses:GetIdentityVerificationAttributes` on th
 
 Rules that outlast the UI:
 
-- **From is never `org`**: SES only sends from verified identities, so an arbitrary org domain as From
-  would fail every send. From slots resolve `org` as `site` defensively.
+- **A From slot's `org` is the organization's SENDING address**, never its contact email ("The
+  organization's sending address" below): resolved only where the organization is in hand
+  (`tripFrom`/`orgFrom`/`tripFromFor`); `from(def)` alone, with no organization to ask, resolves it as `site`.
+  Registration, registration-notice, transaction-notice and chat From default to `org` (2026-12-08).
 - **Recipients/Reply-To take any well-formed address** -- an org's contact email is often external. SES
   verifies only the From and the envelope sender (ReturnPath), never a Reply-To (proved against the SES
   mailbox simulator, 2026-12-08).
@@ -474,12 +476,56 @@ Enforcement is server-side, not just in the widget: `MailMerge.send` refuses a F
 `mergeMailDomains()`, and `applyPaymentFrom` refuses one outside the owning org's list, leaving the
 working config untouched rather than half-applied.
 
-**Mail merge seeding.** The org's contact address seeds the **From** only when SES could actually send
-as it (`MailAddressCommands.isSendable`). Otherwise -- the common case of a parish gmail or an unverified
-domain -- the Site email seeds the From and the contact address seeds **Reply-To** instead, so replies
-still reach the org. A site admin gets no org seeding at all (`mailingOrg()` returns null for them
-deliberately: holding emailAdmin everywhere would otherwise make one arbitrary tenant stand in for the
-whole site).
+**Mail merge seeding.** The From seeds with the mailing org's sending address (below), else the Site email;
+the Reply-To seeds with the org's contact address, so replies reach a person whatever the From is. A site
+admin gets no org seeding at all (`mailingOrg()` returns null for them deliberately: holding emailAdmin
+everywhere would otherwise make one arbitrary tenant stand in for the whole site).
+
+## The organization's sending address (2026-12-08)
+
+Before this, an organization whose contact email sat off the verified domains mailed travelers as the SITE,
+and (through a Return-Path bug, since fixed) often did not mail them at all. Now every organization has an
+address of its own, and `OrgSendingAddress` (`#{orgMail}`) is the one place that decides it.
+
+- **The alias.** Every organization with a slug has `<slug>@<site.orgsites.baseDomain>`, verified with that
+  domain. It is always offered to its organization (`withAliasDomain`), whatever the domain allow-list says:
+  the allow-list narrows what a composer offers, it cannot take away an organization's own identity.
+- **The choice** (`Organization.mailFromMode`, the Email tab): the Contact Email, the alias, or the shared
+  `no-reply@`, picked by the organization's admins; a site admin may also set a custom From
+  (`Organization.mailFrom`). Unset is automatic: the Contact Email when it is sendable, else the alias.
+  A stored choice that stops being sendable falls back to automatic instead of failing every send. Mail goes
+  out as `Org Name <address>`; the Reply-To stays the contact email.
+- **A sendable Contact Email** is verified in SES (its domain, or the address itself, which SES verifies one
+  mailbox at a time: `MailCommands.siteVerifiedAddresses`) AND is the organization's: on its own custom
+  domain, or on `Organization.mailAddresses`, the exact-address allow-list only a site admin edits. Verified
+  alone is not enough: SES verifies an identity for the whole account, so an org admin could otherwise name
+  another tenant's address, or the site owner's, as their contact and send as it.
+- **Tenancy on the base domain** (`fromProblem`, checked by `isOrgFromSendable` and `isMergeFromSendable`
+  and therefore by every edge that takes a From): an organization may send there only as its alias, its
+  custom address, or `no-reply`. Every other mailbox is refused, unclaimed ones included: a free name today
+  may be another organization's slug tomorrow. Composers refuse with a growl (`checked`); a stored From that
+  breaks the rule is replaced at send time and logged, like any unsendable payment From.
+- **Reserved names.** No alias, custom address or slug may be a role mailbox (postmaster, abuse, no-reply,
+  ...: `RESERVED_LOCAL_PARTS`) or one of the deployment's own forwarding routes on the base domain, which
+  reach the app at run time from the inbound sync status (they are account data, so never in this repo).
+  `applySlug` refuses a slug whose alias would be one, or would be another organization's custom address.
+- **Forwarding.** Mail to an alias (and to a custom address on the base domain) is forwarded to the
+  organization's contact email by the receiving side, which `mail.MailRoutes` keeps in step with
+  `inboundRoutes` after every organization save and at startup. An organization with no contact, or with a
+  contact on the base domain (a forward to ourselves would loop), has an alias that receives nothing; the
+  Email tab says so. Bounce notices reach the organization this way too: SES forwards them to the From.
+- **The routes table.** `mail.MailRoutes` writes `mail_routes` (PK `address`; one row per forwarded address with
+  `orgId`, `target`, `updated`), and the receiving side reads nothing else. A sync Lambda on the table's stream
+  rebuilds the receipt rule and writes the `#status` row, which the app only reads: for the deployment's static
+  forwarding names, and for the site admins' Mail forwarding panel on Organizations, with its Resync button. A put
+  succeeds only while the address is free or already the organization's own, so an address passes to another
+  organization only after its holder gives it up (a slug change releases it on the next run). A run changes
+  nothing while SES does not list the base domain as verified, or when no organizations could be read: either
+  would make every route look unwanted.
+- **Where it is used.** Registration received/approved/cancelled and the office notices, chat mail and the
+  digest, transaction notices, the org invite, expense reports, the mail-merge seed, and the payment ladder
+  (`inheritedPaymentFrom`: the org's payment default while sendable, then this address, then the site's).
+
 
 ## The per-org allow-list
 

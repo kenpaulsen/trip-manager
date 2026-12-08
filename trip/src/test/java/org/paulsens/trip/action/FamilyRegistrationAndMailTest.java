@@ -376,9 +376,11 @@ public class FamilyRegistrationAndMailTest {
         final Trip trip = savedTrip();
         final MailCommands mail = org.mockito.Mockito.mock(MailCommands.class);
         final MailAddressCommands addresses = org.mockito.Mockito.mock(MailAddressCommands.class);
-        org.mockito.Mockito.when(addresses.fromFor("reg.notify.from")).thenReturn("notify@example.com");
+        org.mockito.Mockito.when(addresses.tripFromFor(ArgumentMatchers.eq("reg.notify.from"), ArgumentMatchers.any()))
+                .thenReturn("notify@example.com");
         org.mockito.Mockito.when(addresses.recipientFor("reg.notify.email", trip)).thenReturn("office@example.com");
-        org.mockito.Mockito.when(addresses.fromFor("reg.mail.from")).thenReturn("from@example.com");
+        org.mockito.Mockito.when(addresses.tripFromFor(ArgumentMatchers.eq("reg.mail.from"), ArgumentMatchers.any()))
+                .thenReturn("from@example.com");
         org.mockito.Mockito.when(addresses.replyToFor("reg.mail.replyTo", trip)).thenReturn("reply@example.com");
         final RegistrationCommands commands = new RegistrationCommands(() -> callerFor(owner), TripCommands::new,
                 AuditCommands::new, () -> mail, () -> addresses);

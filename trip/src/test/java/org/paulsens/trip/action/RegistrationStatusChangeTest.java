@@ -73,7 +73,8 @@ public class RegistrationStatusChangeTest {
         final Trip trip = newTrip(10);
         final Person traveler = newPerson(true);
         seedRegistration(trip, traveler, PENDING);
-        Mockito.when(addresses.fromFor("reg.mail.from")).thenReturn("from@example.com");
+        Mockito.when(addresses.tripFromFor(ArgumentMatchers.eq("reg.mail.from"), ArgumentMatchers.any()))
+                .thenReturn("from@example.com");
         Mockito.when(addresses.replyToFor(ArgumentMatchers.eq("reg.mail.replyTo"), ArgumentMatchers.any()))
                 .thenReturn("reply@example.com");
 
@@ -130,7 +131,8 @@ public class RegistrationStatusChangeTest {
         seedRegistration(trip, traveler, PENDING);
         Mockito.when(audit.registrationRemoved(ArgumentMatchers.any(), ArgumentMatchers.any()))
                 .thenReturn("audit-msg");
-        Mockito.when(addresses.fromFor("reg.notify.from")).thenReturn("notify-from@example.com");
+        Mockito.when(addresses.tripFromFor(ArgumentMatchers.eq("reg.notify.from"), ArgumentMatchers.any()))
+                .thenReturn("notify-from@example.com");
         Mockito.when(addresses.recipientFor(ArgumentMatchers.eq("reg.notify.email"), ArgumentMatchers.any()))
                 .thenReturn("notify@example.com");
 

@@ -1517,7 +1517,11 @@ public class OrgCommandsTest {
         assertEquals(asSender.mergeReplyToSeed(), "contact@acme.example");
         assertNotEquals(asSender.mergeFromSeed(), "contact@acme.example");
         assertTrue(admin().saveOrgEdits(orgId, acme.getName(), null, "hello@example.com"));
-        assertEquals(asSender.mergeFromSeed(), "hello@example.com", "a verified contact IS the From");
+        assertNotEquals(asSender.mergeFromSeed(), "hello@example.com",
+                "verified is not enough: SES verifies for everyone, so a site admin must vouch for the address");
+        assertEquals(asSender.mergeReplyToSeed(), "hello@example.com", "the contact is still where replies go");
+        assertTrue(new OrgSendingAddress().saveMailAddresses(admin(), orgId, "hello@example.com"));
+        assertTrue(asSender.mergeFromSeed().endsWith("<hello@example.com>"), "a vouched-for contact IS the From");
         assertEquals(asSender.mergeReplyToSeed(), "hello@example.com");
 
         // A true stranger: another org's member who is on NO Acme trip (the roster made outsider mailable).
@@ -2000,14 +2004,14 @@ public class OrgCommandsTest {
         assertEquals(admin().paymentFromSeed(trip), siteEmail, "an org with no default inherits the site's");
 
         final Organization fresh = dao.getOrganization(acme.getId(), Cached.NO).orElseThrow();
-        fresh.getPaymentDefaults().setMailFrom("Acme <pay@unitetrip.com>");
+        fresh.getPaymentDefaults().setMailFrom("Acme <pay@example.com>");
         assertTrue(admin().saveOrganization(fresh));
-        assertEquals(admin().paymentFromSeed(trip), "Acme <pay@unitetrip.com>", "the org default, while sendable");
-        trip.getPaymentConfig().setMailFrom("Trip <trip@unitetrip.com>");
-        assertEquals(admin().paymentFromSeed(trip), "Trip <trip@unitetrip.com>", "the trip's own override seeds");
-        assertEquals(admin().inheritedPaymentFrom(trip), "Acme <pay@unitetrip.com>", "but is never inherited");
+        assertEquals(admin().paymentFromSeed(trip), "Acme <pay@example.com>", "the org default, while sendable");
+        trip.getPaymentConfig().setMailFrom("Trip <trip@example.com>");
+        assertEquals(admin().paymentFromSeed(trip), "Trip <trip@example.com>", "the trip's own override seeds");
+        assertEquals(admin().inheritedPaymentFrom(trip), "Acme <pay@example.com>", "but is never inherited");
 
-        assertTrue(admin().saveOrgEdits(orgId, acme.getName(), null, null, List.of("visitqueenofpeace.com"), null));
+        assertTrue(admin().saveOrgEdits(orgId, acme.getName(), null, null, List.of("unitetrip.com"), null));
         assertEquals(admin().inheritedPaymentFrom(trip), siteEmail, "a default the allow-list excludes is skipped");
     }
 
@@ -2020,14 +2024,14 @@ public class OrgCommandsTest {
         final String orgId = acme.getId().getValue();
         final org.paulsens.trip.model.Trip trip = tripOwnedBy(acme);
         final Organization fresh = dao.getOrganization(acme.getId(), Cached.NO).orElseThrow();
-        fresh.getPaymentDefaults().setMailFrom("Acme <pay@unitetrip.com>");
+        fresh.getPaymentDefaults().setMailFrom("Acme <pay@example.com>");
         assertTrue(admin().saveOrganization(fresh));
         assertEquals(admin().sendablePaymentFrom(trip, admin().effectivePaymentConfig(trip)),
-                "Acme <pay@unitetrip.com>", "a sendable From is the one shown and used");
+                "Acme <pay@example.com>", "a sendable From is the one shown and used");
 
-        assertTrue(admin().saveOrgEdits(orgId, acme.getName(), null, null, List.of("visitqueenofpeace.com"), null));
+        assertTrue(admin().saveOrgEdits(orgId, acme.getName(), null, null, List.of("unitetrip.com"), null));
         final org.paulsens.trip.model.TripPaymentConfig narrowed = admin().effectivePaymentConfig(trip);
-        assertEquals(narrowed.getMailFrom(), "Acme <pay@unitetrip.com>", "the premise: the ladder still has it");
+        assertEquals(narrowed.getMailFrom(), "Acme <pay@example.com>", "the premise: the ladder still has it");
         final String inherited = admin().inheritedPaymentFrom(trip);
         assertNotEquals(inherited, narrowed.getMailFrom());
         assertEquals(admin().sendablePaymentFrom(trip, narrowed), inherited, "the substitute is what is sent");
@@ -2048,7 +2052,7 @@ public class OrgCommandsTest {
         final Organization acme = orgWithAdmin(savedPerson());
         final org.paulsens.trip.model.Trip trip = tripOwnedBy(acme);
         final org.paulsens.trip.model.TripPaymentConfig own = trip.getPaymentConfig();
-        own.setMailFrom("Trips <trips@unitetrip.com>");
+        own.setMailFrom("Trips <trips@example.com>");
         own.setFeesPaidBy(org.paulsens.trip.model.FeesPaidBy.ORGANIZATION);
         own.setDonationEnabled(Boolean.TRUE);
         own.setConfirmationTemplateId("trip-own-template");
@@ -2059,15 +2063,15 @@ public class OrgCommandsTest {
         assertNull(admin().sendablePaymentFrom(trip, admin().inheritedPaymentConfig(trip)),
                 "no From on the org or the site: Inherit sends no mail, so the label says NOT SET");
         assertEquals(admin().sendablePaymentFrom(trip, admin().effectivePaymentConfig(trip)),
-                "Trips <trips@unitetrip.com>", "while the trip's own Custom From is what receipts use now");
+                "Trips <trips@example.com>", "while the trip's own Custom From is what receipts use now");
 
         final Organization fresh = dao.getOrganization(acme.getId(), Cached.NO).orElseThrow();
-        fresh.getPaymentDefaults().setMailFrom("Acme <pay@unitetrip.com>");
+        fresh.getPaymentDefaults().setMailFrom("Acme <pay@example.com>");
         fresh.getPaymentDefaults().setFeesPaidBy(org.paulsens.trip.model.FeesPaidBy.PAYER);
         fresh.getPaymentDefaults().setReplyTo("office@acme.example");
         assertTrue(admin().saveOrganization(fresh));
         final org.paulsens.trip.model.TripPaymentConfig inherited = admin().inheritedPaymentConfig(trip);
-        assertEquals(admin().sendablePaymentFrom(trip, inherited), "Acme <pay@unitetrip.com>",
+        assertEquals(admin().sendablePaymentFrom(trip, inherited), "Acme <pay@example.com>",
                 "the From label names the org default Inherit falls back to, not the trip's Custom From");
         assertEquals(admin().sendablePaymentFrom(trip, inherited), admin().inheritedPaymentFrom(trip),
                 "the same address the composer seeds and PaymentMailer falls back to");
@@ -2077,7 +2081,7 @@ public class OrgCommandsTest {
         assertNull(inherited.getProcessorConfigId(), "no org default processor: the label says none");
         assertEquals(inherited.getReplyTo(), "office@acme.example");
         assertNull(inherited.getBcc());
-        assertEquals(own.getMailFrom(), "Trips <trips@unitetrip.com>", "reading it leaves the trip's own config alone");
+        assertEquals(own.getMailFrom(), "Trips <trips@example.com>", "reading it leaves the trip's own config alone");
         assertEquals(admin().effectivePaymentConfig(trip).getFeesPaidBy(),
                 org.paulsens.trip.model.FeesPaidBy.ORGANIZATION, "and the effective config still has the override");
     }

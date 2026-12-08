@@ -28,6 +28,7 @@ import org.paulsens.trip.cache.NearCacheContext;
 import org.paulsens.trip.cache.NoopCacheClient;
 import org.paulsens.trip.cache.ValkeyCacheClient;
 import org.paulsens.trip.config.KnownSettings;
+import org.paulsens.trip.mail.MailRoutes;
 import org.paulsens.trip.model.Accommodation;
 import org.paulsens.trip.model.AuditEvent;
 import org.paulsens.trip.model.AuditPage;
@@ -100,6 +101,7 @@ public final class DAO {
     private final WaiverDAO waiverDao;
     private final ReminderDAO reminderDao;
     private final PaymentDAO paymentDao;
+    private final MailRouteDAO mailRouteDao;
     private final TripEventDAO tripEventDao;
     private final TripDAO tripDao;
     private final RegistrationDAO regDao;
@@ -144,6 +146,8 @@ public final class DAO {
         this.reminderDao = new ReminderDAO(mapper, persistence);
         // No cacheClient: payment rows authorize captures and steer money; a stale read double-charges.
         this.paymentDao = new PaymentDAO(mapper, persistence);
+        // No cacheClient: the reconcile that writes the routes diffs against what is STORED.
+        this.mailRouteDao = new MailRouteDAO(mapper, persistence);
         this.tripEventDao = new TripEventDAO(mapper, persistence, cacheClient);
         // Membership read past the near cache: the roster rule judges a save made right after its membership write.
         this.tripDao = new TripDAO(mapper, persistence, tripEventDao, cacheClient,
@@ -325,6 +329,9 @@ public final class DAO {
             // An organization's name, logo and Shared sites choice all show in Discover: turning Shared sites
             // off must take its trips out on the next request here, not at the next timed rebuild.
             DiscoverIndex.getInstance().invalidate();
+            // A slug, contact or custom-From change moves where mail to the organization's alias goes. Never
+            // blocks this save (a background run, single-flight) and never throws.
+            MailRoutes.getInstance().requestReconcile();
         }
         return saved;
     }
@@ -543,6 +550,22 @@ public final class DAO {
     }
     public List<Payment> getAllPayments() {
         return paymentDao.getAllPayments();
+    }
+
+    // Inbound mail forwarding (see MailRouteDAO): UNCACHED. The app writes the route rows (one owner per address:
+    // putMailRoute answers false, never throws, when another organization holds it); the sync Lambda alone writes
+    // the status row.
+    public List<MailRouteDAO.RouteRow> listMailRoutes() {
+        return mailRouteDao.listRoutes();
+    }
+    public boolean putMailRoute(final String address, final String orgId, final String target) {
+        return mailRouteDao.putRoute(address, orgId, target);
+    }
+    public void deleteMailRoute(final String address) {
+        mailRouteDao.deleteRoute(address);
+    }
+    public Optional<MailRouteDAO.SyncStatus> readMailRouteStatus() {
+        return mailRouteDao.readStatus();
     }
 
     // Trips

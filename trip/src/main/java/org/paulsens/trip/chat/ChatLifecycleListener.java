@@ -6,12 +6,15 @@ import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.action.ChatPhotos;
 import org.paulsens.trip.action.MediaEvents;
 import org.paulsens.trip.action.PhotoChatCommands;
+import org.paulsens.trip.mail.MailRoutes;
 import org.paulsens.trip.reminder.ReminderScheduler;
 
 /**
  * Starts and stops the two daily schedulers with the webapp: the chat digest's and the trip reminders'
  * ({@code reminder/ReminderScheduler}, {@code docs/reminders.md}), which rides this listener because the
- * listener order lives in the deployed {@code web.xml}.
+ * listener order lives in the deployed {@code web.xml}. It also hosts the startup reconcile of the inbound mail
+ * forwarding routes ({@code mail/MailRoutes}), for the same reason: a route change made while no server was
+ * running (a deploy, a row written by hand) is put right without waiting for the next organization save.
  *
  * <p>Declared by hand in {@code web.xml}, not annotated: {@code metadata-complete="true"} means
  * {@code @WebListener} is ignored outright, which fails silently — the listener simply never runs and nobody ever
@@ -34,6 +37,13 @@ public class ChatLifecycleListener implements ServletContextListener {
             ReminderScheduler.start();
         } catch (final RuntimeException ex) {
             log.error("Unable to start the schedulers; chat digests and scheduled trip messages will not be sent",
+                    ex);
+        }
+        try {
+            // In the background and single-flight like every other reconcile; inline only in local mode.
+            MailRoutes.getInstance().requestReconcile();
+        } catch (final RuntimeException ex) {
+            log.error("Unable to start the mail forwarding reconcile; routes update at the next organization save",
                     ex);
         }
         // A removed chat photo takes its comment thread with it, whichever path removed it (message

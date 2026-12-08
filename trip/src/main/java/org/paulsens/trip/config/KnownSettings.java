@@ -270,17 +270,18 @@ public final class KnownSettings {
 
     /*
      * The mail-address slots below share one value shape, resolved by {@code MailAddressCommands}: the
-     * sentinel {@code site} means the Site email setting; {@code org} (recipient/reply-to slots that have a
-     * trip in hand only) means the owning organization's contact email, falling back to the Site email; any
-     * other value is a literal address. The Email addresses section of the Settings page renders these with
-     * a mode widget instead of the generic text box.
+     * sentinel {@code site} means the Site email setting; {@code org} (slots that have a trip in hand only) means,
+     * for a recipient/reply-to, the owning organization's contact email, and for a From, its sending address
+     * ({@code OrgSendingAddress}), each falling back to the Site email; any other value is a literal address.
+     * The Email addresses section of the Settings page renders these with a mode widget instead of the generic
+     * text box.
      *
      * Each such slot's description ends with the same "Value shape: ..." sentence. It was one constant appended
      * here; in the bundle it is written out in every description, because a translated text is a whole text.
      */
 
     public static final SettingDef CHAT_MAIL_FROM = new SettingDef(
-            "chat.mail.from", Config.Type.STRING, "Trip Chat <no-reply@visitqueenofpeace.com>");
+            "chat.mail.from", Config.Type.STRING, "org");
 
     public static final SettingDef CHAT_MAIL_REPLY_TO = new SettingDef(
             "chat.mail.replyTo", Config.Type.STRING, "no-reply@visitqueenofpeace.com");
@@ -475,7 +476,7 @@ public final class KnownSettings {
     // --- registration email ---
 
     public static final SettingDef REG_MAIL_FROM = new SettingDef(
-            "reg.mail.from", Config.Type.STRING, "site");
+            "reg.mail.from", Config.Type.STRING, "org");
 
     public static final SettingDef REG_MAIL_REPLY_TO = new SettingDef(
             "reg.mail.replyTo", Config.Type.STRING, "org");
@@ -492,7 +493,7 @@ public final class KnownSettings {
             "reg.notify.email", Config.Type.STRING, "facilitators");
 
     public static final SettingDef REG_NOTIFY_FROM = new SettingDef(
-            "reg.notify.from", Config.Type.STRING, "site");
+            "reg.notify.from", Config.Type.STRING, "org");
 
     public static final SettingDef ACCOUNT_NOTIFY_EMAIL = new SettingDef(
             "account.notify.email", Config.Type.STRING,
@@ -505,7 +506,7 @@ public final class KnownSettings {
             "tx.notify.email", Config.Type.STRING, "ken@visitqueenofpeace.com");
 
     public static final SettingDef TX_NOTIFY_FROM = new SettingDef(
-            "tx.notify.from", Config.Type.STRING, "site");
+            "tx.notify.from", Config.Type.STRING, "org");
 
     public static final SettingDef SUPPORT_MAIL_FROM = new SettingDef(
             "support.mail.from", Config.Type.STRING, "site");

@@ -270,7 +270,7 @@ public class ChatDigestSender {
                 ? Text.forLocale(locale, "mail.digest.subjectSelf", tripTitle(candidate, locale))
                 : Text.forLocale(locale, "mail.digest.subjectOther", tripTitle(candidate, locale),
                         EmailChatNotifier.nameOf(onBehalfOf, locale));
-        final SendEmailResponse response = mail.send(from(), to, null, replyTo(candidate), subject, body,
+        final SendEmailResponse response = mail.send(from(candidate), to, null, replyTo(candidate), subject, body,
                 AuditActor.system());
         if (response == null) {
             return false;
@@ -399,9 +399,10 @@ public class ChatDigestSender {
                 + "/trip/chat.jsf?trip=" + (tripId == null ? "" : tripId);
     }
 
-    private String from() {
+    /** Per message: in org mode the From is the trip's organization's sending address (the site's for none). */
+    private String from(final Candidate candidate) {
         return new org.paulsens.trip.action.MailAddressCommands(config)
-                .from(KnownSettings.CHAT_MAIL_FROM);
+                .tripFrom(KnownSettings.CHAT_MAIL_FROM, candidate == null ? null : candidate.trip());
     }
 
     /** Per candidate: in org mode the Reply-To is the digest trip's owning-org contact email. */

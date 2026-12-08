@@ -44,8 +44,8 @@ public class MailAddressCommandsTest {
 
         // From: 'site' (and a stray 'org') mean the full Site email; a literal passes through.
         assertEquals(mailAddr.from(KnownSettings.REG_MAIL_FROM), siteFrom, "reg from defaults to site");
-        assertEquals(mailAddr.from(KnownSettings.CHAT_MAIL_FROM),
-                KnownSettings.CHAT_MAIL_FROM.getDefaultValue(), "chat from stays its literal default");
+        assertEquals(mailAddr.from(KnownSettings.CHAT_MAIL_FROM), siteFrom,
+                "chat from defaults to the organization's address, which is the site's with no organization in hand");
 
         // Recipients: org resolves the trip's owning org, falling back to the bare site address.
         // (reg.notify.email defaults to 'facilitators'; with none assigned it falls back to org.)
@@ -271,7 +271,12 @@ public class MailAddressCommandsTest {
         assertTrue(mailAddr.modeOptions(slot(mailAddr, "reg.mail.replyTo")).get(0).get("label")
                 .contains("Organization email"));
         assertTrue(mailAddr.modeOptions(slot(mailAddr, "reg.mail.from")).get(0).get("label")
-                .contains("Site email"));
+                .contains("Organization sending address"));
+        final List<Map<String, String>> fromSlot = mailAddr.modeOptions(slot(mailAddr, "reg.mail.from"));
+        assertTrue(fromSlot.stream().anyMatch(option -> "org".equals(option.get("value"))),
+                "a From with a trip in hand offers the organization's sending address");
+        assertFalse(fromSlot.stream().anyMatch(option -> "facilitators".equals(option.get("value"))),
+                "facilitators are recipients, never a From");
         assertTrue(noOrg.get(0).get("label").contains("registration-notifications@"));
         // The config-handed constructor (the senders' path) resolves identically.
         assertEquals(new MailAddressCommands(new ConfigCommands()).siteBare(),

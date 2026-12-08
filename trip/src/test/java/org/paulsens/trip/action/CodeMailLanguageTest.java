@@ -96,7 +96,7 @@ public class CodeMailLanguageTest {
     private static String[] registrationNotice(final Person owner, final Trip trip, final String office) {
         final MailCommands mail = Mockito.mock(MailCommands.class);
         final MailAddressCommands addresses = Mockito.mock(MailAddressCommands.class);
-        Mockito.when(addresses.fromFor("reg.notify.from")).thenReturn("notify@example.org");
+        Mockito.when(addresses.tripFromFor("reg.notify.from", trip)).thenReturn("notify@example.org");
         Mockito.when(addresses.recipientFor("reg.notify.email", trip)).thenReturn(office);
         new RegistrationCommands(() -> TestCallers.person(owner.getId()), TripCommands::new, AuditCommands::new,
                 () -> mail, () -> addresses).sendRegistrationMail(trip, List.of(owner));

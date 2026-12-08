@@ -1403,7 +1403,7 @@ public class ExpenseCommands {
                 ? Text.forLocale(locale, "mail.expenseReport.subject", trip.getTitle())
                 : Text.forLocale(locale, "mail.expenseReport.subjectBy", trip.getTitle(), report.getSubmittedBy());
         final boolean sent = mailSource.get().sendWithAttachment(
-                new MailAddressCommands(configSource.get()).siteFrom(), treasurer, callerEmail(), subject,
+                new MailAddressCommands(configSource.get()).tripSender(trip), treasurer, callerEmail(), subject,
                 treasurerBody(trip, report, receiptsLeftOut, locale), ExpenseReportPdf.fileName(trip.getTitle()),
                 pdf, ExpenseReceipts.PDF, caller().auditActor());
         if (!sent) {

@@ -83,6 +83,23 @@ public class MailVerifiedDomainsTest {
     }
 
     @Test
+    public void singleVerifiedAddressesAreTheirOwnLowercasedMemo() {
+        Assert.assertEquals(MailCommands.siteVerifiedAddresses(), MailCommands.LOCAL_SENDING_ADDRESSES);
+        final SesClient ses = Mockito.mock(SesClient.class);
+        stubPages(ses, page(List.of("Parish@Gmail.Example", "pending@x.example"), null));
+        Mockito.when(ses.getIdentityVerificationAttributes(
+                        ArgumentMatchers.<Consumer<GetIdentityVerificationAttributesRequest.Builder>>any()))
+                .thenReturn(attributes(Map.of(
+                        "Parish@Gmail.Example", VerificationStatus.SUCCESS,
+                        "pending@x.example", VerificationStatus.PENDING)));
+        final MailCommands mail = new MailCommands(ses);
+        Assert.assertEquals(mail.verifiedSendingAddresses(), List.of("parish@gmail.example"));
+        Assert.assertEquals(mail.verifiedSendingAddresses(), List.of("parish@gmail.example"), "memoized");
+        Mockito.verify(ses, Mockito.times(1)).listIdentities(
+                ArgumentMatchers.<Consumer<ListIdentitiesRequest.Builder>>any());
+    }
+
+    @Test
     public void theHealthProbeAsksSesDirectlyAndLetsAFailureThrough() {
         final SesClient ses = Mockito.mock(SesClient.class);
         stubPages(ses, page(List.of(), null));

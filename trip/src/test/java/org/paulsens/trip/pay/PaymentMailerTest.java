@@ -150,14 +150,14 @@ public class PaymentMailerTest {
     @Test
     public void anUnsendableTripFromFallsBackToTheOrgDefaultFirst() throws IOException {
         final Organization acme = Organization.builder().name("Acme " + java.util.UUID.randomUUID()).build();
-        acme.getPaymentDefaults().setMailFrom("Acme <pay@unitetrip.com>");
+        acme.getPaymentDefaults().setMailFrom("Acme <pay@example.com>");
         assertTrue(DAO.getInstance().saveOrganization(acme));
         final Trip trip = trip();
         trip.setOrgId(acme.getId().getValue());
         final PaymentMailer mailer = new PaymentMailer(Mockito.mock(MailCommands.class), id -> null);
         final TripPaymentConfig stale = TripPaymentConfig.builder()
                 .mailFrom("CFPW <no-reply@centerforpeacewest.com>").build();
-        assertEquals(mailer.fromFor(trip, stale), "Acme <pay@unitetrip.com>", "the org's default, not the site's");
+        assertEquals(mailer.fromFor(trip, stale), "Acme <pay@example.com>", "the org's default, not the site's");
 
         acme.getPaymentDefaults().setMailFrom(null);
         acme.setMailDomains(List.of("unitetrip.com"));
