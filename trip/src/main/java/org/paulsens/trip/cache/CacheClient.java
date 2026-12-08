@@ -25,6 +25,13 @@ public interface CacheClient {
      */
     boolean putValue(String key, String value, Duration ttl);
 
+    /**
+     * Sets a single string value only when the key does not exist ({@code SET NX}), with the same {@code ttl} rules
+     * as {@link #putValue}. True only when this call created the key. The way to cache a "not found" answer: a plain
+     * set would overwrite a value a concurrent save wrote through after the database read that found nothing.
+     */
+    boolean putValueIfAbsent(String key, String value, Duration ttl);
+
     /** Removes a key of any type (value, hash, or set). */
     boolean removeKey(String key);
 

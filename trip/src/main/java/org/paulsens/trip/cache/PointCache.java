@@ -23,8 +23,8 @@ import lombok.extern.slf4j.Slf4j;
  * envelope prefix.</p>
  *
  * <p>Blocking since the virtual-threads port. Background reload with null removes the entry (out-of-band
- * deletes heal). Soft revalidate is read-triggered. {@link CacheKeys#GC_TTL} is hygiene only. Duplicate
- * refreshes are safe by design.</p>
+ * deletes heal), or, with {@code cacheMisses}, replaces it with an {@link AbsentMarker}. Soft revalidate is
+ * read-triggered. {@link CacheKeys#GC_TTL} is hygiene only. Duplicate refreshes are safe by design.</p>
  *
  * @param <V> The entity type.
  */
@@ -43,6 +43,18 @@ public class PointCache<V> {
     private final Function<String, V> deserializer;
     @Builder.Default
     private final Supplier<Long> clock = System::currentTimeMillis;
+    /**
+     * Whether a load that finds nothing is cached as an {@link AbsentMarker}. Off by default, and left off by the
+     * access-token cache, whose ids are whatever a caller presents: a marker per made-up token is junk a caller could
+     * fill the cache with. On, a marker serves "absent" until {@link #missTtl} and revalidates after
+     * {@link #missSoftTtl}, both far shorter than a value's TTLs.
+     */
+    @Builder.Default
+    private final boolean cacheMisses = false;
+    @Builder.Default
+    private final Duration missSoftTtl = CacheKeys.MISS_SOFT_TTL;
+    @Builder.Default
+    private final Duration missTtl = CacheKeys.MISS_GC_TTL;
     /** Injectable jitter source in [0,1) for tests; production uses {@link Revalidator#randomJitter()}. */
     @Builder.Default
     private final Supplier<Double> ttlJitter = Revalidator::randomJitter;
@@ -54,14 +66,22 @@ public class PointCache<V> {
         final Optional<String> cached = cache.getValue(key);
         if (cached.isPresent()) {
             final Envelope env = Envelope.decode(cached.get());
-            final V value = deserializer.apply(env.json());
+            if (env.json().isEmpty() && cacheMisses) {
+                maybeScheduleRefresh(id, key, cached.get(), env, loader, missRevalidator());
+                return Optional.empty();
+            }
+            final V value = env.json().isEmpty() ? null : deserializer.apply(env.json());
             if (value != null) {
-                maybeScheduleRefresh(id, key, cached.get(), env, loader);
+                maybeScheduleRefresh(id, key, cached.get(), env, loader, revalidator());
                 return Optional.of(value);
             }
         }
         final V value = loader.apply(id);
         if (value == null) {
+            if (cacheMisses) {
+                // NX: the load that found nothing may have raced a save whose write-through is already here.
+                cache.putValueIfAbsent(key, AbsentMarker.at(clock.get()), missTtl);
+            }
             return Optional.empty();
         }
         put(id, value);
@@ -69,8 +89,7 @@ public class PointCache<V> {
     }
 
     private void maybeScheduleRefresh(final String id, final String key, final String staleRaw,
-            final Envelope env, final Function<String, V> loader) {
-        final Revalidator revalidator = revalidator();
+            final Envelope env, final Function<String, V> loader, final Revalidator revalidator) {
         if (softRevalidate && revalidator.isSoftStale(env.loadedAt())) {
             revalidator.schedule(refreshing, id, key, "point",
                     () -> applyBackgroundLoad(id, key, staleRaw, loader.apply(id)));
@@ -113,7 +132,9 @@ public class PointCache<V> {
         if (now.isEmpty() || !now.get().equals(staleRaw)) {
             return;
         }
-        if (value == null) {
+        if (value == null && cacheMisses) {
+            cache.putValue(key, AbsentMarker.at(clock.get()), missTtl);
+        } else if (value == null) {
             remove(id);
         } else {
             put(id, value);
@@ -122,6 +143,10 @@ public class PointCache<V> {
 
     private Revalidator revalidator() {
         return new Revalidator(cache, softTtl, clock, ttlJitter);
+    }
+
+    private Revalidator missRevalidator() {
+        return new Revalidator(cache, missSoftTtl, clock, ttlJitter);
     }
 
     /**

@@ -11,6 +11,7 @@ import org.paulsens.trip.api.dto.MediaItemDto;
 import org.paulsens.trip.api.mapper.DiscoverTripMapper;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.util.CountingLoaders;
 import org.testng.Assert;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
@@ -18,7 +19,8 @@ import org.testng.annotations.Test;
 /**
  * {@link DiscoverIndex}: what the snapshot holds (only what {@code ListingScope.discoverable} admits), when it is
  * rebuilt (stale by the clock, or marked by a save), and that a failure never empties a list that was being
- * served. Loaders, clock and mapper are the test's own, so every rebuild is counted.
+ * served. Loaders, clock and mapper are the test's own, so every rebuild is counted, and the spawner only COLLECTS
+ * background rebuilds, so a test decides when one runs: one not yet run is a request that did not wait for it.
  */
 public class DiscoverIndexTest {
 
@@ -31,6 +33,10 @@ public class DiscoverIndexTest {
     private final List<Organization> orgs = new ArrayList<>();
     private final AtomicLong now = new AtomicLong(1_000_000L);
     private final AtomicInteger loads = new AtomicInteger();
+    /** How often the mapper was resolved: once per rebuild, on the thread that asks for the rebuild. */
+    private final AtomicInteger mappersResolved = new AtomicInteger();
+    /** Background rebuilds handed to the spawner and not yet run. */
+    private final List<Runnable> spawned = new ArrayList<>();
     private boolean loaderFails;
     private Runnable duringLoad;
     private DiscoverIndex index;
@@ -40,12 +46,25 @@ public class DiscoverIndexTest {
         trips.clear();
         orgs.clear();
         loads.set(0);
+        mappersResolved.set(0);
+        spawned.clear();
         loaderFails = false;
         duringLoad = null;
         orgs.add(org(ALLOWING, "Allowing Org", null));
         orgs.add(org(OPTED_OUT, "Quiet Org", Boolean.FALSE));
-        index = DiscoverIndex.over(this::loadTrips, () -> List.copyOf(orgs), () -> DiscoverIndexTest::plainDto,
-                () -> TODAY, now::get);
+        index = DiscoverIndex.over(this::loadTrips, () -> List.copyOf(orgs),
+                CountingLoaders.supplier(mappersResolved, () -> DiscoverIndexTest::plainDto),
+                () -> DiscoverIndexTest::noPhotos, () -> TODAY, now::get, spawned::add);
+    }
+
+    private static List<MediaItemDto> noPhotos(final String tripId) {
+        return List.of();
+    }
+
+    private void runSpawned() {
+        final List<Runnable> due = List.copyOf(spawned);
+        spawned.clear();
+        due.forEach(Runnable::run);
     }
 
     private List<Trip> loadTrips() {
@@ -234,10 +253,98 @@ public class DiscoverIndexTest {
         now.addAndGet(DiscoverIndex.REFRESH_INTERVAL.toMillis() - 1);
         Assert.assertEquals(listedIds(), List.of("first"), "still fresh: no read, the new trip is not seen yet");
         Assert.assertEquals(loads.get(), 1);
+        Assert.assertTrue(spawned.isEmpty());
 
         now.addAndGet(1);
-        Assert.assertEquals(listedIds(), List.of("first", "second"), "a minute old: rebuilt");
+        Assert.assertEquals(listedIds(), List.of("first"), "a minute old: answered at once from what is held");
+        Assert.assertEquals(loads.get(), 1, "the request did not rebuild");
+        Assert.assertEquals(spawned.size(), 1, "it started one background rebuild");
+        runSpawned();
         Assert.assertEquals(loads.get(), 2);
+        Assert.assertEquals(listedIds(), List.of("first", "second"), "the next request sees the rebuild");
+        Assert.assertTrue(spawned.isEmpty(), "which is fresh again");
+    }
+
+    /** After a quiet spell the first request must not be answered with what was listed before it. */
+    @Test
+    public void pastTheMaxAgeTheRebuildIsInline() {
+        trip("first", "First", ALLOWING, true, 30);
+        Assert.assertEquals(listedIds(), List.of("first"));
+        trip("second", "Second", ALLOWING, true, 40);
+
+        now.addAndGet(DiscoverIndex.MAX_STALE.toMillis());
+        Assert.assertEquals(listedIds(), List.of("first", "second"), "rebuilt on the request");
+        Assert.assertEquals(loads.get(), 2);
+        Assert.assertTrue(spawned.isEmpty(), "nothing left to the background");
+    }
+
+    @Test
+    public void concurrentStaleRequestsStartOneRebuild() {
+        trip("listed", "Listed", ALLOWING, true, 30);
+        index.current();
+        now.addAndGet(DiscoverIndex.REFRESH_INTERVAL.toMillis());
+        for (int i = 0; i < 5; i++) {
+            Assert.assertEquals(listedIds(), List.of("listed"));
+        }
+        Assert.assertEquals(spawned.size(), 1, "single-flight: one rebuild for every stale request meanwhile");
+        Assert.assertEquals(mappersResolved.get(), 2,
+                "the background rebuild's mapper was resolved by the request that started it, before it ran");
+        runSpawned();
+        Assert.assertEquals(loads.get(), 2);
+        Assert.assertEquals(mappersResolved.get(), 2, "and the rebuild used that one");
+    }
+
+    /** A failed background rebuild keeps the list, releases its guard, and retries in the background. */
+    @Test
+    public void aFailedBackgroundRebuildKeepsTheListAndRetriesLater() {
+        trip("listed", "Listed", ALLOWING, true, 30);
+        final String before = index.current().fingerprint();
+        now.addAndGet(DiscoverIndex.REFRESH_INTERVAL.toMillis());
+        loaderFails = true;
+        index.current();
+        runSpawned();
+        Assert.assertEquals(loads.get(), 2, "the background rebuild ran, into the outage");
+        Assert.assertEquals(listedIds(), List.of("listed"), "the list it was serving is kept");
+        Assert.assertEquals(index.current().fingerprint(), before);
+        Assert.assertTrue(spawned.isEmpty(), "quiet until the retry time");
+
+        loaderFails = false;
+        trip("second", "Second", ALLOWING, true, 40);
+        now.addAndGet(DiscoverIndex.FAILURE_RETRY.toMillis());
+        Assert.assertEquals(listedIds(), List.of("listed"), "the retry is a background one too");
+        Assert.assertEquals(spawned.size(), 1, "and the failed rebuild did not leave its guard set");
+        runSpawned();
+        Assert.assertEquals(listedIds(), List.of("listed", "second"), "healed at the retry");
+    }
+
+    @Test
+    public void aSpawnThatFailsIsPacedLikeAFailedRebuild() {
+        final AtomicInteger attempts = new AtomicInteger();
+        index = DiscoverIndex.over(this::loadTrips, () -> List.copyOf(orgs), () -> DiscoverIndexTest::plainDto,
+                () -> DiscoverIndexTest::noPhotos, () -> TODAY, now::get, task -> refuse(attempts));
+        trip("listed", "Listed", ALLOWING, true, 30);
+        Assert.assertEquals(listedIds(), List.of("listed"));
+        now.addAndGet(DiscoverIndex.REFRESH_INTERVAL.toMillis());
+        Assert.assertEquals(listedIds(), List.of("listed"), "served on");
+        Assert.assertEquals(listedIds(), List.of("listed"));
+        Assert.assertEquals(attempts.get(), 1, "not retried on every request");
+        now.addAndGet(DiscoverIndex.FAILURE_RETRY.toMillis());
+        Assert.assertEquals(listedIds(), List.of("listed"));
+        Assert.assertEquals(attempts.get(), 2, "retried at the failure pace: the guard was released");
+        Assert.assertEquals(loads.get(), 1);
+    }
+
+    private static void refuse(final AtomicInteger attempts) {
+        attempts.incrementAndGet();
+        throw new IllegalStateException("no thread for you");
+    }
+
+    @Test
+    public void aColdStartBuildsInline() {
+        trip("listed", "Listed", ALLOWING, true, 30);
+        Assert.assertEquals(listedIds(), List.of("listed"), "the first request already has the list");
+        Assert.assertEquals(loads.get(), 1);
+        Assert.assertTrue(spawned.isEmpty());
     }
 
     /** A save marks the snapshot stale and does nothing else: the next REQUEST pays for the rebuild. */
@@ -254,6 +361,67 @@ public class DiscoverIndexTest {
         Assert.assertEquals(loads.get(), 2);
         Assert.assertEquals(listedIds(), List.of());
         Assert.assertEquals(loads.get(), 2, "and that rebuild is fresh again");
+        Assert.assertTrue(spawned.isEmpty(), "an invalidation is never left to a background rebuild");
+    }
+
+    /**
+     * An invalidation is owed an INLINE rebuild even while a timed one is queued (that one may read from before the
+     * save), and the queued one, run late, must not put an older list back.
+     */
+    @Test
+    public void anInvalidationIsHonoredInlineEvenWithABackgroundRebuildQueued() {
+        final Trip trip = trip("listed", "Listed", ALLOWING, true, 30);
+        index.current();
+        now.addAndGet(DiscoverIndex.REFRESH_INTERVAL.toMillis());
+        Assert.assertEquals(listedIds(), List.of("listed"));
+        Assert.assertEquals(spawned.size(), 1, "a timed rebuild is queued");
+
+        trip.setOpenToPublic(false);
+        index.invalidate();
+        Assert.assertEquals(listedIds(), List.of(), "gone on the very next request");
+        Assert.assertEquals(loads.get(), 2);
+        final DiscoverIndex.Snapshot afterSave = index.current();
+
+        runSpawned();
+        Assert.assertEquals(loads.get(), 2, "the queued rebuild found a fresh snapshot and read nothing");
+        Assert.assertSame(index.current(), afterSave);
+    }
+
+    /** A save that lands while a BACKGROUND rebuild reads leaves its result stale: the next request reads again. */
+    @Test
+    public void aSaveDuringABackgroundRebuildIsHonoredInline() {
+        trip("listed", "Listed", ALLOWING, true, 30);
+        index.current();
+        now.addAndGet(DiscoverIndex.REFRESH_INTERVAL.toMillis());
+        index.current();
+        duringLoad = index::invalidate;
+        runSpawned();
+        duringLoad = null;
+        Assert.assertEquals(loads.get(), 2);
+        Assert.assertEquals(listedIds(), List.of("listed"));
+        Assert.assertEquals(loads.get(), 3, "the raced background result was not trusted");
+        Assert.assertTrue(spawned.isEmpty());
+    }
+
+    /** A background rebuild that fails after an invalidation landed mid-read must not swallow the invalidation. */
+    @Test
+    public void aFailedBackgroundRebuildDoesNotSwallowAnInvalidation() {
+        final Trip trip = trip("listed", "Listed", ALLOWING, true, 30);
+        index.current();
+        now.addAndGet(DiscoverIndex.REFRESH_INTERVAL.toMillis());
+        index.current();
+        trip.setOpenToPublic(false);
+        duringLoad = this::invalidateThenFail;
+        runSpawned();
+        duringLoad = null;
+        Assert.assertEquals(loads.get(), 2, "the background rebuild failed");
+        Assert.assertEquals(listedIds(), List.of(), "the next request rebuilt inline");
+        Assert.assertEquals(loads.get(), 3);
+    }
+
+    private void invalidateThenFail() {
+        index.invalidate();
+        throw new IllegalStateException("the cache went down mid-read");
     }
 
     @Test

@@ -43,6 +43,7 @@ public class FamilyDAO {
                 .cache(cacheClient)
                 .keyPrefix(CacheKeys.FAMILY_PREFIX)
                 .softRevalidate(CacheSupport.softRevalidateEnabled(cacheClient))
+                .cacheMisses(true)
                 .serializer(value -> rows.toJson(value))
                 .deserializer(json -> rows.parse(Family.class, json))
                 .build();

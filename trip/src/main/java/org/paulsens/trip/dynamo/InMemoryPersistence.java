@@ -91,7 +91,11 @@ public class InMemoryPersistence implements Persistence {
             Map.entry(CredentialsDAO.PASS_TABLE, new TableKeys(CredentialsDAO.EMAIL, null)),
             Map.entry(AuthTokenDAO.AUTH_TOKENS_TABLE, new TableKeys(AuthTokenDAO.SELECTOR, null)),
             Map.entry(AuthTokenDAO.LEGACY_REMEMBER_TABLE, new TableKeys(AuthTokenDAO.SELECTOR, null)),
-            Map.entry(PasskeyDAO.PASSKEY_TABLE, new TableKeys(PasskeyDAO.CREDENTIAL_ID, null)),
+            // Both of its GSIs are real too: every sign-in ceremony looks keys up through them, so a fake without
+            // them would leave local mode and the passkey webtest unable to sign anyone in.
+            Map.entry(PasskeyDAO.PASSKEY_TABLE, new TableKeys(PasskeyDAO.CREDENTIAL_ID, null, Map.of(
+                    PasskeyDAO.BY_USER, new TableKeys(PasskeyDAO.USER_ID, null),
+                    PasskeyDAO.BY_EMAIL, new TableKeys(PasskeyDAO.EMAIL, PasskeyDAO.RP_ID)))),
             // Families are written in local mode (FakeData seeds one, the family page edits them), and
             // their optimistic-version puts must be honestly rejectable here or the race is untestable.
             Map.entry(FamilyDAO.FAMILY_TABLE, new TableKeys("id", null)),
@@ -323,7 +327,7 @@ public class InMemoryPersistence implements Persistence {
                         .getOrDefault(pkValue, Map.of()).values())
                 : indexRows(query.tableName(), keys, pkValue);
 
-        applySkBounds(result, keys, values, expr);
+        applySkBounds(result, keys, values, names, expr);
 
         final Comparator<Map<String, AttributeValue>> bySk = Comparator.comparing(item -> sortKeyOf(item, keys));
         result.sort(Boolean.FALSE.equals(query.scanIndexForward()) ? bySk.reversed() : bySk);
@@ -409,7 +413,7 @@ public class InMemoryPersistence implements Persistence {
         // guessed at. A query carrying a range condition has several placeholders (the by-accommodation index
         // reads "accommodationId = :a AND stayEnd BETWEEN :lo AND :hi"), and "the first one" was only ever
         // right because every earlier query had exactly one.
-        final String named = pkPlaceholder(expr, names, keys);
+        final String named = placeholderFor(expr, names, keys.pk);
         if (named == null || values.get(named) == null) {
             // Loudly, like every other thing this fake cannot evaluate: a silent empty answer would be a
             // test that passes without exercising what it names.
@@ -419,8 +423,8 @@ public class InMemoryPersistence implements Persistence {
         return values.get(named).s();
     }
 
-    /** The {@code :placeholder} the key-condition equates the partition key to, aliased or not; else null. */
-    private static String pkPlaceholder(final String expr, final Map<String, String> names, final TableKeys keys) {
+    /** The {@code :placeholder} the key-condition equates {@code attribute} to, aliased or not; else null. */
+    private static String placeholderFor(final String expr, final Map<String, String> names, final String attribute) {
         if (expr == null) {
             return null;
         }
@@ -429,7 +433,7 @@ public class InMemoryPersistence implements Persistence {
         while (matcher.find()) {
             final String attr = matcher.group(1);
             final String resolved = attr.startsWith("#") ? names.get(attr) : attr;
-            if (keys.pk.equals(resolved)) {
+            if (attribute.equals(resolved)) {
                 return matcher.group(2);
             }
         }
@@ -440,9 +444,17 @@ public class InMemoryPersistence implements Persistence {
             final List<Map<String, AttributeValue>> result,
             final TableKeys keys,
             final Map<String, AttributeValue> values,
+            final Map<String, String> names,
             final String expr) {
         if (keys.sk == null || values == null || expr == null) {
             return;
+        }
+        // An exact sort key ("#e = :e AND #r = :r"). Until this was honored the whole partition came back, which
+        // would have made the passkey by-email lookup answer every domain's keys for one address.
+        final String skEquals = placeholderFor(expr, names, keys.sk);
+        if (skEquals != null && values.get(skEquals) != null) {
+            final String wanted = values.get(skEquals).s();
+            result.removeIf(item -> differs(item.get(keys.sk), wanted));
         }
         final AttributeValue before = values.get(":before");
         if (before != null) {
@@ -470,6 +482,11 @@ public class InMemoryPersistence implements Persistence {
     /** True when the row falls at or before an exclusive {@code :after} bound, so it must be dropped. */
     private static boolean atOrBefore(final AttributeValue sk, final String after) {
         return sk == null || sk.s() == null || sk.s().compareTo(after) <= 0;
+    }
+
+    /** True when the row's sort key is anything but exactly {@code wanted}. */
+    private static boolean differs(final AttributeValue sk, final String wanted) {
+        return sk == null || sk.s() == null || !sk.s().equals(wanted);
     }
 
     /** True when the row falls outside an inclusive {@code BETWEEN :lo AND :hi} bound. */

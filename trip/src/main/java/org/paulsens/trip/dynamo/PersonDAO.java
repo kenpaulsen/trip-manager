@@ -9,8 +9,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.StructuredTaskScope;
+import org.paulsens.trip.cache.AbsentMarker;
 import org.paulsens.trip.cache.CacheClient;
 import org.paulsens.trip.cache.CacheKeys;
 import org.paulsens.trip.cache.CacheSupport;
@@ -42,6 +44,8 @@ public class PersonDAO {
     private final CacheClient cacheClient;
     private final PointCache<Person> cache;
     private final SearchIndex searchIndex;
+    /** Single-flight for the background reloads of "no person has this email" markers. */
+    private final ConcurrentHashMap<String, Boolean> refreshingEmailMisses = new ConcurrentHashMap<>();
 
     protected PersonDAO(final ObjectMapper mapper, final Persistence persistence) {
         this(mapper, persistence, new InMemoryCacheClient());
@@ -56,6 +60,7 @@ public class PersonDAO {
                 .cache(cacheClient)
                 .keyPrefix(CacheKeys.PERSON_PREFIX)
                 .softRevalidate(CacheSupport.softRevalidateEnabled(cacheClient))
+                .cacheMisses(true)
                 .serializer(value -> rows.toJson(value))
                 .deserializer(json -> rows.parse(Person.class, json))
                 .build();
@@ -177,6 +182,7 @@ public class PersonDAO {
     public void clearCache() {
         cacheClient.clearNamespace(CacheKeys.PERSON_PREFIX);
         cacheClient.removeKey(CacheKeys.EMAIL_IDX);
+        cacheClient.clearNamespace(CacheKeys.EMAIL_MISS_PREFIX);
         searchIndex.invalidate();
     }
 
@@ -199,6 +205,7 @@ public class PersonDAO {
         }
         if (email != null && !deleted) {
             cacheClient.putHashField(CacheKeys.EMAIL_IDX, email, id);
+            cacheClient.removeKey(CacheKeys.EMAIL_MISS_PREFIX + email);
         }
     }
 
@@ -207,7 +214,35 @@ public class PersonDAO {
             final Optional<Person> person = cache.get(cachedId, this::loadPersonById);
             return emailStillMatches(person, lowEmail) ? person : queryEmailIndex(lowEmail);
         }
-        return queryEmailIndex(lowEmail);
+        return knownAbsent(lowEmail) ? Optional.empty() : queryEmailIndex(lowEmail);
+    }
+
+    /**
+     * Whether a cached "no person has this email" answers the lookup. A stale marker still answers; it is re-checked
+     * against the GSI in the background. Consulted only after the {@link CacheKeys#EMAIL_IDX} mapping missed, so a
+     * marker left behind by a lookup that raced a save never hides the saved person: the mapping is read first.
+     */
+    private boolean knownAbsent(final String lowEmail) {
+        final String key = CacheKeys.EMAIL_MISS_PREFIX + lowEmail;
+        final String raw = cacheClient.getValue(key).orElse(null);
+        if (!AbsentMarker.is(raw)) {
+            return false;
+        }
+        if (CacheSupport.softRevalidateEnabled(cacheClient)) {
+            AbsentMarker.refreshIfStale(cacheClient, refreshingEmailMisses, key, key, raw,
+                    () -> recheckEmailMiss(lowEmail, key, raw));
+        }
+        return true;
+    }
+
+    /** The background half of {@link #knownAbsent}: a hit maps the email and drops the marker, a miss restamps it. */
+    private void recheckEmailMiss(final String lowEmail, final String key, final String staleRaw) {
+        if (!staleRaw.equals(cacheClient.getValue(key).orElse(null))) {
+            return;
+        }
+        if (queryEmailIndex(lowEmail).isEmpty()) {
+            cacheClient.putValue(key, AbsentMarker.now(), CacheKeys.MISS_GC_TTL);
+        }
     }
 
     private static boolean emailStillMatches(final Optional<Person> person, final String lowEmail) {
@@ -229,11 +264,15 @@ public class PersonDAO {
 
     private Optional<Person> cacheEmailHit(final String lowEmail, final Optional<Person> person) {
         if (person.isEmpty()) {
+            // A save racing this query is harmless: the mapping it wrote is read before any marker (knownAbsent).
+            cacheClient.putValueIfAbsent(CacheKeys.EMAIL_MISS_PREFIX + lowEmail, AbsentMarker.now(),
+                    CacheKeys.MISS_GC_TTL);
             return person;
         }
         final String id = person.get().getId().getValue();
         cache.put(id, person.get());
         cacheClient.putHashField(CacheKeys.EMAIL_IDX, lowEmail, id);
+        cacheClient.removeKey(CacheKeys.EMAIL_MISS_PREFIX + lowEmail);
         return person;
     }
 

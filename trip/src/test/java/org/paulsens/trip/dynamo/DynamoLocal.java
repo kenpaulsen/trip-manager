@@ -140,6 +140,15 @@ public final class DynamoLocal {
             create(admin, "media", "id", null, null);
             create(admin, "pass", "email", null, null);
             create(admin, "chat_channels", "channelId", null, null);
+            create(admin, "passkeys", "credentialId", null, builder -> builder
+                    .attributeDefinitions(stringAttr("credentialId"), stringAttr("userId"), stringAttr("email"),
+                            stringAttr("rpId"))
+                    .globalSecondaryIndexes(
+                            allProjected("by-user", KeySchemaElement.builder()
+                                    .attributeName("userId").keyType(KeyType.HASH).build()),
+                            allProjected("by-email",
+                                    KeySchemaElement.builder().attributeName("email").keyType(KeyType.HASH).build(),
+                                    KeySchemaElement.builder().attributeName("rpId").keyType(KeyType.RANGE).build())));
 
             // Partition + sort key.
             create(admin, "registrations", "tripId", "userId", null);
@@ -195,6 +204,14 @@ public final class DynamoLocal {
         }
     }
 
+    private static GlobalSecondaryIndex allProjected(final String name, final KeySchemaElement... keys) {
+        return GlobalSecondaryIndex.builder()
+                .indexName(name)
+                .keySchema(keys)
+                .projection(Projection.builder().projectionType(ProjectionType.ALL).build())
+                .build();
+    }
+
     private static AttributeDefinition stringAttr(final String name) {
         return attr(name, ScalarAttributeType.S);
     }
@@ -206,7 +223,7 @@ public final class DynamoLocal {
     /** The tables this harness creates, for a test that wants to assert the list is complete. */
     public static List<String> tableNames() {
         return List.of("people", "trips", "trip_events", "privs", "config", "media", "pass", "chat_channels",
-                "registrations", "todo_items", "person_data", "transactions", "bindings", "chat_members",
+                "passkeys", "registrations", "todo_items", "person_data", "transactions", "bindings", "chat_members",
                 "chat_messages", "chat_reactions", "audit");
     }
 }

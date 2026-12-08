@@ -1,7 +1,10 @@
 package org.paulsens.trip.security;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import org.testng.annotations.Test;
 
@@ -34,6 +37,168 @@ public class ProcessorSecretsTest {
             }
             json.set(value);
         }
+    }
+
+    /** Background reads handed to the spawner and not yet run: a test decides when one runs. */
+    private final List<Runnable> spawned = new ArrayList<>();
+    private final AtomicLong now = new AtomicLong(1_000_000L);
+
+    private ProcessorSecrets heldBack(final FakeStore store) {
+        spawned.clear();
+        now.set(1_000_000L);
+        return new ProcessorSecrets(store, now::get, spawned::add);
+    }
+
+    private void runSpawned() {
+        final List<Runnable> due = List.copyOf(spawned);
+        spawned.clear();
+        due.forEach(Runnable::run);
+    }
+
+    private void age() {
+        now.addAndGet(ProcessorSecrets.CACHE_TTL_MILLIS);
+    }
+
+    @Test
+    public void aColdReadIsInline() {
+        final FakeStore store = new FakeStore();
+        store.json.set("{\"cfg\":{\"clientSecret\":\"s\"}}");
+        final ProcessorSecrets secrets = heldBack(store);
+        assertEquals(secrets.get("cfg").get("clientSecret"), "s", "the first read has the values");
+        assertEquals(store.reads.get(), 1);
+        assertTrue(spawned.isEmpty());
+    }
+
+    /** Stale-while-revalidate: the stale read does not wait, and a read after the refresh sees the new values. */
+    @Test
+    public void aStaleReadServesTheOldValuesAndALaterReadSeesTheRefresh() {
+        final FakeStore store = new FakeStore();
+        store.json.set("{\"cfg\":{\"clientSecret\":\"old\"}}");
+        final ProcessorSecrets secrets = heldBack(store);
+        secrets.get("cfg");
+        store.json.set("{\"cfg\":{\"clientSecret\":\"rotated\"}}");
+        age();
+        assertEquals(secrets.get("cfg").get("clientSecret"), "old", "answered from the cache at once");
+        assertEquals(store.reads.get(), 1, "the request did not read the store");
+        assertEquals(spawned.size(), 1);
+        runSpawned();
+        assertEquals(secrets.get("cfg").get("clientSecret"), "rotated");
+        assertEquals(store.reads.get(), 2);
+    }
+
+    @Test
+    public void concurrentStaleReadsStartOneRefresh() {
+        final FakeStore store = new FakeStore();
+        final ProcessorSecrets secrets = heldBack(store);
+        secrets.get("cfg");
+        age();
+        for (int i = 0; i < 5; i++) {
+            secrets.get("cfg");
+        }
+        assertEquals(spawned.size(), 1, "single-flight: one background read for every stale read meanwhile");
+    }
+
+    @Test
+    public void aFailedBackgroundRefreshKeepsTheValuesAndALaterStaleReadRetries() {
+        final FakeStore store = new FakeStore();
+        store.json.set("{\"cfg\":{\"clientSecret\":\"keep\"}}");
+        final ProcessorSecrets secrets = heldBack(store);
+        secrets.get("cfg");
+        store.failReads = true;
+        age();
+        secrets.get("cfg");
+        runSpawned();
+        assertEquals(store.reads.get(), 2, "the background read ran, into the outage");
+        assertEquals(secrets.get("cfg").get("clientSecret"), "keep");
+        assertTrue(spawned.isEmpty(), "quiet until the TTL passes again");
+
+        store.failReads = false;
+        store.json.set("{\"cfg\":{\"clientSecret\":\"healed\"}}");
+        age();
+        assertEquals(secrets.get("cfg").get("clientSecret"), "keep");
+        assertEquals(spawned.size(), 1, "retried in the background");
+        runSpawned();
+        assertEquals(secrets.get("cfg").get("clientSecret"), "healed");
+    }
+
+    /** Never read successfully: the retry is inline too (an empty map is no answer), at the TTL's pace. */
+    @Test
+    public void aFailedColdReadRetriesInlineAtTheTtl() {
+        final FakeStore store = new FakeStore();
+        store.json.set("{\"cfg\":{\"clientSecret\":\"s\"}}");
+        store.failReads = true;
+        final ProcessorSecrets secrets = heldBack(store);
+        assertTrue(secrets.get("cfg").isEmpty());
+        assertTrue(secrets.get("cfg").isEmpty());
+        assertEquals(store.reads.get(), 1, "a store that is down is not read once per caller");
+        store.failReads = false;
+        age();
+        assertEquals(secrets.get("cfg").get("clientSecret"), "s", "the retry ran inline");
+        assertTrue(spawned.isEmpty());
+    }
+
+    /** A successful write is a load: later reads go stale and refresh in the background like any other. */
+    @Test
+    public void aWriteCountsAsALoad() {
+        final FakeStore store = new FakeStore();
+        final ProcessorSecrets secrets = heldBack(store);
+        assertTrue(secrets.put("cfg", Map.of("clientSecret", "x")));
+        age();
+        assertEquals(secrets.get("cfg").get("clientSecret"), "x");
+        assertEquals(spawned.size(), 1, "stale after a write: refreshed in the background, not inline");
+        runSpawned();
+        assertEquals(secrets.get("cfg").get("clientSecret"), "x", "the refresh read back what was written");
+    }
+
+    /** A rotation by hand must reach the first payment after a quiet spell: past the max age, the read is inline. */
+    @Test
+    public void pastTheMaxAgeTheReadIsInline() {
+        final FakeStore store = new FakeStore();
+        store.json.set("{\"cfg\":{\"clientSecret\":\"old\"}}");
+        final ProcessorSecrets secrets = heldBack(store);
+        secrets.get("cfg");
+        store.json.set("{\"cfg\":{\"clientSecret\":\"rotated\"}}");
+        now.addAndGet(ProcessorSecrets.MAX_STALE_MILLIS);
+        assertEquals(secrets.get("cfg").get("clientSecret"), "rotated", "read on the caller's thread");
+        assertTrue(spawned.isEmpty());
+    }
+
+    /** Too old and the store is down: the old values still serve, and the store is not read once per caller. */
+    @Test
+    public void pastTheMaxAgeAFailedReadKeepsTheValuesAtTheTtlsPace() {
+        final FakeStore store = new FakeStore();
+        store.json.set("{\"cfg\":{\"clientSecret\":\"keep\"}}");
+        final ProcessorSecrets secrets = heldBack(store);
+        secrets.get("cfg");
+        store.failReads = true;
+        now.addAndGet(ProcessorSecrets.MAX_STALE_MILLIS);
+        assertEquals(secrets.get("cfg").get("clientSecret"), "keep");
+        assertEquals(secrets.get("cfg").get("clientSecret"), "keep");
+        assertEquals(store.reads.get(), 2, "one inline attempt, not one per caller");
+        store.failReads = false;
+        store.json.set("{\"cfg\":{\"clientSecret\":\"healed\"}}");
+        age();
+        assertEquals(secrets.get("cfg").get("clientSecret"), "healed", "retried inline at the TTL");
+    }
+
+    @Test
+    public void aSpawnThatFailsIsRetriedAtTheTtl() {
+        final FakeStore store = new FakeStore();
+        final AtomicInteger attempts = new AtomicInteger();
+        final ProcessorSecrets secrets = new ProcessorSecrets(store, now::get, task -> refuse(attempts));
+        secrets.get("cfg");
+        age();
+        secrets.get("cfg");
+        secrets.get("cfg");
+        assertEquals(attempts.get(), 1, "the stamp moved, so it is not retried on every read");
+        age();
+        secrets.get("cfg");
+        assertEquals(attempts.get(), 2);
+    }
+
+    private static void refuse(final AtomicInteger attempts) {
+        attempts.incrementAndGet();
+        throw new IllegalStateException("no thread for you");
     }
 
     @Test

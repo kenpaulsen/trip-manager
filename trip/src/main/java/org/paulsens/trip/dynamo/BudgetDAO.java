@@ -44,6 +44,7 @@ public class BudgetDAO {
                 .cache(cacheClient)
                 .keyPrefix(CacheKeys.BUDGET_PREFIX)
                 .softRevalidate(CacheSupport.softRevalidateEnabled(cacheClient))
+                .cacheMisses(true)
                 .serializer(value -> rows.toJson(value))
                 .deserializer(json -> rows.parse(TripBudget.class, json))
                 .build();

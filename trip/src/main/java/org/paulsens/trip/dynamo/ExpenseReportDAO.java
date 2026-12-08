@@ -43,6 +43,7 @@ public class ExpenseReportDAO {
                 .cache(cacheClient)
                 .keyPrefix(CacheKeys.EXPENSE_PREFIX)
                 .softRevalidate(CacheSupport.softRevalidateEnabled(cacheClient))
+                .cacheMisses(true)
                 .serializer(value -> rows.toJson(value))
                 .deserializer(json -> rows.parse(TripExpenseReport.class, json))
                 .build();

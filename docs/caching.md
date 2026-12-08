@@ -39,7 +39,9 @@ subscribed at startup by `web/CacheInvalidationListener`, declared in the live `
 `TripBootstrapListener`). Scopes are `DAO.CacheScope` names -- scopes, not raw prefixes, so key-layout
 knowledge (person ⇒ `t1:person:` + `t1:email` + the search index) stays out of shell scripts. Trip budgets
 (`t1:budget:{tripId}`, one `PointCache` entry per trip, `docs/budget.md`) are the `BUDGET` scope, and trip
-expense reports (`t1:expense:{tripId}`, the same shape, `docs/expense-report.md`) the `EXPENSE` scope.
+expense reports (`t1:expense:{tripId}`, the same shape, `docs/expense-report.md`) the `EXPENSE` scope. The `WAIVER`
+scope clears an organization's documents (`t1:waiver:{orgId}`) and every trip's signatures
+(`t1:waiver_accept:{tripId}`, a `PartitionCache` per trip, `docs/waivers.md`).
 
 **Tier 2 (backstop): soft-TTL revalidation.** Every cached value knows when it was loaded:
 `PointCache` stores an envelope `"<epochMillis>|<json>"`, `PartitionCache` an in-hash `__loaded_at__`
@@ -85,7 +87,8 @@ Two things the compare alone gets wrong, and what covers each:
   accommodations) therefore ask for a strongly consistent scan, through the one `JsonRows.scanAll`, which fixes
   `consistentRead(true)` so that no loader can leave it out; these are small tables scanned once per soft
   TTL, so twice the read units is nothing. `PartitionCache`'s per-partition queries are still eventually
-  consistent.
+  consistent, except the waiver signatures' (`WaiverDAO`): a signature hidden by a reload would refuse that
+  traveler's registration until the next soft TTL, so that one loader queries strongly consistently.
 
 **A lost version check refreshes the cached row (2026-11).** The versioned DAOs (family, budget, expense
 report, organization, payment processor config, waiver document, the five lodging rows) answer a
@@ -97,6 +100,56 @@ rethrowing: it re-reads the stored row and puts it into the cache. A reload, nev
 mode the cache is the store. The re-read is a STRONGLY CONSISTENT `GetItem`, made inside the helper so no DAO
 can leave it out: the winner has usually just written the new version through to this cache, and a default
 read landing on a replica that has not caught up would replace it with the version that lost.
+
+**"Not found" is cached too (2026-12-07).** A row that does not exist used to cost a DynamoDB read on every
+lookup: a trip with no budget on every budget read, an implicit chat member (family, trip viewer, a site admin who
+never posted) on every poll, a mail recipient outside the site on every send. Such an answer is now an
+`AbsentMarker`, `"<epochMillis>|"` (the `PointCache` envelope with no JSON after the bar), in two places:
+
+- `PointCache` with `cacheMisses(true)`: person, trip, trip event, family, budget, expense report and chat channel.
+  Not the access-token cache: its ids are whatever a caller presents, and a marker per made-up token is junk.
+- `t1:email:miss:{email}`, one string key per address no person has. Keys, not fields of `t1:email`, because
+  only a key can expire, and the addresses come from anyone.
+
+A marker is written only with `putValueIfAbsent` (`SET NX`): the read that
+found nothing may have raced a save, and a plain set would overwrite that save's write-through and hide the new
+row. Every save overwrites a marker the way it overwrites a value. A marker is stale after `MISS_SOFT_TTL` (5m,
+not 6h: it is wrong only when a write-through failed or a script wrote the row) and is then still served while a
+background reload replaces it, under the same gates and compare-before-write as any other reload. It expires after
+`MISS_GC_TTL` (1h) unless reads keep re-stamping it, which bounds markers for junk ids. The email markers are read
+only after the `t1:email` mapping misses, so a marker a racing lookup planted never hides a mapped person.
+
+Chat memberships need no marker: they are a `PartitionCache` per channel (`chat:v1:members:{channelId}`, field =
+person id), and a LOADED partition answers "no row" for anyone it does not hold, as every partition cache does. The
+same load serves the roster that every trip-chat send lists (`ChatNotifications`), the roster page, support chat and
+the daily digest, which each queried the table before. Saves write through, and `purgeChannel` drops the partition.
+A row written outside the DAO shows up at the 6h soft TTL, not a marker's 5m. A guest's channel ids ("My Chats", the
+`person:{personId}` reverse rows) are an `AdjacencyCache` (`chat:v1:guestch:{personId}:c`), written through by
+`addGuestChannel` and `removeGuestChannel`. Both loaders query with `consistentRead(true)`: these rows authorize
+(REMOVED, guest, muted), a load overlays its row onto any field unchanged since its snapshot, and an adjacency load
+removes whatever it held that the load does not return, even on a first load. Twice the read units, on a cold or
+soft-stale load only.
+
+Only a definite "no such row" becomes a marker (or an empty loaded partition). A loader lets a store failure
+PROPAGATE (`JsonRows.get`), and a fail-open catch sits outside the cache (`ChatDAO.getChannel`, `getMembership`):
+caught inside, an outage would be remembered as
+"absent". A row that exists but cannot be parsed reads as absent either way, and is cached as such; a repair
+script clears its scope as usual.
+
+*Rolling back* past this change: an older build reads a `PointCache` marker as an unparseable value (an ERROR log
+and a load per read, until the marker's 1h expiry). The hot buffer's
+`~watermark` entry is safe on an older build: it parses as message 0 there, and every read it would answer is one
+the watermark vouches for.
+
+*Deploying the chat partition caches* (and rolling back): the old membership hashes (`chat:v1:mem:*`, which held
+marker fields and partial rows) are no longer read or written by this build: they are dead and can be deleted any
+time. An older build reads and writes only those, and this one only `chat:v1:members:*` and `chat:v1:guestch:*`, so a
+membership or guest row one build saves during the blue/green overlap (or while rolled back) reaches the table but not
+the other build's cache, until the 6h soft TTL. Once traffic has shifted, and again after rolling forward from a
+rollback, clear the `CHAT_MEMBERS` scope (or "Clear caches" on admin Settings, which includes it: these two prefixes
+are pure copies of `chat_members`, unlike the buffers, drafts and cursors elsewhere under `chat:`, which no clear
+touches). The next read reloads each from the table. After a rollback, delete `chat:v1:mem:*` by hand, which the older
+build would otherwise serve as it stood at the deploy: no scope covers the retired keys.
 
 **Tier 3 (hygiene): `GC_TTL`** (7 days) bounds abandoned keys. Never the coherence mechanism.
 
@@ -233,6 +286,25 @@ Not everything in Valkey is a cache of DynamoDB: `chat:v1:`, `push:v1:`, `auth:v
 metrics (`metrics:v1:`, `docs/metrics.md`) live outside `t1:` on purpose, so `DAO.clearAllCaches()` (which clears
 `t1:` only) never touches them. The metrics are the store of record for their week of numbers, written once a
 minute on the background lane; a cache clear is one of the moments they exist to show.
+
+**The chat hot buffer answers history and reaction windows too (2026-12-07).** The per-channel log
+(`chat:v1:log:{channelId}`, message ids scored by millisecond, plus the one `~watermark` entry) and its body hash
+hold every message at or above the log's lowest entry. Besides the poll, two reads now trust that, in `ChatDAO`:
+
+- A history page (the chat's first load and "load older", `getMessagesBefore`; also `rawMessagesBefore`) is
+  served from the buffer when one reverse scored read below `before` finds `limit` messages, or reaches the
+  watermark at 0: the buffer then holds the whole channel, so a short page is the true end of history.
+- The reaction-window refetch every client makes after a reaction bump (`summariesForWindow`) is served when the
+  log's lowest entry is at or below the window's oldest id. Its summaries come from the same `rsum` hash a page
+  uses, already folded with photo reactions; only the messages with reactions are returned ("absent = none").
+
+Each read takes its proof and its page from ONE log read, so a write's trim cannot fall between them. A missing
+body, an id not in the canonical 13-digit form (DynamoDB orders ids as text, the log by number), or a range the
+buffer does not cover goes to DynamoDB exactly as before, and neither read refills the buffer. The cost: the
+window refetch, which used to read DynamoDB every time, is now only as fresh as `rsum` invalidation
+(`afterReactionWritten`, `rollupToParent`). An `rsum` rebuild is NOT a compare-and-set like the reloads above:
+`cacheSummaries` overwrites, so a rebuild racing a second reaction on the same message can store the summary
+from before it, and that is served until a miss on a page or window holding the message rebuilds the range.
 
 ## Invalidating from a script
 

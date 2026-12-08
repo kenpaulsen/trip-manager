@@ -3,7 +3,7 @@
 # soft-TTL poll heals it. Source this file, then call `trip_invalidate_cache <scope>` after a live run.
 #
 # Scopes are DAO.CacheScope names (case-insensitive): person, family, trip, trip_event, reg, tx, todo,
-# pdv, priv, config, media, template, content, org, binding, all.
+# pdv, priv, config, media, template, content, org, binding, lodging, budget, expense, waiver, chat_members, all.
 #
 # Opt-in and BEST-EFFORT by design: it needs TRIP_APP_URL (e.g. https://example.org) plus an admin login
 # (TRIP_ADMIN_EMAIL; password from TRIP_ADMIN_PASSWORD or an interactive prompt, never echoed or stored

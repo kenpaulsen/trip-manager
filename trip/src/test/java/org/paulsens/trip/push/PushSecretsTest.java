@@ -6,7 +6,11 @@ import java.nio.file.Path;
 import java.security.KeyPair;
 import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.ECPublicKey;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import org.mockito.Mockito;
 import org.paulsens.trip.security.SecretsManagerReader;
 import org.testng.Assert;
@@ -167,6 +171,114 @@ public class PushSecretsTest {
         Assert.assertTrue(failing.apns().isEmpty(), "nothing cached yet, nothing served");
         Assert.assertFalse(failing.isConfigured());
         Assert.assertTrue(new PushSecrets(null).apns().isEmpty());
+    }
+
+    /** Background reads handed to the spawner and not yet run: a test decides when one runs. */
+    private final List<Runnable> spawned = new ArrayList<>();
+    private final AtomicLong now = new AtomicLong(1_000_000L);
+    private final AtomicReference<String> secret = new AtomicReference<>();
+    /** This section's own count: {@code reads} belongs to the older test above, which expects it untouched. */
+    private final AtomicInteger storeReads = new AtomicInteger();
+    private boolean storeDown;
+
+    private String fakeStore() {
+        storeReads.incrementAndGet();
+        if (storeDown) {
+            throw new IllegalStateException("secrets manager down");
+        }
+        return secret.get();
+    }
+
+    private PushSecrets heldBack(final String json) {
+        spawned.clear();
+        storeReads.set(0);
+        storeDown = false;
+        secret.set(json);
+        return new PushSecrets(this::fakeStore, now::get, spawned::add);
+    }
+
+    private void runSpawned() {
+        final List<Runnable> due = List.copyOf(spawned);
+        spawned.clear();
+        due.forEach(Runnable::run);
+    }
+
+    private void age() {
+        now.addAndGet(PushSecrets.CACHE_TTL_MILLIS);
+    }
+
+    /** Stale-while-revalidate: the stale read does not wait, and a read after the refresh sees the new keys. */
+    @Test
+    public void aStaleReadServesTheOldKeysAndALaterReadSeesTheRefresh() {
+        final PushSecrets secrets = heldBack(json(true, false));
+        Assert.assertTrue(secrets.apns().isPresent(), "the cold read is inline");
+        Assert.assertEquals(storeReads.get(), 1);
+        Assert.assertTrue(spawned.isEmpty());
+
+        secret.set(json(true, true));
+        age();
+        Assert.assertTrue(secrets.vapid().isEmpty(), "answered from the cache at once");
+        Assert.assertTrue(secrets.vapid().isEmpty());
+        Assert.assertEquals(storeReads.get(), 1, "the requests did not read the store");
+        Assert.assertEquals(spawned.size(), 1, "single-flight: one background read");
+        runSpawned();
+        Assert.assertTrue(secrets.vapid().isPresent(), "the rotation is seen after the refresh");
+    }
+
+    @Test
+    public void aFailedBackgroundRefreshKeepsTheKeysAndALaterStaleReadRetries() {
+        final PushSecrets secrets = heldBack(json(true, false));
+        secrets.apns();
+        storeDown = true;
+        age();
+        secrets.apns();
+        runSpawned();
+        Assert.assertEquals(storeReads.get(), 2, "the background read ran, into the outage");
+        Assert.assertTrue(secrets.apns().isPresent(), "the last keys are kept");
+        Assert.assertTrue(spawned.isEmpty(), "quiet until the TTL passes again");
+
+        storeDown = false;
+        secret.set(json(true, true));
+        age();
+        Assert.assertTrue(secrets.vapid().isEmpty());
+        Assert.assertEquals(spawned.size(), 1, "retried in the background");
+        runSpawned();
+        Assert.assertTrue(secrets.vapid().isPresent());
+    }
+
+    /** Never read successfully: the retry is inline too (no keys is no answer), at the TTL's pace. */
+    @Test
+    public void aFailedColdReadRetriesInlineAtTheTtl() {
+        final PushSecrets secrets = heldBack(json(true, false));
+        storeDown = true;
+        Assert.assertFalse(secrets.isConfigured());
+        Assert.assertEquals(storeReads.get(), 1, "three lookups, one read: a down store is not read once per caller");
+        storeDown = false;
+        age();
+        Assert.assertTrue(secrets.apns().isPresent(), "the retry ran inline");
+        Assert.assertTrue(spawned.isEmpty());
+    }
+
+    @Test
+    public void aSpawnThatFailsIsRetriedAtTheTtl() {
+        final AtomicInteger attempts = new AtomicInteger();
+        storeReads.set(0);
+        secret.set(json(true, false));
+        storeDown = false;
+        final PushSecrets secrets = new PushSecrets(this::fakeStore, now::get, task -> refuse(attempts));
+        secrets.apns();
+        age();
+        Assert.assertTrue(secrets.apns().isPresent(), "served on");
+        secrets.apns();
+        Assert.assertEquals(attempts.get(), 1, "the stamp moved, so it is not retried on every read");
+        age();
+        secrets.apns();
+        Assert.assertEquals(attempts.get(), 2);
+    }
+
+    private static void refuse(final AtomicInteger attempts) {
+        attempts.incrementAndGet();
+        throw new IllegalStateException("no thread for you");
     }
 
     @Test

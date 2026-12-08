@@ -8,6 +8,7 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -468,7 +469,8 @@ public final class DAO {
 
     // Waivers (see WaiverDAO): an org's documents (versioned conditional put, every published text inline;
     // throws ConditionalCheckFailedException on a lost race and IllegalArgumentException over the item cap)
-    // and the write-once, uncached acceptances -- which is why those reads take no Cached flag.
+    // and the write-once acceptances, cached per trip. Those reads take no Cached flag on purpose: unbound, they
+    // read the shared cache and never the near-cache heap, because they decide whether somebody may register.
     public Boolean saveWaiverDocument(final WaiverDocument doc) throws IOException {
         return waiverDao.saveDocument(doc);
     }
@@ -1107,7 +1109,7 @@ public final class DAO {
      */
     public enum CacheScope {
         PERSON, FAMILY, TRIP, TRIP_EVENT, REG, TX, TODO, PDV, PRIV, CONFIG, MEDIA, TEMPLATE, CONTENT,
-        ORG, BINDING, LODGING, BUDGET, EXPENSE, WAIVER, ALL
+        ORG, BINDING, LODGING, BUDGET, EXPENSE, WAIVER, CHAT_MEMBERS, ALL
     }
 
     /**
@@ -1160,9 +1162,28 @@ public final class DAO {
             case LODGING -> clearLodgingScope();
             case BUDGET -> clearPrefix(CacheKeys.BUDGET_PREFIX);
             case EXPENSE -> clearPrefix(CacheKeys.EXPENSE_PREFIX);
-            case WAIVER -> clearPrefix(CacheKeys.WAIVER_PREFIX);
-            case ALL -> clearPrefix(CacheKeys.FORMAT_VERSION);
+            case WAIVER -> clearWaiverScope();
+            case CHAT_MEMBERS -> clearChatMembersScope();
+            case ALL -> clearAllScope();
         };
+    }
+
+    /**
+     * The chat membership and guest-channel caches live under {@code chat:} (with the rest of chat), not {@code t1:},
+     * but unlike the buffers, drafts and cursors there they are plain caches of {@code chat_members}: safe to drop,
+     * and dropping them is the post-deploy step for rows an old task saved during a blue/green overlap.
+     */
+    private List<String> clearChatMembersScope() {
+        cacheClient.clearNamespace(CacheKeys.CHAT_MEMBERS_PREFIX);
+        cacheClient.clearNamespace(CacheKeys.CHAT_GUEST_CHANNELS_PREFIX);
+        return List.of(CacheKeys.CHAT_MEMBERS_PREFIX, CacheKeys.CHAT_GUEST_CHANNELS_PREFIX);
+    }
+
+    /** "Clear caches": the data namespace, plus the chat caches that are pure copies of the table. */
+    private List<String> clearAllScope() {
+        final List<String> prefixes = new ArrayList<>(clearPrefix(CacheKeys.FORMAT_VERSION));
+        prefixes.addAll(clearChatMembersScope());
+        return prefixes;
     }
 
     private List<String> clearPrefix(final String prefix) {
@@ -1252,6 +1273,13 @@ public final class DAO {
         cacheClient.clearNamespace(CacheKeys.LODGING_PLAN_PREFIX);
         return List.of(CacheKeys.LODGING_ACC_PREFIX, CacheKeys.LODGING_ACC_LOADED, CacheKeys.LODGING_OFFER_PREFIX,
                 CacheKeys.LODGING_RES_PREFIX, CacheKeys.LODGING_BLOCK_PREFIX, CacheKeys.LODGING_PLAN_PREFIX);
+    }
+
+    /** An organization's documents and every trip's signatures. */
+    private List<String> clearWaiverScope() {
+        cacheClient.clearNamespace(CacheKeys.WAIVER_PREFIX);
+        cacheClient.clearNamespace(CacheKeys.WAIVER_ACCEPT_PREFIX);
+        return List.of(CacheKeys.WAIVER_PREFIX, CacheKeys.WAIVER_ACCEPT_PREFIX);
     }
 
     private List<String> clearBindingScope() {

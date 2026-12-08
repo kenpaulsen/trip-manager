@@ -119,6 +119,7 @@ public class NearCacheClientTest {
         final NearCacheClient near = near(counting, new AtomicLong(START));
         final List<Runnable> writes = List.of(
                 () -> near.putValue(KEY, "w", null),
+                () -> near.putValueIfAbsent(KEY, "w", null),
                 () -> near.removeKey(KEY),
                 () -> near.putHashField(KEY, "f", "w"),
                 () -> near.putHashFields(KEY, Map.of("f", "w")),

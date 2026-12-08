@@ -65,8 +65,12 @@ public final class CacheKeys {
     public static final String EXPENSE_PREFIX = FORMAT_VERSION + "expense:";
 
     // An organization's waiver documents: one partition hash per org (WAIVER_PREFIX + {orgId}), field = the
-    // document id. The signatures (waiver_acceptances) are deliberately never cached.
+    // document id. The signatures are WAIVER_ACCEPT_PREFIX, below.
     public static final String WAIVER_PREFIX = FORMAT_VERSION + "waiver:";
+    // A trip's waiver signatures (waiver_acceptances): one partition hash per trip (WAIVER_ACCEPT_PREFIX +
+    // {tripId}), field = the row's sort key. Its own prefix, not nested under WAIVER_PREFIX, whose keyspace is
+    // WAIVER_PREFIX + orgId. Both are the WAIVER cache scope.
+    public static final String WAIVER_ACCEPT_PREFIX = FORMAT_VERSION + "waiver_accept:";
 
     // Organizations: the whole (small) table in ONE hash, like config/media -- org lists render on ordinary
     // admin pages and pickers, so a read must be one HGETALL. Membership rows are a per-org partition hash
@@ -94,6 +98,14 @@ public final class CacheKeys {
     // Email lookup hash: field = lowercased email, value = personId. Lazy cache in front of the email-index GSI
     // (and the authoritative store in local mode, where every save goes through write-through).
     public static final String EMAIL_IDX = FORMAT_VERSION + "email";
+    /**
+     * "No person has this email": one {@link AbsentMarker} string key per lowercased address, so a lookup of an
+     * address nobody uses (a mail recipient outside the site, a sign-in typo) stops querying the GSI every time.
+     * Separate keys rather than fields of {@link #EMAIL_IDX}, because only a key can expire: addresses come from
+     * anyone, and a hash field would keep every one of them forever. Under {@link #EMAIL_IDX}'s prefix, so the
+     * PERSON scope's near-cache drop covers it.
+     */
+    public static final String EMAIL_MISS_PREFIX = EMAIL_IDX + ":miss:";
 
     // People search index: one lexicographic sorted set of "token|personId" entries per 2-character partition
     // ("<key>:<partition>") plus a "<key>:parts" hash of per-partition load stamps. See SearchIndex. ":v2" was
@@ -201,9 +213,19 @@ public final class CacheKeys {
         return CHAT_CHANNEL_META_PREFIX + channelId;
     }
 
-    public static String chatMembersKey(final String channelId) {
-        return CHAT_FORMAT_VERSION + "mem:" + channelId;
-    }
+    /**
+     * Membership rows: one {@code PartitionCache} hash per channel (append the channelId), field = personId. A loaded
+     * hash answers "no row" for anyone not in it, so an implicit member (family, trip viewer, a site admin who never
+     * posted) costs no DynamoDB read. A NEW prefix, not the retired {@code chat:v1:mem:} hash: that one holds
+     * "absent" marker fields and partial rows with no loaded sentinel, and must never be read as a loaded partition.
+     */
+    public static final String CHAT_MEMBERS_PREFIX = CHAT_FORMAT_VERSION + "members:";
+
+    /**
+     * The channels a person joined as a guest: one {@code AdjacencyCache} set per person (append the personId), over
+     * the {@code person:{personId}} reverse rows in {@code chat_members}.
+     */
+    public static final String CHAT_GUEST_CHANNELS_PREFIX = CHAT_FORMAT_VERSION + "guestch:";
 
     public static String chatCursorKey(final String channelId, final String personId) {
         return CHAT_FORMAT_VERSION + "cur:" + channelId + ":" + personId;
@@ -560,6 +582,21 @@ public final class CacheKeys {
      * edits -- hence hours, not minutes.
      */
     public static final Duration SOFT_TTL = Duration.ofHours(6);
+
+    /**
+     * Soft revalidate age of a cached "not found" ({@link AbsentMarker}). Minutes, not {@link #SOFT_TTL}'s hours: a
+     * marker is wrong only when the row appeared without its write-through reaching the cache (a failed put, a
+     * script), and then the row would stay hidden for the whole window. A stale marker still answers "absent" at
+     * once; the background reload replaces it.
+     */
+    public static final Duration MISS_SOFT_TTL = Duration.ofMinutes(5);
+
+    /**
+     * Hard expiry of a cached "not found". Short, unlike {@link #GC_TTL}: the ids and addresses looked up can come
+     * from anyone (a trip id in a URL, a mail recipient), so markers for junk must not pile up for a week. A marker
+     * that keeps being read is re-stamped by its background reload and never reaches this.
+     */
+    public static final Duration MISS_GC_TTL = Duration.ofHours(1);
 
     /**
      * Cache-invalidation broadcast channel. Outside {@link #FORMAT_VERSION} (it must survive

@@ -174,13 +174,18 @@ photo", `PhotoChatCommands.readDenialFor`), on any host, under the same per-pers
   fill the trail.
 - **Cost.** Every request, a 304 included, costs ONE shared-cache command: the rate limiter's counter increment
   (`PublicRateLimiter.check`), made before anything else so a refusal is cheap. After that a request reads
-  `DiscoverIndex`'s in-JVM snapshot: no table, no scan, no further cache read. The snapshot is rebuilt when a
-  request finds it a minute old, OR on the first request after any trip or organization save on this server
-  (and after `DAO.invalidate`), whatever its age; registrations save their trip, so while people are
-  registering that is once per save. A rebuild reads, all through the cache: the active trips, the
+  `DiscoverIndex`'s in-JVM snapshot: no table, no scan, no further cache read. A request that finds the snapshot
+  a minute old is answered from it at once and starts ONE background rebuild (stale-while-revalidate,
+  single-flight); the request after that rebuild sees its result. That one request also resolves the rebuild's
+  mapper (CDI lookups and the offered-tags setting, one cache read), so the beans are looked up where an inline
+  rebuild has always looked them up. The first request after any trip or
+  organization save on this server (and after `DAO.invalidate`) rebuilds INLINE, whatever the snapshot's age and
+  even with a background rebuild in flight, and so does a cold start; registrations save their trip, so while
+  people are registering that is once per save. A rebuild reads, all through the cache: the active trips, the
   organizations, each LISTED trip's registrations (for its open/full/closed phase), the offered tags, and each
-  listing organization's logo setting. It runs under the index's lock, so concurrent requests wait for one
-  rebuild rather than starting their own.
+  listing organization's logo setting. Inline and background rebuilds run under the index's one lock, so
+  concurrent inline requests wait for one rebuild, and a background rebuild can never publish over a newer
+  inline one.
 
 ## Staleness: how long after an opt-out a trip can still show
 
@@ -190,11 +195,12 @@ Turning "Shared sites" off, taking a trip off its homepage, or deleting it:
 |---|---|
 | the server that took the save | nothing: `DAO.saveTrip` / `deleteTrip` / `saveOrganization` mark the index stale, the next request rebuilds |
 | a client or cache holding a response | 60 s (`Cache-Control: public, max-age=60`), then it revalidates |
-| another server (only during a deploy's overlap; the service runs one task) | 60 s (the index's refresh) on top of that server's near-cache lag for a write made elsewhere, by default up to 5 min (`cache.near.checkSeconds`, `docs/caching.md`) |
+| another server (only during a deploy's overlap; the service runs one task) | 60 s (the index's refresh) on top of that server's near-cache lag for a write made elsewhere, by default up to 5 min (`cache.near.checkSeconds`, `docs/caching.md`). The refresh is stale-while-revalidate up to 5 min (`MAX_STALE`): between 60 s and 5 min a request is answered from the old snapshot while its background rebuild runs, and past 5 min it waits for an inline rebuild |
 | an app's SAVED copy of the list (shown while the phone is offline or before the first answer arrives) | until the app next reaches the server, which replaces the copy; with no connection, a trip from the saved copy is shown only while now < max(the time the copy was saved, the trip's end) + 7 days (owner decision 2026-11-17: "Until 7 days after the end of the pilgrimage, or 7 days -- whichever is longer.") |
 
 The registration phase and "not ended" are time-dependent and are recomputed at every rebuild, so a trip that
-starts or ends drops its state within a minute.
+starts or ends drops its state at the first background rebuild after it does: within a minute while requests
+keep coming, or on the first request after a quiet spell longer than 5 min (inline rebuild).
 
 The saved-copy row is the apps' to keep (the server cannot reach into a phone): it is the one place an opt-out
 can outlive the minute above, and only on a device that has not been online since. It is bounded so that a

@@ -44,7 +44,8 @@ paths:
   save) -- `docs/budget.md`. Trip expense reports add `ExpenseReportDAO` (`trip_expense_reports`, the same shape: ONE
   shared `TripExpenseReport` per trip, currencies, expenses and receipt ids inline) -- `docs/expense-report.md`. Trip
   documents ("waivers") add `WaiverDAO`: `org_waivers` (PK orgId, SK id; every published version inline, versioned puts)
-  and `waiver_acceptances` (PK tripId, SK personId#waiverId#version; WRITE-ONCE, uncached, never deleted) --
+  and `waiver_acceptances` (PK tripId, SK personId#waiverId#version; WRITE-ONCE, never deleted, a per-trip
+  `PartitionCache` written through only after the conditional put succeeded, consistent loader) --
   `docs/waivers.md`. Trip reminders add `ReminderDAO` (`trip_reminders`, PK tripId, SK sk: the one versioned `PLAN` row
   and one `SEND#reminderId#date#personId` row per send, CLAIMED write-once (the claim that sends a reminder at most
   once), then rewritten only with its outcome and by account deletion's scrub of a name and address; uncached,
@@ -67,7 +68,9 @@ paths:
   Freshness: every cached value carries its loaded-at stamp (`PointCache` envelope `"<epoch>|<json>"`,
   in-hash `__loaded_at__`, index markers) -- staleness is decided INLINE, and only a stale hit schedules a
   background refresh through the shared `Revalidator` (dedup → `RefreshPermits` → lock → reload; gates
-  before spawn, always -- the 2026-08-18 incident was a per-hit probe ahead of the gates). Out-of-band
+  before spawn, always -- the 2026-08-18 incident was a per-hit probe ahead of the gates). A "not found" is
+  cached as an `AbsentMarker`, written only with `putValueIfAbsent` so it can never overwrite a racing
+  save's write-through (`docs/caching.md`, "Not found is cached too"). Out-of-band
   writes are made visible by `DAO.invalidate(CacheScope)` (clears + broadcasts on `sys:v1:cache_inval`;
   REST: `POST /api/cache/invalidate`; scripts: `scripts/lib/cache-invalidate.sh`). `AuditDAO` and
   `CredentialsDAO` are deliberately uncached. `DAO.clearAllCaches()` clears the data namespace only --

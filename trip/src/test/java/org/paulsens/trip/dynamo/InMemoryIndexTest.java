@@ -18,10 +18,11 @@ import static org.testng.Assert.assertTrue;
 import static org.testng.Assert.expectThrows;
 
 /**
- * The in-memory fake's secondary-index support, through the one index that uses it. A fake that answered
- * nothing here would make the hotel's cross-trip view untestable, and a fake that answered the WRONG
- * partition would be worse: the query carries three placeholders, and picking the first one at random used
- * to be good enough only because every earlier query carried one.
+ * The in-memory fake's secondary-index support, through the lodging by-accommodation index (the passkey
+ * indexes have {@link PasskeyIndexTest}). A fake that answered nothing here would make the hotel's cross-trip
+ * view untestable, and a fake that answered the WRONG partition would be worse: the query carries three
+ * placeholders, and picking the first one at random used to be good enough only because every earlier query
+ * carried one.
  */
 public class InMemoryIndexTest {
     private static final LocalDateTime AT = LocalDateTime.of(2026, 9, 20, 15, 0);

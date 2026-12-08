@@ -258,7 +258,10 @@ tenancy check; a foreign config id simply misses). Types: PAYPAL, STRIPE (stagea
 because org admins paste credentials through the UI, write-only fields with set/unset badges). A write replaces the
 WHOLE secret, so `put` merges into a fresh read of the store and is REFUSED when that read fails or the body is not
 the expected JSON (2026-11: merging into a cache that never loaded erased every other organization's credentials); the
-cache is one immutable map swapped whole.
+cache is one immutable map swapped whole. Reads are cached 60 s: a stale map is served while one background read
+replaces it (under `put`'s lock, so it never undoes a write). Read inline instead: a store never read successfully,
+and values older than 5 min (`MAX_STALE_MILLIS`): payment starts are rare, so after a quiet spell the first one would
+otherwise run on the credentials read before it, the old ones after a rotation by hand.
 
 ## Configuration ladder
 

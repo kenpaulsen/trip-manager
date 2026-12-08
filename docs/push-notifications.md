@@ -246,7 +246,8 @@ Secrets Manager secret `trip/push` = `{"apns":{"keyId","teamId","key":"<PEM>"},"
 "privateKey","subject"},"fcm":{<the Firebase service-account JSON, verbatim>}}` (VAPID `publicKey` =
 base64url of the 65-byte point, `privateKey` = base64url of the 32-byte scalar; `fcm` needs `project_id`,
 `client_email`, `private_key` and, optionally, `token_uri`). Read-only from the app, cached 60 s (a rotation
-needs no restart), a broken part is logged and absent without taking the others down. Written by
+needs no restart; a stale cache is served while one background read replaces it, and only a secret never read
+successfully is read inline), a broken part is logged and absent without taking the others down. Written by
 `medjugorje/scripts/push-secret.sh` (`--fcm-service-account-file` for the Android half).
 
 - **Local mode** mints a throwaway VAPID pair once per JVM (`isEphemeral()`), so `GET /api/push/webpush/key`

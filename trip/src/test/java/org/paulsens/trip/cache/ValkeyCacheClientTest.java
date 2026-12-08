@@ -90,6 +90,17 @@ public class ValkeyCacheClientTest {
         Assert.assertTrue(client.expire("k2", Duration.ofSeconds(60)));
     }
 
+    /** SET NX: creates the key once, never overwrites it, with and without a TTL. */
+    @Test
+    public void putValueIfAbsentNeverOverwrites() {
+        Assert.assertTrue(client.putValueIfAbsent("nx1", "first", Duration.ofSeconds(30)));
+        Assert.assertFalse(client.putValueIfAbsent("nx1", "second", Duration.ofSeconds(30)));
+        Assert.assertEquals(client.getValue("nx1").orElse(null), "first");
+        Assert.assertTrue(client.putValueIfAbsent("nx2", "kept", null));
+        Assert.assertFalse(client.putValueIfAbsent("nx2", "lost", Duration.ZERO));
+        Assert.assertEquals(client.getValue("nx2").orElse(null), "kept");
+    }
+
     @Test
     public void hashesRoundTrip() {
         Assert.assertTrue(client.putHashField("h1", "f1", "a"));

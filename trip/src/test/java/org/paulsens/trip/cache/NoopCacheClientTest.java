@@ -33,6 +33,7 @@ public class NoopCacheClientTest {
     @Test
     public void everyWriteReportsSuccessSoCallersNeverFailOverADisabledCache() {
         Assert.assertTrue(noop.putValue("k", "v", Duration.ofMinutes(1)));
+        Assert.assertTrue(noop.putValueIfAbsent("k", "v", Duration.ofMinutes(1)));
         Assert.assertTrue(noop.removeKey("k"));
         Assert.assertTrue(noop.putHashField("k", "f", "v"));
         Assert.assertTrue(noop.putHashFields("k", Map.of("f", "v")));

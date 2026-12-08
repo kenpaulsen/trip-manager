@@ -57,10 +57,11 @@ Mechanics (`ChatDAO`):
   (`ChatReactionSummary.foldCounts`) -- counts go into `overflowCount`, `lastReactedAt` max-merges, and the
   emoji key is **seeded into `byEmoji` with an empty list** because the deployed chip JS renders only
   emojis present there. Person-id lists are never touched, so `mine()` and the who-tooltip answer for the
-  message alone. The same fold runs in the window refetch (`summariesForWindow` → `foldWindow`, which reads
-  the window's message rows in bounded pages). Because `cacheSummaries` stores the folded result, the
-  existing drop-field/bump/nudge contract delivers photo reactions to live chat clients with no protocol
-  change.
+  message alone. The window refetch (`summariesForWindow`) gets the same fold: when the hot buffer covers the
+  window it returns these already-folded `rsum` summaries (never folding twice); otherwise `foldWindow` folds
+  over the window's message rows, read from DynamoDB in bounded pages. Because `cacheSummaries` stores the
+  folded result, the existing drop-field/bump/nudge contract delivers photo reactions to live chat clients
+  with no protocol change.
 - Comments do NOT roll up -- only reactions.
 
 **Two long-poll fixes this exposed**, both of which fix real-time reactions/edits/tombstones for plain trip

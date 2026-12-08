@@ -57,11 +57,26 @@ answers it as `VALIDATION_FAILED` with the translated `feedback.waiverCommands.d
 DAO's own sentence, byte counts included, goes to the log). The content
 template history is NOT reused: it ages old versions out (`content.versions.retained`).
 
-`waiver_acceptances` is WRITE-ONCE and UNCACHED, like the audit table: `attribute_not_exists` on the key, no update
-or delete path in code, and an IAM grant of PutItem/Query/GetItem only (`AppStack`). A second signature of the same
-version answers the first row. Names and the signer's email are captured at signing so the record reads correctly
-after a profile changes or a person is erased. Neither a trip delete nor an account deletion touches it. The audit
-trail (`AuditAction.WAIVER`) is written beside it and is never the record.
+`waiver_acceptances` is WRITE-ONCE: `attribute_not_exists` on the key, no update or delete path in code, and an IAM
+grant of PutItem/Query/GetItem only (`AppStack`). A second signature of the same version answers the first row.
+Names and the signer's email are captured at signing so the record reads correctly after a profile changes or a
+person is erased. Neither a trip delete nor an account deletion touches it. The audit trail (`AuditAction.WAIVER`)
+is written beside it and is never the record.
+
+It is CACHED PER TRIP (owner, 2026-12-07; until then it was uncached, like the audit table, and every sign page and
+trip-waivers call queried the trip's whole partition). One `PartitionCache` hash per trip,
+`t1:waiver_accept:{tripId}`, field = the sort key. This is safe because nothing in the app can make a cached row
+stale: a row is never updated or deleted, and a new one is written through only AFTER the conditional put succeeded.
+A put that loses `attribute_not_exists` never reaches the cache; instead the stored (first) row is re-read
+strongly consistently and cached (`VersionedWrites.recacheStored`), so a cache that somehow lacked it heals on the
+retry. The loader's query is strongly consistent too: a soft revalidate removes cached fields its load did not
+return, and an eventually consistent read just after a signature could otherwise hide it for a soft TTL. The reads
+take no `Cached` flag, so they go to the shared cache and never the near-cache heap. The table stays the record:
+the cache only answers reads, and in local mode `InMemoryPersistence` backs the table, so the cache is never the only
+copy. A row written outside the app (a console edit, a script) is made visible with the `WAIVER` cache scope, which
+clears every trip's signatures together with the org documents (`POST /api/cache/invalidate` with
+`{"scope":"waiver"}`, or `trip_invalidate_cache waiver` from `scripts/lib/cache-invalidate.sh`); the admin Settings
+page's "Clear caches" clears it with everything else.
 
 ## The standing rule (`WaiverCommands.standing` / `requirements`)
 
@@ -120,9 +135,9 @@ trip they own (`WebFixtures.requireWaiver`).
 ## Tests
 
 Unit: `WaiverCommandsTest` (library, pins, the standing matrix, signing, the gate, the PDF), `WaiversResourceTest`,
-`WaiverDAOTest`, `WaiverHtmlTest`, `HtmlCheckTest`, `WaiverModelTest`, `WaiverPdfServletTest`. Browser: `WaiverPwIT`
-(author and version, require and move with the re-sign decision, Ken registers Lucy only once both boxes are ticked,
-her PDF, the re-sign flag).
+`WaiverDAOTest`, `WaiverAcceptanceCacheTest` (the per-trip signature cache), `WaiverHtmlTest`, `HtmlCheckTest`,
+`WaiverModelTest`, `WaiverPdfServletTest`. Browser: `WaiverPwIT` (author and version, require and move with the
+re-sign decision, Ken registers Lucy only once both boxes are ticked, her PDF, the re-sign flag).
 
 ## Out of scope
 

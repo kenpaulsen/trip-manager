@@ -50,6 +50,11 @@ abstract class ForwardingCacheClient implements CacheClient {
     }
 
     @Override
+    public boolean putValueIfAbsent(final String key, final String value, final Duration ttl) {
+        return delegate.putValueIfAbsent(key, value, ttl);
+    }
+
+    @Override
     public boolean putHashFields(final String key, final Map<String, String> fields) {
         return delegate.putHashFields(key, fields);
     }

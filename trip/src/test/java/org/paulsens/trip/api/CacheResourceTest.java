@@ -67,7 +67,7 @@ public class CacheResourceTest extends ResourceTestSupport {
     }
 
     @Test
-    public void allScopeClearsTheWholeDataNamespace() {
+    public void allScopeClearsTheDataNamespaceAndTheChatMembershipCaches() {
         signedInAsSiteAdmin(ADMIN);
 
         final Response response = resource.invalidate(CSRF_OK, new CacheResource.InvalidateRequest("all"));
@@ -75,6 +75,8 @@ public class CacheResourceTest extends ResourceTestSupport {
         assertOk(response);
         @SuppressWarnings("unchecked")
         final Map<String, Object> body = (Map<String, Object>) response.getEntity();
-        Assert.assertEquals(body.get("invalidated"), List.of("t1:"));
+        // The chat membership and guest caches are pure copies of chat_members, so "Clear caches" takes them too;
+        // the rest of chat: (buffers, drafts, cursors) is state, and no clear touches it.
+        Assert.assertEquals(body.get("invalidated"), List.of("t1:", "chat:v1:members:", "chat:v1:guestch:"));
     }
 }

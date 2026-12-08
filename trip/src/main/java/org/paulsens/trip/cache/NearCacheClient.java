@@ -136,6 +136,11 @@ public final class NearCacheClient implements CacheClient {
     }
 
     @Override
+    public boolean putValueIfAbsent(final String key, final String value, final Duration ttl) {
+        return invalidateAfter(key, delegate.putValueIfAbsent(key, value, ttl));
+    }
+
+    @Override
     public boolean removeKey(final String key) {
         return invalidateAfter(key, delegate.removeKey(key));
     }

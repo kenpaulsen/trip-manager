@@ -26,10 +26,12 @@ import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedExce
  *       the tenancy boundary. Saves are the {@link FamilyDAO} conditional put (version 0 only creates, any other
  *       version only replaces that exact stored version; a lost race throws with the version restored) and
  *       refuse a row over {@link #MAX_DOCUMENT_BYTES} before the store does.</li>
- *   <li>{@code waiver_acceptances} (PK tripId, SK personId#waiverId#version): the signatures. WRITE-ONCE
- *       ({@code attribute_not_exists}) and deliberately UNCACHED, like the audit table: every read decides
- *       whether somebody may register, a trip's partition is small, and a record that must never be lost
- *       has no business living in a cache whose local-mode twin IS the store. There is no delete.</li>
+ *   <li>{@code waiver_acceptances} (PK tripId, SK personId#waiverId#version): the signatures, behind a per-trip
+ *       {@link PartitionCache} (field = the sort key). WRITE-ONCE ({@code attribute_not_exists}), never updated
+ *       and never deleted, so the app has no write that could leave a cached row stale: a new signature is
+ *       written through only once the store accepted it, and a lost put leaves the first row standing. The
+ *       store stays the record (the fake backs the table in local mode, so the cache is never the only copy);
+ *       an out-of-band write is made visible with the {@code WAIVER} cache scope.</li>
  * </ul>
  */
 public class WaiverDAO {
@@ -49,6 +51,7 @@ public class WaiverDAO {
     private final JsonRows rows;
     private final Persistence persistence;
     private final PartitionCache<String, WaiverDocument> cache;
+    private final PartitionCache<String, WaiverAcceptance> acceptances;
 
     protected WaiverDAO(final ObjectMapper mapper, final Persistence persistence, final CacheClient cacheClient) {
         this.mapper = mapper;
@@ -63,6 +66,17 @@ public class WaiverDAO {
                 .serializer(value -> rows.toJson(value))
                 .deserializer(json -> rows.parse(WaiverDocument.class, json))
                 .order(Comparator.comparing(WaiverDAO::sortTitle))
+                .build();
+        this.acceptances = PartitionCache.<String, WaiverAcceptance>builder()
+                .cache(cacheClient)
+                .keyPrefix(CacheKeys.WAIVER_ACCEPT_PREFIX)
+                .softRevalidate(CacheSupport.softRevalidateEnabled(cacheClient))
+                .idGetter(WaiverAcceptance::getSortKey)
+                .idFormatter(id -> id)
+                .serializer(value -> rows.toJson(value))
+                .deserializer(json -> rows.parse(WaiverAcceptance.class, json))
+                // Person, document, version: the order the uncached partition read always answered.
+                .order(Comparator.comparing(WaiverAcceptance::getSortKey))
                 .build();
     }
 
@@ -133,8 +147,11 @@ public class WaiverDAO {
     // ================================================================== acceptances
 
     /**
-     * Writes one acceptance, once. A second write of the same traveler, document and version is refused by the
-     * store; the caller treats that as "already signed" (answers the stored row), never as an overwrite.
+     * Writes one acceptance, once, and writes it through the cache only when the store took it. A second write
+     * of the same traveler, document and version is refused by the store; the caller treats that as "already
+     * signed" (answers the stored row), never as an overwrite. The loser is never cached: the STORED row is
+     * re-read and cached instead, so a cache that somehow lacks the first signature heals on the retry rather
+     * than showing the traveler unsigned while every attempt to sign answers "already signed".
      *
      * @return true when this call created the row, false when one already existed.
      */
@@ -144,11 +161,19 @@ public class WaiverDAO {
         item.put(SK, persistence.toStrAttr(acceptance.getSortKey()));
         item.put(CONTENT, persistence.toStrAttr(mapper.writeValueAsString(acceptance)));
         try {
-            return persistence.putItem(b -> b.tableName(ACCEPTANCES_TABLE).item(item)
+            final boolean saved = persistence.putItem(b -> b.tableName(ACCEPTANCES_TABLE).item(item)
                     .conditionExpression("attribute_not_exists(#s)")
                     .expressionAttributeNames(Map.of("#s", SK)))
                     .sdkHttpResponse().isSuccessful();
+            if (saved) {
+                acceptances.put(acceptance.getTripId(), acceptance);
+            }
+            return saved;
         } catch (final ConditionalCheckFailedException ex) {
+            VersionedWrites.recacheStored(persistence, ACCEPTANCES_TABLE,
+                    Map.of(TRIP_ID, item.get(TRIP_ID), SK, item.get(SK)),
+                    json -> rows.parse(WaiverAcceptance.class, json),
+                    stored -> acceptances.put(acceptance.getTripId(), stored));
             return false;
         }
     }
@@ -158,11 +183,22 @@ public class WaiverDAO {
         if (tripId == null || tripId.isBlank()) {
             return List.of();
         }
-        return rows.parseAll(WaiverAcceptance.class,
-                persistence.queryPartition(ACCEPTANCES_TABLE, TRIP_ID, tripId))
-                .stream()
-                .sorted(Comparator.comparing(WaiverAcceptance::getSortKey))
-                .toList();
+        return acceptances.getAll(tripId, () -> loadAcceptances(tripId));
+    }
+
+    /**
+     * The trip's partition, read STRONGLY CONSISTENTLY, unlike the other partition loaders. A soft revalidate
+     * removes every cached field its load did not return, and an eventually consistent query just after a
+     * signature can miss that row: the traveler would then read as unsigned, and be refused registration, until
+     * the next reload hours later. A trip's signatures are few and reloaded once per soft TTL, so the doubled
+     * read units cost nothing.
+     */
+    private List<WaiverAcceptance> loadAcceptances(final String tripId) {
+        return rows.parseAll(WaiverAcceptance.class, persistence.queryAll(q -> q.tableName(ACCEPTANCES_TABLE)
+                .keyConditionExpression("#p = :p")
+                .expressionAttributeNames(Map.of("#p", TRIP_ID))
+                .expressionAttributeValues(Map.of(":p", persistence.toStrAttr(tripId)))
+                .consistentRead(true)));
     }
 
     /** One traveler's acceptances on a trip. */

@@ -12,10 +12,14 @@ import java.security.interfaces.RSAPrivateKey;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
+import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.dynamo.LocalMode;
 import org.paulsens.trip.security.SecretsManagerReader;
 import org.paulsens.trip.util.Env;
+import org.paulsens.trip.util.TripThreads;
 import org.paulsens.trip.util.Util;
 
 /**
@@ -29,6 +33,10 @@ import org.paulsens.trip.util.Util;
  * names the secret; local mode uses none (no AWS from tests or laptops, ever) unless the sysprop-only dev
  * opt-in {@value #FILE_PROP} points at a file with the same JSON, for exercising real APNs sandbox / Safari
  * pushes from a laptop. Reads are cached {@value #CACHE_TTL_MILLIS}ms so a VAPID rotation needs no restart.
+ * Stale-while-revalidate, as {@code ProcessorSecrets}: an older cache is served while ONE background read
+ * (single-flight by a compare-and-set on the stamp, which also paces a failing store to one attempt per TTL)
+ * replaces it, so no push waits on Secrets Manager; the first read after a quiet spell still sees the old keys.
+ * Only a secret never read successfully is read INLINE, since no keys is not an old answer but no answer.
  * Read-only: the secret is written by {@code medjugorje/scripts/push-secret.sh}, never from the app.
  */
 @Slf4j
@@ -60,7 +68,12 @@ public final class PushSecrets {
 
     private final Store store;
     private final VapidKey ephemeral;
+    private final Supplier<Long> clock;
+    private final Consumer<Runnable> spawner;
+    /** When the store was last read (or attempted): the TTL and the single-flight stamp. */
     private final AtomicLong loadedAt = new AtomicLong();
+    /** Whether a read of the store has ever succeeded: until then, a read goes to the store inline. */
+    private volatile boolean everLoaded;
     private volatile Loaded loaded = Loaded.NONE;
 
     public static PushSecrets getInstance() {
@@ -92,12 +105,24 @@ public final class PushSecrets {
 
     /** Test seam: hand in a fake {@link Store} (or null for "nothing configured"). */
     PushSecrets(final Store store) {
-        this(store, null);
+        this(store, System::currentTimeMillis, PushSecrets::spawn);
+    }
+
+    /** Test seam: a clock, and a spawner a test can hold a background read back with. */
+    PushSecrets(final Store store, final Supplier<Long> clock, final Consumer<Runnable> spawner) {
+        this(store, null, clock, spawner);
     }
 
     private PushSecrets(final Store store, final VapidKey ephemeral) {
+        this(store, ephemeral, System::currentTimeMillis, PushSecrets::spawn);
+    }
+
+    private PushSecrets(final Store store, final VapidKey ephemeral, final Supplier<Long> clock,
+            final Consumer<Runnable> spawner) {
         this.store = store;
         this.ephemeral = ephemeral;
+        this.clock = clock;
+        this.spawner = spawner;
         if (ephemeral != null) {
             loaded = new Loaded(null, ephemeral, null);
         }
@@ -145,17 +170,54 @@ public final class PushSecrets {
             return;
         }
         final long last = loadedAt.get();
-        final long now = System.currentTimeMillis();
-        if (now - last < CACHE_TTL_MILLIS || !loadedAt.compareAndSet(last, now)) {
+        final long now = clock.get();
+        if (now - last < CACHE_TTL_MILLIS) {
             return;
         }
+        if (!everLoaded) {
+            loadInline();
+        } else if (loadedAt.compareAndSet(last, now)) {
+            startRefresh();
+        }
+    }
+
+    /**
+     * The cold read, on the caller's thread: concurrent callers wait for it rather than answering with no keys,
+     * and a failed one is not retried before the TTL, so a store that is down is not read once per caller.
+     */
+    private synchronized void loadInline() {
+        final long now = clock.get();
+        if (everLoaded || now - loadedAt.get() < CACHE_TTL_MILLIS) {
+            return;
+        }
+        loadedAt.set(now);
+        reload();
+    }
+
+    private void startRefresh() {
+        try {
+            spawner.accept(this::reload);
+        } catch (final RuntimeException ex) {
+            // The stamp already moved, so the next attempt comes a TTL later: the same pace as a failed read.
+            log.error("Unable to start a push secrets refresh; serving cached values", ex);
+        }
+    }
+
+    /** One read of the store, synchronized like the cold read: two reads never interleave, the later one lands last. */
+    private synchronized void reload() {
         try {
             loaded = parse(store.read());
+            everLoaded = true;
         } catch (final RuntimeException ex) {
             // Keep serving the last-known keys: a transient Secrets Manager blip must not fail a push that
             // yesterday's keys would have served.
             log.error("Unable to refresh push secrets; serving cached values", ex);
         }
+    }
+
+    /** The production spawner: a background thread, under the system's identity (nobody asked for it). */
+    private static void spawn(final Runnable task) {
+        TripThreads.startAs(AuditActor.system(), task);
     }
 
     /**

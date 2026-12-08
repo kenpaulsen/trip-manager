@@ -43,7 +43,8 @@ public class WaiverDAOTest {
         assertTrue(DAO.getInstance().getWaiverDocument(org, null, Cached.NO).isEmpty());
         assertTrue(DAO.getInstance().getWaiverDocument(null, doc.getId(), Cached.NO).isEmpty());
         assertTrue(DAO.getInstance().getWaiverDocument(org, " ", Cached.NO).isEmpty());
-        assertEquals(DAO.getInstance().invalidate(DAO.CacheScope.WAIVER), List.of(CacheKeys.WAIVER_PREFIX));
+        assertEquals(DAO.getInstance().invalidate(DAO.CacheScope.WAIVER),
+                List.of(CacheKeys.WAIVER_PREFIX, CacheKeys.WAIVER_ACCEPT_PREFIX));
     }
 
     /**
@@ -159,7 +160,8 @@ public class WaiverDAOTest {
                 .build();
     }
 
-    private static WaiverAcceptance acceptance(final String trip, final Person.Id who, final int version,
+    /** Also {@link WaiverAcceptanceCacheTest}'s row. */
+    static WaiverAcceptance acceptance(final String trip, final Person.Id who, final int version,
             final String signer) {
         return WaiverAcceptance.builder().tripId(trip).personId(who).waiverId("w").version(version)
                 .signerId(who).signerName(signer).acceptedAt(Instant.now()).build();

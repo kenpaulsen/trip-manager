@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.paulsens.trip.action.TenancyFixtures;
+import org.paulsens.trip.cache.CacheKeys;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.chat.ChatNudgeRegistry;
 import org.paulsens.trip.model.Person;
@@ -145,6 +146,8 @@ public class ChatDAOPhotoTest {
 
         // The carrier sits on the SECOND page of the window read (200 rows a page): the fold only sees it
         // when the walk continues past the last row of page one, exclusive of that row and of nothing else.
+        // That walk is the DynamoDB leg; with the window in the hot buffer the read never reaches it.
+        dao.getCacheClient().removeKey(CacheKeys.chatLogKey(tripChannel.getId().getValue()));
         final Map<ChatMessage.Id, ChatReactionSummary> window =
                 dao.getChatReactionWindow(tripChannel.getId(), first.getId(), carrier.getId(), Cached.NO);
         Assert.assertEquals(window.size(), 1, "only the carrier has reactions");

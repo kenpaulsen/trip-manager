@@ -5,23 +5,44 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.model.PasskeyCredential;
 import org.paulsens.trip.model.Person;
+import software.amazon.awssdk.awscore.exception.AwsErrorDetails;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
+import software.amazon.awssdk.services.dynamodb.model.DynamoDbException;
 import software.amazon.awssdk.services.dynamodb.model.GetItemResponse;
+import software.amazon.awssdk.services.dynamodb.model.QueryRequest;
 
 /**
  * The {@code passkeys} table: registered WebAuthn credentials, keyed by credential id.
  *
- * <p>Uncached like {@link CredentialsDAO} (rows authenticate; a stale read is a security bug), and the
- * by-user/by-email lookups are table scans like {@link AuthTokenDAO} -- the table is tiny, the lookups are
- * rare (a registration ceremony, a manage-page render), and a GSI would exist only for them while breaking
- * the in-memory fake.
+ * <p>Uncached like {@link CredentialsDAO} (rows authenticate; a stale read is a security bug). The by-user and
+ * by-email lookups query two GSIs, {@code by-user} (PK {@code userId}) and {@code by-email} (PK {@code email},
+ * SK {@code rpId}), both projecting every attribute: they run inside sign-in ceremonies, and a whole-table scan
+ * per sign-in grows with every key anyone registers. GSI reads are eventually consistent, so a lookup straight
+ * after a write can briefly miss or misname a key. That can refuse a sign-in or leave a re-stamp for the next
+ * one ({@code PasskeyService.finishAssertion} re-stamps on use), but never sign in the wrong person: who signs
+ * in comes from the credential's own row, a point read by credential id.
+ *
+ * <p>Rollout: the FIRST CDK deploy (the one that creates {@code by-user}) must land before this code. Until the
+ * table has an index the task role has no grant on {@code table/passkeys/index/*}, and DynamoDB refuses with an
+ * {@code AccessDeniedException}, which propagates: no scan fallback. CloudFormation adds the indexes one table
+ * update at a time, so after that first deploy a query can still name {@code by-email} before it exists or while
+ * it backfills. DynamoDB answers that with a {@code ValidationException} naming the index, and only that answer
+ * falls back to the old scan (warned once per index, not per sign-in); every other failure propagates as before.
+ * Each call tries the index again, so the scans stop on their own once it is readable.
  */
 @Slf4j
 public class PasskeyDAO {
     static final String PASSKEY_TABLE = "passkeys";
+    static final String BY_USER = "by-user";
+    static final String BY_EMAIL = "by-email";
+    private static final String VALIDATION_EXCEPTION = "ValidationException";
     static final String CREDENTIAL_ID = "credentialId";
     static final String USER_ID = "userId";
     static final String EMAIL = "email";
@@ -35,6 +56,9 @@ public class PasskeyDAO {
     static final String LAST_USED = "lastUsed";
 
     private final Persistence persistence;
+
+    /** Indexes already reported unreadable: a rollout window logs one warning per index, not one per sign-in. */
+    private final Set<String> warnedIndexes = ConcurrentHashMap.newKeySet();
 
     protected PasskeyDAO(final Persistence persistence) {
         this.persistence = persistence;
@@ -52,19 +76,36 @@ public class PasskeyDAO {
     }
 
     protected List<PasskeyCredential> getPasskeysForUser(final Person.Id userId) {
-        if (userId == null) {
+        // Empty is refused up front, not sent: DynamoDB rejects an empty key value with a ValidationException
+        // that names no index, and the user id here can come from a client-supplied WebAuthn user handle.
+        if (userId == null || userId.getValue() == null || userId.getValue().isEmpty()) {
             return List.of();
         }
-        return scanWhere(row -> userId.getValue().equals(str(row, USER_ID)));
+        final String user = userId.getValue();
+        return queryOrScan(BY_USER,
+                qb -> qb.tableName(PASSKEY_TABLE)
+                        .indexName(BY_USER)
+                        .keyConditionExpression("#u = :u")
+                        .expressionAttributeNames(Map.of("#u", USER_ID))
+                        .expressionAttributeValues(Map.of(":u", AttributeValue.builder().s(user).build())),
+                row -> user.equals(str(row, USER_ID)));
     }
 
     /** The credentials offered/excluded during a ceremony -- domain-scoped, like the browser itself. */
     protected List<PasskeyCredential> getPasskeysForEmailAndRp(final String email, final String rpId) {
-        if (email == null || email.isEmpty() || rpId == null) {
+        if (email == null || email.isEmpty() || rpId == null || rpId.isEmpty()) {
             return List.of();
         }
         final String lowEmail = email.toLowerCase(Locale.ROOT);
-        return scanWhere(row -> lowEmail.equals(str(row, EMAIL)) && rpId.equals(str(row, RP_ID)));
+        return queryOrScan(BY_EMAIL,
+                qb -> qb.tableName(PASSKEY_TABLE)
+                        .indexName(BY_EMAIL)
+                        .keyConditionExpression("#e = :e AND #r = :r")
+                        .expressionAttributeNames(Map.of("#e", EMAIL, "#r", RP_ID))
+                        .expressionAttributeValues(Map.of(
+                                ":e", AttributeValue.builder().s(lowEmail).build(),
+                                ":r", AttributeValue.builder().s(rpId).build())),
+                row -> lowEmail.equals(str(row, EMAIL)) && rpId.equals(str(row, RP_ID)));
     }
 
     protected Boolean savePasskey(final PasskeyCredential passkey) {
@@ -133,11 +174,50 @@ public class PasskeyDAO {
         }
     }
 
-    private List<PasskeyCredential> scanWhere(final java.util.function.Predicate<Map<String, AttributeValue>> keep) {
-        return persistence.scanAll(b -> b.tableName(PASSKEY_TABLE)).stream()
-                .filter(keep)
+    /**
+     * The index's rows for {@code query}; while that index is unreadable, the scan the lookups made before it
+     * existed, filtered by {@code keep} (which must select exactly what the query would).
+     */
+    private List<PasskeyCredential> queryOrScan(final String index, final Consumer<QueryRequest.Builder> query,
+            final Predicate<Map<String, AttributeValue>> keep) {
+        return indexRowsOrScan(index, query, keep).stream()
                 .map(PasskeyDAO::fromItem)
                 .toList();
+    }
+
+    private List<Map<String, AttributeValue>> indexRowsOrScan(final String index,
+            final Consumer<QueryRequest.Builder> query, final Predicate<Map<String, AttributeValue>> keep) {
+        try {
+            return persistence.queryAll(query);
+        } catch (final DynamoDbException ex) {
+            if (!isIndexNotReadable(ex, index)) {
+                throw ex;
+            }
+            if (warnedIndexes.add(index)) {
+                log.warn("Index {} on {} is not readable yet ({}); scanning the table until it is.",
+                        index, PASSKEY_TABLE, ex.awsErrorDetails().errorMessage());
+            }
+            return persistence.scanAll(b -> b.tableName(PASSKEY_TABLE)).stream()
+                    .filter(keep)
+                    .toList();
+        }
+    }
+
+    /**
+     * Whether DynamoDB refused a query because {@code index} does not exist yet ("The table does not have the
+     * specified index: by-user") or is still backfilling ("Cannot read from backfilling global secondary index:
+     * by-user"). The SDK models no ValidationException class, so this matches the error code, and the message
+     * must name the index: any other ValidationException (a bad key condition, an empty key value) is a bug
+     * that must still surface, not be papered over by a scan.
+     */
+    static boolean isIndexNotReadable(final DynamoDbException ex, final String index) {
+        final AwsErrorDetails details = ex.awsErrorDetails();
+        if (details == null || !VALIDATION_EXCEPTION.equals(details.errorCode())) {
+            return false;
+        }
+        final String message = (details.errorMessage() == null) ? ex.getMessage() : details.errorMessage();
+        return message != null && message.contains(index)
+                && message.toLowerCase(Locale.ROOT).contains("index");
     }
 
     private static PasskeyCredential fromItem(final Map<String, AttributeValue> item) {

@@ -40,6 +40,8 @@ public class RenderPathCacheTest {
     static final class CountingPersistence implements Persistence {
         private final InMemoryPersistence delegate = new InMemoryPersistence();
         final AtomicInteger reads = new AtomicInteger();
+        /** Runs inside every point read, after the row is read: a write racing the reader lands here. */
+        volatile Runnable afterGetItem;
 
         @Override
         public PutItemResponse putItem(final Consumer<PutItemRequest.Builder> req) {
@@ -54,7 +56,12 @@ public class RenderPathCacheTest {
         @Override
         public GetItemResponse getItem(final Consumer<GetItemRequest.Builder> req) {
             reads.incrementAndGet();
-            return delegate.getItem(req);
+            final GetItemResponse resp = delegate.getItem(req);
+            final Runnable race = afterGetItem;
+            if (race != null) {
+                race.run();
+            }
+            return resp;
         }
 
         @Override

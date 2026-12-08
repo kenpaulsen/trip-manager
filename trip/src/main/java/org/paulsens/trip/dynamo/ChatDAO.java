@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -12,10 +13,12 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.UnaryOperator;
 import lombok.extern.slf4j.Slf4j;
+import org.paulsens.trip.cache.AdjacencyCache;
 import org.paulsens.trip.cache.CacheClient;
 import org.paulsens.trip.cache.CacheKeys;
 import org.paulsens.trip.cache.CacheSupport;
 import org.paulsens.trip.cache.InMemoryCacheClient;
+import org.paulsens.trip.cache.PartitionCache;
 import org.paulsens.trip.cache.PointCache;
 import org.paulsens.trip.chat.ChatNudge;
 import org.paulsens.trip.model.Person;
@@ -33,6 +36,7 @@ import org.paulsens.trip.model.chat.PhotoChatMeta;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
 import software.amazon.awssdk.services.dynamodb.model.GetItemResponse;
+import software.amazon.awssdk.services.dynamodb.model.QueryResponse;
 
 /**
  * Chat persistence: four Dynamo tables + Valkey hot buffer. See chat-design.md §§2–5.
@@ -66,12 +70,29 @@ public class ChatDAO {
     /** Reject writes if the per-JVM allocator runs more than this far ahead of wall-clock. */
     private static final long MAX_DRIFT_MS = 5_000L;
     private static final Duration CLIENT_MSG_TTL = Duration.ofHours(24);
+    /**
+     * The hot buffer's one non-message entry: its score is the lowest millisecond from which the buffer is known to
+     * hold every message ({@link #repopulateBuffer}). Never a message id (those are digits), so no read takes it for
+     * one; a read window skips it.
+     */
+    static final String BUFFER_WATERMARK = "~watermark";
+    /**
+     * The most log entries a reaction-window read takes from the buffer: the five 200-row pages the DynamoDB window
+     * folds over ({@link #windowMessages}). Far above the log's own size; a read that reaches it goes to DynamoDB.
+     */
+    private static final int WINDOW_MAX_ENTRIES = 1_000;
+    /** The one direction of {@link #guestCache}: person to the channels they joined as a guest. */
+    private static final String GUEST_CHANNELS = "c";
 
     private final ObjectMapper mapper;
     private final JsonRows rows;
     private final Persistence persistence;
     private final CacheClient cacheClient;
     private final PointCache<ChatChannel> channelCache;
+    /** Membership rows per channel: every trip-chat send lists them, and every poll reads one. */
+    private final PartitionCache<Person.Id, ChatMembership> memberCache;
+    /** Guest channel ids per person, for "My Chats" on every render. */
+    private final AdjacencyCache guestCache;
     private final AtomicLong idClock = new AtomicLong(0L);
 
     protected ChatDAO(final ObjectMapper mapper, final Persistence persistence) {
@@ -87,8 +108,26 @@ public class ChatDAO {
                 .cache(cacheClient)
                 .keyPrefix(CacheKeys.CHAT_CHANNEL_META_PREFIX)
                 .softRevalidate(CacheSupport.softRevalidateEnabled(cacheClient))
+                .cacheMisses(true)
                 .serializer(value -> rows.toJson(value))
                 .deserializer(this::parseChannel)
+                .build();
+        this.memberCache = PartitionCache.<Person.Id, ChatMembership>builder()
+                .cache(cacheClient)
+                .keyPrefix(CacheKeys.CHAT_MEMBERS_PREFIX)
+                .softRevalidate(CacheSupport.softRevalidateEnabled(cacheClient))
+                .idGetter(ChatMembership::getPersonId)
+                .idFormatter(Person.Id::getValue)
+                .serializer(value -> rows.toJson(value))
+                .deserializer(this::parseMembership)
+                // The partition query's own order (the sort key is the person id), which callers saw before.
+                .order(Comparator.comparing(member -> member.getPersonId().getValue()))
+                .build();
+        this.guestCache = AdjacencyCache.builder()
+                .cache(cacheClient)
+                .keyPrefix(CacheKeys.CHAT_GUEST_CHANNELS_PREFIX)
+                .destTypeId(GUEST_CHANNELS)
+                .softRevalidate(CacheSupport.softRevalidateEnabled(cacheClient))
                 .build();
     }
 
@@ -114,16 +153,35 @@ public class ChatDAO {
         if (id == null) {
             return Optional.empty();
         }
-        return channelCache.get(id.getValue(), missed -> pointReadChannel(missed).orElse(null));
+        // The fail-open catch sits OUTSIDE the cache: inside the loader, a failed read would come back as "no such
+        // channel", and the cache now remembers that answer (AbsentMarker) instead of retrying the next read. Only
+        // the STORE's failure is caught; a failing cache client still propagates, as from every other DAO.
+        try {
+            return channelCache.get(id.getValue(), this::pointReadChannel);
+        } catch (final ChannelReadFailed ex) {
+            return logChannelReadFailure(id.getValue(), ex.getCause());
+        }
     }
 
-    private Optional<ChatChannel> pointReadChannel(final String channelId) {
+    /** The channel row, or null when there is none; a store failure is thrown as {@link ChannelReadFailed}. */
+    private ChatChannel pointReadChannel(final String channelId) {
         final Map<String, AttributeValue> key =
                 Map.of(ATTR_CHANNEL_ID, AttributeValue.builder().s(channelId).build());
+        final GetItemResponse row;
         try {
-            return channelFrom(persistence.getItem(b -> b.tableName(CHANNELS_TABLE).key(key).build()));
+            row = persistence.getItem(b -> b.tableName(CHANNELS_TABLE).key(key).build());
         } catch (final RuntimeException ex) {
-            return logChannelReadFailure(channelId, ex);
+            throw new ChannelReadFailed(ex);
+        }
+        return channelFrom(row).orElse(null);
+    }
+
+    /** A channel read the store refused: carried out through the cache so {@link #getChannel} can fail open. */
+    private static final class ChannelReadFailed extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        ChannelReadFailed(final RuntimeException cause) {
+            super(cause);
         }
     }
 
@@ -158,13 +216,11 @@ public class ChatDAO {
         item.put(ATTR_CONTENT, persistence.toStrAttr(json));
         final boolean saved = persistence.putItem(b -> b.tableName(MEMBERS_TABLE).item(item))
                 .sdkHttpResponse().isSuccessful();
-        return saved && cacheMembership(channelId, personId, json);
-    }
-
-    /** The row is already durable; the cache write is best effort, so its result never fails the save. */
-    private boolean cacheMembership(final String channelId, final String personId, final String json) {
-        cacheClient.putHashField(CacheKeys.chatMembersKey(channelId), personId, json);
-        return true;
+        if (saved) {
+            // The row is already durable; the cache write is best effort, so its result never fails the save.
+            memberCache.put(channelId, member);
+        }
+        return saved;
     }
 
     protected Optional<ChatMembership> getMembership(
@@ -173,35 +229,81 @@ public class ChatDAO {
             return Optional.empty();
         }
         final String cId = channelId.getValue();
-        final String pId = personId.getValue();
-        final String cached = cacheClient.getHashFields(CacheKeys.chatMembersKey(cId), List.of(pId)).get(pId);
-        final ChatMembership hit = cached == null ? null : parseMembership(cached);
-        return hit == null ? pointReadMembership(cId, pId) : Optional.of(hit);
-    }
-
-    private Optional<ChatMembership> pointReadMembership(final String channelId, final String personId) {
-        final Map<String, AttributeValue> key = Map.of(
-                ATTR_CHANNEL_ID, AttributeValue.builder().s(channelId).build(),
-                ATTR_PERSON_ID, AttributeValue.builder().s(personId).build());
+        // A loaded partition answers "no row" itself: an implicit member (family, trip viewer, a site admin who never
+        // posted) has none, and each of their polls used to be a DynamoDB read. The fail-open catch sits OUTSIDE the
+        // cache, as in getChannel: inside the loader, an outage would be cached as an empty partition.
         try {
-            return membershipFrom(channelId, personId,
-                    persistence.getItem(b -> b.tableName(MEMBERS_TABLE).key(key).build()));
-        } catch (final RuntimeException ex) {
-            return logMembershipReadFailure(channelId, personId, ex);
+            return memberCache.getOne(cId, personId, () -> loadMembers(cId));
+        } catch (final MembersReadFailed ex) {
+            return logMembershipReadFailure(cId, personId.getValue(), ex.getCause());
         }
     }
 
-    private Optional<ChatMembership> membershipFrom(
-            final String channelId, final String personId, final GetItemResponse resp) {
-        if (resp.item() == null || resp.item().isEmpty()) {
-            return Optional.empty();
+    protected List<ChatMembership> listMembers(final ChatChannel.Id channelId) {
+        if (channelId == null) {
+            return List.of();
         }
-        final AttributeValue content = resp.item().get(ATTR_CONTENT);
-        final ChatMembership member = content == null ? null : parseMembership(content.s());
-        if (member != null) {
-            cacheClient.putHashField(CacheKeys.chatMembersKey(channelId), personId, content.s());
+        final String cId = channelId.getValue();
+        try {
+            return memberCache.getAll(cId, () -> loadMembers(cId));
+        } catch (final MembersReadFailed ex) {
+            // A roster is never guessed: the send, the digest and the roster page all fail loudly, as before.
+            throw ex.storeFailure();
         }
-        return Optional.ofNullable(member);
+    }
+
+    /**
+     * Every membership row of one channel; a store failure is thrown as {@link MembersReadFailed}. A mangled row,
+     * and one whose content names no person (it could not be cached under its person), are skipped. The guest
+     * {@code person:} reverse rows live under their own partition key, so this query never sees them (and they
+     * carry no content to parse if it did).
+     */
+    private List<ChatMembership> loadMembers(final String channelId) {
+        final List<Map<String, AttributeValue>> items;
+        try {
+            items = consistentPartition(channelId);
+        } catch (final RuntimeException ex) {
+            throw new MembersReadFailed(ex);
+        }
+        return rows.parseAll(ChatMembership.class, items).stream()
+                .filter(member -> member.getPersonId() != null)
+                .toList();
+    }
+
+    /** A membership query the store refused: carried out through the cache so the caller decides what it means. */
+    private static final class MembersReadFailed extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        /** The store's own exception, rethrown as-is where a failure must surface. */
+        private final RuntimeException storeFailure;
+
+        MembersReadFailed(final RuntimeException cause) {
+            super(cause);
+            this.storeFailure = cause;
+        }
+
+        RuntimeException storeFailure() {
+            return storeFailure;
+        }
+    }
+
+    /**
+     * One {@code chat_members} partition, read STRONGLY consistent, for the loaders behind {@link #memberCache} and
+     * {@link #guestCache}. These rows authorize (REMOVED, guest, muted). A partition load overlays its row onto any
+     * field unchanged since its snapshot, so an eventually consistent query that returned the row from before a save
+     * made just ahead of the load would put the old state back until the soft TTL. An adjacency load goes further and
+     * removes what it does not return, even on a first load: a guest's first "My Chats" comes right after
+     * {@link #addGuestChannel} wrote the row through. Twice the read units, on a cold or soft-stale load only.
+     */
+    private List<Map<String, AttributeValue>> consistentPartition(final String partitionKey) {
+        final Map<String, String> names = Map.of("#channelId", ATTR_CHANNEL_ID);
+        final Map<String, AttributeValue> values = Map.of(":c", AttributeValue.builder().s(partitionKey).build());
+        return persistence.queryAll(b -> b.tableName(MEMBERS_TABLE)
+                .keyConditionExpression("#channelId = :c")
+                .expressionAttributeNames(names)
+                .expressionAttributeValues(values)
+                .consistentRead(true)
+                .build());
     }
 
     private Optional<ChatMembership> logMembershipReadFailure(
@@ -217,10 +319,10 @@ public class ChatDAO {
      * {@code trip:}/{@code photo:}/{@code support:}. This answers "list my guest chats" with one partition
      * query, keeping the locked no-GSI/no-scan design.
      *
-     * <p>These rows are NOT {@link ChatMembership} JSON and must never be parsed as such; only these two
-     * methods touch the {@code person:} partitions. Known inert wart: {@code purgeChannel} purges by channel
-     * partition and orphans reverse rows — harmless because {@code myChats} skips channels that no longer
-     * exist.
+     * <p>These rows are NOT {@link ChatMembership} JSON and must never be parsed as such; only the guest methods
+     * here touch the {@code person:} partitions. Known inert wart: {@code purgeChannel} purges by channel
+     * partition and orphans reverse rows -- harmless because {@code myChats} skips channels that no longer
+     * exist. Each person's list is cached ({@link #guestCache}) and written through here.
      */
     protected Boolean addGuestChannel(final Person.Id personId, final ChatChannel.Id channelId) {
         if (personId == null || channelId == null) {
@@ -229,13 +331,18 @@ public class ChatDAO {
         final Map<String, AttributeValue> item = new HashMap<>();
         item.put(ATTR_CHANNEL_ID, persistence.toStrAttr(guestPartition(personId)));
         item.put(ATTR_PERSON_ID, persistence.toStrAttr(channelId.getValue()));
+        final boolean saved;
         try {
-            return persistence.putItem(b -> b.tableName(MEMBERS_TABLE).item(item))
+            saved = persistence.putItem(b -> b.tableName(MEMBERS_TABLE).item(item))
                     .sdkHttpResponse().isSuccessful();
         } catch (final RuntimeException ex) {
             log.error("Unable to record guest channel {} for {}", channelId.getValue(), personId.getValue(), ex);
             return false;
         }
+        if (saved) {
+            guestCache.add(personId.getValue(), GUEST_CHANNELS, channelId.getValue());
+        }
+        return saved;
     }
 
     /** The channel ids this person joined as a guest. See {@link #addGuestChannel}. */
@@ -243,19 +350,19 @@ public class ChatDAO {
         if (personId == null) {
             return List.of();
         }
-        final Map<String, String> names = Map.of("#channelId", ATTR_CHANNEL_ID);
-        final Map<String, AttributeValue> values =
-                Map.of(":c", AttributeValue.builder().s(guestPartition(personId)).build());
-        return persistence.queryAll(b -> b.tableName(MEMBERS_TABLE)
-                        .keyConditionExpression("#channelId = :c")
-                        .expressionAttributeNames(names)
-                        .expressionAttributeValues(values)
-                        .build())
-                .stream()
+        return guestCache.get(personId.getValue(), GUEST_CHANNELS, () -> loadGuestChannels(personId)).stream()
+                .map(ChatChannel.Id::from)
+                .toList();
+    }
+
+    /** The reverse rows' channel ids; a store failure propagates, as it did before the cache. */
+    private Map<String, List<String>> loadGuestChannels(final Person.Id personId) {
+        final List<String> ids = consistentPartition(guestPartition(personId)).stream()
                 .map(item -> item.get(ATTR_PERSON_ID))
                 .filter(v -> v != null)
-                .map(v -> ChatChannel.Id.from(v.s()))
+                .map(AttributeValue::s)
                 .toList();
+        return Map.of(GUEST_CHANNELS, ids);
     }
 
     /**
@@ -267,35 +374,18 @@ public class ChatDAO {
         if (personId == null || channelId == null) {
             return false;
         }
-        return persistence.deleteItem(b -> b.tableName(MEMBERS_TABLE).key(Map.of(
+        final boolean deleted = persistence.deleteItem(b -> b.tableName(MEMBERS_TABLE).key(Map.of(
                         ATTR_CHANNEL_ID, AttributeValue.builder().s(guestPartition(personId)).build(),
                         ATTR_PERSON_ID, AttributeValue.builder().s(channelId.getValue()).build())))
                 .sdkHttpResponse().isSuccessful();
+        if (deleted) {
+            guestCache.remove(personId.getValue(), GUEST_CHANNELS, channelId.getValue());
+        }
+        return deleted;
     }
 
     private static String guestPartition(final Person.Id personId) {
         return "person:" + personId.getValue();
-    }
-
-    protected List<ChatMembership> listMembers(final ChatChannel.Id channelId) {
-        if (channelId == null) {
-            return List.of();
-        }
-        final String cId = channelId.getValue();
-        final Map<String, String> names = Map.of("#channelId", ATTR_CHANNEL_ID);
-        final Map<String, AttributeValue> values =
-                Map.of(":c", AttributeValue.builder().s(cId).build());
-        return persistence.queryAll(b -> b.tableName(MEMBERS_TABLE)
-                        .keyConditionExpression("#channelId = :c")
-                        .expressionAttributeNames(names)
-                        .expressionAttributeValues(values)
-                        .build())
-                .stream()
-                .map(item -> item.get(ATTR_CONTENT))
-                .filter(c -> c != null)
-                .map(c -> parseMembership(c.s()))
-                .filter(m -> m != null)
-                .toList();
     }
 
     // --- messages ---
@@ -398,9 +488,7 @@ public class ChatDAO {
         final double score = message.getId().getEpochMilli();
         final int bufferMax = channel == null || channel.getSettings() == null
                 ? 300 : channel.getSettings().getBufferMaxMessages();
-        final int bufferMinutes = channel == null || channel.getSettings() == null
-                ? 60 : channel.getSettings().getBufferMinutes();
-        final Duration bufferTtl = Duration.ofMinutes(Math.max(1, bufferMinutes));
+        final Duration bufferTtl = bufferTtl(channel);
 
         cacheClient.addScoredEntries(CacheKeys.chatLogKey(channelId), Map.of(msgId, score));
         cacheClient.putHashField(CacheKeys.chatBodyKey(channelId), msgId, rows.toJson(message));
@@ -807,36 +895,50 @@ public class ChatDAO {
      */
     private List<ChatMessage> rowsSince(final Read read) {
         if (bufferCoversCursor(read.channelId(), read.sinceMillis())) {
+            // One more than the limit: the window may hold the watermark, which is not a message.
             final List<String> ids = cacheClient.getRangeByScore(CacheKeys.chatLogKey(read.channelId()),
-                    read.sinceMillis() + 1, Double.POSITIVE_INFINITY, false, read.limit());
+                    read.sinceMillis() + 1, Double.POSITIVE_INFINITY, false, read.limit() + 1).stream()
+                    .filter(id -> !BUFFER_WATERMARK.equals(id))
+                    .limit(read.limit())
+                    .toList();
             final List<ChatMessage> msgs = ids.isEmpty() ? List.of() : loadBodies(read.channelId(), ids);
-            if (msgs.size() == ids.size()) {
+            // Covered AGAIN after the range read: a send between the two reads trims the log from the bottom, and
+            // the entries just above a cursor at the floor would be gone from the range, skipped for good. The
+            // check before the read stays too: a refill landing after the read would make it look complete.
+            if (msgs.size() == ids.size() && bufferCoversCursor(read.channelId(), read.sinceMillis())) {
                 return msgs;
             }
-            // A body went missing independently of its log entry (the hash and the ZSET have separate
-            // lifetimes and only the ZSET is trimmed). Dropping it here would hide the message *and*
-            // advance the cursor past it, losing it for good.
+            // Otherwise a body went missing independently of its log entry (the hash and the ZSET have separate
+            // lifetimes and only the ZSET is trimmed), or the floor moved. Dropping it here would hide the message
+            // *and* advance the cursor past it, losing it for good.
         }
-        final List<ChatMessage> msgs = queryMessages(read.channelId(), read.sinceValue(), null, true, read.limit());
-        if (read.repopulate()) {
-            repopulateBuffer(read.channelId(), msgs, read.channel());
+        final QueryResponse page = queryPage(read.channelId(), read.sinceValue(), null, true, read.limit());
+        final List<ChatMessage> msgs = toMessages(page.items(), read.limit());
+        if (read.repopulate() && isWholeRange(page, read.limit())) {
+            repopulateBuffer(read, msgs);
         }
         return msgs;
+    }
+
+    /** How long the hot buffer outlives a channel's last message: the channel's {@code bufferMinutes}. */
+    private static Duration bufferTtl(final ChatChannel channel) {
+        final int bufferMinutes = channel == null || channel.getSettings() == null
+                ? 60 : channel.getSettings().getBufferMinutes();
+        return Duration.ofMinutes(Math.max(1, bufferMinutes));
     }
 
     /**
      * Whether the hot buffer can be trusted to hold <em>every</em> message after {@code sinceMillis} — true only
      * when its oldest entry is at or below the cursor, so there is no gap between them. An empty or expired
-     * buffer is never covering, and neither is an initial load ({@code sinceMillis < 0}), which must come from
-     * the durable store.
+     * buffer is never covering. Judged by SCORE, which for a message is its id's millis and for the
+     * {@link #BUFFER_WATERMARK} the first millisecond it vouches for. A read with no cursor ({@code sinceMillis}
+     * -1) is covered only by a watermark at 0, planted by a complete read of the whole channel: no message has a
+     * score that low.
      */
     private boolean bufferCoversCursor(final String cId, final long sinceMillis) {
-        if (sinceMillis < 0) {
-            return false;
-        }
-        final List<String> oldest = cacheClient.getRangeByScore(
+        final Map<String, Double> oldest = cacheClient.getScoredRange(
                 CacheKeys.chatLogKey(cId), Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY, false, 1);
-        return !oldest.isEmpty() && ChatMessage.Id.from(oldest.get(0)).getEpochMilli() <= sinceMillis + 1;
+        return !oldest.isEmpty() && oldest.values().iterator().next() <= sinceMillis + 1;
     }
 
     /**
@@ -853,12 +955,61 @@ public class ChatDAO {
             final Trip trip,
             final Instant now) {
         final int capped = limit <= 0 ? 50 : Math.min(limit, 50);
-        final String cId = channelId.getValue();
-        final List<ChatMessage> msgs =
-                queryMessages(cId, null, before == null ? null : before.getValue(), false, capped);
+        final List<ChatMessage> msgs = rowsBefore(channelId.getValue(), before, capped);
         final ChatPage page = toPage(filterVisible(msgs, member, channel, trip, now), msgs,
                 msgs.size() >= capped, NEWEST_FIRST, now);
         return withReactionMeta(channelId, page);
+    }
+
+    /**
+     * Raw rows below {@code before} (exclusive; null = from the newest), newest first: from the hot buffer when it
+     * provably holds that whole page ({@link #bufferedBefore}), otherwise one bounded DynamoDB page. Read-only: a
+     * history page never refills the buffer.
+     */
+    private List<ChatMessage> rowsBefore(final String channelId, final ChatMessage.Id before, final int limit) {
+        return bufferedBefore(channelId, before, limit).orElseGet(
+                () -> queryMessages(channelId, null, before == null ? null : before.getValue(), false, limit));
+    }
+
+    /**
+     * The history page from the hot buffer, or empty when the buffer cannot prove it is the page DynamoDB would
+     * return. It can when the read found {@code limit} messages (the log holds every message at or above its lowest
+     * entry, so nothing is missing between them and {@code before}), or when it reached the watermark at 0: the
+     * buffer then holds the whole channel, and a short page is the true end of history.
+     *
+     * <p>ONE scored read answers both, so the proof and the page come from the same instant. Read apart, a write's
+     * trim between them could take the bottom entries (the watermark first) after the check had vouched for them.
+     * Every body must be present too: the hash and the log have separate lifetimes, and a page that dropped a
+     * message would also move the "load older" cursor past it.
+     */
+    private Optional<List<ChatMessage>> bufferedBefore(
+            final String channelId, final ChatMessage.Id before, final int limit) {
+        if (before != null && !isCanonical(before)) {
+            return Optional.empty();
+        }
+        final double upper = before == null ? Double.POSITIVE_INFINITY : before.getEpochMilli() - 1;
+        // One more than the limit: the range may hold the watermark, which is not a message.
+        final Map<String, Double> entries = cacheClient.getScoredRange(
+                CacheKeys.chatLogKey(channelId), Double.NEGATIVE_INFINITY, upper, true, limit + 1);
+        final List<String> ids = entries.keySet().stream()
+                .filter(id -> !BUFFER_WATERMARK.equals(id))
+                .limit(limit)
+                .toList();
+        final Double watermark = entries.get(BUFFER_WATERMARK);
+        if (ids.size() < limit && (watermark == null || watermark > 0)) {
+            return Optional.empty();
+        }
+        final List<ChatMessage> msgs = ids.isEmpty() ? List.of() : loadBodies(channelId, ids);
+        return msgs.size() == ids.size() ? Optional.of(msgs) : Optional.empty();
+    }
+
+    /**
+     * Whether an id is in the one form the store and the buffer order alike. DynamoDB compares ids as TEXT and the
+     * buffer by score, which agree only for the 13-digit form: past {@code "99"} or {@code "garbage"} the two would
+     * answer different pages, so a read keyed by any other string goes to DynamoDB, as it always did.
+     */
+    private static boolean isCanonical(final ChatMessage.Id id) {
+        return id.getEpochMilli() > 0 && id.equals(ChatMessage.Id.of(id.getEpochMilli()));
     }
 
     /**
@@ -879,18 +1030,31 @@ public class ChatDAO {
     /**
      * A newest-first page of raw rows, <b>unfiltered</b> by visibility — plumbing, not display. Exists for
      * photo-channel parent resolution, which must find the message that carried a photo even when the trip
-     * channel's history settings would hide it from the resolving reader.
+     * channel's history settings would hide it from the resolving reader. The same buffer-or-DynamoDB legs as a
+     * history page ({@link #rowsBefore}).
      */
     protected List<ChatMessage> rawMessagesBefore(
             final ChatChannel.Id channelId, final ChatMessage.Id before, final int limit) {
         if (channelId == null) {
             return List.of();
         }
-        return queryMessages(channelId.getValue(), null, before == null ? null : before.getValue(),
-                false, limit <= 0 ? 200 : Math.min(limit, 200));
+        return rowsBefore(channelId.getValue(), before, limit <= 0 ? 200 : Math.min(limit, 200));
     }
 
     private List<ChatMessage> queryMessages(
+            final String channelId,
+            final String afterExclusive,
+            final String beforeExclusive,
+            final boolean forward,
+            final int limit) {
+        return toMessages(queryPage(channelId, afterExclusive, beforeExclusive, forward, limit).items(), limit);
+    }
+
+    /**
+     * The one bounded page behind {@link #queryMessages}, whole, for a caller that must know whether it was the
+     * end of the range: a page short of {@code limit} with no {@code LastEvaluatedKey} is ({@link #isWholeRange}).
+     */
+    private QueryResponse queryPage(
             final String channelId,
             final String afterExclusive,
             final String beforeExclusive,
@@ -914,14 +1078,21 @@ public class ChatDAO {
         // query(), NOT queryAll(): DynamoDB's limit caps one page, so a paginating read walks the whole
         // partition and only then truncates in memory -- every page load would read the channel's entire
         // history. A message log grows without bound, so this read must stay one bounded page.
-        return toMessages(
-                persistence.query(b -> b.tableName(MESSAGES_TABLE)
-                        .keyConditionExpression(cond.toString())
-                        .expressionAttributeNames(names)
-                        .expressionAttributeValues(values)
-                        .scanIndexForward(forward)
-                        .limit(limit)).items(),
-                limit);
+        return persistence.query(b -> b.tableName(MESSAGES_TABLE)
+                .keyConditionExpression(cond.toString())
+                .expressionAttributeNames(names)
+                .expressionAttributeValues(values)
+                .scanIndexForward(forward)
+                .limit(limit));
+    }
+
+    /**
+     * Whether a page holds every row of its range. Counting RAW items, not parsed messages: an unreadable row is
+     * still a row, and a short parsed list is no proof the range ended. {@code LastEvaluatedKey} covers DynamoDB
+     * stopping at its 1 MB page size before reaching {@code limit}.
+     */
+    private static boolean isWholeRange(final QueryResponse page, final int limit) {
+        return page.items().size() < limit && !(page.hasLastEvaluatedKey() && !page.lastEvaluatedKey().isEmpty());
     }
 
     /**
@@ -986,12 +1157,33 @@ public class ChatDAO {
         return out;
     }
 
-    private void repopulateBuffer(final String channelId, final List<ChatMessage> msgs, final ChatChannel channel) {
-        if (msgs.isEmpty()) {
+    /**
+     * Refills the hot buffer from a DynamoDB since-read, so the polls after it are answered from the buffer again.
+     *
+     * <p>Only a COMPLETE read refills it ({@link #isWholeRange}): every message after the cursor. A partial page is
+     * not the whole tail, and its rows in the buffer would sit below a gap that
+     * {@link #bufferCoversCursor} cannot see (it trusts the oldest entry), so the next poll would be answered from
+     * the buffer and skip the gap for good.
+     *
+     * <p>A complete read also scores the {@link #BUFFER_WATERMARK} at the cursor plus one: "nothing is missing from
+     * here up". Without it an empty read refilled nothing, so once a quiet channel's buffer expired, every poll of
+     * every open client went to DynamoDB until someone posted. With it, a quiet channel costs one read per
+     * {@code bufferMinutes}. A message saved after the query is safe: its own write adds it above the watermark.
+     * There is ONE watermark, re-scored by each refill, so it can never crowd messages out of a read window. A refill
+     * almost always comes from a cursor the buffer did not cover, below the watermark, so re-scoring lowers it; a
+     * refill after a missing body can raise it, which only narrows what the buffer vouches for.
+     *
+     * <p>Only a canonical cursor refills. The store compares ids as TEXT, and a client may send any string: past
+     * {@code "garbage"} or {@code "99"} it finds nothing, and a watermark planted from that empty answer would vouch
+     * for history the buffer does not hold, so other readers would be served the tail and skip the rest.
+     */
+    private void repopulateBuffer(final Read read, final List<ChatMessage> msgs) {
+        if (read.since() != null && !isCanonical(read.since())) {
             return;
         }
         final Map<String, Double> scores = new HashMap<>();
         final Map<String, String> bodies = new HashMap<>();
+        scores.put(BUFFER_WATERMARK, (double) (read.sinceMillis() + 1));
         for (final ChatMessage m : msgs) {
             scores.put(m.getId().getValue(), (double) m.getId().getEpochMilli());
             final String json = rows.toJson(m);
@@ -999,8 +1191,16 @@ public class ChatDAO {
                 bodies.put(m.getId().getValue(), json);
             }
         }
-        cacheClient.addScoredEntries(CacheKeys.chatLogKey(channelId), scores);
-        cacheClient.putHashFields(CacheKeys.chatBodyKey(channelId), bodies);
+        final String logKey = CacheKeys.chatLogKey(read.channelId());
+        final String bodyKey = CacheKeys.chatBodyKey(read.channelId());
+        cacheClient.addScoredEntries(logKey, scores);
+        if (!bodies.isEmpty()) {
+            cacheClient.putHashFields(bodyKey, bodies);
+        }
+        // A refill after expiry creates the keys anew, and a key created without a TTL outlived every setting.
+        final Duration ttl = bufferTtl(read.channel());
+        cacheClient.expire(logKey, ttl);
+        cacheClient.expire(bodyKey, ttl);
     }
 
     private List<ChatMessage> filterVisible(
@@ -1258,7 +1458,12 @@ public class ChatDAO {
                 CacheKeys.chatPubSubChannelFor(channelId), ChatNudge.encode(channelId, 0L));
     }
 
-    /** Summaries for an explicit message-id window, for a client refetching after the version changed. */
+    /**
+     * Summaries for an explicit message-id window, for a client refetching after the version changed. Every client
+     * of the channel asks at once after a bump, so the window is answered from the caches when the hot buffer holds
+     * it ({@link #bufferedWindow}): its messages from the buffer, their summaries from the same {@code rsum} path a
+     * page uses. Otherwise from DynamoDB, as before.
+     */
     protected Map<ChatMessage.Id, ChatReactionSummary> summariesForWindow(
             final ChatChannel.Id channelId,
             final ChatMessage.Id oldest,
@@ -1266,8 +1471,61 @@ public class ChatDAO {
         if (channelId == null || oldest == null || newest == null || oldest.compareTo(newest) > 0) {
             return Map.of();
         }
+        return bufferedWindow(channelId.getValue(), oldest, newest)
+                .map(msgs -> reactedOnly(cachedSummaries(channelId, msgs)))
+                .orElseGet(() -> storeWindow(channelId, oldest, newest));
+    }
+
+    /** The window from DynamoDB: the reaction rows in its range, with the photo fold read from its message rows. */
+    private Map<ChatMessage.Id, ChatReactionSummary> storeWindow(
+            final ChatChannel.Id channelId, final ChatMessage.Id oldest, final ChatMessage.Id newest) {
         return foldWindow(channelId, oldest, newest,
                 summarizeByTarget(getReactionsForRange(channelId, oldest, newest)));
+    }
+
+    /**
+     * The window's messages from the hot buffer, or empty when it cannot prove it holds them all: covered when the
+     * log's lowest entry is at or below {@code oldest} (inclusive, unlike a since-read's cursor), the watermark
+     * skipped, every body present. A window the buffer only partly holds would leave the rest ABSENT, which a
+     * client reads as "no reactions" and clears their chips.
+     *
+     * <p>ONE ascending read from the bottom of the log, so the floor and the window come from the same instant
+     * (read apart, a write's trim between them could take window entries the floor had vouched for). The log holds
+     * a few hundred entries; one that reaches the cap is not trusted.
+     */
+    private Optional<List<ChatMessage>> bufferedWindow(
+            final String channelId, final ChatMessage.Id oldest, final ChatMessage.Id newest) {
+        if (!isCanonical(oldest) || !isCanonical(newest)) {
+            return Optional.empty();
+        }
+        final Map<String, Double> entries = cacheClient.getScoredRange(CacheKeys.chatLogKey(channelId),
+                Double.NEGATIVE_INFINITY, newest.getEpochMilli(), false, WINDOW_MAX_ENTRIES + 1);
+        final long from = oldest.getEpochMilli();
+        if (entries.isEmpty() || entries.size() > WINDOW_MAX_ENTRIES || entries.values().iterator().next() > from) {
+            return Optional.empty();
+        }
+        final List<String> ids = entries.entrySet().stream()
+                .filter(e -> e.getValue() >= from && !BUFFER_WATERMARK.equals(e.getKey()))
+                .map(Map.Entry::getKey)
+                .toList();
+        final List<ChatMessage> msgs = ids.isEmpty() ? List.of() : loadBodies(channelId, ids);
+        return msgs.size() == ids.size() ? Optional.of(msgs) : Optional.empty();
+    }
+
+    /**
+     * The window contract on page-shaped summaries: a message with no reactions anywhere (its own or its photos')
+     * is ABSENT, never an empty entry. The page path's summaries are already folded with photo reactions
+     * ({@link #summarize}, and {@link #cacheSummaries} stores the folded value), so nothing is folded again here.
+     */
+    private static Map<ChatMessage.Id, ChatReactionSummary> reactedOnly(
+            final Map<ChatMessage.Id, ChatReactionSummary> summaries) {
+        final Map<ChatMessage.Id, ChatReactionSummary> out = new HashMap<>();
+        for (final Map.Entry<ChatMessage.Id, ChatReactionSummary> e : summaries.entrySet()) {
+            if (e.getValue() != null && e.getValue().totalCount() > 0) {
+                out.put(e.getKey(), e.getValue());
+            }
+        }
+        return out;
     }
 
     /**
@@ -1590,7 +1848,7 @@ public class ChatDAO {
         channelCache.remove(cId);
         cacheClient.removeKey(CacheKeys.chatLogKey(cId));
         cacheClient.removeKey(CacheKeys.chatBodyKey(cId));
-        cacheClient.removeKey(CacheKeys.chatMembersKey(cId));
+        memberCache.invalidate(cId);
         cacheClient.removeKey(CacheKeys.chatReactionSummaryKey(cId));
         cacheClient.removeKey(CacheKeys.chatReactionsVersionKey(cId));
         cacheClient.removeKey(CacheKeys.chatMutationsVersionKey(cId));

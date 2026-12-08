@@ -5,13 +5,17 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.action.ConfigCommands;
+import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.Organization;
+import org.paulsens.trip.util.TripThreads;
 
 /**
  * Resolves a request's hostname to a {@link SiteContext}: an in-JVM snapshot of {@code slug -> org},
@@ -20,6 +24,14 @@ import org.paulsens.trip.model.Organization;
  * hot path is a map lookup -- resolution runs on EVERY request, including anonymous scanner probes, and a
  * per-request cache or database read here is exactly what the 2026-08-19 NotFound load-shedding incident
  * forbids.
+ *
+ * <p>Stale-while-revalidate: a resolve that finds the snapshot merely OLD answers from it at once and starts one
+ * background rebuild ({@link TripThreads}, single-flight), so no request waits on the org read. Two cases stay
+ * inline, because an answer from what is held would be wrong rather than just old: a cold start (nothing built
+ * yet, or only the empty stand-in a failed first build leaves) and {@link #refresh()}. The rebuild is one
+ * synchronized method for both paths, and a background run re-checks under the lock, so a timed rebuild can
+ * never publish over a newer forced one. Not gated by {@code RefreshPermits}: single-flight already bounds this
+ * index to one rebuild in flight.
  *
  * <p>Tier changes are ONLINE by design: assigning an org's slug makes {@code {slug}.{base}} serve within one
  * refresh (immediately on the saving instance), and clearing it turns the host back into an UNKNOWN answer,
@@ -41,7 +53,7 @@ import org.paulsens.trip.model.Organization;
 @Slf4j
 public final class SiteIndex {
 
-    /** How stale the slug snapshot may get before a resolve rebuilds it (cross-instance convergence bound). */
+    /** How old the slug snapshot may get before a resolve starts a background rebuild. */
     static final Duration REFRESH_INTERVAL = Duration.ofSeconds(60);
     /** Retry pace after a failed rebuild: quick enough to heal, slow enough not to hammer a down cache. */
     static final Duration FAILURE_RETRY = Duration.ofSeconds(5);
@@ -54,6 +66,9 @@ public final class SiteIndex {
     private final Supplier<List<Organization>> orgLoader;
     private final Supplier<String> baseDomainSupplier;
     private final Supplier<Long> clock;
+    private final Consumer<Runnable> spawner;
+    /** Set while a background rebuild is scheduled or running: the single-flight guard. */
+    private final AtomicBoolean refreshing = new AtomicBoolean();
     private volatile Snapshot snapshot;
 
     /** The application-wide index; construction stores only suppliers, so class load touches no data. */
@@ -63,9 +78,16 @@ public final class SiteIndex {
 
     SiteIndex(final Supplier<List<Organization>> orgLoader, final Supplier<String> baseDomainSupplier,
             final Supplier<Long> clock) {
+        this(orgLoader, baseDomainSupplier, clock, SiteIndex::spawn);
+    }
+
+    /** Test seam: {@code spawner} runs a background rebuild; a test captures it and runs it when it chooses. */
+    SiteIndex(final Supplier<List<Organization>> orgLoader, final Supplier<String> baseDomainSupplier,
+            final Supplier<Long> clock, final Consumer<Runnable> spawner) {
         this.orgLoader = orgLoader;
         this.baseDomainSupplier = baseDomainSupplier;
         this.clock = clock;
+        this.spawner = spawner;
     }
 
     /** Resolves a hostname (no port) to its site. Never throws and never returns null. */
@@ -132,19 +154,57 @@ public final class SiteIndex {
         return lower.endsWith(".") ? lower.substring(0, lower.length() - 1) : lower;
     }
 
+    /**
+     * The snapshot to answer from. Built inline only when nothing real is held yet (a cold start, or a failed
+     * first build once its retry time comes); merely old, it is answered from while a background rebuild runs.
+     */
     private Snapshot current() {
         final Snapshot snap = snapshot;
-        if (snap != null && clock.get() < snap.staleAt()) {
-            return snap;
+        final long now = clock.get();
+        if (snap == null || snap.owed() && now >= snap.staleAt()) {
+            return rebuild(false);
         }
-        return rebuild(false);
+        if (now >= snap.staleAt() && refreshing.compareAndSet(false, true)) {
+            startRefresh();
+        }
+        return snap;
+    }
+
+    private void startRefresh() {
+        boolean started = false;
+        try {
+            spawner.accept(this::refreshInBackground);
+            started = true;
+        } catch (final RuntimeException ex) {
+            log.warn("SiteIndex could not start a background rebuild; serving the current snapshot", ex);
+        } finally {
+            if (!started) {
+                // Never leave the guard set with nothing running (an Error included): the next stale resolve
+                // must be able to try again.
+                refreshing.set(false);
+            }
+        }
+    }
+
+    private void refreshInBackground() {
+        try {
+            rebuild(false);
+        } finally {
+            refreshing.set(false);
+        }
+    }
+
+    /** The production spawner: a background thread, under the system's identity (nobody asked for it). */
+    private static void spawn(final Runnable task) {
+        TripThreads.startAs(AuditActor.system(), task);
     }
 
     /**
-     * Synchronized rebuild: the loaders read the already-warm org and config caches, so the occasional
-     * in-line rebuild costs one cache read, and concurrent resolves just wait for it. A FAILED rebuild
-     * keeps serving the previous snapshot (or an empty one on a cold start) and retries soon -- an org
-     * subdomain answering UNKNOWN for a few seconds beats a request-path 500.
+     * Synchronized rebuild, for the inline and background paths alike: the loaders read the already-warm org
+     * and config caches, so a rebuild costs one cache read. A FAILED rebuild keeps serving the previous snapshot
+     * (or an empty one on a cold start) and retries soon -- an org subdomain answering UNKNOWN for a few seconds
+     * beats a request-path 500. A failure that leaves a refresh unhonored (cold, or forced) stays owed, so its
+     * retry is inline too; a failed timed rebuild retries in the background.
      */
     private synchronized Snapshot rebuild(final boolean force) {
         final Snapshot snap = snapshot;
@@ -166,15 +226,17 @@ public final class SiteIndex {
                 }
             }
             final Snapshot fresh = new Snapshot(Map.copyOf(slugs), Map.copyOf(customHosts), base,
-                    clock.get() + REFRESH_INTERVAL.toMillis());
+                    clock.get() + REFRESH_INTERVAL.toMillis(), false);
             snapshot = fresh;
             return fresh;
         } catch (final RuntimeException ex) {
             log.warn("SiteIndex rebuild failed; serving the previous snapshot", ex);
             // Keep the base either way: with it, an unresolvable org label answers UNKNOWN (a cheap 404)
             // rather than falling through to SHARED and rendering the wrong tenant's site.
+            final boolean owed = snap == null || snap.owed() || force;
             final Snapshot fallback = new Snapshot((snap != null) ? snap.slugs() : Map.of(),
-                    (snap != null) ? snap.customHosts() : Map.of(), base, clock.get() + FAILURE_RETRY.toMillis());
+                    (snap != null) ? snap.customHosts() : Map.of(), base, clock.get() + FAILURE_RETRY.toMillis(),
+                    owed);
             snapshot = fallback;
             return fallback;
         }
@@ -207,8 +269,12 @@ public final class SiteIndex {
         }
     }
 
+    /**
+     * One build. {@code owed} marks a failure's stand-in that does not yet answer what was asked of it (a cold
+     * start, or a {@link #refresh()}): its retry runs inline rather than in the background.
+     */
     private record Snapshot(Map<String, Organization.Id> slugs, Map<String, OrgSite> customHosts,
-            String baseDomain, long staleAt) {
+            String baseDomain, long staleAt, boolean owed) {
     }
 
     /** What a custom host resolves to: the org and the slug its site is keyed by. */

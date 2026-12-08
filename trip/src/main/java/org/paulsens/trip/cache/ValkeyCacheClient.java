@@ -182,6 +182,13 @@ public final class ValkeyCacheClient implements CacheClient {
     }
 
     @Override
+    public boolean putValueIfAbsent(final String key, final String value, final Duration ttl) {
+        final SetArgs args = (ttl == null || ttl.isZero() || ttl.isNegative())
+                ? SetArgs.Builder.nx() : SetArgs.Builder.nx().ex(Math.max(1L, ttl.toSeconds()));
+        return await("SET NX " + key, commands().set(key, value, args), "OK"::equals, false);
+    }
+
+    @Override
     public boolean removeKey(final String key) {
         return await("UNLINK " + key, commands().unlink(key), ignored -> true, false);
     }

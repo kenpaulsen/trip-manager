@@ -112,10 +112,11 @@ Both on `ChatResource`, the channel path, so they share `tripIdOf`/CSRF/auth wit
   the same reason its point read is strongly consistent and its one read-modify-write is conditional
   (2026-11-12): `recordUse` puts with `attribute_exists(selector)`, so counting a use can never write back
   a link that was revoked after the redemption read it. It answers `false` in exactly that case.
-- Guest reverse lookup: synthetic rows in `chat_members` under PK `person:{personId}`, SK = channel id --
-  one partition query feeds `myChats`, keeping the no-GSI/no-scan design. These rows are NOT
-  `ChatMembership` JSON; only `ChatDAO.addGuestChannel`/`listGuestChannelIds` touch them. `purgeChannel`
-  orphans them harmlessly (`myChats` skips missing channels); re-clicking an invite self-heals a lost one.
+- Guest reverse lookup: synthetic rows in `chat_members` under PK `person:{personId}`, SK = channel id -- one
+  partition query feeds `myChats`, keeping the no-GSI/no-scan design, and is cached per person (an `AdjacencyCache`,
+  `docs/caching.md`). These rows are NOT `ChatMembership` JSON; only `ChatDAO`'s
+  `addGuestChannel`/`listGuestChannelIds`/`removeGuestChannel` touch them. `purgeChannel` orphans them harmlessly
+  (`myChats` skips missing channels); re-clicking an invite self-heals a lost one.
 - Redeem writes the `uses` increment FIRST (2026-11-12; it was third), then the membership row, then the
   reverse row, non-transactionally. The increment is the conditional write above, so it doubles as "is this
   link still alive": a link revoked mid-redemption is refused as `invalid` (audited as a `CHAT_JOIN`

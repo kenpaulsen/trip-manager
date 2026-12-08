@@ -26,6 +26,11 @@ public final class NoopCacheClient implements CacheClient {
     }
 
     @Override
+    public boolean putValueIfAbsent(final String key, final String value, final Duration ttl) {
+        return true;
+    }
+
+    @Override
     public boolean removeKey(final String key) {
         return true;
     }

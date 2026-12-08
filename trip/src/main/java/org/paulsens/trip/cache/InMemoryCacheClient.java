@@ -41,6 +41,11 @@ public final class InMemoryCacheClient implements CacheClient {
     }
 
     @Override
+    public boolean putValueIfAbsent(final String key, final String value, final Duration ttl) {
+        return store.putIfAbsent(key, value) == null;
+    }
+
+    @Override
     public boolean removeKey(final String key) {
         store.remove(key);
         return true;

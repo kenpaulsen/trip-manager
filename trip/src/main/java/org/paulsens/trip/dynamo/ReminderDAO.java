@@ -27,7 +27,7 @@ import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedExce
  *       WRITE-ONCE ({@code attribute_not_exists}): that put is what makes a reminder go out at most once.</li>
  * </ul>
  *
- * <p>Deliberately UNCACHED, like the waiver acceptances: the plan decides whether mail may go out, so a stale
+ * <p>Deliberately UNCACHED, like the audit table: the plan decides whether mail may go out, so a stale
  * approval must never be read, and a send claim has no business living in a cache whose local-mode twin IS the
  * store. The reads are one small partition per trip, on one admin page and one daily job.
  */

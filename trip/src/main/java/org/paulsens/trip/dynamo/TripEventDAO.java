@@ -41,6 +41,7 @@ public class TripEventDAO {
                 .cache(cacheClient)
                 .keyPrefix(CacheKeys.TRIP_EVENT_PREFIX)
                 .softRevalidate(CacheSupport.softRevalidateEnabled(cacheClient))
+                .cacheMisses(true)
                 .serializer(value -> rows.toJson(value))
                 .deserializer(json -> rows.parse(TripEvent.class, json))
                 .build();
