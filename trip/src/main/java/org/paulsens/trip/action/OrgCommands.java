@@ -1596,12 +1596,17 @@ public class OrgCommands {
     }
 
     /**
-     * Whether {@code from} is a well-formed address on one of this organization's {@link #mailDomains allowed
-     * domains} (blank org id = the site rung, the shared domains). For edges that take a From as text, such as
-     * the trips API's payment settings, so they enforce what the page's composer offers.
+     * Whether this organization may send as {@code from} ({@link #orgMaySendAs}; blank org id = the site rung, the
+     * shared domains). For edges that take a From as text, such as the trips API's payment settings, so they
+     * enforce what the page's composer offers.
      */
     public boolean isOrgFromSendable(final String orgId, final String from) {
-        final Organization org = findOrganization(orgId);
+        return orgMaySendAs(findOrganization(orgId), from);
+    }
+
+    /** THE "may this org send as this From" rule: one of its own addresses ({@link OrgSendingAddress#isOwnAddress}),
+     *  or a well-formed mailbox on one of its allowed domains that is not another tenant's on the base domain. */
+    private boolean orgMaySendAs(final Organization org, final String from) {
         return orgMail().isOwnAddress(org, from)
                 || mailAddr().isSendable(from, allowedDomains(org)) && orgMail().fromProblem(org, from) == null;
     }
@@ -1946,7 +1951,8 @@ public class OrgCommands {
             return fail(Text.get("feedback.orgCommands.slugReserved"),
                     Text.get("feedback.orgCommands.slugIsReserved", wanted));
         }
-        final String mailbox = orgMail().slugProblem(org, wanted);
+        // An unchanged slug skips the mailbox rule, which may have grown since: aliasOf just gives it no alias.
+        final String mailbox = wanted.equals(org.getSlug()) ? null : orgMail().slugProblem(org, wanted);
         if (mailbox != null) {
             return fail(Text.get("feedback.orgCommands.slugReserved"), mailbox);
         }
@@ -2043,16 +2049,14 @@ public class OrgCommands {
     }
 
     /**
-     * Whether the caller may send a merge as this From: a well-formed mailbox on one of {@link
-     * #mergeMailDomains}. Every domain is SES-verified in the ONE account, so SES accepts any tenant's
-     * domain from anybody; this is the only thing keeping one organization from mailing as another. Public
-     * because each edge that assembles its own send (the page through {@code MailMerge.send}, the REST mail
-     * resource) must ask the same question.
+     * Whether the caller may send a merge as this From: {@link #orgMaySendAs} for the {@link #mailingOrg}, the
+     * rule {@link #isOrgFromSendable} also asks. Every domain is SES-verified in the ONE account, so SES accepts
+     * any tenant's domain from anybody; this is the only thing keeping one organization from mailing as another.
+     * Public because each edge that assembles its own send (the page through {@code MailMerge.send}, the REST
+     * mail resource) must ask the same question.
      */
     public boolean isMergeFromSendable(final String from) {
-        final Organization org = mailingOrg();
-        return orgMail().isOwnAddress(org, from)
-                || mailAddr().isSendable(from, allowedDomains(org)) && orgMail().fromProblem(org, from) == null;
+        return orgMaySendAs(mailingOrg(), from);
     }
 
     /** The org's preferred domain for the merge composer, or "" when none applies. */
@@ -2525,27 +2529,34 @@ public class OrgCommands {
         return (trip == null) ? orgRung : trip.getPaymentConfig().overlayOn(orgRung);
     }
 
-    /** The ladder minus the trip's own overlay (org &rarr; site): what each payment-dialog Inherit choice gives. */
+    /** The ladder minus the trip's own overlay (org &rarr; site): what each payment-dialog Inherit choice gives. Its
+     *  org From is {@link #orgPaymentFrom}, so the Inherit label, the composer seed and receipts name one address. */
     public TripPaymentConfig inheritedPaymentConfig(final Trip trip) {
         final Organization owner = ownerOf(trip);
-        return (owner == null) ? siteDefaults() : owner.getPaymentDefaults().overlayOn(siteDefaults());
+        final String orgFrom = orgPaymentFrom(owner);
+        final TripPaymentConfig rung = (owner == null) ? new TripPaymentConfig() : owner.getPaymentDefaults();
+        return (orgFrom == null) ? rung.overlayOn(siteDefaults())
+                : TripPaymentConfig.builder().mailFrom(orgFrom).build().overlayOn(rung).overlayOn(siteDefaults());
     }
 
-    /** The payment From a trip inherits (the ladder minus its own override): the org default while the org may send
-     *  from it, else the org's sending address ({@link OrgSendingAddress}), else the site's {@code payment.mail.from},
-     *  else the Site email. Also PaymentMailer's fallback. */
+    /** The payment From a trip inherits (the ladder minus its own override): {@link #orgPaymentFrom}, else the site's
+     *  {@code payment.mail.from}, else the Site email. Also PaymentMailer's fallback. */
     public String inheritedPaymentFrom(final Trip trip) {
-        final Organization owner = ownerOf(trip);
-        final String orgFrom = (owner == null) ? null : owner.getPaymentDefaults().getMailFrom();
-        if (orgFrom != null && !orgFrom.isBlank() && isOrgFromSendable(owner.getId().getValue(), orgFrom)) {
-            return orgFrom;
-        }
-        final String own = orgMail().sendingAddress(owner);
+        final String own = orgPaymentFrom(ownerOf(trip));
         if (own != null) {
             return own;
         }
         final String site = new ConfigCommands().getString(KnownSettings.PAYMENT_MAIL_FROM);
         return (site == null || site.isBlank()) ? mailAddr().siteFrom() : site;
+    }
+
+    /** The org rung's payment From: its default while the org may send from it, else its sending address, else null. */
+    private String orgPaymentFrom(final Organization owner) {
+        final String orgFrom = (owner == null) ? null : owner.getPaymentDefaults().getMailFrom();
+        if (orgFrom != null && !orgFrom.isBlank() && orgMaySendAs(owner, orgFrom)) {
+            return orgFrom;
+        }
+        return orgMail().sendingAddress(owner);
     }
 
     /** The From payment mail goes out from: the given config's while the trip's org may send from it, else {@link

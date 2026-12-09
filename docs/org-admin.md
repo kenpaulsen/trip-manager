@@ -495,6 +495,14 @@ address of its own, and `OrgSendingAddress` (`#{orgMail}`) is the one place that
   (`Organization.mailFrom`). Unset is automatic: the Contact Email when it is sendable, else the alias.
   A stored choice that stops being sendable falls back to automatic instead of failing every send. Mail goes
   out as `Org Name <address>`; the Reply-To stays the contact email.
+- **The stored choice round-trips a Save.** The Email tab posts its choice on every Save (its domains share the
+  button), and a radio group with nothing checked posts automatic. So `choices` always offers the stored choice,
+  enabled, even a Contact Email that has lapsed or an alias whose slug is gone, and shows an org admin a site
+  admin's Custom labeled with its address; and `saveSendingChoice` treats the stored choice coming back as "leave
+  it alone": no sendability check, nothing written. Only a site admin's Custom is composed again (that is how
+  they edit the address); an org admin can never pick Custom when it is not already the choice. Saving any
+  choice other than Custom clears `mailFrom`, so its forwarding route and its name on the base domain are
+  released on the next reconcile.
 - **A sendable Contact Email** is verified in SES (its domain, or the address itself, which SES verifies one
   mailbox at a time: `MailCommands.siteVerifiedAddresses`) AND is the organization's: on its own custom
   domain, or on `Organization.mailAddresses`, the exact-address allow-list only a site admin edits. Verified
@@ -508,7 +516,8 @@ address of its own, and `OrgSendingAddress` (`#{orgMail}`) is the one place that
 - **Reserved names.** No alias, custom address or slug may be a role mailbox (postmaster, abuse, no-reply,
   ...: `RESERVED_LOCAL_PARTS`) or one of the deployment's own forwarding routes on the base domain, which
   reach the app at run time from the inbound sync status (they are account data, so never in this repo).
-  `applySlug` refuses a slug whose alias would be one, or would be another organization's custom address.
+  `applySlug` refuses a slug whose alias would be one, or would be another organization's custom address; an
+  UNCHANGED slug is not re-checked, since the list grows at run time: such an organization simply has no alias.
 - **Forwarding.** Mail to an alias (and to a custom address on the base domain) is forwarded to the
   organization's contact email by the receiving side, which `mail.MailRoutes` keeps in step with
   `inboundRoutes` after every organization save and at startup. An organization with no contact, or with a
@@ -524,7 +533,8 @@ address of its own, and `OrgSendingAddress` (`#{orgMail}`) is the one place that
   would make every route look unwanted.
 - **Where it is used.** Registration received/approved/cancelled and the office notices, chat mail and the
   digest, transaction notices, the org invite, expense reports, the mail-merge seed, and the payment ladder
-  (`inheritedPaymentFrom`: the org's payment default while sendable, then this address, then the site's).
+  (the org rung's From, `OrgCommands.orgPaymentFrom`: the org's payment default while sendable, then this
+  address; then the site's, `payments.md`).
 
 
 ## The per-org allow-list

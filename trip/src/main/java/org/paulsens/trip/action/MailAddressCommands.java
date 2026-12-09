@@ -49,6 +49,9 @@ public class MailAddressCommands {
     /** Conservative local-part shape; covers every address this site actually uses. */
     private static final Pattern LOCAL_PART = Pattern.compile("[A-Za-z0-9._%+-]+");
 
+    /** Stateless (it holds only its sources), so one serves every instance and thread. */
+    private static final OrgSendingAddress ORG_MAIL = new OrgSendingAddress();
+
     /** Where a slot's group and role names live in the feedback bundle; the slot holds the last segment. */
     private static final String GROUP_KEYS = "feedback.mailAddressCommands.group.";
     private static final String ROLE_KEYS = "feedback.mailAddressCommands.role.";
@@ -112,7 +115,6 @@ public class MailAddressCommands {
 
     private final Supplier<ConfigCommands> configSource;
     private final Supplier<List<String>> domainsSource;
-    private final Supplier<OrgSendingAddress> orgMail = OrgSendingAddress::new;
 
     public MailAddressCommands() {
         // Lazy on purpose: resolution paths never touch SES; only the Settings page and applyEdits do.
@@ -191,7 +193,7 @@ public class MailAddressCommands {
     public String orgFrom(final SettingDef def, final Organization org) {
         final String value = raw(def);
         if (ORG.equalsIgnoreCase(value)) {
-            final String own = orgMail.get().sendingAddress(org);
+            final String own = ORG_MAIL.sendingAddress(org);
             return own != null ? own : siteFrom();
         }
         return SITE.equalsIgnoreCase(value) ? siteFrom() : value;
@@ -199,7 +201,7 @@ public class MailAddressCommands {
 
     /** The trip's organization's sending address, else the Site email: a From with no setting of its own. */
     public String tripSender(final Trip trip) {
-        final String own = orgMail.get().sendingAddressForTrip(trip);
+        final String own = ORG_MAIL.sendingAddressForTrip(trip);
         return own != null ? own : siteFrom();
     }
 

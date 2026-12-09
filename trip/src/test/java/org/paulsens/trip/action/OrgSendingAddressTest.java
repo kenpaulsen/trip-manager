@@ -186,9 +186,7 @@ public class OrgSendingAddressTest {
         assertEquals(mail.aliasOfOrg(id), "acme@unitetrip.com");
         assertEquals(mail.aliasOfOrg("nobody"), "");
         assertEquals(mail.storedMode(id), "");
-        assertEquals(mail.sourceOf(id), OrgSendingAddress.ALIAS);
-        assertEquals(mail.sourceOf("nobody"), "site");
-        assertFalse(mail.contactSendable(id));
+        assertFalse(mail.isContactSendable(acme));
         assertEquals(mail.forwardTarget(id), "office@acme.example");
         assertEquals(mail.forwardTarget(org("Shared tier", null, "x@else.example").getId().getValue()), "",
                 "no alias, nothing forwarded");
@@ -204,7 +202,6 @@ public class OrgSendingAddressTest {
         assertEquals(bare.get(2).get("disabled"), true, "no slug, no alias");
 
         acme.setMailFromMode(OrgSendingAddress.NOREPLY);
-        assertEquals(mail.sourceOf(id), OrgSendingAddress.NOREPLY);
         assertEquals(mail.storedMode(id), OrgSendingAddress.NOREPLY);
         acme.setMailFromMode("retired-choice");
         assertEquals(mail.sendingAddress(acme), "Acme <acme@unitetrip.com>", "an unknown stored choice is automatic");
@@ -212,8 +209,34 @@ public class OrgSendingAddressTest {
         acme.setCustomDomain("acme.example");
         final OrgSendingAddress withAcmeDomain = new OrgSendingAddress(
                 () -> List.of("acme.example", BASE), List::of, () -> BASE, () -> orgs, Set::of);
-        assertEquals(withAcmeDomain.sourceOf(id), OrgSendingAddress.CONTACT);
-        assertTrue(withAcmeDomain.contactSendable(id));
+        assertTrue(withAcmeDomain.isContactSendable(acme));
+        assertEquals(withAcmeDomain.sendingAddressOf(id), "Acme <office@acme.example>", "a sendable contact first");
+    }
+
+    /** A radio group with nothing checked posts "" (automatic), so the stored choice must always be checkable. */
+    @Test
+    public void theStoredChoiceIsAlwaysOfferedAndEnabled() {
+        final Organization acme = org("Acme", "acme", "office@acme.example");
+        final String id = acme.getId().getValue();
+        acme.setMailFromMode(OrgSendingAddress.CONTACT);
+        assertFalse(mail.isContactSendable(acme), "premise: the contact cannot be sent as");
+        assertEquals(mail.choices(id, false).get(1).get("disabled"), false, "a stored contact choice that lapsed");
+        acme.setMailFromMode(OrgSendingAddress.CUSTOM);
+        acme.setMailFrom("Acme Tours <tours@unitetrip.com>");
+        final List<Map<String, Object>> asOrgAdmin = mail.choices(id, false);
+        assertEquals(asOrgAdmin.size(), 5, "an org admin is shown the site admin's Custom too");
+        assertEquals(asOrgAdmin.get(4).get("value"), OrgSendingAddress.CUSTOM);
+        assertEquals(asOrgAdmin.get(4).get("disabled"), false);
+        assertTrue(asOrgAdmin.get(4).get("label").toString().contains("tours@unitetrip.com"), "naming its address");
+        acme.setMailFromMode(null);
+        assertEquals(mail.choices(id, false).size(), 4, "a Custom From that is not the choice is not offered");
+        final Organization bare = org("Bare", null, null);
+        bare.setMailFromMode(OrgSendingAddress.ALIAS);
+        assertEquals(mail.choices(bare.getId().getValue(), false).get(2).get("disabled"), false,
+                "a stored alias choice whose slug was cleared");
+        bare.setMailFromMode(OrgSendingAddress.CUSTOM);
+        assertTrue(mail.choices(bare.getId().getValue(), false).get(4).get("label").toString().endsWith("()"),
+                "a Custom choice with no address left names none");
     }
 
     @Test
@@ -252,8 +275,15 @@ public class OrgSendingAddressTest {
         assertFalse(real.saveSendingChoice(TenancyFixtures.asSiteAdmin(), orgId, OrgSendingAddress.CUSTOM,
                 "", "postmaster", "unitetrip.com"), "a role mailbox is never anyone's custom From");
         assertEquals(stored(acme).getMailFrom(), "Acme Office <office@example.com>", "and nothing was saved");
+        assertTrue(real.saveSendingChoice(asAdmin, orgId, OrgSendingAddress.CUSTOM, null, null, null),
+                "an org admin's Save that posts the stored Custom back keeps it");
+        assertEquals(stored(acme).getMailFromMode(), OrgSendingAddress.CUSTOM);
+        assertEquals(stored(acme).getMailFrom(), "Acme Office <office@example.com>", "untouched");
         assertTrue(real.saveSendingChoice(asAdmin, orgId, "", null, null, null));
         assertNull(stored(acme).getMailFromMode(), "blank is automatic");
+        assertNull(stored(acme).getMailFrom(), "and leaving Custom clears its address");
+        assertFalse(real.saveSendingChoice(asAdmin, orgId, OrgSendingAddress.CUSTOM, null, null, null),
+                "once it is not the stored choice, Custom is a site admin's again");
 
         assertFalse(real.saveMailAddresses(asAdmin, orgId, "office@example.org"), "the allow-list is site-admin only");
         assertFalse(real.saveMailAddresses(TenancyFixtures.asSiteAdmin(), orgId, "not an address"));
@@ -262,6 +292,61 @@ public class OrgSendingAddressTest {
         assertEquals(real.storedMailAddresses(orgId), "office@example.org");
         assertTrue(real.saveMailAddresses(TenancyFixtures.asSiteAdmin(), orgId, " "));
         assertNull(stored(acme).getMailAddresses());
+    }
+
+    /** The Email tab posts its choice on every Save: the stored one coming back keeps it, unchecked and unwritten. */
+    @Test
+    public void aSaveThatPostsTheStoredChoiceBackKeepsIt() throws IOException {
+        final Person admin = TenancyFixtures.savedPerson("keepchoice");
+        final Organization acme = TenancyFixtures.orgWithAdmin(admin);
+        final String orgId = acme.getId().getValue();
+        final OrgSendingAddress real = new OrgSendingAddress();
+        final OrgCommands asAdmin = TenancyFixtures.orgsFor(admin);
+        final Organization withContact = stored(acme);
+        withContact.setContactEmail("office@example.org");
+        assertTrue(DAO.getInstance().saveOrganization(withContact));
+        assertTrue(real.saveMailAddresses(TenancyFixtures.asSiteAdmin(), orgId, "office@example.org"));
+        assertTrue(real.saveSendingChoice(asAdmin, orgId, OrgSendingAddress.CONTACT, null, null, null));
+        assertTrue(real.saveSendingChoice(asAdmin, orgId, OrgSendingAddress.CONTACT, null, null, null), "again");
+        assertTrue(real.saveMailAddresses(TenancyFixtures.asSiteAdmin(), orgId, ""));
+        assertFalse(real.isContactSendable(stored(acme)), "premise: the contact lapsed");
+        assertEquals(real.choices(orgId, false).get(1).get("disabled"), false, "its choice is still checkable");
+        assertTrue(real.saveSendingChoice(asAdmin, orgId, OrgSendingAddress.CONTACT, null, null, null),
+                "saving the tab for anything else keeps the stored choice without re-checking it");
+        assertEquals(stored(acme).getMailFromMode(), OrgSendingAddress.CONTACT);
+    }
+
+    /**
+     * Leaving Custom clears the custom From, so its forwarding route goes on the next reconcile and its name on the
+     * base domain is free for another organization again.
+     */
+    @Test
+    public void leavingCustomReleasesItsRouteAndItsName() throws IOException {
+        final Organization acme = TenancyFixtures.orgWithAdmin(TenancyFixtures.savedPerson("releasecustom"));
+        final String orgId = acme.getId().getValue();
+        final Organization withContact = stored(acme);
+        withContact.setContactEmail("office@release.example");
+        assertTrue(DAO.getInstance().saveOrganization(withContact));
+        final OrgSendingAddress real = new OrgSendingAddress();
+        final String local = ("tours" + TenancyFixtures.unique()).toLowerCase(java.util.Locale.ROOT);
+        final String custom = local + "@unitetrip.com";
+        assertTrue(real.saveSendingChoice(TenancyFixtures.asSiteAdmin(), orgId, OrgSendingAddress.CUSTOM,
+                "Acme Tours", local, "unitetrip.com"));
+        assertTrue(real.inboundRoutes(List.of(stored(acme))).containsKey(custom), "premise: it is forwarded");
+        assertTrue(routed(custom), "and the save's reconcile wrote its route");
+        final Organization beta = Organization.builder().name("Beta").build();
+        assertNotNull(real.slugProblem(beta, local), "premise: its name is taken");
+
+        assertTrue(real.saveSendingChoice(TenancyFixtures.asSiteAdmin(), orgId, OrgSendingAddress.ALIAS,
+                null, null, null));
+        assertNull(stored(acme).getMailFrom());
+        assertFalse(real.inboundRoutes(List.of(stored(acme))).containsKey(custom), "no longer forwarded");
+        assertFalse(routed(custom), "and the reconcile removed its route");
+        assertNull(real.slugProblem(beta, local), "the name is free for another organization");
+    }
+
+    private static boolean routed(final String address) {
+        return DAO.getInstance().listMailRoutes().stream().anyMatch(row -> row.address().equals(address));
     }
 
     private static Organization stored(final Organization org) {

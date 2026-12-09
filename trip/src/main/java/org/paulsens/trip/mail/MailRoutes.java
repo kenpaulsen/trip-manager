@@ -50,6 +50,10 @@ import org.paulsens.trip.util.TripThreads;
  *
  * <p>Weld's instance and {@link #getInstance()}'s are different objects (the DAO and the startup listener reach
  * this without a CDI container), so everything that must be one per JVM lives in one shared {@code State}.
+ *
+ * <p>No method here may be named like a setter ({@code put*}, {@code remove*}, {@code set*}, ...): SpotBugs takes
+ * such a name to mean the class is mutable, and then flags {@link #getInstance()} handing out its one instance
+ * (MS_EXPOSE_REP).
  */
 @Slf4j
 @Named("mailRoutes")
@@ -62,6 +66,8 @@ public class MailRoutes {
             .withZone(ZoneOffset.UTC);
 
     private static final State SHARED = new State();
+    /** After {@link #SHARED}, which the constructor reads. */
+    private static final MailRoutes INSTANCE = new MailRoutes();
 
     private final Store store;
     private final Supplier<List<Organization>> organizations;
@@ -96,11 +102,11 @@ public class MailRoutes {
     }
 
     /**
-     * How the DAO, the startup listener and {@code OrgSendingAddress} reach this without CDI. A fresh facade each
-     * call, over the same shared state as Weld's instance, so there is no second single-flight to keep apart.
+     * How the DAO, the startup listener and {@code OrgSendingAddress} reach this without CDI: one instance, over
+     * the same shared state as Weld's, so there is no second single-flight to keep apart.
      */
     public static MailRoutes getInstance() {
-        return new MailRoutes();
+        return INSTANCE;
     }
 
     // ------------------------------------------------------------------ reconcile
@@ -190,14 +196,14 @@ public class MailRoutes {
             throw new IllegalStateException("No organizations were read; leaving the mail routes as they are");
         }
         final Tally tally = new Tally();
-        desired.forEach((address, route) -> putIfChanged(address, route, stored.get(address), orgs, tally));
+        desired.forEach((address, route) -> syncRoute(address, route, stored.get(address), orgs, tally));
         stored.values().stream()
                 .filter(row -> !desired.containsKey(row.address()))
-                .forEach(row -> remove(row, tally));
+                .forEach(row -> dropRoute(row, tally));
         return new Run(clock.getAsLong(), true, tally.written, tally.removed, List.copyOf(tally.refused));
     }
 
-    private void putIfChanged(final String address, final OrgSendingAddress.Route route,
+    private void syncRoute(final String address, final OrgSendingAddress.Route route,
             final MailRouteDAO.RouteRow row, final List<Organization> orgs, final Tally tally) {
         if (row != null && route.orgId().equals(row.orgId()) && route.target().equals(row.target())) {
             return;
@@ -206,7 +212,7 @@ public class MailRoutes {
         if (!added && !route.orgId().equals(row.orgId()) && released(row, orgs)) {
             // Its owner gave the address up (a slug or custom From changed); free it before the new claim, or the
             // one-owner condition would keep the old organization's row, and its mail, forever.
-            remove(row, tally);
+            dropRoute(row, tally);
             added = true;
         }
         if (!store.put(address, route.orgId(), route.target())) {
@@ -228,7 +234,7 @@ public class MailRoutes {
                 .orElse(true);
     }
 
-    private void remove(final MailRouteDAO.RouteRow row, final Tally tally) {
+    private void dropRoute(final MailRouteDAO.RouteRow row, final Tally tally) {
         store.delete(row.address());
         tally.removed++;
         audit("Mail forwarding route removed: " + row.address(), row.orgId());

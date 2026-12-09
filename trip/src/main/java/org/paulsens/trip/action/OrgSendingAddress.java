@@ -49,6 +49,8 @@ public class OrgSendingAddress {
     public static final String CUSTOM = "custom";
     /** The shared no-reply mailbox on the base domain, which every organization may send as. */
     static final String NO_REPLY_LOCAL = "no-reply";
+    /** Every choice that may be stored; "" (automatic) is stored as null. */
+    private static final Set<String> MODES = Set.of(CONTACT, ALIAS, NOREPLY, CUSTOM);
 
     /**
      * Mailboxes on the base domain no organization's alias may ever be: mail plumbing, role addresses that
@@ -109,35 +111,24 @@ public class OrgSendingAddress {
         return sendingAddress(find(orgId));
     }
 
-    /**
-     * Which choice {@link #sendingAddress} is honoring right now: {@code contact}, {@code alias}, {@code noreply},
-     * {@code custom}, or {@code site} when the organization has none and mails go out as the site.
-     */
-    public String sourceOf(final String orgId) {
-        final Organization org = find(orgId);
-        if (org == null) {
-            return "site";
-        }
-        final String mode = org.getMailFromMode();
-        if (mode != null && chosenAddress(org, mode) != null) {
-            return mode;
-        }
-        if (isContactSendable(org)) {
-            return CONTACT;
-        }
-        return aliasOf(org) != null ? ALIAS : "site";
-    }
-
     /** The stored choice ("" = automatic), the Email tab's radio seed. */
     public String storedMode(final String orgId) {
-        final Organization org = find(orgId);
+        return modeOf(find(orgId));
+    }
+
+    private static String modeOf(final Organization org) {
         return (org == null || org.getMailFromMode() == null) ? "" : org.getMailFromMode();
     }
 
     /** The bare alias {@code <slug>@<base>}, or null without a slug, with a reserved slug, or off SES. */
     public String aliasOf(final Organization org) {
+        return aliasOf(org, reservedLocalParts());
+    }
+
+    /** {@link #aliasOf} against a reserved set the caller read once, for loops over every organization. */
+    private String aliasOf(final Organization org, final Set<String> reserved) {
         final String slug = (org == null || org.getSlug() == null) ? "" : org.getSlug().trim().toLowerCase(Locale.ROOT);
-        if (slug.isEmpty() || reservedLocalParts().contains(slug) || !isBaseVerified()) {
+        if (slug.isEmpty() || reserved.contains(slug) || !isBaseVerified()) {
             return null;
         }
         return slug + "@" + base();
@@ -171,35 +162,41 @@ public class OrgSendingAddress {
         return owned && fromProblem(org, contact) == null;
     }
 
-    /** {@link #isContactSendable} by organization id, for the Email tab (the Contact choice is disabled when not). */
-    public boolean contactSendable(final String orgId) {
-        return isContactSendable(find(orgId));
-    }
-
     /**
      * The Email tab's radio items as {@code label}/{@code value}/{@code disabled} maps ({@code f:selectItem} has
      * no {@code rendered}, so which items exist is decided here): Automatic, the Contact Email (disabled until it
      * is sendable), the alias (disabled without one), the shared no-reply, and Custom for a site admin. Each label
      * names the address it stands for, so no choice is a mystery.
+     *
+     * <p>The STORED choice is always offered and never disabled, Custom included for an org admin (labeled with
+     * the site admin's address): a radio group with no checked item posts "" on Save, so a choice that is missing
+     * or disabled would silently turn into automatic when somebody saves the tab for any other reason.
      */
     public List<Map<String, Object>> choices(final String orgId, final boolean siteAdmin) {
         final Organization org = find(orgId);
+        final String stored = modeOf(org);
         final String automatic = (org == null) ? null : automaticAddress(org);
         final String contact = bare(org == null ? null : org.getContactEmail());
+        final boolean contactSendable = isContactSendable(org);
         final String alias = aliasOf(org);
         final String noReply = noReplyAddress();
         final List<Map<String, Object>> items = new java.util.ArrayList<>();
         items.add(choice("", automatic == null ? Text.get("feedback.orgSendingAddress.choice.automaticSite")
                 : Text.get("feedback.orgSendingAddress.choice.automatic", bare(automatic)), false));
         items.add(choice(CONTACT, contact == null ? Text.get("feedback.orgSendingAddress.choice.noContact")
-                : Text.get(isContactSendable(org) ? "feedback.orgSendingAddress.choice.contact"
-                        : "feedback.orgSendingAddress.choice.contactUnavailable", contact), !isContactSendable(org)));
+                : Text.get(contactSendable ? "feedback.orgSendingAddress.choice.contact"
+                        : "feedback.orgSendingAddress.choice.contactUnavailable", contact),
+                !contactSendable && !CONTACT.equals(stored)));
         items.add(choice(ALIAS, alias == null ? Text.get("feedback.orgSendingAddress.choice.noAlias")
-                : Text.get("feedback.orgSendingAddress.choice.alias", alias), alias == null));
+                : Text.get("feedback.orgSendingAddress.choice.alias", alias), alias == null && !ALIAS.equals(stored)));
         items.add(choice(NOREPLY, Text.get("feedback.orgSendingAddress.choice.noreply",
-                noReply == null ? "" : noReply), noReply == null));
+                noReply == null ? "" : noReply), noReply == null && !NOREPLY.equals(stored)));
         if (siteAdmin) {
             items.add(choice(CUSTOM, Text.get("feedback.orgSendingAddress.choice.custom"), false));
+        } else if (CUSTOM.equals(stored)) {
+            final String custom = bare(org.getMailFrom());
+            items.add(choice(CUSTOM, Text.get("feedback.orgSendingAddress.choice.customStored",
+                    custom == null ? "" : custom), false));
         }
         return items;
     }
@@ -267,10 +264,11 @@ public class OrgSendingAddress {
         if (!domainOf(address).equals(base())) {
             return null;
         }
-        if (reservedLocalParts().contains(localOf(address))) {
+        final Set<String> reserved = reservedLocalParts();
+        if (reserved.contains(localOf(address))) {
             return Text.get("feedback.orgSendingAddress.reserved", address);
         }
-        return claimedByAnother(org, address) ? Text.get("feedback.orgSendingAddress.taken", address) : null;
+        return claimedByAnother(org, address, reserved) ? Text.get("feedback.orgSendingAddress.taken", address) : null;
     }
 
     /**
@@ -283,10 +281,11 @@ public class OrgSendingAddress {
         if (wanted.isEmpty()) {
             return null;
         }
-        if (reservedLocalParts().contains(wanted)) {
+        final Set<String> reserved = reservedLocalParts();
+        if (reserved.contains(wanted)) {
             return Text.get("feedback.orgSendingAddress.slugIsMailbox", wanted + "@" + base());
         }
-        return claimedByAnother(org, wanted + "@" + base())
+        return claimedByAnother(org, wanted + "@" + base(), reserved)
                 ? Text.get("feedback.orgSendingAddress.taken", wanted + "@" + base()) : null;
     }
 
@@ -339,9 +338,10 @@ public class OrgSendingAddress {
      */
     public Map<String, Route> inboundRoutes(final List<Organization> orgs) {
         final Map<String, Route> routes = new TreeMap<>();
+        final Set<String> reserved = reservedLocalParts();
         orgs.stream()
                 .sorted(Comparator.comparing(org -> org.getId().getValue()))
-                .forEach(org -> addRoutes(routes, org));
+                .forEach(org -> addRoutes(routes, org, reserved));
         return routes;
     }
 
@@ -349,14 +349,14 @@ public class OrgSendingAddress {
     public record Route(String orgId, String target) {
     }
 
-    private void addRoutes(final Map<String, Route> routes, final Organization org) {
+    private void addRoutes(final Map<String, Route> routes, final Organization org, final Set<String> reserved) {
         final String target = bare(org.getContactEmail());
         if (target == null || domainOf(target).equals(base())) {
             return;
         }
         final String custom = bare(org.getMailFrom());
-        Stream.of(aliasOf(org), custom != null && domainOf(custom).equals(base()) ? custom : null)
-                .filter(address -> address != null && !reservedLocalParts().contains(localOf(address)))
+        Stream.of(aliasOf(org, reserved), custom != null && domainOf(custom).equals(base()) ? custom : null)
+                .filter(address -> address != null && !reserved.contains(localOf(address)))
                 .forEach(address -> routes.putIfAbsent(address, new Route(org.getId().getValue(), target)));
     }
 
@@ -365,10 +365,16 @@ public class OrgSendingAddress {
     /**
      * The Email tab's sending-address save: the org admin's choice among contact, alias and no-reply ("" =
      * automatic), or a site admin's custom From composed from the three composer fields. Refused (growl + false)
-     * for a caller who cannot manage the organization, for {@code custom} from anyone but a site admin, for a
-     * contact choice SES cannot send as, and for a custom address {@link #customProblem} names. A choice of its
-     * own rather than an argument of {@code saveOrgMailDomains}: an organization's identity is the admins' call,
-     * where the Email tab's domain default is also an Org Web Dev's.
+     * for a caller who cannot manage the organization, for an unknown choice, for {@code custom} from anyone but a
+     * site admin, for a contact choice SES cannot send as, and for a custom address {@link #customProblem} names.
+     * A choice of its own rather than an argument of {@code saveOrgMailDomains}: an organization's identity is the
+     * admins' call, where the Email tab's domain default is also an Org Web Dev's.
+     *
+     * <p>The tab posts its choice on every Save, so the STORED choice coming back means "leave it alone": it
+     * succeeds without a sendability check and writes nothing, or an org admin saving the tab for its domains
+     * would be refused over a Contact Email that lapsed, or lose a site admin's custom From. Only a site admin's
+     * Custom is composed again, since that is how they edit the address. Any other choice clears the custom From,
+     * so its route on the base domain, and its name, are released on the next reconcile.
      */
     public boolean saveSendingChoice(final OrgCommands orgs, final String orgId, final String mode,
             final String name, final String local, final String domain) {
@@ -378,8 +384,16 @@ public class OrgSendingAddress {
                     Text.get("feedback.orgSendingAddress.adminsOnly"));
         }
         final String wanted = (mode == null) ? "" : mode.trim();
+        if (!wanted.isEmpty() && !MODES.contains(wanted)) {
+            return PageFeedback.refuse(Text.get("feedback.shared.unableToSave"),
+                    Text.get("feedback.orgSendingAddress.unknownChoice", wanted));
+        }
+        final boolean siteAdmin = orgs.caller().isSiteAdmin();
+        if (wanted.equals(modeOf(fresh)) && !(siteAdmin && CUSTOM.equals(wanted))) {
+            return true;
+        }
         if (CUSTOM.equals(wanted)) {
-            if (!orgs.caller().isSiteAdmin()) {
+            if (!siteAdmin) {
                 return PageFeedback.refuse(Text.get("feedback.shared.unableToSave"),
                         Text.get("feedback.orgSendingAddress.customSiteAdminOnly"));
             }
@@ -391,9 +405,8 @@ public class OrgSendingAddress {
         } else if (CONTACT.equals(wanted) && !isContactSendable(fresh)) {
             return PageFeedback.refuse(Text.get("feedback.shared.unableToSave"),
                     Text.get("feedback.orgSendingAddress.contactNotSendable"));
-        } else if (!wanted.isEmpty() && !ALIAS.equals(wanted) && !NOREPLY.equals(wanted) && !CONTACT.equals(wanted)) {
-            return PageFeedback.refuse(Text.get("feedback.shared.unableToSave"),
-                    Text.get("feedback.orgSendingAddress.unknownChoice", wanted));
+        } else {
+            fresh.setMailFrom(null);
         }
         fresh.setMailFromMode(wanted.isEmpty() ? null : wanted);
         return orgs.saveOrganization(fresh);
@@ -471,18 +484,19 @@ public class OrgSendingAddress {
     private String customAddress(final Organization org) {
         final String stored = org.getMailFrom();
         final String address = bare(stored);
-        if (address == null || !isVerified(address) || claimedByAnother(org, address)) {
+        if (address == null || !isVerified(address) || claimedByAnother(org, address, reservedLocalParts())) {
             return null;
         }
         return stored.trim();
     }
 
-    /** Whether another organization's alias or custom From is {@code address}. */
-    private boolean claimedByAnother(final Organization org, final String address) {
+    /** Whether another organization's alias or custom From is {@code address}; {@code reserved} is read once. */
+    private boolean claimedByAnother(final Organization org, final String address, final Set<String> reserved) {
         final String mine = (org == null || org.getId() == null) ? "" : org.getId().getValue();
         return organizations.get().stream()
                 .filter(other -> other.getId() != null && !other.getId().getValue().equals(mine))
-                .anyMatch(other -> address.equals(aliasOf(other)) || address.equals(bare(other.getMailFrom())));
+                .anyMatch(other -> address.equals(aliasOf(other, reserved))
+                        || address.equals(bare(other.getMailFrom())));
     }
 
     /** "On {base} you can send as X, no-reply@{base}" -- the refusal's list of what IS allowed. */

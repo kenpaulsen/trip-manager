@@ -168,6 +168,27 @@ public class PaymentMailerTest {
                 "the inherited From is what is sent");
     }
 
+    /**
+     * An organization with no payment default inherits its own sending address (its alias here) before the site's
+     * payment From: the dialog's Inherit label, the From composer's seed and the receipts all name that one address.
+     */
+    @Test
+    public void anOrgWithNoPaymentDefaultInheritsItsSendingAddressEverywhere() throws IOException {
+        final String slug = "rcpt" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        final Organization acme = Organization.builder().name("Acme Receipts").build();
+        acme.setSlug(slug);
+        assertTrue(DAO.getInstance().saveOrganization(acme));
+        final Trip trip = trip();
+        trip.setOrgId(acme.getId().getValue());
+        final OrgCommands orgs = new OrgCommands();
+        final String own = "Acme Receipts <" + slug + "@unitetrip.com>";
+        assertNull(acme.getPaymentDefaults().getMailFrom(), "premise: no payment default");
+        assertEquals(orgs.sendablePaymentFrom(trip, orgs.inheritedPaymentConfig(trip)), own, "the Inherit label");
+        assertEquals(orgs.paymentFromSeed(trip), own, "the From composer's seed");
+        final PaymentMailer mailer = new PaymentMailer(Mockito.mock(MailCommands.class), id -> null);
+        assertEquals(mailer.fromFor(trip, orgs.effectivePaymentConfig(trip)), own, "what receipts go out from");
+    }
+
     @Test
     public void refusalsAreQuietAndNeverThrow() {
         final MailCommands mail = Mockito.mock(MailCommands.class);

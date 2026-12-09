@@ -73,7 +73,10 @@ public class RegistrationStatusChangeTest {
         final Trip trip = newTrip(10);
         final Person traveler = newPerson(true);
         seedRegistration(trip, traveler, PENDING);
-        Mockito.when(addresses.tripFromFor(ArgumentMatchers.eq("reg.mail.from"), ArgumentMatchers.any()))
+        // The From is asked for THIS trip: the org sentinel resolves to the trip's organization's own address, so
+        // a null or wrong trip here would send the approval as the site with every other assertion still green.
+        Mockito.when(addresses.tripFromFor(ArgumentMatchers.eq("reg.mail.from"),
+                ArgumentMatchers.argThat(asked -> asked != null && trip.getId().equals(asked.getId()))))
                 .thenReturn("from@example.com");
         Mockito.when(addresses.replyToFor(ArgumentMatchers.eq("reg.mail.replyTo"), ArgumentMatchers.any()))
                 .thenReturn("reply@example.com");

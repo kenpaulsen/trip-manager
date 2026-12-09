@@ -295,7 +295,11 @@ organization and, when that organization may not send from it (a row stored befo
 domain that changed hands), sends from the From the trip INHERITS instead (`OrgCommands.inheritedPaymentFrom`, the
 ladder minus the trip's own override: the org default while the org may send from it, else the organization's
 sending address (`OrgSendingAddress`, org-admin.md), else the site's `payment.mail.from`, else the Site email;
-the dialog's From composer seeds from the same method), and logs the substitution. A trip whose own From is not
+the dialog's From composer seeds from the same method), and logs the substitution. The org rung of the ladder
+itself carries the same From (`OrgCommands.orgPaymentFrom`, used by both `inheritedPaymentConfig` and
+`inheritedPaymentFrom`; 2026-12-08): an organization with no payment default, or one it may no longer send from,
+contributes its sending address before the site's `payment.mail.from` is overlaid, so receipts, the Inherit label
+and the composer's seed name one address. A trip whose own From is not
 sendable falls back; it is not refused at send time (owner decision).
 That choice is ONE method, `OrgCommands.sendablePaymentFrom(trip, config)` (null stays null: no From, no mail).
 The live send and the dialog's **Send Test Email** pass the effective config, so the test mail and the receipts never

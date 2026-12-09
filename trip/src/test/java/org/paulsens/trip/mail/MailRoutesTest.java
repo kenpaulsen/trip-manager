@@ -25,6 +25,7 @@ import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNotNull;
 import static org.testng.Assert.assertNull;
+import static org.testng.Assert.assertSame;
 import static org.testng.Assert.assertTrue;
 
 /**
@@ -352,8 +353,9 @@ public class MailRoutesTest {
 
     @Test
     public void everyFacadeSharesOneState() {
+        assertSame(MailRoutes.getInstance(), MailRoutes.getInstance(), "getInstance holds one instance");
         MailRoutes.getInstance().reconcile();
-        assertTrue(MailRoutes.getInstance().panel().isRan(), "a run through one facade shows through another");
+        assertTrue(new MailRoutes().panel().isRan(), "a run through it shows through Weld's own instance");
     }
 
     /**

@@ -4,7 +4,9 @@ import java.io.IOException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.mockito.Mockito;
 import org.paulsens.trip.audit.AuditActor;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.Organization;
@@ -287,6 +289,43 @@ public class MailAddressCommandsTest {
         return mailAddr.getSlots().stream()
                 .filter(candidate -> candidate.getKey().equals(key))
                 .findFirst().orElseThrow();
+    }
+
+    /**
+     * A From slot's {@code org} is the trip's organization's SENDING address (its alias here), not its contact and
+     * not the site's; {@code site} and a literal ignore the organization, and no organization means the site.
+     */
+    @Test
+    public void theOrgFromSentinelIsTheTripsOrganizationsSendingAddress() throws IOException {
+        final MailAddressCommands mailAddr = commands();
+        final String siteFrom = KnownSettings.SITE_MAIL_EMAIL.getDefaultValue();
+        final Trip slugged = tripInOrgWithEmail("office@external.example");
+        final Organization org = DAO.getInstance()
+                .getOrganization(Organization.Id.from(slugged.getOrgId()), Cached.NO).orElseThrow();
+        final String slug = "from" + unique();
+        org.setSlug(slug);
+        assertTrue(DAO.getInstance().saveOrganization(org));
+        final String own = org.getName() + " <" + slug + "@unitetrip.com>";
+
+        assertEquals(mailAddr.tripFrom(KnownSettings.REG_MAIL_FROM, slugged), own, "an external contact: the alias");
+        assertEquals(mailAddr.tripFromFor("chat.mail.from", slugged), own, "the same by key, for EL");
+        assertEquals(mailAddr.orgFrom(KnownSettings.REG_MAIL_FROM, org), own, "an org invite: the org in hand");
+        assertEquals(mailAddr.tripSender(slugged), own, "a From with no setting of its own");
+        assertEquals(mailAddr.tripFrom(KnownSettings.LOGIN_MAIL_FROM, slugged), siteFrom, "site ignores the org");
+
+        final Trip orgless = Trip.builder().title("No org " + unique()).build();
+        assertEquals(mailAddr.tripFrom(KnownSettings.REG_MAIL_FROM, orgless), siteFrom, "an org-less trip");
+        assertEquals(mailAddr.tripFrom(KnownSettings.REG_MAIL_FROM, null), siteFrom, "no trip at all");
+        assertEquals(mailAddr.tripSender(orgless), siteFrom);
+        final Trip slugless = tripInOrgWithEmail("office@external.example");
+        assertEquals(mailAddr.tripFrom(KnownSettings.REG_MAIL_FROM, slugless), siteFrom,
+                "no slug and a contact SES cannot send as: the site");
+        assertEquals(mailAddr.tripSender(slugless), siteFrom);
+
+        final ConfigCommands config = Mockito.mock(ConfigCommands.class);
+        Mockito.when(config.getString(KnownSettings.REG_MAIL_FROM)).thenReturn("Desk <desk@visitqueenofpeace.com>");
+        assertEquals(new MailAddressCommands(config).tripFrom(KnownSettings.REG_MAIL_FROM, slugged),
+                "Desk <desk@visitqueenofpeace.com>", "a literal passes through");
     }
 
     // ------------------------------------------------------------------ fixtures

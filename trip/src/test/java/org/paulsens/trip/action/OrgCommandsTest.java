@@ -463,6 +463,25 @@ public class OrgCommandsTest {
                 taken), "re-saving an org with its OWN slug is not a collision");
     }
 
+    /** The mailbox rule on slugs grows after slugs are granted (static forwarding names arrive at run time): an org
+     *  whose stored slug is now a reserved mailbox keeps saving its profile, and simply has no alias. */
+    @Test
+    public void anUnchangedSlugIsNotRecheckedAgainstTheMailboxRule() throws IOException {
+        final Organization org = admin().createOrganization("Hostmaster " + unique(), null, null);
+        final String id = org.getId().getValue();
+        assertFalse(admin().saveOrgEdits(id, org.getName(), null, null, null, null, "hostmaster"),
+                "premise: a new slug that is a reserved mailbox is refused");
+        final Organization granted = dao.getOrganization(org.getId(), Cached.NO).orElseThrow();
+        granted.setSlug("hostmaster");
+        assertTrue(dao.saveOrganization(granted), "stored before the mailbox rule named it");
+        assertTrue(admin().saveOrgEdits(id, org.getName(), "HM", null, null, null, "hostmaster"),
+                "the profile still saves with its own slug");
+        assertEquals(dao.getOrganization(org.getId(), Cached.NO).orElseThrow().getAbbreviation(), "HM");
+        assertNull(new OrgSendingAddress().aliasOf(dao.getOrganization(org.getId(), Cached.NO).orElseThrow()),
+                "and it has no alias");
+        assertTrue(admin().saveOrgEdits(id, org.getName(), "HM", null, null, null, " "), "the fixed slug, freed");
+    }
+
     @Test
     public void anOrgAdminsSlugEditIsSilentlyIgnored() throws IOException {
         final Person acmeAdmin = savedPerson();
