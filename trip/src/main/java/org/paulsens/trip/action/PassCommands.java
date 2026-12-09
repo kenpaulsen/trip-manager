@@ -334,8 +334,13 @@ public class PassCommands {
         // The plain (no-password, no-viewMap) read: whose login this is, for the sign-in rule below and for
         // the remember-me tokens that die if the removal succeeds. removeCreds carries its own gate as well.
         final Creds doomed = DAO.getInstance().getCredsForCodeLogin(email, Cached.NO);
-        if (doomed != null && doomed.getUserId() != null
-                && !orgSource.get().canChangeSignInOf(doomed.getUserId())) {
+        if (doomed == null) {
+            // No login under this address (a created family member, or a row an address change already moved
+            // off): nobody loses a sign-in, so there is nothing to remove and nothing to audit. Auditing it
+            // wrote a FAILURE that read "Removed credentials for ..." and looked like a lockout gone wrong.
+            return false;
+        }
+        if (doomed.getUserId() != null && !orgSource.get().canChangeSignInOf(doomed.getUserId())) {
             // Removing a login ends how its owner signs in, so it takes the same reach as changing it.
             Audit.builder(AuditAction.DELETE_CREDS, AuditOutcome.FAILURE)
                     .currentActor(email)
@@ -345,21 +350,33 @@ public class PassCommands {
                     .log();
             return PageFeedback.refuse(PersonCommands.signInChangeRefused());
         }
-        final Boolean result = DAO.getInstance().removeCreds(email);
-        if (Boolean.TRUE.equals(result) && doomed != null && doomed.getUserId() != null) {
+        final boolean removed = Boolean.TRUE.equals(DAO.getInstance().removeCreds(email));
+        if (removed && doomed.getUserId() != null) {
             RememberMeService.getInstance().revokeAllFor(doomed.getUserId());
         }
-        if (!result) {
-            log.warn("Unable to remove Creds for ({}). Perhaps no Creds exist or this user is an admin?", email);
+        if (!removed) {
+            log.warn("Unable to remove Creds for ({}). Is this user an admin?", email);
         }
         // Locking someone out of their account is worth a record whether or not it succeeded: a failed attempt
         // says as much about what someone tried to do as a successful one.
-        Audit.builder(AuditAction.DELETE_CREDS, AuditOutcome.of(Boolean.TRUE.equals(result)))
+        Audit.builder(AuditAction.DELETE_CREDS, AuditOutcome.of(removed))
                 .currentActor(email)
                 .targetPerson(email, null)
-                .message("Removed credentials for " + email)
+                .message(credsRemovalMessage(removed, email, doomed))
                 .log();
-        return result;
+        return removed;
+    }
+
+    /** Says what happened: the message once read "Removed credentials" on a FAILURE too. */
+    static String credsRemovalMessage(final boolean removed, final String email, final Creds doomed) {
+        if (removed) {
+            return "Removed credentials for " + email;
+        }
+        // removeCreds refuses an administrator's login (downgrade first); otherwise the store said no.
+        final String why = Creds.USER_PRIV.equals(doomed.getPriv())
+                ? "the login could not be read or deleted"
+                : "an administrator's login is removed only after the role is downgraded";
+        return "Could not remove credentials for " + email + ": " + why;
     }
 
     /**

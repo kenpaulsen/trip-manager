@@ -8,9 +8,16 @@ import java.util.Map;
 import org.mockito.ArgumentMatchers;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
+import org.paulsens.trip.audit.Audit;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.CredentialsDAO;
+import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.model.AuditAction;
+import org.paulsens.trip.model.AuditOutcome;
 import org.paulsens.trip.model.Creds;
 import org.paulsens.trip.model.Person;
+import org.paulsens.trip.util.TestPeople;
+import org.paulsens.trip.util.TestWaits;
 import org.paulsens.trip.web.FakeSessions;
 import org.testng.Assert;
 import org.testng.annotations.Test;
@@ -106,6 +113,60 @@ public class PassCommandsTest {
     public void deleteCredsReportsTheStoreAnswer() {
         // Local mode: removeCreds succeeds for non-admin, refuses admin creds.
         Assert.assertNotNull(commands.deleteCreds("user2"));
+    }
+
+    /**
+     * The 2026-10-16 audit trail: an admin moved a login to a new address and the page then asked to remove the
+     * old address's login too. setEmail had already removed that row, so the second removal found nothing and
+     * logged a FAILURE reading "Removed credentials for ...". Nothing to remove is not a failed lockout.
+     */
+    @Test
+    public void removingALoginAlreadyMovedOffAnAddressRecordsNothing() {
+        final Person person = TestPeople.savedPerson("moved");
+        TenancyFixtures.giveLogin(person, Creds.USER_PRIV);
+        final String oldEmail = person.getEmail();
+        final String newEmail = TestPeople.address("moved");
+        warmUpAudit();
+        try (MockedStatic<FacesContext> ignored = SignInChangeRuleTest.peopleAdminView()) {
+            Assert.assertTrue(commands.setEmail(person, oldEmail, newEmail));
+            Assert.assertNull(DAO.getInstance().getCredsForCodeLogin(oldEmail, Cached.NO),
+                    "setEmail itself removes the row it moved off");
+            final String out = TestWaits.captureStdout(
+                    () -> Assert.assertFalse(commands.deleteCreds(oldEmail), "nothing left to remove"));
+            Assert.assertFalse(out.contains("DELETE_CREDS"), "no record for a removal with nothing to remove: " + out);
+            Assert.assertNotNull(DAO.getInstance().getCredsForCodeLogin(newEmail, Cached.NO),
+                    "the moved login is untouched");
+        }
+    }
+
+    @Test
+    public void removingALoginRecordsWhatHappened() {
+        final Person person = TestPeople.savedPerson("removed");
+        TenancyFixtures.giveLogin(person, Creds.USER_PRIV);
+        warmUpAudit();
+        try (MockedStatic<FacesContext> ignored = SignInChangeRuleTest.peopleAdminView()) {
+            final String out = TestWaits.captureStdout(
+                    () -> Assert.assertTrue(commands.deleteCreds(person.getEmail())));
+            Assert.assertTrue(out.contains("DELETE_CREDS") && out.contains("Removed credentials for "
+                    + person.getEmail()), out);
+        }
+    }
+
+    @Test
+    public void aFailedRemovalSaysItFailedAndWhy() {
+        final Creds user = new Creds("u@example.org", Person.Id.from("u"), Creds.USER_PRIV, "x", null);
+        final Creds admin = new Creds("a@example.org", Person.Id.from("a"), "admin", "x", null);
+        Assert.assertEquals(PassCommands.credsRemovalMessage(true, "u@example.org", user),
+                "Removed credentials for u@example.org");
+        Assert.assertTrue(PassCommands.credsRemovalMessage(false, "u@example.org", user)
+                .startsWith("Could not remove credentials for u@example.org: the login could not be"));
+        Assert.assertTrue(PassCommands.credsRemovalMessage(false, "a@example.org", admin)
+                .contains("administrator's login"));
+    }
+
+    /** Audit's class initializer prints which sink it chose; keep that banner out of the captures. */
+    private static void warmUpAudit() {
+        Audit.builder(AuditAction.UNKNOWN, AuditOutcome.UNKNOWN).message("warm-up").build();
     }
 
     /**

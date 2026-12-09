@@ -315,7 +315,8 @@ public class AccountDeletionCommands {
         Audit.builder(AuditAction.DELETE_CREDS, AuditOutcome.of(removed))
                 .actor(email, person.getId().getValue())
                 .targetPerson(email, person.getId().getValue())
-                .message("Removed credentials for " + email + " (account deletion)")
+                .message((removed ? "Removed" : "Could not remove") + " credentials for " + email
+                        + " (account deletion)")
                 .log();
         if (!removed) {
             throw new IOException("The login row for " + email + " was not removed.");

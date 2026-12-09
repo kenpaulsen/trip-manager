@@ -370,7 +370,7 @@ public class SignInChangeRuleTest {
     }
 
     /** The Manage People page's own flag, which is what lets a people admin's view read a login by address. */
-    private static MockedStatic<FacesContext> peopleAdminView() {
+    static MockedStatic<FacesContext> peopleAdminView() {
         // Deep stubs (the PassCommandsTailsTest idiom): the audit and growl paths walk the context too.
         final FacesContext ctx = Mockito.mock(FacesContext.class, Mockito.RETURNS_DEEP_STUBS);
         Mockito.when(ctx.getViewRoot().getViewMap(false))
