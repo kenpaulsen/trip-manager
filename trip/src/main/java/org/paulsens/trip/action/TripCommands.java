@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -327,10 +328,11 @@ public class TripCommands {
         // what the stored row has.
         trip.setLedgerMoveFrom(ledgerMove != null ? ledgerMove.marker() : pendingMoveOf(trip, stored,
                 before.readable()));
-        // Read the roster BEFORE the write, so anyone dropped in this edit can be taken off the chat too. Done
-        // here rather than at each Remove button because there are several ways off a trip and they must all
-        // agree: a chat still listing people who are no longer on the trip is the wrong answer everywhere.
-        final List<Person.Id> removed = peopleRemovedBy(trip, stored);
+        // Read the roster BEFORE the write, so anyone dropped in this edit can be taken off the chat too, and
+        // anyone added back put back in. Done here rather than at each button because there are several ways on
+        // and off a trip and they must all agree: a chat roster that disagrees with the trip's is wrong everywhere.
+        final List<Person.Id> removed = peopleOnlyIn(stored, trip);
+        final List<Person.Id> added = peopleOnlyIn(trip, stored);
         syncProviderFromOrg(trip);
         keepStoredPictures(trip, stored);
         normalizePlace(trip, TripTags.current());
@@ -353,6 +355,7 @@ public class TripCommands {
         }
         if (tripSaved) {
             ChatCommands.getChatCommands().leaveOnTripRemoval(trip.getId(), removed);
+            ChatJoin.byTripReAdd(trip.getId(), added, Instant.now(), AuditActor.current());
             if (trip.getPageSeededAt() == null
                     && (brandNew || trip.getDescription() == null || trip.getDescription().isBlank())) {
                 // Every save path (the editor, REST create, a kind flip) reaches here; once per trip, any kind. A
@@ -653,18 +656,19 @@ public class TripCommands {
     }
 
     /**
-     * Who is on the stored trip but not on the one about to be saved.
+     * Who is on {@code in}'s roster but not on {@code notIn}'s: with the stored trip first, who a save drops; with
+     * it second, who the save adds.
      *
-     * <p>Best effort by design: if the previous version cannot be read, nobody is reported and the chat roster is
-     * left alone. Failing to tidy the chat must never fail the trip save that prompted it.
+     * <p>Best effort by design: if the previous version cannot be read (or there is none, a brand-new trip),
+     * nobody is reported and the chat roster is left alone. Failing to tidy the chat must never fail the trip
+     * save that prompted it.
      */
-    private static List<Person.Id> peopleRemovedBy(final Trip updated, final Trip stored) {
-        // The stored row is an advisory pre-read: the save it precedes must survive not having it.
-        if (stored == null) {
+    private static List<Person.Id> peopleOnlyIn(final Trip in, final Trip notIn) {
+        if (in == null || notIn == null) {
             return List.of();
         }
-        final List<Person.Id> keeping = updated.getPeople();
-        return stored.getPeople().stream().filter(id -> id != null && !keeping.contains(id)).toList();
+        final List<Person.Id> keeping = notIn.getPeople();
+        return in.getPeople().stream().filter(id -> id != null && !keeping.contains(id)).toList();
     }
 
     /**

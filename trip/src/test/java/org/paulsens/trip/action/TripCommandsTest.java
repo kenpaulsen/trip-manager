@@ -367,6 +367,36 @@ public class TripCommandsTest {
         assertEquals(again.getTripEvent(lodgingId).getParticipants(), List.of(ada));
     }
 
+    // ------------------------------------------------------------------ chat roster follows the trip roster
+
+    /**
+     * Every way on and off a trip goes through this save, so the chat roster follows it both ways: dropped
+     * people are marked LEFT, and adding them back (a registration flipped to Pending and re-approved) puts them
+     * back, or the {@code @all} audience, mention mail and the digest skip them until they open the chat.
+     */
+    @Test
+    public void aTripSaveTakesDroppedPeopleOffTheChatAndPutsReAddedPeopleBack() {
+        final Trip trip = Trip.builder().id(java.util.UUID.randomUUID().toString()).title("Roster sync").build();
+        trip.setOrgId(FakeData.CFPW_ORG_ID);
+        final Person.Id ada = people.get(0).getId();
+        final Person.Id bob = people.get(1).getId();
+        trip.setPeople(new ArrayList<>(List.of(ada, bob)));
+        assertTrue(tripCommands.saveTrip(trip));
+        final ChatCommands chat = ChatCommands.getChatCommands();
+        final org.paulsens.trip.model.chat.ChatChannel channel =
+                chat.ensureChannel(trip.getId(), org.paulsens.trip.audit.AuditActor.system());
+
+        trip.setPeople(new ArrayList<>(List.of(ada)));
+        assertTrue(tripCommands.saveTrip(trip));
+        assertEquals(chat.readDenial(channel, bob), "LEFT_CHANNEL", "off the trip, so off the chat");
+        assertEquals(chat.membershipStateForTrip(trip.getId(), bob), "LEFT");
+
+        trip.setPeople(new ArrayList<>(List.of(ada, bob)));
+        assertTrue(tripCommands.saveTrip(trip));
+        assertNull(chat.readDenial(channel, bob), "added back, so back in without opening the chat");
+        assertEquals(chat.membershipStateForTrip(trip.getId(), bob), "JOINED");
+    }
+
     // ------------------------------------------------------------------ provider <- org sync
 
     @Test

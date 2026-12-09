@@ -2,6 +2,7 @@ package org.paulsens.trip.action;
 
 import jakarta.faces.context.FacesContext;
 import java.time.Instant;
+import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.audit.Audit;
 import org.paulsens.trip.audit.AuditActor;
@@ -29,13 +30,20 @@ import org.paulsens.trip.model.chat.ChatMembership;
  * use. The row this class writes for them is bookkeeping, NOT a grant: their access still comes from
  * {@code isTripMember}, and the locked rule that only a GUEST-marked row admits anybody is untouched.
  *
- * <p>Since 2026-10-21 it also owns the one way a LEFT row comes back without a click: a trip member OPENING the
- * chat ({@link #viewDenial}).
+ * <p>Since 2026-10-21 it also owns the ways a LEFT row comes back without a click: a trip member OPENING the
+ * chat ({@link #viewDenial}), and since 2026-12-08 a trip save adding them back to the roster
+ * ({@link #byTripReAdd}).
  *
  * <p>Its own class rather than more of {@link ChatCommands}, which is at its checkstyle length limit.
  */
 @Slf4j
 final class ChatJoin {
+
+    /**
+     * The {@code leftReason} a trip save writes when it drops someone ({@code ChatCommands.leaveOnTripRemoval}),
+     * and the only LEFT row {@link #byTripReAdd} reverses. Also the audit line's point: it reads apart from "self".
+     */
+    static final String TRIP_REMOVAL = "removed from the trip";
 
     private ChatJoin() {
     }
@@ -172,6 +180,57 @@ final class ChatJoin {
         audit(who, channel, "put back by opening the chat after leaving on " + left.getLeftAt()
                 + (left.getLeftReason() == null ? "" : " (" + left.getLeftReason() + ")"));
         return true;
+    }
+
+    /**
+     * Puts people back in the chat when a trip save adds them back to the roster: the other half of
+     * {@code ChatCommands.leaveOnTripRemoval}. Only a row that save marked ({@link #TRIP_REMOVAL}) is reversed;
+     * an administrator's REMOVED never is, and neither is a Leave the person chose while still on the trip.
+     *
+     * <p>Why (2026-12-08): opening the chat already puts such a person back ({@link #viewDenial}), but until
+     * they did, the {@code @all} audience, mention mail, push and the digest all skipped them, because those
+     * read the row as it is. A registration flipped Confirmed to Pending and straight back to Confirmed missed a
+     * trip-wide {@code @all} that way, an hour after being approved.
+     *
+     * <p>Never throws: the trip save that added them has already succeeded, and opening the chat still heals a
+     * row this fails to write.
+     */
+    static void byTripReAdd(final String tripId, final List<Person.Id> added, final Instant now,
+            final AuditActor actor) {
+        if (tripId == null || added == null || added.isEmpty()) {
+            return;
+        }
+        final AuditActor who = actor == null ? AuditActor.current() : actor;
+        try {
+            final ChatChannel channel = ChatCommands.getChatCommands().getChannel(tripId);
+            if (channel == null) {
+                return;
+            }
+            for (final Person.Id person : added) {
+                putBackAfterTripRemoval(channel, person, now, who);
+            }
+        } catch (final RuntimeException ex) {
+            log.warn("Could not put people back in the chat for trip {} after a re-add", tripId, ex);
+        }
+    }
+
+    private static void putBackAfterTripRemoval(final ChatChannel channel, final Person.Id person,
+            final Instant now, final AuditActor who) {
+        try {
+            final ChatMembership left = DAO.getInstance().getChatMembership(channel.getId(), person, Cached.NO)
+                    .orElse(null);
+            if (left == null || left.getState() != ChatMembership.MemberState.LEFT
+                    || !TRIP_REMOVAL.equals(left.getLeftReason())) {
+                return;
+            }
+            if (DAO.getInstance().saveChatMembership(left.withRejoined(now, who.id()))) {
+                // The actor is whoever saved the trip, so the person put back is named in the message.
+                audit(who, channel, "person=" + person.getValue() + " put back on being added to the trip again"
+                        + " after leaving on " + left.getLeftAt() + " (" + TRIP_REMOVAL + ")");
+            }
+        } catch (final RuntimeException ex) {
+            log.warn("Could not put {} back in the chat {} after a trip re-add", person, channel.getId(), ex);
+        }
     }
 
     /** The row a redemption writes: guest-marked only for someone with no standing of their own. */

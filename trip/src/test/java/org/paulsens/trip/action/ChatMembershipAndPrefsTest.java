@@ -156,6 +156,61 @@ public class ChatMembershipAndPrefsTest {
         chat.leaveOnTripRemoval(null, List.of(member));
     }
 
+    /**
+     * The 2026-11-26 production case: a registration flipped Confirmed to Pending and straight back, so the row
+     * said LEFT ("removed from the trip") while they were on the roster, and a trip-wide {@code @all} an hour
+     * later skipped them. Being added back now puts them back, keeping their first joinedAt.
+     */
+    @Test
+    public void beingAddedBackToTheTripPutsBackSomeoneTheTripTookOff() {
+        final ChatChannel channel = chat.ensureChannel(tripId, actor);
+        chat.leaveOnTripRemoval(tripId, List.of(member));
+        final ChatMembership left = DAO.getInstance().getChatMembership(channel.getId(), member,
+                org.paulsens.trip.cache.Cached.NO).orElseThrow();
+
+        final String audit = org.paulsens.trip.util.TestWaits.captureStdout(
+                () -> ChatJoin.byTripReAdd(tripId, List.of(member), java.time.Instant.now(), actor));
+
+        Assert.assertTrue(audit.contains("person=" + member.getValue() + " put back on being added to the trip"),
+                "the actor is whoever saved the trip, so the record names who was put back: " + audit);
+        final ChatMembership back = DAO.getInstance().getChatMembership(channel.getId(), member,
+                org.paulsens.trip.cache.Cached.NO).orElseThrow();
+        Assert.assertEquals(back.getState(), ChatMembership.MemberState.JOINED);
+        Assert.assertEquals(back.getJoinedAt(), left.getJoinedAt(), "the first join is the history floor");
+        Assert.assertEquals(back.getAddedBackBy(), actor.id());
+        Assert.assertNull(chat.readDenial(channel, member), "the notification fan-out now counts them");
+    }
+
+    /**
+     * Leave is the person's own choice while still on the trip, and an administrator's removal is moderation:
+     * neither is undone by being dropped from the trip and added back, the order the trip save runs them in. The
+     * drop must not restamp either row with the trip-removal reason, which is the one the re-add reverses.
+     */
+    @Test
+    public void beingDroppedAndAddedBackNeverUndoesALeaveOrARemoval() {
+        final ChatChannel channel = chat.ensureChannel(tripId, actor);
+        Assert.assertTrue(chat.leave(tripId, member, actor));
+        final Person.Id removed = person("Removed");
+        Assert.assertTrue(chat.removeMember(tripId, removed, "spam", Caller.forActor(actor)));
+        final Person.Id noRow = person("NoRow");
+
+        chat.leaveOnTripRemoval(tripId, List.of(member, removed));
+        Assert.assertEquals(DAO.getInstance().getChatMembership(channel.getId(), removed,
+                org.paulsens.trip.cache.Cached.NO).orElseThrow().getLeftReason(), "spam",
+                "a removal keeps its own state and reason when the trip drops them");
+        ChatJoin.byTripReAdd(tripId, List.of(member, removed, noRow), java.time.Instant.now(), actor);
+
+        Assert.assertEquals(chat.readDenial(channel, member), "LEFT_CHANNEL");
+        Assert.assertEquals(chat.readDenial(channel, removed), "REMOVED_FROM_CHANNEL");
+        Assert.assertTrue(DAO.getInstance().getChatMembership(channel.getId(), noRow,
+                org.paulsens.trip.cache.Cached.NO).isEmpty(), "an implicit member gets no row written");
+        // Guards: no trip, nothing added, and a trip whose chat was never used.
+        ChatJoin.byTripReAdd(null, List.of(member), java.time.Instant.now(), actor);
+        ChatJoin.byTripReAdd(tripId, null, java.time.Instant.now(), null);
+        ChatJoin.byTripReAdd(tripId, List.of(), java.time.Instant.now(), null);
+        ChatJoin.byTripReAdd(java.util.UUID.randomUUID().toString(), List.of(member), java.time.Instant.now(), null);
+    }
+
     // --- email preferences ---
 
     @Test

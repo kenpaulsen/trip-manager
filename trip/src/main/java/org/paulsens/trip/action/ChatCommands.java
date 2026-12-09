@@ -1485,9 +1485,10 @@ public class ChatCommands {
      * Takes people off the chat roster when they come off the trip.
      *
      * <p>Marked {@code LEFT} rather than {@code REMOVED}: coming off a trip is usually a registration change, not
-     * moderation, so if they are added back they can rejoin themselves without an administrator. This does
-     * overwrite whatever chat state they had — a mute set before removal is not preserved — which is the accepted
-     * cost of keeping the two rosters agreeing.
+     * moderation, so being added back puts them back in ({@code ChatJoin.byTripReAdd}). Only a JOINED (or absent)
+     * row is marked: a row already LEFT or REMOVED keeps its own state and reason, because the re-add reverses
+     * exactly this reason, and restamping an administrator's removal or a person's own Leave with it would let a
+     * registration flip undo either one.
      *
      * <p>Never throws and never blocks the caller's save: the trip edit that triggered this has already
      * succeeded, and a chat roster left slightly stale is not worth failing it for.
@@ -1505,7 +1506,9 @@ public class ChatCommands {
             try {
                 final ChatMembership row = membershipRow(channel.getId(), person)
                         .orElseGet(() -> ChatMembership.joining(channel.getId(), person, channel.getCreated()));
-                dao().saveChatMembership(row.withLeft(now, "removed from the trip"));
+                if (row.isJoined()) {
+                    dao().saveChatMembership(row.withLeft(now, ChatJoin.TRIP_REMOVAL));
+                }
             } catch (final RuntimeException ex) {
                 log.warn("Unable to take {} off the chat for trip {}", person, tripId, ex);
             }

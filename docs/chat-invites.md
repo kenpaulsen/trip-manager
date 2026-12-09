@@ -86,7 +86,7 @@ Both on `ChatResource`, the channel path, so they share `tripIdOf`/CSRF/auth wit
   `ChatMembership.with*` all carry `guest`/`invitedVia`, and dropping them in a new copy method would
   silently lock guests out (`ChatMembershipTest` pins every one).
 - `viewDenial` (`ChatJoin.viewDenial`, wrapped by `ChatCommands.viewDenial`) is the read gate for an actual
-  OPEN (the REST feed, the chat page's opening GET) and the one place a LEFT row is reversed without a
+  OPEN (the REST feed, the chat page's opening GET) and one of two places a LEFT row is reversed without a
   click: a trip member whose row says LEFT is put back and let in, audited as `CHAT_JOIN` "put back by
   opening the chat after leaving on ... (removed from the trip)". Coming off a trip marks the row LEFT and
   being added back never un-marked it, so a re-added traveler opened the chat to a blank thread
@@ -94,6 +94,12 @@ Both on `ChatResource`, the channel path, so they share `tripIdOf`/CSRF/auth wit
   nobody's standing; a LEFT GUEST still gets `LEFT_CHANNEL` and the Rejoin button; REMOVED is never
   reversed. The page runs it only on the opening GET (`membershipStateForPage`), because initPage re-runs
   on the Leave button's postback and would undo the leave in the same request.
+- The other is the trip save itself (`ChatJoin.byTripReAdd`, from `TripCommands.saveTrip`): someone the
+  save puts back on the roster whose row says LEFT with reason "removed from the trip" is put back, audited
+  as `CHAT_JOIN` "put back on being added to the trip again ...". Opening the chat alone was not enough: until
+  they opened it, `@all`, mention mail, push and the digest all skipped them (2026-11-26, a registration
+  flipped to Pending and straight back missed a trip-wide `@all`). A Leave chosen while still on the trip
+  keeps its own reason and is not reversed by this; REMOVED never is.
 - `tripForChatPage` overrides `TripCommands.getTripForUser` for chat: that method serves page-level
   visibility, so it answers null for a guest or a non-manager family member, and the wrapper fills that
   gap for anyone `canParticipate` admits. (Until 2026-09-20 the resolver also silently fell back to "any
