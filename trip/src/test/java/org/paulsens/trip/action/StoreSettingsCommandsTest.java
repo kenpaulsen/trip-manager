@@ -889,10 +889,10 @@ public class StoreSettingsCommandsTest {
         assertAudited(TestWaits.captureStdout(() -> assertTrue(bean.save(renamed))), "Store settings saved |", tail);
 
         final String refusedOut = TestWaits.captureStdout(() -> assertFalse(bean.setEnabled("no-such-org", true)));
-        // Stdout is the whole JVM's: another test's late audit line may land in the capture, so only a settings
-        // line (this bean's target) counts, never any STORE line at all.
-        assertFalse(refusedOut.lines().anyMatch(line -> line.contains("| STORE |")
-                && line.contains("target=store:settings")), "a refused change writes no line: " + refusedOut);
+        // Stdout is the whole JVM's and the audit sink writes asynchronously, so a line this test (or another)
+        // wrote a moment ago may land in the capture: only a line about the refused organization counts.
+        assertFalse(refusedOut.lines().anyMatch(line -> line.contains("org=no-such-org")),
+                "a refused change writes no line: " + refusedOut);
     }
 
     private static void assertAudited(final String out, final String message, final String tail) {

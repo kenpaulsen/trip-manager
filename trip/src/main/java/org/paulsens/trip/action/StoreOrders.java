@@ -183,10 +183,14 @@ public class StoreOrders {
      * writes ({@code PaymentCommands.recordManualRefund}). It moves no money, and the confirmation says so in as
      * many words. A Stripe order is refused: its refunds arrive from Stripe by webhook.
      *
-     * @param amountCents THIS refund, in cents; at most what is left of the order
+     * @param shownRefundedCents the ORDER's refunded figure the page showed when the refund was entered: a refund
+     *                           recorded since (by someone else, or in another tab) makes the entry refused, so
+     *                           one refund entered twice is never added twice ({@code recordManualRefund} says
+     *                           how, and what happens when the order and its payment disagree)
+     * @param amountCents        THIS refund, in cents; at most what is left of the order
      */
-    public boolean recordRefund(final String orgId, final String orderId, final long amountCents,
-            final String note) {
+    public boolean recordRefund(final String orgId, final String orderId, final long shownRefundedCents,
+            final long amountCents, final String note) {
         if (!access.canManageStore(orgId)) {
             return PageFeedback.refuse(Text.get("feedback.shared.notAllowed"),
                     Text.get("feedback.storeOrders.refundNeedsStoreAdmin"));
@@ -202,7 +206,7 @@ public class StoreOrders {
                     Text.get("feedback.storeOrders.refundOrderCanceled", order.getOrderNumber()));
         }
         final PaymentCommands.Completion outcome = paymentSource.get().recordManualRefund(order.getPaymentId(),
-                orgId, amountCents, note);
+                orgId, shownRefundedCents, amountCents, note);
         if (!"refunded".equals(outcome.getStatus())) {
             return PageFeedback.refuse(Text.get("feedback.storeOrders.refundNotRecorded"), outcome.getMessage());
         }

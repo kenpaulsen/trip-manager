@@ -641,7 +641,8 @@ StartOutcome startOutcome(...same arguments as start...)   // start, answering W
 ```java
 List<StoreOrder> myOrders(String orgId)            // the caller's orders in THIS organization, newest first
 StoreOrder order(String orgId, String orderId)     // the buyer, or canManageStore; else null
-boolean recordRefund(String orgId, String orderId, long amountCents, String note)   // canManageStore
+boolean recordRefund(String orgId, String orderId, long shownRefundedCents, long amountCents,
+        String note)                                                              // canManageStore
 // Java-only: the payment pipeline's hooks
 boolean finalizeOrder(Payment payment)             // order row if absent, Bill, inventory commit; idempotent
 void released(Payment payment)                     // a given-up payment: release inventory
@@ -687,9 +688,18 @@ boolean canRecordRefund(StoreOrder order)          // whether "Record a refund" 
   (`PaymentCommands.refundOnce`, then `applyRefund`). `recordRefund` is the staff's "Record a refund" for an order
   that was not paid through Stripe (PayPal, or a payment recorded offline): it goes through
   `PaymentCommands.recordManualRefund` and the same `applyRefund`, writes the same rows, and says plainly that it
-  moves no money. `amountCents` is THIS refund; the cumulative figure is worked out once, and a submit that loses
-  the payment's content-compare repairs the rows from the winner's figure and answers "changed, check and enter
-  it again" instead of adding twice.
+  moves no money. `amountCents` is THIS refund, and `shownRefundedCents` the ORDER's refunded figure the page
+  showed (the dialog bakes it on Record a refund and again on Review): an entry made from a figure that has moved
+  since (another staffer, or another tab, recorded a refund first) is refused with "changed, check and enter it
+  again", because a refund is relative and the same one entered twice minutes apart would otherwise be added
+  twice. The check reads the payment FIRST and the order after it, both strongly consistent: the order is written
+  before the payment, so an order that still matches proves the payment read came before any other refund reached
+  it, and the payment's content-compare catches one that lands later. When the order and the payment disagree (a
+  store error landed a refund on the order and the ledger but not on the payment), the entry is NOT added: the
+  rows are brought to the higher figure and the person gets the same sentence, so one consistent figure is shown
+  before anything new is added on top. Otherwise the cumulative figure is worked out once, and a submit that
+  loses the content-compare (two that overlap in time) repairs the rows from the winner's figure and answers the
+  same sentence.
 - `canRecordRefund` is true only when the caller manages the store, the order is not `CANCELLED` or `REFUNDED`,
   and its payment is one the hand entry accepts (`PaymentCommands.acceptsManualRefund`, the door's own refusals:
   not a Stripe payment, recorded, not a sandbox run, something left to refund). The page shows the button on it;

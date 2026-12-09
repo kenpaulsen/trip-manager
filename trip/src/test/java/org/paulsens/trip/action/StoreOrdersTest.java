@@ -12,6 +12,7 @@ import java.util.function.Supplier;
 import org.mockito.ArgumentMatchers;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
+import org.mockito.invocation.InvocationOnMock;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
@@ -173,6 +174,114 @@ public class StoreOrdersTest {
 
     // ------------------------------------------------------------------ the staff's "Record a refund"
 
+    /**
+     * Two staff open the order while it shows nothing refunded, and each enters the same $42 refund they saw in
+     * the processor's console. The first is recorded; the second, made from the figure its page showed before
+     * the first was saved, is refused instead of being added on top (which would read the order as fully
+     * refunded and reverse all its tax).
+     */
+    @Test
+    public void aRefundEnteredFromAFigureThatHasMovedSinceIsRefusedNotAddedTwice() {
+        final Person buyer = TestPeople.savedPerson("twice");
+        final StoreFlow sale = StoreFlow.of(buyer).at(LocalDateTime.of(2026, 12, 9, 18, 30, 15));
+        final String paymentId = sale.buyGolden();
+        final StoreOrder order = sale.orderOf(paymentId);
+        final StoreFlow staff = StoreFlow.of(StoreFlow.ken()).at(LocalDateTime.of(2026, 12, 12, 9, 0));
+        final long bothPagesShowed = order.getRefundedCents();
+
+        assertTrue(staff.orders().recordRefund(CFPW, order.getOrderId(), bothPagesShowed, 4200L, "staffer A"));
+        try (StoreFlow.PageRequest request = StoreFlow.PageRequest.open()) {
+            assertFalse(staff.orders().recordRefund(CFPW, order.getOrderId(), bothPagesShowed, 4200L, "staffer B"));
+            assertEquals(request.growls(), List.of("The refund was not recorded: " + CHANGED));
+        }
+        final StoreOrder stored = sale.orderOf(paymentId);
+        assertEquals(stored.getRefundedCents(), 4200L, "the refund is counted once");
+        assertEquals(stored.getStatus(), OrderStatus.PARTIALLY_REFUNDED);
+        assertEquals(stored.getRefunds().size(), 1);
+        assertEquals(sale.payment(paymentId).getRefundedCents(), 4200L);
+        assertEquals(txCmds.getBalance(buyer.getId()), 0.0, 1e-9);
+        // Entered again from the figure a fresh page shows, a real second refund is taken.
+        assertTrue(staff.orders().recordRefund(CFPW, order.getOrderId(), 4200L, 1800L, "the rosary too"));
+        assertEquals(sale.orderOf(paymentId).getRefundedCents(), 6000L);
+    }
+
+    /**
+     * A store error after the order and the ledger took the refund but before the payment did leaves the two
+     * apart. An entry made from the order's figure is not added on top of the payment's lower one: the payment is
+     * brought up to the order and the person is asked to look again; a refund entered after that is added once.
+     */
+    @Test
+    public void aRefundHalfWrittenByAStoreErrorIsRepairedNotRebasedWhenEnteredAgain() throws IOException {
+        final Person buyer = TestPeople.savedPerson("halfway");
+        final StoreFlow sale = StoreFlow.of(buyer).at(LocalDateTime.of(2026, 12, 9, 18, 30, 15));
+        final String paymentId = sale.buyGolden();
+        final StoreOrder order = sale.orderOf(paymentId);
+        final StoreFlow staff = StoreFlow.of(StoreFlow.ken()).at(LocalDateTime.of(2026, 12, 12, 9, 0));
+
+        final DAO failing = Mockito.spy(DAO.getInstance());
+        Mockito.doThrow(new IOException("the payments table answered 500")).when(failing)
+                .replacePaymentIfUnchanged(ArgumentMatchers.any(), ArgumentMatchers.any());
+        try (MockedStatic<DAO> statics = Mockito.mockStatic(DAO.class, Mockito.CALLS_REAL_METHODS)) {
+            statics.when(DAO::getInstance).thenReturn(failing);
+            assertFalse(staff.orders().recordRefund(CFPW, order.getOrderId(), 0L, 4200L, "the hoodie"));
+        }
+        assertEquals(seen(CFPW, order.getOrderId()), 4200L, "the order took it, so a page opened now shows it");
+        assertEquals(sale.payment(paymentId).getRefundedCents(), 0L, "the payment did not take it");
+
+        try (StoreFlow.PageRequest request = StoreFlow.PageRequest.open()) {
+            assertFalse(staff.orders().recordRefund(CFPW, order.getOrderId(), 4200L, 1800L, "the rosary"),
+                    "a different refund entered while the two disagree is not rebased on the payment's figure");
+            assertEquals(request.growls(), List.of("The refund was not recorded: " + CHANGED));
+        }
+        assertEquals(sale.payment(paymentId).getRefundedCents(), 4200L, "the payment was brought up to the order");
+        assertEquals(sale.orderOf(paymentId).getRefundedCents(), 4200L, "and the order was not lowered");
+
+        assertTrue(staff.orders().recordRefund(CFPW, order.getOrderId(), seen(CFPW, order.getOrderId()), 1800L,
+                "the rosary"), "entered again from a page opened now");
+        final StoreOrder stored = sale.orderOf(paymentId);
+        assertEquals(stored.getRefundedCents(), 6000L, "both refunds, each counted once");
+        assertEquals(sale.payment(paymentId).getRefundedCents(), 6000L);
+        assertEquals(stored.getRefunds().stream().mapToLong(OrderRefund::getCents).sum(), 6000L,
+                "the dated refunds add up to the two refunds");
+        assertEquals(txCmds.getBalance(buyer.getId()), 0.0, 1e-9);
+    }
+
+    /**
+     * The other refund finishes after this entry passed every check on the page but before its payment read:
+     * the order, read after the payment, has moved, so the entry is refused instead of being added on top.
+     */
+    @Test
+    public void aRefundThatLandsJustBeforeThePaymentReadIsNotAddedTwice() {
+        final Person buyer = TestPeople.savedPerson("justbefore");
+        final StoreFlow sale = StoreFlow.of(buyer);
+        final String paymentId = sale.buyGolden();
+        final StoreOrder order = sale.orderOf(paymentId);
+        final StoreFlow staff = StoreFlow.of(StoreFlow.ken());
+        final long shown = seen(CFPW, order.getOrderId());
+
+        final DAO racing = Mockito.spy(DAO.getInstance());
+        final AtomicBoolean once = new AtomicBoolean();
+        final Runnable other = () -> assertTrue(staff.orders().recordRefund(CFPW, order.getOrderId(), shown, 4200L,
+                "entered on the other page"));
+        Mockito.doAnswer(call -> otherFirst(call, once, other)).when(racing).getPaymentStored(paymentId);
+        try (MockedStatic<DAO> statics = Mockito.mockStatic(DAO.class, Mockito.CALLS_REAL_METHODS)) {
+            statics.when(DAO::getInstance).thenReturn(racing);
+            assertFalse(staff.orders().recordRefund(CFPW, order.getOrderId(), shown, 4200L, "entered on this page"));
+        }
+        assertEquals(sale.payment(paymentId).getRefundedCents(), 4200L, "one refund, not two");
+        assertEquals(sale.orderOf(paymentId).getRefundedCents(), 4200L);
+        assertEquals(sale.orderOf(paymentId).getStatus(), OrderStatus.PARTIALLY_REFUNDED);
+    }
+
+    /** Runs {@code other} to completion the first time only, then answers the real read. */
+    private static Object otherFirst(final InvocationOnMock call, final AtomicBoolean once, final Runnable other)
+            throws Throwable {
+        if (once.compareAndSet(false, true)) {
+            other.run();
+        }
+        return call.callRealMethod();
+    }
+
     @Test
     public void aStoreManagerRecordsARefundThatWritesAProcessorRefundsRowsAndMovesNoMoney() {
         final Person buyer = TestPeople.savedPerson("refund");
@@ -185,7 +294,8 @@ public class StoreOrdersTest {
         assertTrue(staff.orders().canRecordRefund(order));
 
         try (StoreFlow.PageRequest request = StoreFlow.PageRequest.open()) {
-            assertTrue(staff.orders().recordRefund(CFPW, order.getOrderId(), 4200L, " one hoodie came back "));
+            assertTrue(staff.orders().recordRefund(CFPW, order.getOrderId(), seen(CFPW, order.getOrderId()), 4200L,
+                    " one hoodie came back "));
             assertEquals(request.growls(), List.of("A refund of $42.00 is recorded on order " + order.getOrderNumber()
                     + ". Recording it moved no money: refund the buyer through your payment processor, or in "
                     + "person, if you have not yet."));
@@ -219,7 +329,7 @@ public class StoreOrdersTest {
 
         // A second entry is THIS refund: the rows carry the cumulative figure.
         assertTrue(staff.at(LocalDateTime.of(2026, 12, 20, 14, 45)).orders().recordRefund(CFPW, order.getOrderId(),
-                1800L, null));
+                seen(CFPW, order.getOrderId()), 1800L, null));
         rows = sale.rowsOf(paymentId);
         assertEquals(rows.size(), 4);
         assertEquals(rows.get(1).getAmount(), 60.00f);
@@ -234,7 +344,7 @@ public class StoreOrdersTest {
             assertEquals(refusalOf(staff, order.getOrderId(), amount), "The refund was not recorded: Enter an "
                     + "amount above zero and no more than $66.60, which is what is left of this payment.");
         }
-        assertTrue(staff.orders().recordRefund(CFPW, order.getOrderId(), 6660L, ""));
+        assertTrue(staff.orders().recordRefund(CFPW, order.getOrderId(), seen(CFPW, order.getOrderId()), 6660L, ""));
         stored = sale.orderOf(paymentId);
         assertEquals(stored.getStatus(), OrderStatus.REFUNDED);
         assertEquals(stored.getRefundedTaxCents(), StoreFlow.GOLDEN_TAX);
@@ -270,7 +380,8 @@ public class StoreOrdersTest {
         final TestShops.Shop shop = TestShops.open("Refunds");
         try (StoreFlow.PageRequest request = StoreFlow.PageRequest.open()) {
             assertFalse(StoreFlow.as(buyer, TenancyFixtures::siteAdminCaller).orders().recordRefund(shop.orgId(),
-                    order.getOrderId(), 100L, null), "CFPW's order is not this organization's to refund");
+                    order.getOrderId(), seen(shop.orgId(), order.getOrderId()), 100L, null),
+                    "CFPW's order is not this organization's to refund");
             assertEquals(request.growls(), List.of("That order was not found."));
         }
         assertFalse(staff.orders().canRecordRefund(null));
@@ -318,7 +429,8 @@ public class StoreOrdersTest {
 
         assertFalse(staff.orders().canRecordRefund(order));
         try (StoreFlow.PageRequest request = StoreFlow.PageRequest.open()) {
-            assertFalse(staff.orders().recordRefund(shop.orgId(), order.getOrderId(), 100L, null));
+            assertFalse(staff.orders().recordRefund(shop.orgId(), order.getOrderId(),
+                    seen(shop.orgId(), order.getOrderId()), 100L, null));
             assertEquals(request.growls(), List.of("The refund was not recorded: Enter an amount above zero and no "
                     + "more than $0.00, which is what is left of this payment."));
         }
@@ -349,19 +461,19 @@ public class StoreOrdersTest {
                     final String processorName) {
                 if (interleaved.compareAndSet(false, true)) {
                     // The other submit runs to completion while this one holds its read of "nothing refunded".
-                    assertTrue(winner.orders().recordRefund(CFPW, order.getOrderId(), 1800L, "the rosary"));
+                    assertTrue(winner.orders().recordRefund(CFPW, order.getOrderId(), seen(CFPW, order.getOrderId()),
+                            1800L, "the rosary"));
                 }
                 return super.recordRefund(payment, refundedCents, orgName, processorName);
             }
         });
 
         try (StoreFlow.PageRequest request = StoreFlow.PageRequest.open()) {
-            assertFalse(loser.orders().recordRefund(CFPW, order.getOrderId(), 4200L, "a hoodie"));
+            assertFalse(loser.orders().recordRefund(CFPW, order.getOrderId(), seen(CFPW, order.getOrderId()), 4200L,
+                    "a hoodie"));
             // (The first line is the other submit's own, said in this request only because the test runs it here.)
             assertEquals(request.growls().size(), 2, request.growls().toString());
-            assertEquals(request.growls().get(1), "The refund was not recorded: The refunds of this payment "
-                    + "changed while yours was being recorded, so yours was not added. Check the order, and enter "
-                    + "the refund again if it is still owed.");
+            assertEquals(request.growls().get(1), "The refund was not recorded: " + CHANGED);
         }
 
         assertEquals(sale.payment(paymentId).getRefundedCents(), 1800L, "the winner's figure, not the sum");
@@ -379,7 +491,8 @@ public class StoreOrdersTest {
         assertEquals(txCmds.getBalance(buyer.getId()), 0.0, 1e-9);
 
         // Entered again, as the message asks, it is simply the next refund.
-        assertTrue(loser.orders().recordRefund(CFPW, order.getOrderId(), 4200L, "a hoodie"));
+        assertTrue(loser.orders().recordRefund(CFPW, order.getOrderId(), seen(CFPW, order.getOrderId()), 4200L,
+                "a hoodie"));
         assertEquals(sale.orderOf(paymentId).getRefundedCents(), 6000L);
         assertEquals(txCmds.getBalance(buyer.getId()), 0.0, 1e-9);
     }
@@ -495,17 +608,17 @@ public class StoreOrdersTest {
                 "http://localhost/pay").getPaymentId();
 
         for (final String unknown : new String[] {"no-such-payment", tripPayment}) {
-            assertEquals(payments.recordManualRefund(unknown, CFPW, 100L, null).getStatus(), "notfound");
+            assertEquals(payments.recordManualRefund(unknown, CFPW, 0L, 100L, null).getStatus(), "notfound");
             assertFalse(payments.acceptsManualRefund(unknown, CFPW));
         }
-        assertEquals(payments.recordManualRefund(paid, FakeData.ACME_ORG_ID, 100L, null).getStatus(), "notfound");
-        assertEquals(payments.recordManualRefund(paid, null, 100L, null).getStatus(), "notfound");
+        assertEquals(payments.recordManualRefund(paid, FakeData.ACME_ORG_ID, 0L, 100L, null).getStatus(), "notfound");
+        assertEquals(payments.recordManualRefund(paid, null, 0L, 100L, null).getStatus(), "notfound");
         assertFalse(payments.acceptsManualRefund(paid, FakeData.ACME_ORG_ID));
         assertFalse(payments.acceptsManualRefund(paid, null));
         assertFalse(payments.acceptsManualRefund(" ", CFPW));
         assertFalse(payments.acceptsManualRefund(null, CFPW));
 
-        final PaymentCommands.Completion unrecorded = payments.recordManualRefund(open, CFPW, 100L, null);
+        final PaymentCommands.Completion unrecorded = payments.recordManualRefund(open, CFPW, 0L, 100L, null);
         assertEquals(unrecorded.getStatus(), "refused");
         assertEquals(unrecorded.getMessage(), "The payment is not recorded; no refund row was written.");
         assertFalse(payments.acceptsManualRefund(open, CFPW));
@@ -516,7 +629,7 @@ public class StoreOrdersTest {
                 .replacePaymentIfUnchanged(ArgumentMatchers.any(), ArgumentMatchers.any());
         try (MockedStatic<DAO> statics = Mockito.mockStatic(DAO.class, Mockito.CALLS_REAL_METHODS)) {
             statics.when(DAO::getInstance).thenReturn(losing);
-            final PaymentCommands.Completion lost = payments.recordManualRefund(paid, CFPW, 4200L, "returned");
+            final PaymentCommands.Completion lost = payments.recordManualRefund(paid, CFPW, 0L, 4200L, "returned");
             assertEquals(lost.getStatus(), "pending");
             assertEquals(lost.getMessage(), "The refund could not be recorded; try again.");
             Mockito.verify(losing, Mockito.times(4)).replacePaymentIfUnchanged(ArgumentMatchers.any(),
@@ -527,7 +640,7 @@ public class StoreOrdersTest {
         assertEquals(sale.orderOf(paid).getStatus(), OrderStatus.NEW);
         assertEquals(txCmds.getBalance(buyer.getId()), 0.0, 1e-9);
         // Entered again once the store answers: recorded, once.
-        assertEquals(payments.recordManualRefund(paid, CFPW, 4200L, "returned").getStatus(), "refunded");
+        assertEquals(payments.recordManualRefund(paid, CFPW, 0L, 4200L, "returned").getStatus(), "refunded");
         assertEquals(sale.payment(paid).getRefundedCents(), 4200L);
         assertEquals(sale.orderOf(paid).getRefundedCents(), 4200L);
         assertEquals(txCmds.getBalance(buyer.getId()), 0.0, 1e-9);
@@ -617,10 +730,19 @@ public class StoreOrdersTest {
         return new Caller(null, false, AuditActor.system(), new PrivilegeCommands());
     }
 
+    /** The sentence a refund entered from a figure that has moved is refused with, as a growl gives it. */
+    private static final String CHANGED = "The refunds on this payment changed after this page showed them, so "
+            + "yours was not added. Check the order, and enter the refund again if it is still owed.";
+
+    /** The order's refunded figure as a page opened right now would show it, the figure an entry is made from. */
+    private static long seen(final String orgId, final String orderId) {
+        return DAO.getInstance().getStoreOrder(orgId, orderId).map(StoreOrder::getRefundedCents).orElse(0L);
+    }
+
     /** What the page's growl says when this caller's hand entry is refused. */
     private static String refusalOf(final StoreFlow flow, final String orderId, final long amountCents) {
         try (StoreFlow.PageRequest request = StoreFlow.PageRequest.open()) {
-            assertFalse(flow.orders().recordRefund(CFPW, orderId, amountCents, null));
+            assertFalse(flow.orders().recordRefund(CFPW, orderId, seen(CFPW, orderId), amountCents, null));
             assertEquals(request.growls().size(), 1, request.growls().toString());
             return request.growls().get(0);
         }

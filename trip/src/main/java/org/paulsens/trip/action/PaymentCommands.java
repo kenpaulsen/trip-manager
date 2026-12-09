@@ -31,6 +31,7 @@ import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.ProcessorType;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripPaymentConfig;
+import org.paulsens.trip.model.store.StoreOrder;
 import org.paulsens.trip.pay.FakeProcessor;
 import org.paulsens.trip.pay.MoneyMath;
 import org.paulsens.trip.pay.PaymentMailer;
@@ -1113,19 +1114,30 @@ public class PaymentCommands {
      * overwritten by the next event or double the refund until then. Callers authorize ({@code StoreOrders}:
      * the order's store admin).
      *
-     * <p>{@code amountCents} is THIS refund; the stored cumulative figure plus it is worked out ONCE, from the
-     * first read, and is what gets written. Two submits of one refund therefore converge on one figure instead
-     * of adding twice: the second loses the content-compare. A loser is never simply retried (its figure was
-     * worked out from a row that has since changed, and nothing here can say which refund is true); it re-reads,
-     * rewrites the rows from the WINNER's stored figure, so the ledger and the order agree with the payment
-     * again, and answers {@code conflict} for the person to look and enter the refund again if it is still owed.
+     * <p>{@code amountCents} is THIS refund, and {@code shownRefundedCents} the order's refunded figure the page
+     * showed when it was entered. A refund is relative, so the first pass reads the payment and THEN the order
+     * (both strongly consistent) and refuses ({@code conflict}) unless the order still holds the shown figure.
+     * The order is written before the payment ({@link #applyRefund}), so an order that still matches after the
+     * payment was read proves no other refund had reached the payment by then: the content-compare on that
+     * payment read catches any that lands later. Without it, two staff entering one refund from pages opened
+     * before either saved would both be added, and the order would read fully refunded with all its tax
+     * reversed.
+     *
+     * <p>When the order and the payment disagree (a store error landed a refund on the ledger and the order but
+     * not on the payment), this entry's amount is NOT added: the rows are brought to the higher of the two (the
+     * order's, which the ledger already holds), and the answer is {@code conflict}, so the person sees one
+     * consistent figure and enters the refund again if it is still owed. Otherwise the stored figure plus the
+     * amount is worked out ONCE and written. A submit that loses the content-compare is never simply retried
+     * (its figure was worked out from a row that has since changed, and nothing here can say which refund is
+     * true): it re-reads, rewrites the rows from the WINNER's stored figure, so the ledger and the order agree
+     * with the payment again, and answers {@code conflict}.
      *
      * <p>Statuses: {@code refunded}, {@code notfound} (no such order payment in this organization),
      * {@code refused} (Stripe, a sandbox or unrecorded payment, an amount that is not positive or exceeds what
      * is left), {@code conflict} (changed meanwhile), {@code pending} (a write failed; nothing is claimed).
      */
-    Completion recordManualRefund(final String paymentId, final String orgId, final long amountCents,
-            final String note) {
+    Completion recordManualRefund(final String paymentId, final String orgId, final long shownRefundedCents,
+            final long amountCents, final String note) {
         final Caller current = caller();
         long target = -1L;
         for (int attempt = 0; attempt < REFUND_ATTEMPTS; attempt++) {
@@ -1139,19 +1151,38 @@ public class PaymentCommands {
             if (refusal != null) {
                 return Completion.of("refused", refusal);
             }
+            final long onOrder = repairing ? payment.getRefundedCents() : refundedOnOrder(payment);
+            if (!repairing && onOrder != shownRefundedCents) {
+                return Completion.of("conflict", Text.get("feedback.paymentCommands.refundChanged"));
+            }
+            // When the order and the payment disagree, the rows are brought to the higher figure (the order's, as
+            // its write comes first), never raised by this entry's amount and never lowered.
+            final boolean matching = !repairing && onOrder != payment.getRefundedCents();
             // A repair pass writes the figure the winner stored, never this entry's own.
-            target = repairing ? payment.getRefundedCents() : payment.getRefundedCents() + amountCents;
+            target = repairing ? onOrder : matching ? Math.max(onOrder, payment.getRefundedCents())
+                    : payment.getRefundedCents() + amountCents;
             final Completion outcome = applyRefund(stored, target, processorNameOf(payment, configOf(payment)),
-                    " recorded by hand by " + current.auditActor().email() + " (this app moved no money)"
-                            + (note == null || note.isBlank() ? "" : ": " + note.trim()), current);
+                    manualRefundTrail(current, matching, note), current);
             if (outcome != null) {
-                return repairing ? Completion.of("conflict", Text.get("feedback.paymentCommands.refundChanged"))
-                        : outcome;
+                return (repairing || matching)
+                        ? Completion.of("conflict", Text.get("feedback.paymentCommands.refundChanged")) : outcome;
             }
         }
         log.warn("Hand-entered refund for payment {} lost {} races in a row (last figure {})", paymentId,
                 REFUND_ATTEMPTS, target);
         return Completion.of("pending", Text.get("feedback.paymentCommands.refundNotRecorded"));
+    }
+
+    /** The order's refunded figure as stored now (a strongly consistent read); -1 when it cannot be read. */
+    private static long refundedOnOrder(final Payment payment) {
+        return DAO.getInstance().getStoreOrder(payment.getOrgId(), payment.getOrder().getOrderId())
+                .map(StoreOrder::getRefundedCents).orElse(-1L);
+    }
+
+    private static String manualRefundTrail(final Caller current, final boolean matching, final String note) {
+        final String by = " recorded by hand by " + current.auditActor().email() + " (this app moved no money)";
+        return matching ? by + ", brought in line with the figure its order already held; the entry was not added"
+                : by + (note == null || note.isBlank() ? "" : ": " + note.trim());
     }
 
     /**
