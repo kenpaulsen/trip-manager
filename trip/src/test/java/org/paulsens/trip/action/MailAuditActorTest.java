@@ -58,10 +58,13 @@ public class MailAuditActorTest {
         final AuditActor actor = new AuditActor("admin@example.com", "actor-id");
 
         final String out = captureStdoutOnAnotherThread(
-                () -> mail.logException(actor, "traveller@example.com", new RuntimeException("boom")));
+                () -> mail.logException(actor, "traveller@example.com", new RuntimeException("boom"),
+                        MailCommands.envelope("Trips <no-reply@example.org>", java.util.List.of())));
 
         Assert.assertTrue(out.contains("admin@example.com"), "A failed send must still name the actor: " + out);
         Assert.assertTrue(out.contains("outcome=FAILURE"), out);
+        Assert.assertTrue(out.contains("Unable to send email: boom (From: Trips <no-reply@example.org>; "
+                + "Reply-To: none)"), "a failure says which addresses it was sent with: " + out);
     }
 
     @Test

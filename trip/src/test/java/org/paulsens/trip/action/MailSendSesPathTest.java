@@ -229,6 +229,46 @@ public class MailSendSesPathTest {
                 "an unverified ReturnPath makes SES refuse the whole message");
     }
 
+    /**
+     * The EMAIL record names the From and Reply-To SES was handed, success or failure: on 2026-12-08 the sender
+     * of a two-week-old chat mail could only be found by reconstructing the settings and code live that day.
+     */
+    @Test
+    public void theEmailRecordNamesTheFromAndReplyToItWasSentWith() {
+        Mockito.doReturn(okResponse()).when(ses).sendEmail(ArgumentMatchers.any(SendEmailRequest.class));
+        final String sent = org.paulsens.trip.util.TestWaits.captureStdout(() -> mail.send(
+                " Trip Chat <no-reply@example.org> ", "to@example.org", null, "a@example.org, not an address",
+                "Hello", "B", AuditActor.system()));
+        Assert.assertTrue(sent.contains("Email 'Hello' sent. Response: 200. From: Trip Chat <no-reply@example.org>; "
+                + "Reply-To: a@example.org"), "only the Reply-To SES actually got is named: " + sent);
+
+        Mockito.doThrow(new IllegalStateException("Email address is not verified"))
+                .when(ses).sendEmail(ArgumentMatchers.any(SendEmailRequest.class));
+        final String failed;
+        try {
+            failed = org.paulsens.trip.util.TestWaits.captureStdout(() -> mail.send(
+                    "f@example.org", "to@example.org", null, null, "S", "B", AuditActor.system()));
+        } finally {
+            // The mock is shared: a throwing stub left behind would fail the next test's own stubbing call.
+            Mockito.reset(ses);
+        }
+        Assert.assertTrue(failed.contains("Unable to send email: Email address is not verified "
+                + "(From: f@example.org; Reply-To: none)"), failed);
+    }
+
+    /** An attachment send records the same two addresses. */
+    @Test
+    public void anAttachmentSendRecordsItsFromAndReplyTo() {
+        Mockito.doReturn(SendRawEmailResponse.builder().messageId("raw-1")
+                .sdkHttpResponse(software.amazon.awssdk.http.SdkHttpResponse.builder().statusCode(200).build())
+                .build()).when(ses).sendRawEmail(ArgumentMatchers.any(SendRawEmailRequest.class));
+        final String out = org.paulsens.trip.util.TestWaits.captureStdout(() -> mail.sendWithAttachment(
+                "f@example.org", "t@example.org", "ken@example.org", "Report", "B", "r.pdf", new byte[0],
+                "application/pdf", AuditActor.system()));
+        Assert.assertTrue(out.contains("sent with 'r.pdf'. Response: 200. From: f@example.org; "
+                + "Reply-To: ken@example.org"), out);
+    }
+
     /** An unusable Reply-To is dropped like an unusable recipient, rather than failing the whole send. */
     @Test
     public void anUnusableReplyToIsDroppedRatherThanFailingTheSend() {

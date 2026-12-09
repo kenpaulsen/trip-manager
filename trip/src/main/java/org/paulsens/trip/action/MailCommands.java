@@ -276,12 +276,14 @@ public class MailCommands {
         // an organization whose contact sat off our verified domains failed with "Email address is not verified"
         // (19 lost mails before 2026-12-08). Unset, SES handles bounces on the identity's own MAIL FROM domain and
         // forwards its notice to the From. Reply-To itself is never verified and stays as given.
+        final Collection<String> replyTos = splitEmail(replyTo);
         final SendEmailRequest req = SendEmailRequest.builder()
                 .source(from.trim())
                 .destination(dest)
                 .message(Message.builder().body(body).subject(subject).build())
-                .replyToAddresses(splitEmail(replyTo))
+                .replyToAddresses(replyTos)
                 .build();
+        final String envelope = envelope(from, replyTos);
         // The explicit parameter wins; current() is only the fallback. It resolves correctly here because the
         // send now blocks on the calling thread -- the audit below is written on this same thread, so the
         // capture-before-the-async-boundary dance the CF era needed (and once got wrong, anonymizing every
@@ -290,11 +292,11 @@ public class MailCommands {
         try {
             final SendEmailResponse response = client.sendEmail(req);
             return logAndReturn(actor, response, to, "Email '" + subjectStr + "' sent. Response: "
-                    + response.sdkHttpResponse().statusCode());
+                    + response.sdkHttpResponse().statusCode() + ". " + envelope);
         } catch (final RuntimeException ex) {
             // Mapped to null, never rethrown: one refused recipient must not cost the rest of a merge theirs.
             // The digest sender relies on the null to know a send is retry-worthy.
-            return logException(actor, to, ex);
+            return logException(actor, to, ex, envelope);
         }
     }
 
@@ -686,18 +688,30 @@ public class MailCommands {
             return false;
         }
         final AuditActor actor = (who == null) ? AuditActor.current() : who;
+        final Collection<String> replyTos = splitEmail(replyTo);
+        final String envelope = envelope(from, replyTos);
         try {
-            final byte[] mime = RawMime.multipart(from.trim(), toAddresses, splitEmail(replyTo), subject, htmlBody,
+            final byte[] mime = RawMime.multipart(from.trim(), toAddresses, replyTos, subject, htmlBody,
                     fileName, attachment, contentType);
             final SendRawEmailResponse response = client.sendRawEmail(SendRawEmailRequest.builder()
                     .rawMessage(RawMessage.builder().data(SdkBytes.fromByteArray(mime)).build()).build());
             logAndReturn(actor, response, to, "Email '" + subject + "' sent with '" + fileName + "'. Response: "
-                    + response.sdkHttpResponse().statusCode());
+                    + response.sdkHttpResponse().statusCode() + ". " + envelope);
             return true;
         } catch (final RuntimeException ex) {
-            logException(actor, to, ex);
+            logException(actor, to, ex, envelope);
             return false;
         }
+    }
+
+    /**
+     * The sender and Reply-To of one send, as SES was handed them, for its {@code EMAIL} record. The record
+     * already names the recipient and subject; without these, "which address did that mail come from" could
+     * only be answered by reconstructing the settings and code live at the time (2026-12-08).
+     */
+    static String envelope(final String from, final Collection<String> replyTo) {
+        return "From: " + from.trim() + "; Reply-To: "
+                + (replyTo == null || replyTo.isEmpty() ? "none" : String.join(", ", replyTo));
     }
 
     /** The largest file {@link #sendWithAttachment} should carry: 7 MB, which base64 makes about 9.5 MB. */
@@ -719,12 +733,16 @@ public class MailCommands {
         return response;
     }
 
-    /** @param actor as for {@link #logAndReturn} -- passed explicitly, never re-resolved here. */
-    <T> T logException(final AuditActor actor, final String to, final Throwable ex) {
+    /**
+     * @param actor as for {@link #logAndReturn} -- passed explicitly, never re-resolved here.
+     * @param envelope the From and Reply-To the send used ({@link #envelope}); a failure is where they matter
+     *                 most, since SES refuses on an address it will not verify.
+     */
+    <T> T logException(final AuditActor actor, final String to, final Throwable ex, final String envelope) {
         Audit.builder(AuditAction.EMAIL, AuditOutcome.FAILURE)
                 .actor(actor)
                 .targetPerson(to, null)
-                .message("Unable to send email: " + ex.getMessage())
+                .message("Unable to send email: " + ex.getMessage() + " (" + envelope + ")")
                 .log();
         log.warn("Unable to send email to " + to, ex);
         return null;
