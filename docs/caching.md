@@ -48,8 +48,10 @@ scope clears an organization's documents (`t1:waiver:{orgId}`) and every trip's 
 field, the index caches a marker key. On a hit, staleness is decided **inline from data already in hand**
 -- a fresh hit spawns nothing and issues no extra commands. A stale hit schedules a background reload
 through `Revalidator`: per-key dedup, the global `RefreshPermits` cap (8), a distributed lock, then the
-reload -- gates first, spawn last, always. `CacheKeys.SOFT_TTL` is 6h (indexes 24h, content 5m); it only
-heals what tier 1 missed.
+reload -- gates first, spawn last, always. The stale hit READS its answer first and schedules after: a
+reload scheduled before the read can land first on a fast background thread, and the "a stale read answers
+from what it found" tests then fail one run in many (all four index caches, 2026-12-09).
+`CacheKeys.SOFT_TTL` is 6h (indexes 24h, content 5m); it only heals what tier 1 missed.
 
 **A background reload is a compare-and-set, never an overwrite (2026-11).** The stale hit that schedules a
 reload is very often the `Cached.NO` read a save makes just before it writes, so the reload's eventually

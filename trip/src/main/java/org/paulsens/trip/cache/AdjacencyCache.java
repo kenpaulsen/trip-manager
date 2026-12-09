@@ -67,8 +67,11 @@ public class AdjacencyCache {
         if (marker.isEmpty()) {
             return loadAndMerge(sourceKey, destTypeId, loader);
         }
+        // Read FIRST: a stale read answers from the set it found, and a refresh scheduled before the read could
+        // land first on a fast background thread (as in TripIndex).
+        final List<String> members = members(sourceKey, destTypeId);
         maybeScheduleRefresh(sourceKey, marker.get(), loader);
-        return members(sourceKey, destTypeId);
+        return members;
     }
 
     /** Mirrors one saved binding row into its direction's set (call only after the database write succeeded). */

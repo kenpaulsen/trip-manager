@@ -192,8 +192,11 @@ public final class PartitionScanCache<V> {
         if (loadedAt.isEmpty() && softRevalidate) {
             return buildAndAnswer(inMemoryAnswer);
         }
+        // Read FIRST: a stale read answers from the cache it found, and a rebuild scheduled before the read could
+        // land first on a fast background thread (as in TripIndex).
+        final List<V> answer = cacheAnswer.get();
         maybeScheduleRebuild(loadedAt.orElse(null));
-        return cacheAnswer.get();
+        return answer;
     }
 
     /**

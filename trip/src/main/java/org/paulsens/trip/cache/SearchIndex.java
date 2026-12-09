@@ -137,8 +137,11 @@ public final class SearchIndex {
         if (loadedAt.isEmpty()) {
             return loadPartitionAndAnswer(partition, prefix, limit);
         }
+        // Read FIRST: a stale read answers from the index it found, and a rebuild scheduled before the read could
+        // land first on a fast background thread (as in TripIndex).
+        final List<String> ids = rangeIds(partition, prefix, limit);
         maybeScheduleRebuild(loadedAt.get());
-        return rangeIds(partition, prefix, limit);
+        return ids;
     }
 
     /**
