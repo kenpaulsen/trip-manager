@@ -491,6 +491,7 @@ public class FamilyCommandsTest {
         final FamilyCommands commands = commandsFor(owner);
         assertNull(commands.getMyFamily(), "No family yet");
         assertFalse(commands.isMyFamilyManager());
+        assertFalse(commands.isViewingChip(), "No family, no chip");
         assertTrue(commands.getMembers(null).isEmpty());
 
         final Person child = commands.createFamilyMember("Kid",
@@ -499,6 +500,8 @@ public class FamilyCommandsTest {
         final Family family = commands.getMyFamily();
         assertNotNull(family);
         assertTrue(commands.isMyFamilyManager());
+        assertTrue(commands.isViewingChip(), "A manager of two has the chip");
+        assertFalse(commandsFor(child).isViewingChip(), "A member who manages no one has none");
         final List<Person> members = commands.getMembers(family);
         assertEquals(members.size(), 2);
         assertEquals(members.get(0).getId(), owner.getId(), "The signed-in person lists first");

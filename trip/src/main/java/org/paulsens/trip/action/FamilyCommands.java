@@ -94,6 +94,22 @@ public class FamilyCommands {
     }
 
     /**
+     * Whether the top bar shows the signed-in person the "Viewing:" chip, the family switcher: a manager of a
+     * family with someone else in it. The top bar asks twice per render (the chip, and the account menu's My
+     * family, offered only to whoever lacks the chip) and again in each JSF phase, and the family read is
+     * uncached, so the answer is kept for the request ({@link RequestMemo}).
+     */
+    public boolean isViewingChip() {
+        return RequestMemo.get("family.viewingChip", this::computeViewingChip);
+    }
+
+    private boolean computeViewingChip() {
+        final Person me = currentPerson();
+        final Family family = familyOf(me);
+        return family != null && family.getSize() > 1 && family.isManager(me.getId());
+    }
+
+    /**
      * Whether the signed-in user may manage THIS family's page affordances: one of its managers, or a site
      * admin (the write paths below already accept site admins; this lets the page render the same reach).
      */
