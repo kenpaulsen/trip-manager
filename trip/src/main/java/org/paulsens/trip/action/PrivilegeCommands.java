@@ -14,6 +14,7 @@ import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.AuditAction;
 import org.paulsens.trip.model.AuditOutcome;
+import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Privilege;
 import org.paulsens.trip.site.SiteContext;
@@ -131,6 +132,14 @@ public class PrivilegeCommands {
      * names at their hotel; never a price or a bill. Grants nothing on offers or reservations as such.
      */
     public static final String ACCOMMODATION_ADMIN = "accommodationAdmin";
+    /**
+     * The Store ({@code docs/store.md}), org-scoped and opt-in ({@link #OPT_IN_BASES}). Store Admin: turning the
+     * store on and off, its settings, tax, policies, orders and reports; it implies {@link #STORE_ITEMS}. The
+     * organization's admins are NOT implied. The one place that asks is {@code StoreAccess}.
+     */
+    public static final String STORE_ADMIN = "storeAdmin";
+    /** Store Items, org-scoped and opt-in: the store's products and their pictures, and nothing else of it. */
+    public static final String STORE_ITEMS = "storeItems";
     /** The display name of {@link #ACCOMMODATION_ADMIN}; the stored base name is unchanged. */
     public static final String ACCOMMODATION_ROLE_NAME = "Hotel Operator";
 
@@ -152,7 +161,15 @@ public class PrivilegeCommands {
      */
     public static final List<String> ORG_SCOPED_BASES =
             List.of(PEOPLE_ADMIN, ADD_TRIP, ADD_CONFERENCE, EMAIL_ADMIN, PAYMENTS_ADMIN, EDITOR, WEBDEV, DOC_ADMIN,
-                    AUDIT_ADMIN, LODGING_ADMIN, VIEW_FINANCES);
+                    AUDIT_ADMIN, LODGING_ADMIN, VIEW_FINANCES, STORE_ADMIN, STORE_ITEMS);
+    /**
+     * The org-scoped bases of a feature a site administrator turns on per organization (the Store). They are in
+     * NO allow-list: the allow-list editor, its validation and {@code OrgCommands.allGrantableBases} leave them
+     * out, and {@link Organization#mayGrant} answers them by the feature alone. Derived from the model's own
+     * mapping ({@link Organization#isOptInBase}), which is the one place that names them.
+     */
+    public static final List<String> OPT_IN_BASES =
+            ORG_SCOPED_BASES.stream().filter(Organization::isOptInBase).toList();
     /** The grants that make someone an Org Editor of an organization: {@link #WEBDEV} implies {@link #EDITOR}. The
      *  one list both {@link Caller#isOrgEditor} and {@link #isOrgEditor} read. */
     public static final List<String> ORG_EDITOR_BASES = List.of(EDITOR, WEBDEV);
@@ -215,6 +232,9 @@ public class PrivilegeCommands {
             java.util.Map.entry(EVENT_ADMIN, "Edit the home page's Events section"),
             java.util.Map.entry(VIEW_FINANCES,
                     "View the finances of the organization's trips: reports and budgets (read-only)"),
+            java.util.Map.entry(STORE_ADMIN,
+                    "Run the organization's store: settings, tax, policies, orders, reports and products"),
+            java.util.Map.entry(STORE_ITEMS, "Manage the store's products and their pictures"),
             java.util.Map.entry(LODGING_ADMIN,
                     "Manage lodging: offers and reservations on the organization's trips (every accommodation "
                             + "too, when global)"),

@@ -335,6 +335,22 @@ public class AuditCommands {
         return msg;
     }
 
+    /**
+     * A store change or an order's step, in the organization's trail ({@code docs/store.md}, "Audit").
+     *
+     * @param targetId  what changed: {@code settings}, {@code product:{productId}} or {@code order:{orderId}}.
+     * @param succeeded false for an attempt that was refused or failed, which is recorded too.
+     */
+    public String store(final String orgId, final String targetId, final boolean succeeded, final String msg) {
+        Audit.builder(AuditAction.STORE, AuditOutcome.of(succeeded))
+                .actor(AuditActor.current())
+                .target(AuditEventBuilder.TARGET_STORE, targetId)
+                .org(orgId)
+                .message(msg)
+                .log();
+        return msg;
+    }
+
     /** A traveler's document was agreed to; targets the traveler, the acceptance row being the record. */
     public String waiverAccepted(final Person traveler, final Trip trip, final String title, final int version,
             final boolean onBehalf, final AuditActor who) {

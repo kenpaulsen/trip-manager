@@ -41,6 +41,15 @@ The gate for the whole library (page and REST) is `WaiverCommands.canManage` = `
 the org's admins or its Documents Admins (`docAdmin@org`), site admins included. The library's "Trips" count reads
 the org's trips through `OrgSet.Need.DOCUMENTS`, so a Documents Admin who may not open the Trips page still sees it.
 
+**The store's two kinds** (`STORE_TERMS`, `STORE_REFUND`; `docs/store.md`) are policies too (one live each, a fixed
+title), shown on the store's policy page and accepted at checkout, never on a platform page. Their gate is per KIND,
+`WaiverCommands.canManage(orgId, kind)`, asked inside every read and write (page and REST): whoever manages the store
+(`StoreAccess.canManageStore`), or the library's managers while the store is AVAILABLE. For an organization whose
+store is not available both kinds are refused for everyone and `publishedPolicy` answers nothing. `canManageSome`
+(either gate) is only the first refusal before a row is read; `documents(orgId)` lists per kind, so a Store Admin
+who is not a Documents Admin sees the two store policies and nothing else. `getPolicyKinds()` still lists the three
+platform-page kinds only: the store's are edited on the Store area's Settings tab.
+
 ## The model
 
 | Type | Where | What |

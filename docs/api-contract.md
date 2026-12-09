@@ -596,6 +596,13 @@ photos).
   [{"orgId":"5f0c2a4e-9d31-4a8e-8f34-6d2f19c7b0a1","orgName":"CFPW","balance":-200.0,"balanceCents":-20000,
     "state":"OWES","transactions":2}]
   ```
+- **Store orders in the ledger (2026-12; `docs/store.md`).** A row written by a store order carries
+  `TransactionDto.storeOrderId` (additive; absent on every other row), its organization, no `tripIds`, and
+  `tripTitle` = "Store purchases" in the caller's language (the statement's group title; the trip dates are absent).
+  Clients that title a row with no `tripIds` themselves keep working; one that wants the store group reads
+  `storeOrderId`. Such a row belongs to its order: `PUT` and `DELETE /api/transactions/people/{id}/{txId}` on it
+  answer 409 `CONFLICT` with the sentence to show ("This row belongs to store order {number}. Record a refund on
+  the order instead."), and a `storeOrderId` sent by a client is never stored.
 - **CONTRACT CHANGE (2026-11-19): a new transaction must name a real trip.** `POST
   /api/transactions/people/{id}` without `?trip=` (or with `trip=none`, an unknown trip, or a trip that has no
   organization) is now 400 `VALIDATION_FAILED`; it used to save a row bound to no trip, with no organization, for a
@@ -785,6 +792,73 @@ searchedBackTo, complete, degraded, nextCursor}`. A `body` may carry the formatt
 `__underline__`, `~~strike~~`, `- `/`1. ` list lines; the grammar is `trip/docs/chat-formatting.md`) beside
 `@{personId}` tokens; it is text, never HTML, and the app renders it with `ChatMarkup.swift`.
 
+## Store (Accept `application/vnd.trip.store.v1+json`; 2026-12; backend `docs/store.md`)
+
+One organization's store: pickup only, paid through the organization's own processor. Two resources.
+
+### Storefront (`/api/storefront`): anyone, no sign-in
+
+**No sign-in, no session, no cookie**, GET only, rate-limited per address (`store.rate.limit` requests per
+`store.rate.windowSeconds`; 429 `RATE_LIMITED` + `Retry-After`). A signed-in caller gets exactly the anonymous
+answer. Tenancy rules: `docs/discover-tenancy-review.md`, "Storefront". Every miss is the SAME 404 `NOT_FOUND`
+("Not found."): an unknown organization, one with no store or a closed one, an organization the request's host
+does not serve (an organization's own host answers only itself; the home site answers every organization), an
+unknown product, and a product that is not for everyone.
+
+- `GET /api/storefront/{orgId}` → `{orgId, name, sellerName, introHtml, timeZone, taxMode (NONE|MANUAL),
+  categories[], pickups[], products[], policyUrl, storeUrl}`. `Cache-Control: public, max-age=60`.
+  - `pickups[]` = `{id, name, address, instructions, taxLabel, ratePpm}`: the open pickup locations. `ratePpm`
+    is the combined sales tax rate there in PARTS PER MILLION of the taxable amount, a whole number: `82500` is
+    8.25%, `83750` is 8.375%, `0` for a store that collects none. Show it as `ratePpm / 10000` percent, keeping
+    up to four decimals and no trailing zeros ("8.375%"), and never compute tax from it: the quote's `taxCents`
+    is the tax. A quote's and an order's `pickup` carry the same field.
+  - `products[]` = `{productId, slug, title, subtitle, descriptionHtml, category, kind, pictures[], options[],
+    variants[], fromCents, availableFrom, availableUntil, minPerOrder, maxPerOrder (0 = no limit), featured,
+    finalSale, tripGear, pickupNote, visibility, pageUrl}`: ACTIVE products of `EVERYONE` visibility with a
+    variant on sale, featured first. `pictures[]` is the trips API's picture shape (`key, url, url480, url960,
+    alt, width, height, placeholder`), the cover first. `options[]` = `{name, values[], swatches{value:
+    "#rrggbb"}}`; `variants[]` = `{variantId, optionValues[], priceCents, compareAtCents, pictureIndex, active}`.
+    `availableFrom` / `availableUntil` are ISO local date-times in `timeZone`. Money is integer cents (USD).
+    `pageUrl`, `policyUrl` and `storeUrl` are pages on the organization's own site.
+- `GET /api/storefront/{orgId}/products/{productId}` → one such product, by id or slug.
+- `GET /api/storefront/{orgId}/quote?cart=v1|{variantId}:{qty}|...&pickup={pickupId}` → a quote (below) as a
+  visitor who is not signed in. `Cache-Control: no-store`. `pickup` is optional while the store has exactly one
+  open location.
+
+### Store (`/api/store`): signed in
+
+- `POST /api/store/{orgId}/quote` `{lines: [{variantId, qty}], pickupId}` (or `cart`, the same text as above) →
+  the quote for THIS caller, who may be shown products the storefront withholds (signed-in only, or for the
+  travelers of a trip): `{lines[], problems[], subtotalCents, taxCents, totalCents, itemCount, taxKnown, payable,
+  taxMode, pickup, closesAt}`. `lines[]` = `{variantId, qty, productId, title, optionLabel, unitCents, lineCents,
+  taxCents, pictureUrl, problems[], notices[]}`; a line the caller may not be shown, that is not in the
+  catalog, or whose product is no longer for sale carries only `variantId`, `qty` and `problems`. A problem is
+  `{code, detail, message}`: codes
+  `UNKNOWN_ITEM, NOT_FOR_SALE, VARIANT_UNAVAILABLE, NOT_VISIBLE, NOT_OPEN_YET, ORDERING_CLOSED, BELOW_MINIMUM,
+  ABOVE_MAXIMUM, OUT_OF_STOCK` on a line and `EMPTY_CART, STORE_CLOSED, NO_PICKUP_LOCATION, PICKUP_UNAVAILABLE`
+  on the order; `message` is the sentence to show. `taxKnown: false` means the store collects tax and no pickup
+  location is chosen yet, so the total is not final. Prices a client sends are never read.
+- `POST /api/store/{orgId}/checkout` (`X-Trip-Api`) `{lines | cart, pickupId, expectedTotalCents, acceptTerms,
+  sandbox, returnUrl}` → the payments API's start body (`paymentId` plus `approvalUrl`, or `clientSecret` and
+  `publishableKey` for the native sheet, and `merchantName`) plus `orderId` and `orderNumber`. Complete and
+  cancel it exactly like any payment (`POST /api/payments/{id}/complete`, `.../cancel`); the completion writes
+  the order, which is then at `GET /api/store/orders/{orgId}/{orderId}`. An order that costs nothing is recorded
+  at once and answers `{status, message, paymentId, orderId, orderNumber}` instead (no `approvalUrl`, no
+  `clientSecret`). `expectedTotalCents` must be the `totalCents` of the quote the buyer saw; `acceptTerms` must be
+  true (the store's Terms of Sale and Refund Policy at `policyUrl`); `returnUrl` follows the payments rule. The
+  buyer is charged exactly the quote's total: the store adds no processing fee. Refusals: 400 `BAD_REQUEST`
+  (no `expectedTotalCents`, a `returnUrl` that is not allowed, a start the processor refused), 400
+  `TERMS_REQUIRED`, `PICKUP_REQUIRED` or `NOT_PAYABLE` (`message` lists each problem), 403 `FORBIDDEN` (a
+  sandbox run by someone who is not the store's staff), 409 `TOTAL_CHANGED`, `OUT_OF_STOCK` or `STORE_CLOSED`
+  (quote again), 404 as above.
+- `GET /api/store/orders?org={orgId}` → the caller's own orders with that organization, newest first.
+- `GET /api/store/orders/{orgId}/{orderId}` → `{orderId, orderNumber, orgId, sellerName, status (NEW,
+  READY_FOR_PICKUP, PICKED_UP, PARTIALLY_REFUNDED, REFUNDED), createdAt, lines[], pickup, subtotalCents,
+  taxCents, totalCents, refundedCents, refundedTaxCents, taxMode, readyAt, pickedUpAt, pageUrl}` for its buyer
+  (or the store's staff); `lines[]` = `{productId, variantId, title, optionLabel, unitCents, quantity, lineCents,
+  taxCents, finalSale, pickupNote, pictureUrl}`, as the order kept them at the sale. The instants are ISO local
+  date-times in UTC. Anything else is the one 404. Orders stay readable while the store is closed.
+
 ## Push notifications (`/api/push`, Accept `application/vnd.trip.push.v1+json`; 2026-09-13)
 
 All person-level, so the app calls the home host. Device tokens are tied to the refresh-token selector
@@ -943,7 +1017,9 @@ versioned put, so two simultaneous writes can refuse one as "Saved by someone el
 
 `NOT_AUTHENTICATED`(401) `FORBIDDEN`(403) `NOT_FOUND`(404) `BAD_REQUEST`/`VALIDATION_FAILED`(400/422) `CONFLICT`(409)
 `ITINERARY_NOT_SHARED`(403, shared itinerary) `ALREADY_CHECKED_IN`/`NOT_CONFIRMED`(409, check-in)
-`MISSING_ATTESTATION`(422) `NOT_PINNED`(409) `RATE_LIMITED`(429 + Retry-After) `STORE_FAILED`/`INTERNAL`(500). Chat adds
+`MISSING_ATTESTATION`(422) `NOT_PINNED`(409) `RATE_LIMITED`(429 + Retry-After) `STORE_FAILED`/`INTERNAL`(500). The store
+checkout adds `TERMS_REQUIRED, PICKUP_REQUIRED, NOT_PAYABLE`(400) and `TOTAL_CHANGED, OUT_OF_STOCK, STORE_CLOSED`(409)
+(`STORE_FAILED` is older and unrelated: a failed save). Chat adds
 `NOT_A_TRIP_MEMBER, LEFT_CHANNEL, REMOVED_FROM_CHANNEL, CHANNEL_ARCHIVED, CHAT_DISABLED, MUTED, SLOW_MODE, BAD_CHANNEL,
 MESSAGE_EMPTY, MESSAGE_TOO_LONG, BAD_ATTACHMENT, EDIT_WINDOW_CLOSED, EDIT_DISABLED, ON_BEHALF_NOT_ALLOWED`.
 

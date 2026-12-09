@@ -28,6 +28,8 @@ import org.paulsens.trip.util.Util;
  *       (txType Donation, "Thank you for your donation to {org}!") -- visible, balance-neutral.</li>
  *   <li>Every row's description carries the processor's CAPTURE ID (the id searchable in the processor's
  *       own console) and is stamped with the payment's org.</li>
+ *   <li>A store order's payment (docs/store.md) has no trip: its rows take the payment's own organization, are
+ *       bound to nothing and carry the order's id ({@code Transaction.storeOrderId}).</li>
  * </ul>
  *
  * <p>Transaction/group ids derive from the paymentId, so re-recording after a crash UPDATES the same rows --
@@ -291,6 +293,7 @@ public class PaymentRecorder {
                     line.txType(), LocalDateTime.now(), MoneyMath.toFloatDollars(line.amountCents()), "Payment",
                     line.description(), members);
             tx.setOrgId(orgId);
+            stampStoreOrder(payment, tx);
             if (!txCmds.saveTransaction(tx, payment.getTripId())) {
                 throw new IllegalStateException("Ledger write failed for payment " + payment.getPaymentId()
                         + " (shared group " + line.txOrGroupId() + ", member " + member.getValue() + ")");
@@ -314,6 +317,18 @@ public class PaymentRecorder {
         return trip == null ? payment.getOrgId() : trip.getOrgId();
     }
 
+    /**
+     * Marks a row of a store order's payment with its order (docs/store.md): the payment row and, later, the
+     * refund row. Such a payment has an organization and no trip, so {@link #rowOrgOf} answers the payment's own
+     * organization and {@link #bindToTrip} binds nothing; the mark is what places the row in the statement's
+     * "Store purchases" group and keeps it from being edited by hand. Every other payment's rows are untouched.
+     */
+    private static void stampStoreOrder(final Payment payment, final Transaction tx) {
+        if (payment.hasOrder()) {
+            tx.setStoreOrderId(payment.getOrder().getOrderId());
+        }
+    }
+
     private void bindToTrip(final Payment payment, final Transaction tx) {
         if (payment.getTripId() != null && !payment.getTripId().isBlank()) {
             txCmds.getBind().setBindings(
@@ -328,6 +343,7 @@ public class PaymentRecorder {
                 MoneyMath.toFloatDollars(line.amountCents()),
                 categoryOf(line), line.description());
         tx.setOrgId(rowOrgOf(payment));
+        stampStoreOrder(payment, tx);
         if (!txCmds.saveTransaction(tx, payment.getTripId())) {
             throw new IllegalStateException("Ledger write failed for payment " + payment.getPaymentId()
                     + " (tx " + line.txOrGroupId() + ")");

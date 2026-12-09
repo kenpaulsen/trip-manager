@@ -81,8 +81,9 @@ final class LedgerBindingPlanner {
     }
 
     LedgerBindingPlan plan() {
+        // A store order's rows are on no trip by design (docs/store.md): never offered a binding.
         final List<Row> unbound = data.liveRows().stream()
-                .filter(row -> data.tripsOf(row.key()).isEmpty())
+                .filter(row -> row.awaitsTrip(data))
                 .sorted(Comparator.comparing(Row::userId).thenComparing(LedgerData.BY_DATE))
                 .toList();
         final Set<String> groupIds = new LinkedHashSet<>();
@@ -165,7 +166,7 @@ final class LedgerBindingPlanner {
 
     private void planGroup(final String groupId) {
         final List<Row> members = data.group(groupId);
-        final List<Row> pending = members.stream().filter(row -> data.tripsOf(row.key()).isEmpty()).toList();
+        final List<Row> pending = members.stream().filter(row -> row.awaitsTrip(data)).toList();
         final Set<String> boundTo = new TreeSet<>();
         members.forEach(row -> boundTo.addAll(data.tripsOf(row.key())));
         if (boundTo.size() > 1) {
@@ -173,7 +174,9 @@ final class LedgerBindingPlanner {
         } else if (boundTo.size() == 1) {
             joinBoundGroup(pending, boundTo.iterator().next());
         } else {
-            planUnboundGroup(members);
+            // The pending rows, not every member: with nothing bound they are the same rows, less a store order's
+            // (never offered a trip, alone or in a group).
+            planUnboundGroup(pending);
         }
     }
 

@@ -93,6 +93,13 @@ public enum AuditAction {
      */
     WAIVER,
     /**
+     * An organization's store ({@code docs/store.md}): its settings and catalog changed (who changed a price or
+     * a tax rate, who opened or closed the store), and an order's life after payment (ready, picked up, a
+     * refund recorded). In the organization's trail. The money itself stays under {@link #PAYMENT}, and the
+     * site administrator's switch that makes a store available is an {@link #ORGANIZATION} change.
+     */
+    STORE,
+    /**
      * A trip's scheduled messages ("reminders"): one added, reworded, approved, withdrawn or deleted, and each
      * batch that was sent. Who approved a message that went to travelers is the question this answers.
      */

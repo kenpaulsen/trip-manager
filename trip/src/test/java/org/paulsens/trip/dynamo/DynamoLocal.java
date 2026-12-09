@@ -162,6 +162,17 @@ public final class DynamoLocal {
             // "ts" is epoch millis but AuditDAO writes it with toStrAttr, so the key type is STRING. Getting
             // this wrong is not cosmetic: DynamoDB rejects the write outright on a type mismatch.
             create(admin, "audit", "day", "ts", null);
+
+            // The store (docs/store.md): one settings row per organization, a catalog partition and an order
+            // partition per organization, and the sparse by-buyer index over the orders. The order id sorts by
+            // time as TEXT, and its range read is a BETWEEN on that key: the shape a fake accepts most easily.
+            create(admin, "store_settings", "orgId", null, null);
+            create(admin, "store_products", "orgId", "productId", null);
+            create(admin, "store_orders", "orgId", "orderId", builder -> builder
+                    .attributeDefinitions(stringAttr("orgId"), stringAttr("orderId"), stringAttr("buyerId"))
+                    .globalSecondaryIndexes(allProjected("by-buyer",
+                            KeySchemaElement.builder().attributeName("buyerId").keyType(KeyType.HASH).build(),
+                            KeySchemaElement.builder().attributeName("orderId").keyType(KeyType.RANGE).build())));
         }
     }
 
@@ -224,6 +235,6 @@ public final class DynamoLocal {
     public static List<String> tableNames() {
         return List.of("people", "trips", "trip_events", "privs", "config", "media", "pass", "chat_channels",
                 "passkeys", "registrations", "todo_items", "person_data", "transactions", "bindings", "chat_members",
-                "chat_messages", "chat_reactions", "audit");
+                "chat_messages", "chat_reactions", "audit", "store_settings", "store_products", "store_orders");
     }
 }

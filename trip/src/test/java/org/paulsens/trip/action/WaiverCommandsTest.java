@@ -342,6 +342,208 @@ public class WaiverCommandsTest {
         assertEquals(anonymous.publishedPolicy(org, AdminDocKind.PRIVACY).orElseThrow().getBodyHtml(), "<p>New</p>");
     }
 
+    // ------------------------------------------------------------------ the store's two policies
+
+    /** An organization whose store is available, with its Store Admin, a Documents Admin and an org admin. */
+    private record StoreOrg(String id, Person storeAdmin, Person docAdmin, Person orgAdmin) {
+    }
+
+    private static StoreOrg storeOrg() {
+        final Organization org = StoreStaffFixtures.orgWithStore("Policies");
+        final Person orgAdmin = StoreStaffFixtures.member(org, "Olga");
+        TenancyFixtures.makeOrgAdmin(org, orgAdmin);
+        return new StoreOrg(org.getId().getValue(),
+                StoreStaffFixtures.memberHolding(org, "Sasha", PrivilegeCommands.STORE_ADMIN),
+                StoreStaffFixtures.memberHolding(org, "Dora", PrivilegeCommands.DOC_ADMIN), orgAdmin);
+    }
+
+    private static List<AdminDocKind> kindsOf(final List<WaiverDocument> documents) {
+        return documents.stream().map(WaiverDocument::getKind).sorted().toList();
+    }
+
+    @Test
+    public void aStoreAdminAuthorsTheTwoStorePoliciesAndGainsNothingOverAnyOtherDocument() {
+        final StoreOrg shop = storeOrg();
+        final String org = shop.id();
+        final WaiverCommands store = as(shop.storeAdmin());
+        assertTrue(store.canManage(org, AdminDocKind.STORE_TERMS));
+        assertTrue(store.canManage(org, AdminDocKind.STORE_REFUND));
+        assertTrue(store.canManageSome(org));
+        assertFalse(store.canManage(org), "a Store Admin is no Documents Admin");
+        for (final AdminDocKind other : List.of(AdminDocKind.TRIP, AdminDocKind.PRIVACY, AdminDocKind.TERMS,
+                AdminDocKind.SUPPORT)) {
+            assertFalse(store.canManage(org, other), other.name());
+            assertEquals(store.createDocument(org, other, "Typed", BODY, null).code(),
+                    WaiverCommands.Result.NOT_ALLOWED, other.name());
+        }
+        assertFalse(store.canManage(org, null), "no kind is the library's own gate");
+
+        final WaiverCommands.Result terms = store.createDocument(org, AdminDocKind.STORE_TERMS, "Typed", BODY, null);
+        assertTrue(terms.ok(), terms.message());
+        assertEquals(terms.document().getTitle(), "Terms of Sale", "a policy kind's title is fixed");
+        assertEquals(terms.document().getCreatedBy(), shop.storeAdmin().getId());
+        final WaiverCommands.Result next = store.publishVersion(org, terms.document().getId(), "Renamed",
+                "<p>Second text.</p>", "v2");
+        assertTrue(next.ok(), next.message());
+        assertEquals(next.document().getCurrentNumber(), 2);
+        assertEquals(next.document().getTitle(), "Terms of Sale");
+        assertEquals(store.createDocument(org, AdminDocKind.STORE_TERMS, null, BODY, null).code(),
+                WaiverCommands.Result.VALIDATION_FAILED, "one live document per kind");
+        assertNotNull(store.saveFromPage(org, "", "STORE_REFUND", "", "<p>Thirty days.</p>", null),
+                "the settings tab's own save");
+        assertNull(store.saveFromPage(org, "", "TRIP", "A release", BODY, null), "and nothing else through it");
+        assertNull(store.saveFromPage(org, "", "PRIVACY", "", BODY, null));
+
+        // The library's own documents, written by those who may: the Store Admin reads and changes none of them.
+        final WaiverCommands library = as(shop.orgAdmin());
+        final WaiverDocument release = library.createDocument(org, "Release " + RandomData.genAlpha(5), BODY, null)
+                .document();
+        final WaiverDocument privacy = library.createDocument(org, AdminDocKind.PRIVACY, null, BODY, null).document();
+        assertEquals(kindsOf(store.documents(org)), List.of(AdminDocKind.STORE_TERMS, AdminDocKind.STORE_REFUND));
+        assertTrue(store.tripDocuments(org).isEmpty());
+        assertNull(store.document(org, release.getId()));
+        assertNull(store.documentVersion(org, release.getId(), 1));
+        assertNull(store.policyDocument(org, AdminDocKind.PRIVACY));
+        assertEquals(store.publishVersion(org, release.getId(), "Mine now", "<p>Changed.</p>", null).code(),
+                WaiverCommands.Result.NOT_ALLOWED);
+        assertEquals(store.publishVersion(org, privacy.getId(), null, "<p>Changed.</p>", null).code(),
+                WaiverCommands.Result.NOT_ALLOWED);
+        assertEquals(store.setRetired(org, release.getId(), true).code(), WaiverCommands.Result.NOT_ALLOWED);
+        assertEquals(store.setRetired(org, privacy.getId(), true).code(), WaiverCommands.Result.NOT_ALLOWED);
+        assertEquals(store.tripsUsing(org, release.getId()), 0);
+        assertEquals(library.document(org, release.getId()).getCurrentNumber(), 1, "untouched");
+        assertFalse(library.document(org, privacy.getId()).isRetired());
+
+        assertNotNull(store.document(org, terms.document().getId()));
+        assertEquals(store.documentVersion(org, terms.document().getId(), 1).getBodyHtml(), BODY);
+        assertEquals(store.policyDocument(org, AdminDocKind.STORE_TERMS).getId(), terms.document().getId());
+        assertTrue(store.setRetired(org, terms.document().getId(), true).ok(), "its own policy it may retire");
+        assertTrue(store.setRetired(org, terms.document().getId(), false).ok());
+
+        assertEquals(store.createDocument(otherOrgId, AdminDocKind.STORE_TERMS, null, BODY, null).code(),
+                WaiverCommands.Result.NOT_ALLOWED, "and never another organization's");
+        final StoreOrg elsewhere = storeOrg();
+        final WaiverCommands foreign = as(elsewhere.storeAdmin());
+        assertFalse(foreign.canManage(org, AdminDocKind.STORE_TERMS));
+        assertFalse(foreign.canManageSome(org));
+        assertTrue(foreign.documents(org).isEmpty());
+        assertNull(foreign.document(org, terms.document().getId()));
+        assertEquals(foreign.publishVersion(org, terms.document().getId(), null, "<p>Theirs.</p>", null).code(),
+                WaiverCommands.Result.NOT_ALLOWED);
+        assertEquals(foreign.setRetired(org, terms.document().getId(), true).code(),
+                WaiverCommands.Result.NOT_ALLOWED);
+    }
+
+    @Test
+    public void aDocumentsManagerAuthorsTheStorePoliciesWhileTheStoreIsAvailable() {
+        final StoreOrg shop = storeOrg();
+        final String org = shop.id();
+        final WaiverCommands docs = as(shop.docAdmin());
+        assertTrue(docs.canManage(org, AdminDocKind.STORE_TERMS));
+        assertTrue(docs.canManage(org, AdminDocKind.STORE_REFUND));
+        final WaiverCommands.Result refund = docs.createDocument(org, AdminDocKind.STORE_REFUND, null, BODY, null);
+        assertTrue(refund.ok(), refund.message());
+        assertEquals(refund.document().getTitle(), "Refund Policy");
+        assertTrue(as(shop.orgAdmin()).publishVersion(org, refund.document().getId(), null, "<p>v2</p>", null).ok(),
+                "an org admin is a documents manager too");
+        assertTrue(siteAdmin().publishVersion(org, refund.document().getId(), null, "<p>v3</p>", null).ok());
+        assertTrue(docs.createDocument(org, "Release " + RandomData.genAlpha(5), BODY, null).ok());
+        assertEquals(kindsOf(docs.documents(org)), List.of(AdminDocKind.TRIP, AdminDocKind.STORE_REFUND),
+                "the library lists every kind its managers may author");
+        assertEquals(as(shop.storeAdmin()).documentVersion(org, refund.document().getId(), 0).getNumber(), 3,
+                "and the Store Admin reads the same policy");
+
+        final WaiverCommands anonymous = new WaiverCommands(WaiverCommandsTest::noCaller);
+        assertEquals(anonymous.publishedPolicy(org, AdminDocKind.STORE_REFUND).orElseThrow().getNumber(), 3,
+                "public text: no caller is asked");
+        assertEquals(anonymous.policyHtml(org, AdminDocKind.STORE_REFUND), PageHtml.clean("<p>v3</p>"));
+        assertNotNull(anonymous.policyPublishedAt(org, AdminDocKind.STORE_REFUND));
+        assertTrue(anonymous.publishedPolicy(org, AdminDocKind.STORE_TERMS).isEmpty(), "none published yet");
+
+        for (final WaiverCommands outsider : List.of(as(stranger), as(manager),
+                new WaiverCommands(StoreStaffFixtures::anonymous))) {
+            assertFalse(outsider.canManage(org, AdminDocKind.STORE_TERMS));
+            assertFalse(outsider.canManageSome(org));
+            assertTrue(outsider.documents(org).isEmpty());
+            assertEquals(outsider.createDocument(org, AdminDocKind.STORE_TERMS, null, BODY, null).code(),
+                    WaiverCommands.Result.NOT_ALLOWED);
+            assertEquals(outsider.publishVersion(org, refund.document().getId(), null, "<p>x</p>", null).code(),
+                    WaiverCommands.Result.NOT_ALLOWED);
+        }
+    }
+
+    @Test
+    public void bothStoreKindsAreRefusedForEveryoneWhileTheStoreIsNotAvailable() {
+        final StoreOrg shop = storeOrg();
+        final String org = shop.id();
+        final WaiverDocument terms = as(shop.storeAdmin()).createDocument(org, AdminDocKind.STORE_TERMS, null, BODY,
+                null).document();
+        final WaiverDocument refund = as(shop.docAdmin()).createDocument(org, AdminDocKind.STORE_REFUND, null, BODY,
+                null).document();
+        final WaiverDocument privacy = as(shop.docAdmin()).createDocument(org, AdminDocKind.PRIVACY, null, BODY,
+                null).document();
+        final WaiverDocument release = as(shop.docAdmin()).createDocument(org, "Release " + RandomData.genAlpha(5),
+                BODY, null).document();
+        final WaiverCommands anonymous = new WaiverCommands(WaiverCommandsTest::noCaller);
+        assertTrue(anonymous.publishedPolicy(org, AdminDocKind.STORE_TERMS).isPresent());
+
+        StoreStaffFixtures.available(org, false);
+        final Map<String, WaiverCommands> everyone = Map.of("the Store Admin", as(shop.storeAdmin()),
+                "a Documents Admin", as(shop.docAdmin()), "the org admin", as(shop.orgAdmin()),
+                "a site administrator", siteAdmin());
+        for (final Map.Entry<String, WaiverCommands> who : everyone.entrySet()) {
+            final WaiverCommands bean = who.getValue();
+            for (final WaiverDocument policy : List.of(terms, refund)) {
+                assertFalse(bean.canManage(org, policy.getKind()), who.getKey());
+                assertNull(bean.document(org, policy.getId()), who.getKey());
+                assertNull(bean.documentVersion(org, policy.getId(), 1), who.getKey());
+                assertNull(bean.policyDocument(org, policy.getKind()), who.getKey());
+                assertEquals(bean.publishVersion(org, policy.getId(), null, "<p>While off.</p>", null).code(),
+                        WaiverCommands.Result.NOT_ALLOWED, who.getKey());
+                assertEquals(bean.setRetired(org, policy.getId(), true).code(), WaiverCommands.Result.NOT_ALLOWED,
+                        who.getKey());
+                assertEquals(bean.createDocument(org, policy.getKind(), null, BODY, null).code(),
+                        WaiverCommands.Result.NOT_ALLOWED, who.getKey());
+                assertNull(bean.saveFromPage(org, policy.getId(), policy.getKind().name(), "", "<p>Page.</p>", null),
+                        who.getKey());
+                assertNull(bean.saveFromPage(org, "", policy.getKind().name(), "", "<p>Page.</p>", null),
+                        who.getKey());
+            }
+            assertTrue(bean.documents(org).stream().noneMatch(doc -> doc.getKind().isStorePolicy()), who.getKey());
+        }
+        assertFalse(as(shop.storeAdmin()).canManageSome(org), "the Store Admin's grant is inert");
+        assertTrue(as(shop.storeAdmin()).documents(org).isEmpty());
+        for (final AdminDocKind kind : List.of(AdminDocKind.STORE_TERMS, AdminDocKind.STORE_REFUND)) {
+            assertTrue(anonymous.publishedPolicy(org, kind).isEmpty(), "with the store off it has no terms to show");
+            assertNull(anonymous.policyHtml(org, kind));
+            assertNull(anonymous.policyPublishedAt(org, kind));
+        }
+
+        // Everything that is not the store's is exactly as it was.
+        final WaiverCommands docs = as(shop.docAdmin());
+        assertTrue(docs.canManage(org));
+        assertEquals(kindsOf(docs.documents(org)), List.of(AdminDocKind.TRIP, AdminDocKind.PRIVACY));
+        assertTrue(docs.publishVersion(org, release.getId(), "Release", "<p>Still editable.</p>", null).ok());
+        assertTrue(docs.publishVersion(org, privacy.getId(), null, "<p>Still ours.</p>", null).ok());
+        assertTrue(docs.createDocument(org, AdminDocKind.SUPPORT, null, BODY, null).ok());
+        assertEquals(anonymous.publishedPolicy(org, AdminDocKind.PRIVACY).orElseThrow().getNumber(), 2);
+        assertEquals(DAO.getInstance().getWaiverDocument(org, terms.getId(), Cached.NO).orElseThrow()
+                .getCurrentNumber(), 1, "the stored policy is untouched, only out of reach");
+
+        // An organization whose store was never turned on: the same, for its admin and a site administrator.
+        assertFalse(as(orgAdmin).canManage(orgId, AdminDocKind.STORE_TERMS));
+        assertEquals(as(orgAdmin).createDocument(orgId, AdminDocKind.STORE_TERMS, null, BODY, null).code(),
+                WaiverCommands.Result.NOT_ALLOWED);
+        assertEquals(siteAdmin().createDocument(orgId, AdminDocKind.STORE_REFUND, null, BODY, null).code(),
+                WaiverCommands.Result.NOT_ALLOWED);
+        assertTrue(anonymous.publishedPolicy(orgId, AdminDocKind.STORE_TERMS).isEmpty());
+
+        StoreStaffFixtures.available(org, true);
+        assertEquals(anonymous.publishedPolicy(org, AdminDocKind.STORE_TERMS).orElseThrow().getNumber(), 1,
+                "turned on again, what it published is back");
+        assertTrue(as(shop.storeAdmin()).publishVersion(org, terms.getId(), null, "<p>Back.</p>", null).ok());
+    }
+
     // ------------------------------------------------------------------ trip pins
 
     @Test

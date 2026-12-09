@@ -621,6 +621,14 @@ public final class KnownSettings {
     public static final SettingDef DISCOVER_RATE_WINDOW_SECONDS = new SettingDef(
             "discover.rate.windowSeconds", Config.Type.INT, "60");
 
+    // --- store (the anonymous storefront API, docs/store.md) ---
+
+    public static final SettingDef STORE_RATE_LIMIT = new SettingDef(
+            "store.rate.limit", Config.Type.INT, "120");
+
+    public static final SettingDef STORE_RATE_WINDOW_SECONDS = new SettingDef(
+            "store.rate.windowSeconds", Config.Type.INT, "60");
+
     /*
      * A section's title is its stable ID (code and the Settings page compare it), and happens to be its English
      * heading. What a person reads is SettingSection.getDisplayTitle(), from the bundle.
@@ -703,6 +711,8 @@ public final class KnownSettings {
                     List.of(APPS_APP_STORE_URL, APPS_PLAY_STORE_URL)),
             new SettingSection("Discover",
                     List.of(DISCOVER_RATE_LIMIT, DISCOVER_RATE_WINDOW_SECONDS)),
+            new SettingSection("Store",
+                    List.of(STORE_RATE_LIMIT, STORE_RATE_WINDOW_SECONDS)),
             new SettingSection("Finance",
                     List.of(FINANCE_TREASURER_EMAIL)),
             new SettingSection("Lodging",

@@ -29,7 +29,8 @@ import org.paulsens.trip.model.Transaction;
  * @param tripRows      trip to the live rows on its books (its TRIP to TRANSACTION bindings)
  * @param tripBound     trip that had not ended to person to the money bound to it (what reminders, tickets and
  *                      check-in read)
- * @param unboundLive   the live rows bound to no trip
+ * @param unboundLive   the live rows bound to no trip that should be on one: a store order's rows are on none by
+ *                      design and are not counted
  */
 public record LedgerSnapshot(String asOf, int allRows, Map<String, String> liveHashes,
         Map<String, String> deletedHashes, Map<String, Double> balance,
@@ -52,7 +53,7 @@ public record LedgerSnapshot(String asOf, int allRows, Map<String, String> liveH
         final List<String> unbound = new ArrayList<>();
         for (final LedgerData.Row row : data.rows()) {
             (row.live() ? liveHashes : deletedHashes).put(row.key(), row.hash());
-            if (row.live() && data.tripsOf(row.key()).isEmpty()) {
+            if (row.awaitsTrip(data)) {
                 unbound.add(row.key());
             }
         }

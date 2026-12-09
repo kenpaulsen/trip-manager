@@ -14,6 +14,7 @@ import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
+import org.paulsens.trip.model.BindingType;
 import org.paulsens.trip.model.Config;
 import org.paulsens.trip.model.FeesPaidBy;
 import org.paulsens.trip.model.Organization;
@@ -22,7 +23,9 @@ import org.paulsens.trip.model.PaymentProcessorConfig;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.ProcessorType;
 import org.paulsens.trip.model.SettingDef;
+import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.store.PendingOrder;
 import org.paulsens.trip.pay.FakeProcessor;
 import org.paulsens.trip.pay.PaymentMailer;
 import org.paulsens.trip.pay.PaymentProcessor;
@@ -1307,6 +1310,250 @@ public class PaymentCommandsTest {
         return notify.getValue();
     }
 
+    // ------------------------------------------------------------------ the store rides this pipeline
+
+    /**
+     * The pipeline was generalized to carry a store order (docs/store.md). A TRIP payment is what it was before:
+     * the same return and cancel addresses, the same audit lines, the same mails with the trip in hand, rows on
+     * the trip's books, and not one call to the store's hooks.
+     */
+    @Test
+    public void aTripPaymentIsExactlyWhatItWasBeforeTheStoreRodeThePipeline() {
+        final Person payer = savedPerson();
+        final AuditCommands audit = Mockito.spy(new AuditCommands());
+        final StoreOrders hooks = Mockito.mock(StoreOrders.class);
+        final PaymentCommands commands = commandsFor(payer, false, false, PaymentProcessors::forConfig, audit, hooks);
+        final String tripId = FakeData.FAKE_TRIP_ID;
+
+        final PaymentCommands.Start started = commands.startPayment(trip(), Map.of(payer.getId().getValue(), "10"),
+                null, false, "http://localhost/trip/payment.jsf");
+        final String paymentId = started.getPaymentId();
+        final Payment created = DAO.getInstance().getPayment(paymentId).orElseThrow();
+        final String returnUrl = "http://localhost/trip/payment.jsf?trip=" + tripId + "&payment=" + paymentId;
+        assertEquals(started.getApprovalUrl(), "/trip/fakeCheckout.jsf?token=" + created.getOrderRef()
+                + "&return=" + encoded(returnUrl) + "&cancel=" + encoded(returnUrl + "&cancelled=true"));
+        assertEquals(created.getTripId(), tripId);
+        assertEquals(created.getOrgId(), FakeData.CFPW_ORG_ID);
+        assertFalse(created.hasOrder());
+        assertNull(created.getOrder());
+        assertEquals(created.getFeesPaidBy(), FeesPaidBy.PAYER, "the trip's own fee rule, not the store's");
+        final String total = org.paulsens.trip.pay.MoneyMath.formatCents(created.getTotalChargedCents());
+        Mockito.verify(audit).payment(ArgumentMatchers.any(Payment.class), ArgumentMatchers.eq(true),
+                ArgumentMatchers.eq("Payment started by " + payer.getEmail() + ": " + total + " to trip " + tripId
+                        + " (1 traveler(s), donation $0.00, via CFPW Test Processor (FAKE, SANDBOX))"),
+                ArgumentMatchers.any());
+
+        assertEquals(commands.completePayment(paymentId, null).getStatus(), "recorded");
+        final Payment recorded = DAO.getInstance().getPayment(paymentId).orElseThrow();
+        Mockito.verify(audit).payment(ArgumentMatchers.any(Payment.class), ArgumentMatchers.eq(true),
+                ArgumentMatchers.eq("Payment recorded: " + total + " (capture id " + recorded.getCaptureId()
+                        + "), 1 ledger row(s)"), ArgumentMatchers.any());
+        Mockito.verify(mailer).sendConfirmation(ArgumentMatchers.argThat(p -> paymentId.equals(p.getPaymentId())),
+                ArgumentMatchers.argThat(trip -> trip != null && tripId.equals(trip.getId())),
+                ArgumentMatchers.any(), ArgumentMatchers.eq("CFPW"), ArgumentMatchers.eq("Test Processor"),
+                ArgumentMatchers.any(), ArgumentMatchers.any());
+        Mockito.verify(mailer, Mockito.never()).sendCheckoutConfirmation(ArgumentMatchers.any(),
+                ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any(), ArgumentMatchers.any());
+        final List<Transaction> rows = txCmds.getTransactions(payer.getId());
+        assertEquals(rows.size(), 1);
+        assertNull(rows.get(0).getStoreOrderId(), "a trip's row carries no store mark");
+        assertEquals(rows.get(0).getOrgId(), FakeData.CFPW_ORG_ID);
+        assertEquals(DAO.getInstance().getBindings(txCmds.getBind().key(payer.getId().getValue(),
+                rows.get(0).getTxId()), BindingType.TRANSACTION, BindingType.TRIP, Cached.NO), List.of(tripId));
+
+        // Given up at each door: the same audit lines, the failed mail with the trip, and no store hook.
+        final String canceled = commands.startPayment(trip(), Map.of(payer.getId().getValue(), "10"), null, false,
+                "http://localhost/pay").getPaymentId();
+        assertTrue(commands.cancelPayment(canceled));
+        Mockito.verify(audit).payment(ArgumentMatchers.<Payment>argThat(p -> canceled.equals(p.getPaymentId())),
+                ArgumentMatchers.eq(true), ArgumentMatchers.eq("Payment canceled by the payer"),
+                ArgumentMatchers.any());
+        final String failed = commands.startPayment(trip(), Map.of(payer.getId().getValue(), "10"), null, false,
+                "http://localhost/pay").getPaymentId();
+        assertTrue(commands.failFromWebhook(failed, "returned"));
+        Mockito.verify(audit).payment(ArgumentMatchers.<Payment>argThat(p -> failed.equals(p.getPaymentId())),
+                ArgumentMatchers.eq(false),
+                ArgumentMatchers.eq("Payment failed at the processor (via webhook): returned"),
+                ArgumentMatchers.any());
+        Mockito.verify(mailer).sendPaymentFailed(ArgumentMatchers.argThat(p -> failed.equals(p.getPaymentId())),
+                ArgumentMatchers.argThat(trip -> trip != null && tripId.equals(trip.getId())),
+                ArgumentMatchers.any(), ArgumentMatchers.eq("CFPW"), ArgumentMatchers.eq("Test Processor"),
+                ArgumentMatchers.eq("returned"), ArgumentMatchers.any(), ArgumentMatchers.any());
+        Mockito.verifyNoInteractions(hooks);
+    }
+
+    private static String encoded(final String url) {
+        return java.net.URLEncoder.encode(url, java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    /** The reconciliation page names what a payment is for: the trip's title, or the store order's number. */
+    @Test
+    public void describeNamesATripsPaymentByItsTripAndAnOrdersByItsNumber() {
+        final Person payer = savedPerson();
+        final PaymentCommands commands = commandsFor(payer, false);
+        final Payment forTrip = Payment.builder().tripId(FakeData.FAKE_TRIP_ID).orgId(FakeData.CFPW_ORG_ID)
+                .payerId(payer.getId()).build();
+        assertEquals(commands.describe(forTrip), trip().getTitle());
+        final Payment forOrder = orderPayment(commands, payer, "1209-7K3Q");
+        assertNull(forOrder.getTripId(), "an order's payment names no trip");
+        assertEquals(commands.describe(forOrder), "Store order 1209-7K3Q");
+        // Nothing to name: no payment, no trip on it, or a trip that is gone.
+        assertEquals(commands.describe(null), "");
+        assertEquals(commands.describe(Payment.builder().orgId(FakeData.CFPW_ORG_ID).build()), "");
+        assertEquals(commands.describe(Payment.builder().tripId(" ").build()), "");
+        assertEquals(commands.describe(Payment.builder().tripId(UUID.randomUUID().toString()).build()), "");
+    }
+
+    /**
+     * An open store payment is on the reconciliation list like any other (the only place an abandoned or held
+     * one is visible: no order exists before it is recorded), and both of the list's buttons work on it: Finish
+     * records it and writes the order, Abandon cancels it and writes nothing.
+     */
+    @Test
+    public void anOpenStorePaymentIsReconciledLikeAnyOther() {
+        final Person buyer = savedPerson();
+        final StoreFlow flow = StoreFlow.of(buyer);
+        final String finished = flow.start(FakeData.CFPW_ORG_ID, StoreFlow.GOLDEN_CART, StoreFlow.GOLDEN_TOTAL)
+                .getPaymentId();
+        final String abandoned = flow.start(FakeData.CFPW_ORG_ID, StoreFlow.GOLDEN_CART, StoreFlow.GOLDEN_TOTAL)
+                .getPaymentId();
+        final StoreFlow admin = flow.door(TenancyFixtures::siteAdminCaller, PaymentProcessors::forConfig,
+                new PaymentRecorder());
+
+        final List<Payment> open = admin.payments().getOpenPayments();
+        for (final String paymentId : List.of(finished, abandoned)) {
+            final Payment listed = open.stream().filter(payment -> paymentId.equals(payment.getPaymentId()))
+                    .findFirst().orElseThrow();
+            assertEquals(listed.getStatus(), Payment.Status.CREATED);
+            assertEquals(admin.payments().describe(listed),
+                    "Store order " + listed.getOrder().getOrderNumber());
+        }
+        assertTrue(flow.payments().getOpenPayments().isEmpty(), "the list is a site administrator's");
+        assertEquals(flow.payments().adminComplete(finished).getStatus(), "notfound", "and so is Finish");
+
+        assertTrue(admin.payments().abandon(abandoned));
+        assertEquals(flow.payment(abandoned).getStatus(), Payment.Status.CANCELLED);
+        assertNull(flow.orderOf(abandoned), "no order was ever written for it");
+        assertTrue(flow.rowsOf(abandoned).isEmpty());
+        assertFalse(admin.payments().abandon(abandoned), "a payment is abandoned once");
+
+        assertEquals(admin.payments().adminComplete(finished).getStatus(), "recorded");
+        assertEquals(flow.payment(finished).getStatus(), Payment.Status.RECORDED);
+        assertEquals(flow.orderOf(finished).getBuyerId(), buyer.getId(), "the buyer's order, not the administrator's");
+        assertEquals(flow.rowsOf(finished).size(), 2);
+        assertEquals(flow.sentTo(buyer.getEmail()).size(), 1, "one confirmation, for the one that was finished");
+        assertFalse(admin.payments().abandon(finished), "recorded money is never abandoned");
+        assertTrue(admin.payments().getOpenPayments().stream().noneMatch(payment ->
+                List.of(finished, abandoned).contains(payment.getPaymentId())), "both have left the list");
+    }
+
+    /**
+     * A store order's payment that is given up gives back what checkout reserved, through ONE hook, once per
+     * payment, whichever door gave it up: the processor refusing the order, the payer's cancel, an administrator's
+     * Abandon, a capture that fails, the webhook's failure. A door that finds the payment already given up
+     * releases nothing, a hook that throws never undoes the give-up, and a trip's payment never reaches the hook.
+     */
+    @Test
+    public void aStoreOrdersReservationIsReleasedOncePerPaymentAtEveryGiveUpDoor() {
+        final Person buyer = savedPerson();
+        final Person siteAdmin = savedPersonAsSiteAdmin();
+        final StoreOrders hooks = Mockito.mock(StoreOrders.class);
+        final PaymentCommands payer = commandsFor(buyer, false, false, PaymentProcessors::forConfig,
+                new AuditCommands(), hooks);
+        final PaymentCommands admin = commandsFor(siteAdmin, false, false, PaymentProcessors::forConfig,
+                new AuditCommands(), hooks);
+
+        // The processor refuses the order at the start.
+        final PaymentProcessor refusing = Mockito.mock(PaymentProcessor.class);
+        Mockito.when(refusing.createOrder(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any())).thenThrow(new PaymentProcessor.ProcessorException("no"));
+        final PaymentCommands unlucky = commandsFor(buyer, false, false, (config, sandbox) -> refusing,
+                new AuditCommands(), hooks);
+        final Payment refused = orderPayment(unlucky, buyer, "0001-AAAA");
+        assertNull(unlucky.startPrepared(refused, cfpwProcessor(), buyer,
+                "http://localhost/store/checkout.jsf?org=x&payment=" + refused.getPaymentId(), "Store order"));
+        assertEquals(statusOf(refused), Payment.Status.FAILED);
+        assertReleasedOnce(hooks, refused);
+
+        // The payer's cancel, asked twice.
+        final Payment canceled = startedOrder(payer, buyer, "0002-BBBB");
+        assertTrue(payer.cancelPayment(canceled.getPaymentId()));
+        assertFalse(payer.cancelPayment(canceled.getPaymentId()));
+        assertEquals(statusOf(canceled), Payment.Status.CANCELLED);
+        assertReleasedOnce(hooks, canceled);
+
+        // An administrator's Abandon; the hook throwing changes nothing about the give-up.
+        final Payment abandoned = startedOrder(payer, buyer, "0003-CCCC");
+        Mockito.doThrow(new IllegalStateException("inventory is down")).when(hooks).released(
+                ArgumentMatchers.argThat(payment -> abandoned.getPaymentId().equals(payment.getPaymentId())));
+        assertTrue(admin.abandon(abandoned.getPaymentId()));
+        assertEquals(statusOf(abandoned), Payment.Status.CANCELLED);
+        assertReleasedOnce(hooks, abandoned);
+
+        // A capture the processor fails.
+        final Payment declined = startedOrder(payer, buyer, "0004-DDDD");
+        final PaymentProcessor failing = Mockito.mock(PaymentProcessor.class);
+        Mockito.when(failing.capture(ArgumentMatchers.any())).thenReturn(PaymentProcessor.CaptureResult.failed());
+        final PaymentCommands atCapture = commandsFor(buyer, false, false, (config, sandbox) -> failing,
+                new AuditCommands(), hooks);
+        assertEquals(atCapture.completePayment(declined.getPaymentId(), null).getStatus(), "failed");
+        assertEquals(atCapture.completePayment(declined.getPaymentId(), null).getStatus(), "failed");
+        assertEquals(statusOf(declined), Payment.Status.FAILED);
+        assertReleasedOnce(hooks, declined);
+
+        // The webhook's failure, delivered twice.
+        final Payment returned = startedOrder(payer, buyer, "0005-EEEE");
+        assertTrue(payer.failFromWebhook(returned.getPaymentId(), "returned"));
+        assertFalse(payer.failFromWebhook(returned.getPaymentId(), "returned"));
+        assertEquals(statusOf(returned), Payment.Status.FAILED);
+        assertReleasedOnce(hooks, returned);
+        Mockito.verify(hooks).paymentFailed(ArgumentMatchers.argThat(
+                payment -> returned.getPaymentId().equals(payment.getPaymentId())), ArgumentMatchers.eq("returned"),
+                ArgumentMatchers.eq("Test Processor"), ArgumentMatchers.any());
+        Mockito.verify(mailer, Mockito.never()).sendPaymentFailed(ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any(), ArgumentMatchers.any());
+
+        // Five payments, five releases: a trip's payment given up beside them adds none.
+        final String tripPayment = payer.startPayment(trip(), Map.of(buyer.getId().getValue(), "10"), null, false,
+                "http://localhost/pay").getPaymentId();
+        assertTrue(payer.cancelPayment(tripPayment));
+        Mockito.verify(hooks, Mockito.times(5)).released(ArgumentMatchers.any());
+    }
+
+    private static void assertReleasedOnce(final StoreOrders hooks, final Payment payment) {
+        Mockito.verify(hooks, Mockito.times(1)).released(ArgumentMatchers.argThat(
+                released -> payment.getPaymentId().equals(released.getPaymentId())));
+    }
+
+    private static Payment.Status statusOf(final Payment payment) {
+        return DAO.getInstance().getPayment(payment.getPaymentId()).orElseThrow().getStatus();
+    }
+
+    private static PaymentProcessorConfig cfpwProcessor() {
+        return DAO.getInstance().getPaymentProcessorConfig(Organization.Id.from(FakeData.CFPW_ORG_ID),
+                PaymentProcessorConfig.Id.from(FakeData.CFPW_PROCESSOR_ID), Cached.NO).orElseThrow();
+    }
+
+    /** A CREATED payment that carries a store order, as checkout builds it: CFPW's, on no trip, the org's fee. */
+    private static Payment orderPayment(final PaymentCommands commands, final Person buyer, final String number) {
+        final Payment payment = commands.newOrgPayment(FakeData.CFPW_ORG_ID, null, buyer, cfpwProcessor(),
+                FeesPaidBy.ORGANIZATION, List.of(new Payment.Allocation(buyer.getId(), 2500L)), 0L, false);
+        payment.setOrder(PendingOrder.builder().orderId("20261209101500-" + payment.getPaymentId())
+                .orderNumber(number).totalCents(2500L).build());
+        return payment;
+    }
+
+    /** {@link #orderPayment} started at the FAKE processor: CREATED, with its processor order. */
+    private static Payment startedOrder(final PaymentCommands commands, final Person buyer, final String number) {
+        final Payment payment = orderPayment(commands, buyer, number);
+        assertNotNull(commands.startPrepared(payment, cfpwProcessor(), buyer,
+                "http://localhost/store/checkout.jsf?org=" + FakeData.CFPW_ORG_ID + "&payment="
+                        + payment.getPaymentId(), "Store order " + number + " - CFPW"));
+        return payment;
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private Trip inlineTrip() {
@@ -1338,6 +1585,14 @@ public class PaymentCommandsTest {
             final boolean registrationAdmin,
             final java.util.function.BiFunction<PaymentProcessorConfig, Boolean, PaymentProcessor> procs,
             final AuditCommands audit) {
+        return commandsFor(person, paymentsAdmin, registrationAdmin, procs, audit, null);
+    }
+
+    /** With the store's order hooks handed in (null: the real ones), for counting what the pipeline asks of them. */
+    private PaymentCommands commandsFor(final Person person, final boolean paymentsAdmin,
+            final boolean registrationAdmin,
+            final java.util.function.BiFunction<PaymentProcessorConfig, Boolean, PaymentProcessor> procs,
+            final AuditCommands audit, final StoreOrders hooks) {
         final PrivilegeCommands privs = Mockito.mock(PrivilegeCommands.class);
         Mockito.when(privs.check(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any()))
                 .thenReturn(false);
@@ -1353,7 +1608,8 @@ public class PaymentCommandsTest {
                 ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
                 ArgumentMatchers.any(), ArgumentMatchers.any())).thenReturn(true);
         return new PaymentCommands(callerSource, new OrgCommands(callerSource), audit,
-                new PaymentRecorder(), procs, () -> mailer);
+                new PaymentRecorder(), procs, () -> mailer, () -> new CheckoutCommands(callerSource),
+                () -> hooks == null ? new StoreOrders(callerSource) : hooks);
     }
 
     private Person savedPerson() {

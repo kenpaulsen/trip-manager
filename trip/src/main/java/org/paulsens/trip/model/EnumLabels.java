@@ -15,9 +15,10 @@ import org.paulsens.trip.i18n.Text;
  * is what proves every constant has its line.
  *
  * <p>An interface of static methods rather than a utility class: it holds no state and is never an object, and
- * {@code ModelSerializationTest} requires every CLASS in this package to be {@code Serializable}.
+ * {@code ModelSerializationTest} requires every CLASS in this package to be {@code Serializable}. Public for the
+ * enums of the packages under this one ({@code model.store}).
  */
-interface EnumLabels {
+public interface EnumLabels {
 
     String ENUMS = "labels.enum.";
 

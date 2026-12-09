@@ -213,6 +213,16 @@ missing was a trip on some old rows (`docs/migrations/ledger-trip-binding.md`) a
   or name the trip.
 - **No row moves to another organization's trip** (`OTHER_ORG_TRIP`): a site admin may re-home a row to another
   trip of the same organization; across organizations it is delete and re-record.
+- **A store order's rows are the ONE sanctioned kind of row with no trip** (2026-12, `docs/store.md`). They are
+  told apart by `Transaction.storeOrderId` (`LedgerStatements.isStoreRow`: non-blank), carry the selling
+  organization, and are written only by their owners, `pay/PaymentRecorder` and `pay/Bills`, through
+  `saveTransaction(tx, null)`, which asks no rule. `tripProblem` is NOT loosened for them:
+  `storeRowProblem(stored)` is asked FIRST at every door a person reaches a row through (`saveFromPage`,
+  `saveGroup`, every delete, REST `PUT` and `DELETE` with 409) and refuses any hand edit or delete, so a store row
+  never reaches the "choose a trip" rule and never takes a trip. No hand-made row can become one either:
+  `saveFromPage` clears a `storeOrderId` it is handed, and the API stores none a client sends. A balance still
+  names one organization, since the row carries its own. The ledger-binding migration and the conference import
+  planner skip store rows.
 - **Every trip has an organization.** `TripCommands.saveTrip` refuses a blank one, `PUT /api/trips/{id}` answers
   400, and the local seeds follow (the landing-page seeds are CFPW's; the External Demo belongs to
   `FakeData.EXTERNAL_ORG_ID`). A legacy org-less row in production is listed nowhere until it gets an
@@ -428,6 +438,58 @@ label for rows that predate it. `PaymentCommands.methodOf`, `paymentMethodOf`, `
 `paymentReceivedOn` and `paidWith` are the one spelling of "how was this paid" for every page and export (the
 processor's name in the reader's language; the ledger keeps the English `ProcessorType.getLabel()`), and
 `Completion` carries the payment id and receipt back to the REST caller.
+
+## Store orders ride this pipeline (2026-12; `docs/store.md`)
+
+A store order is an ordinary `Payment` too, with a `PendingOrder` (`Payment.order`, `hasOrder()`, set through the
+setter: never rebuild a payment through the builder without copying it) and **no trip**: `tripId` is null and
+`orgId` is the selling organization. Nothing is an order until the payment is recorded (pay-first).
+
+- **Start.** `StoreCheckoutCommands.start` builds the payment through `newOrgPayment(orgId, tripId, ...)` (what
+  `newPayment(trip, ...)` now delegates to) and starts it with the `startPrepared` form that takes the RETURN BASE
+  (`pageUrl?org=..&payment=..`; the trip form builds `pageUrl?trip=..&payment=..` and delegates, unchanged). Fees are
+  ALWAYS `FeesPaidBy.ORGANIZATION` and there is no donation line: the organization absorbs the processing fee, so
+  that the price shown is the price charged (`docs/store.md`, "Design in brief"). The charge therefore equals the
+  quote's total exactly, and the capture's gross check compares against what the buyer agreed to. A $0 order is
+  an OFFLINE "FREE" payment recorded at once (`recordFree`); its `Start` has no approval address and no client
+  secret (`Start.isAlreadyComplete()`). The total it charges is priced by `StoreCartCommands.priced`, the cart
+  page's and the REST quotes' own rule, on the rows it has just read fresh. A SANDBOX start does not empty the
+  cart cookie.
+- **No trip, in one place.** `tripOf(payment)` is `PaymentCommands`' one read of a payment's trip on its
+  completion paths (`recordNow`, `finalizeRecorded`, the failed-payment mail) and answers null for a blank trip
+  id; `targetOf(payment)` is the audit trail's "trip {id}" or "store order {number}"; `#{payment.describe(pmt)}`
+  is what the reconciliation page titles a row with (the trip's title, or "Store order {number}").
+- **Record.** `recordNow` calls `StoreOrders.finalizeOrderAs` right after the ledger write, in the same guarded
+  step as the checkout hook: the order row (created only if absent; the loser of that create reads and adopts the
+  winner's), its Bill and the inventory commit, each idempotent. A failure leaves the payment CAPTURED for Finish.
+  The RECORDED winner mails through `StoreMailer` (the buyer's confirmation, the staff notice) instead of
+  `PaymentMailer`, and sends no push. A RECORDED order payment whose `finalizedAt` was never stamped is finalized
+  by the same repair branch as a checkout's, with no second mail.
+- **Give up.** `givenUp(payment)` is called by every writer of CANCELLED or FAILED (`markCanceled`, `markFailed`,
+  `startFailed`, `failFromWebhook`) AFTER its conditional put succeeds, and releases the order's inventory hold
+  (`StoreOrders.released`). It never throws. A payment brought back by `paidAfterGivenUp` still finalizes:
+  committing tolerates a released hold. The store's `cancel` goes through the same `giveUp` as every cancel, so a
+  payment the processor already holds is finished, not canceled, and its order is written.
+- **Refund.** `refundOnce` reads the processor's cumulative figure and hands it to `applyRefund`, which writes
+  the recorder's `{paymentId}-refund` row and then, for an order, `StoreOrders.refundedAs` (the
+  `{paymentId}-billrefund` credit, the order's refunded figures, its dated refund entry and status) on EVERY pass,
+  inside the existing content-compare loop, so a loser repairs its own rows. `recordManualRefund` is the staff's
+  hand entry for an order not paid through Stripe (PayPal, or a payment recorded offline) through the same
+  `applyRefund`; it refuses a Stripe payment, whose refunds arrive through the webhook, and moves no money.
+  `acceptsManualRefund(paymentId, orgId)` is that door's own refusals asked ahead of time, for the staff page's
+  button (`StoreOrders.canRecordRefund`).
+- **How it was paid.** `StoreOrders.paidWith(order)` is `PaymentCommands.paidWith` of the order's payment, for the
+  order's buyer and the store's managers only: the confirmation and the order page spell it like every other page.
+- **Ledger.** A paid order's rows (a $0 order writes none) are `{paymentId}-pay` (+total, the recorder's, stamped
+  with `storeOrderId`), `{paymentId}-bill` (-total, category "Store", described from the stored order alone: its
+  tax part reads "sales tax (Texas 8.375%) $8.38", the rate through `store/TaxRates`, which stores it in parts
+  per million), `{paymentId}-refund` (-R) and `{paymentId}-billrefund` (+R): they net to zero before and after any
+  refund. They carry the organization and never a trip; statements show them under "Store purchases", and no page
+  or REST call may edit or delete one (`TransactionsCommands.storeRowProblem`; "The ledger's write invariants"
+  above).
+- **Notify address.** `orgNotifyEmail(orgId)` is the one spelling of the `payment.notify.email` rule: the payment's
+  OWN organization's address, no site fallback. `StoreMailer` blind-copies the buyer's confirmation and the
+  failed-payment notice to it; the store's own `notifyEmails` get a separate staff notice.
 
 ## The flow (`action/PaymentCommands` -- Java-first, user-locked)
 

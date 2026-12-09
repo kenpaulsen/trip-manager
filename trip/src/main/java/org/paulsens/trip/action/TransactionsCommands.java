@@ -27,6 +27,7 @@ import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Transaction.Type;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.store.StoreOrder;
 import org.paulsens.trip.site.ListingScope;
 import org.paulsens.trip.util.PersonNames;
 
@@ -142,6 +143,46 @@ public class TransactionsCommands {
         }
         return storedOrNull != null && isOtherOrgs(storedOrNull, trip)
                 ? Text.get("feedback.transactionsCommands.otherOrgTrip") : null;
+    }
+
+    /**
+     * Why a STORED row may not be edited or deleted by hand, or null when it may: a row that belongs to a store
+     * order ({@code Transaction.storeOrderId}, docs/store.md) is a system row. The order's payment, its Bill and
+     * its refund rows are written from the order and rewritten from it on every re-record, so a hand edit would
+     * either be undone or leave the ledger disagreeing with the order and its tax record; money goes back through
+     * a refund recorded on the order. Asked FIRST by every door a person reaches a row through (the transaction
+     * page, the group editor, the REST resource, each delete), before the trip rule: a store row is on no trip,
+     * so {@link #tripProblem} would answer "choose a trip" for it, which is exactly the wrong advice. The
+     * writers that own these rows ({@code pay/PaymentRecorder}, {@code pay/Bills}) save through
+     * {@link #saveTransaction(Transaction, String)} and are not asked.
+     */
+    public static String storeRowProblem(final Transaction stored) {
+        if (!LedgerStatements.isStoreRow(stored)) {
+            return null;
+        }
+        return Text.get("feedback.transactionsCommands.storeRow", storeOrderNumberOf(stored));
+    }
+
+    /** The number people know the row's order by; the order's id when its row cannot be read. */
+    private static String storeOrderNumberOf(final Transaction stored) {
+        return DAO.getInstance().getStoreOrder(stored.getOrgId(), stored.getStoreOrderId())
+                .map(StoreOrder::getOrderNumber)
+                .filter(number -> number != null && !number.isBlank())
+                .orElse(stored.getStoreOrderId());
+    }
+
+    /**
+     * A delete door's refusal of a store row: true (and the page is told why) when {@code tx} is one. Judged on the
+     * row the caller holds, which every caller reads from the store for the request (no input binds the mark, and
+     * the REST resource never applies one from a body), so no second read is spent on a delete.
+     */
+    private static boolean refusedAsStoreRow(final Transaction tx) {
+        final String problem = storeRowProblem(tx);
+        if (problem == null) {
+            return false;
+        }
+        PageFeedback.refuse(problem);
+        return true;
     }
 
     /**
@@ -486,6 +527,14 @@ public class TransactionsCommands {
         final List<Optional<Transaction>> rows = txPeople.stream()
                 .map(uid -> getGroupTransactionForUser(uid, groupId))
                 .toList();
+        // Asked before the trip rule. A store order's rows carry no group, so none is found by a group id today:
+        // this holds the line should one ever be.
+        final String storeProblem = rows.stream().flatMap(Optional::stream)
+                .map(TransactionsCommands::storeRowProblem).filter(problem -> problem != null)
+                .findFirst().orElse(null);
+        if (storeProblem != null) {
+            return new GroupSave(false, storeProblem);
+        }
         final GroupTrip judged = groupTrip(tripId, rows, TransactionsCommands::ledgerTrip);
         if (judged.problem() != null) {
             return new GroupSave(false, judged.problem());
@@ -535,7 +584,7 @@ public class TransactionsCommands {
 
     /** @see #deleteForPerson(Transaction) */
     public boolean deleteForPerson(final Transaction tx, final AuditActor who) {
-        if (tx == null) {
+        if (tx == null || refusedAsStoreRow(tx)) {
             return false;
         }
         return (tx.isBatch() || tx.isShared()) ? removeFromGroup(tx, who) : deleteTransaction(tx, who);
@@ -579,7 +628,7 @@ public class TransactionsCommands {
 
     /** @see #removeFromGroup(Transaction) */
     public boolean removeFromGroup(final Transaction tx, final AuditActor who) {
-        if (tx == null) {
+        if (tx == null || refusedAsStoreRow(tx)) {
             return false;
         }
         if (!tx.isBatch() && !tx.isShared()) {
@@ -606,7 +655,7 @@ public class TransactionsCommands {
 
     /** @see #deleteGroup(Transaction) */
     public boolean deleteGroup(final Transaction tx, final AuditActor who) {
-        if (tx == null) {
+        if (tx == null || refusedAsStoreRow(tx)) {
             return false;
         }
         return deleteWholeGroup(tx.getGroupId(), getUserIdsForGroup(tx), tx, who);
@@ -623,7 +672,7 @@ public class TransactionsCommands {
 
     /** @see #deleteTransaction(Transaction) */
     public boolean deleteTransaction(final Transaction tx, final AuditActor who) {
-        if (tx == null) {
+        if (tx == null || refusedAsStoreRow(tx)) {
             return false;
         }
         if (tx.isBatch() || tx.isShared()) {
@@ -708,6 +757,13 @@ public class TransactionsCommands {
      * invisible and accumulate for the life of the trip.
      */
     private boolean deleteRow(final Transaction tx, final AuditActor who) {
+        if (LedgerStatements.isStoreRow(tx)) {
+            // The last line behind every delete path, the group ones included (deleteGroupById, a group save's
+            // dropped member, an empty selection): a store order's row is never deleted, by anyone.
+            log.error("Refusing to delete tx ({}): it belongs to store order {}", tx.getTxId(),
+                    tx.getStoreOrderId());
+            return false;
+        }
         final String bindKey = getBind().key(tx.getUserId().getValue(), tx.getTxId());
         tx.delete();
         if (!saveTransaction(tx)) {
@@ -780,6 +836,11 @@ public class TransactionsCommands {
         // A Transaction always carries an id (its constructors mint one), so "new" means nothing stored under it.
         final Transaction stored =
                 DAO.getInstance().getTransaction(tx.getUserId(), tx.getTxId(), Cached.NO).orElse(null);
+        // First: a store order's row is on no trip, so every rule below would misjudge it.
+        final String storeProblem = storeRowProblem(stored);
+        if (storeProblem != null) {
+            return PageFeedback.refuse(Text.get("feedback.shared.notSaved"), storeProblem);
+        }
         final boolean noTrip = isNoTrip(tripId);
         // A stored row saved with no trip chosen is judged against, and stays on, the trip it is bound to: the
         // menu's blank row ("none") used to reach the binding write and silently took the row off its trip.
@@ -803,6 +864,9 @@ public class TransactionsCommands {
         // The org is never the page's to choose: a stored row keeps its own, a new one takes its trip's (as does
         // a stored row from before rows carried one, when its trip is named).
         tx.setOrgId(stored == null ? null : stored.getOrgId());
+        // Nor is the store's mark: a stored store row was refused above, so nothing saved here carries one,
+        // whatever the page's copy says.
+        tx.setStoreOrderId(null);
         return saveOnTrip(tx, trip, !noTrip);
     }
 

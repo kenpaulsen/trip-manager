@@ -17,6 +17,7 @@ import java.util.concurrent.Executors;
 import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.ProcessorType;
+import org.paulsens.trip.model.store.PendingOrder;
 import org.testng.annotations.AfterClass;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.BeforeMethod;
@@ -151,6 +152,43 @@ public class StripeProcessorTest {
         assertFalse(sent.form().contains("payment_method_types"), sent.form());
         assertTrue(sent.form().contains("metadata[paymentId]=" + payment.getPaymentId()), sent.form());
         assertTrue(sent.form().contains("metadata[sandbox]=false"), sent.form());
+    }
+
+    /**
+     * What the Stripe dashboard shows a payment is for: a trip's payment names its trip and nothing of the
+     * store's; a store order's (docs/store.md) names the organization and the order, and has no {@code tripId}
+     * key at all, because a metadata key sent with no value is how Stripe is told to UNSET it.
+     */
+    @Test
+    public void anOrdersIntentNamesItsOrganizationAndOrderAndATripsNamesItsTrip() {
+        routes.put("/v1/payment_intents", new Canned(200, "{\"id\":\"pi_2\",\"object\":\"payment_intent\","
+                + "\"client_secret\":\"pi_2_secret_x\",\"status\":\"requires_payment_method\"}"));
+        processor().createOrder(payment(), "Rome - payment", "http://r", "http://c");
+        final String forTrip = lastSeen().form();
+        assertTrue(forTrip.contains("metadata[tripId]=trip-1"), forTrip);
+        assertFalse(forTrip.contains("metadata[orgId]"), forTrip);
+        assertFalse(forTrip.contains("metadata[storeOrderId]"), forTrip);
+        assertFalse(forTrip.contains("metadata[storeOrderNumber]"), forTrip);
+
+        for (final String noTrip : new String[] {null, "", " "}) {
+            final Payment order = Payment.builder().payerId(Person.Id.newInstance()).tripId(noTrip).orgId("org-7")
+                    .totalChargedCents(12660L).build();
+            order.setOrder(PendingOrder.builder().orderId("20261209183015-" + order.getPaymentId())
+                    .orderNumber("1209-7K3Q").totalCents(12660L).build());
+            assertEquals(processor().createOrder(order, "Store order 1209-7K3Q - CFPW", "http://r", "http://c")
+                    .orderRef(), "pi_2");
+            final String form = lastSeen().form();
+            assertTrue(form.contains("amount=12660"), form);
+            assertTrue(form.contains("description=Store order 1209-7K3Q - CFPW"), form);
+            assertTrue(form.contains("metadata[paymentId]=" + order.getPaymentId()), form);
+            assertTrue(form.contains("metadata[sandbox]=false"), form);
+            assertTrue(form.contains("metadata[orgId]=org-7"), form);
+            assertTrue(form.contains("metadata[storeOrderId]=20261209183015-" + order.getPaymentId()), form);
+            assertTrue(form.contains("metadata[storeOrderNumber]=1209-7K3Q"), form);
+            assertFalse(form.contains("tripId"), "no tripId key, with or without a value: " + form);
+            assertFalse(form.contains("=null"), form);
+            assertEquals(lastSeen().idempotency(), order.getPaymentId());
+        }
     }
 
     @Test

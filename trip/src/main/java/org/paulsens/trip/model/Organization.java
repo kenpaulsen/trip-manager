@@ -2,15 +2,19 @@ package org.paulsens.trip.model;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonValue;
 import java.io.Serial;
 import java.io.Serializable;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import lombok.Builder;
 import lombok.Data;
@@ -241,6 +245,29 @@ public final class Organization implements Serializable {
      */
     private Map<String, String> settingsOverrides;
 
+    /** The Store ({@code docs/store.md}): the one opt-in feature so far, a name in {@link #optInFeatures}. */
+    public static final String FEATURE_STORE = "store";
+
+    /**
+     * The privilege bases that exist only while a feature is on, each with its feature. Spelled here, not read
+     * from {@code PrivilegeCommands} (which derives its {@code OPT_IN_BASES} from this map): {@link #mayGrant}
+     * needs the mapping, and the model does not import the bean layer.
+     */
+    private static final Map<String, String> FEATURE_OF_BASE =
+            Map.of("storeAdmin", FEATURE_STORE, "storeItems", FEATURE_STORE);
+
+    /**
+     * The features a SITE administrator has turned on for this organization ({@link #FEATURE_STORE}). Unlike
+     * {@link #grantablePrivileges} there is no "null means everything": absent or empty is nothing, so a feature
+     * is off for every organization, one whose allow-list was never set included, until it is turned on (owner
+     * decision 2026-12-09). Written ONLY by {@code StoreAccess.setStoreAvailable}; every other save of the row
+     * carries the stored value ({@code OrgCommands.saveAuthorized}, {@code OrgSaveScope.carry}). Not stored while
+     * empty, so a row nobody opted in stays as it was. Setter-populated, outside the 8-arg creator like
+     * {@link #paymentDefaults}; never null via the getter.
+     */
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    private Set<String> optInFeatures;
+
     @Builder
     @JsonCreator
     public Organization(
@@ -278,6 +305,29 @@ public final class Organization implements Serializable {
             settingsOverrides = new LinkedHashMap<>();
         }
         return settingsOverrides;
+    }
+
+    /**
+     * Never null (a session copy from before the field existed reads empty too), and read-only: change it with
+     * {@link #setOptInFeatures}. The getter does not lazy-init, so reading it never changes the row's equality.
+     */
+    public Set<String> getOptInFeatures() {
+        return optInFeatures == null ? Set.of() : Collections.unmodifiableSet(optInFeatures);
+    }
+
+    /** A copy, so the row never shares a caller's set; none is stored as absent, null included. */
+    public void setOptInFeatures(final Set<String> features) {
+        this.optInFeatures = (features == null || features.isEmpty()) ? null : new LinkedHashSet<>(features);
+    }
+
+    /** Whether a site administrator turned {@code feature} on for this organization ({@link #optInFeatures}). */
+    public boolean hasFeature(final String feature) {
+        return feature != null && optInFeatures != null && optInFeatures.contains(feature);
+    }
+
+    /** Whether {@code baseName} is a privilege of an opt-in feature: outside every allow-list ({@link #mayGrant}). */
+    public static boolean isOptInBase(final String baseName) {
+        return baseName != null && FEATURE_OF_BASE.containsKey(baseName);
     }
 
     /** The org's non-blank override for a setting name, or null when it inherits (never a blank string). */
@@ -344,9 +394,16 @@ public final class Organization implements Serializable {
         return orgId != null && tripPartnerIds != null && tripPartnerIds.contains(orgId);
     }
 
-    /** True when this org may grant the given privilege base name -- see {@link #grantablePrivileges}. */
+    /**
+     * True when this org may grant the given privilege base name -- see {@link #grantablePrivileges}. A base of
+     * an opt-in feature ({@link #isOptInBase}) is answered by the feature alone, whatever the allow-list says:
+     * no list can offer it to an organization without the feature, and none can withhold it from one with it.
+     */
     @JsonIgnore
     public boolean mayGrant(final String baseName) {
+        if (isOptInBase(baseName)) {
+            return hasFeature(FEATURE_OF_BASE.get(baseName));
+        }
         return grantablePrivileges == null || grantablePrivileges.contains(baseName);
     }
 

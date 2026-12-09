@@ -204,6 +204,33 @@ public class ConferenceImportTest {
         assertEquals(planner(mapping()).plan(export(root)).blockers(), List.of(), "named in the mapping: planned");
     }
 
+    /**
+     * A store order's row is on no trip by design (docs/store.md): not a legacy trip-less row, so no blocker and
+     * no trip to name. It comes along as it is, with a note, and keeps the order it belongs to.
+     */
+    @Test
+    public void aStoreOrdersRowIsCarriedOnNoTripAndIsNeverABlocker() throws IOException {
+        final ObjectNode root = exportTree();
+        final ObjectNode bought = MAPPER.createObjectNode();
+        bought.put("userId", ids.p1());
+        bought.put("txId", "pay-9-bill");
+        bought.put("amount", -42.0);
+        bought.put("category", "Store");
+        bought.put("storeOrderId", "20261201101500-pay-9");
+        ((ArrayNode) root.get("transactions")).add(bought);
+
+        final ImportPlan plan = planner(mapping()).plan(export(root));
+
+        assertEquals(plan.blockers(), List.of(), String.join("\n", plan.blockers()));
+        assertTrue(plan.notes().contains("Transaction pay-9-bill belongs to store order 20261201101500-pay-9 and "
+                + "is imported on no trip."), plan.notes().toString());
+        final ImportPlan.TxStep step = plan.transactions().stream()
+                .filter(candidate -> "pay-9-bill".equals(candidate.tx().getTxId())).findFirst().orElseThrow();
+        assertNull(step.tripId(), "no trip is invented for it");
+        assertEquals(step.tx().getStoreOrderId(), "20261201101500-pay-9");
+        assertEquals(step.tx().getAmount(), -42f);
+    }
+
     @Test
     public void twoEqualRegistrationsForOnePersonAreTheOwnersCall() throws IOException {
         final ObjectNode root = exportTree();

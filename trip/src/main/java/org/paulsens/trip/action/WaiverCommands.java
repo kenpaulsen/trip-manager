@@ -67,6 +67,11 @@ public class WaiverCommands {
     private final Supplier<OrgCommands> orgSource;
     private final Supplier<AuditCommands> auditSource;
     private final Supplier<OrgSiteRoles> rolesSource;
+    /**
+     * The store's gate judged for THIS bean's caller (the reason {@link #rolesFor} exists): the two store
+     * policies answer to it, and the injected {@code storeAccess} would judge the bound request's caller instead.
+     */
+    private final Supplier<StoreAccess> storeSource;
 
     public WaiverCommands() {
         this(Caller::current);
@@ -89,6 +94,7 @@ public class WaiverCommands {
         this.orgSource = orgSource;
         this.auditSource = auditSource;
         this.rolesSource = rolesSource;
+        this.storeSource = () -> new StoreAccess(callerSource);
     }
 
     /**
@@ -203,14 +209,42 @@ public class WaiverCommands {
     }
 
     /**
-     * The org's documents of every kind, title order, retired ones included; empty for anyone who may not manage
-     * them.
+     * Whether the caller may author this organization's documents of {@code kind}: the ONE gate of every read and
+     * write of a document, on the page and over REST. Every kind but the store's two is {@link #canManage(String)}.
+     * A store policy (Terms of Sale, Refund Policy; {@code docs/store.md}) exists only for an organization whose
+     * store is AVAILABLE, a site administrator's visit included, and there it also admits whoever manages the store
+     * ({@code StoreAccess.canManageStore}): the Store Admin answers for the terms the store sells under and is not
+     * necessarily a Documents Admin.
+     */
+    public boolean canManage(final String orgId, final AdminDocKind kind) {
+        if (kind == null || !kind.isStorePolicy()) {
+            return canManage(orgId);
+        }
+        final StoreAccess store = storeSource.get();
+        return store.canManageStore(orgId) || store.isAvailable(orgId) && canManage(orgId);
+    }
+
+    /**
+     * Whether the caller may author ANY kind of this organization's documents: the library's own gate or the
+     * store's. Only a first refusal before a row is read; what a caller sees or changes is then decided per kind
+     * ({@link #canManage(String, AdminDocKind)}).
+     */
+    public boolean canManageSome(final String orgId) {
+        return canManage(orgId) || storeSource.get().canManageStore(orgId);
+    }
+
+    /**
+     * The org's documents the caller may manage, title order, retired ones included: every kind for the library's
+     * managers, the store's two policies for whoever manages its store, and never a store policy of an
+     * organization whose store is not available. Empty for anyone else.
      */
     public List<WaiverDocument> documents(final String orgId) {
-        if (!canManage(orgId)) {
+        if (!canManageSome(orgId)) {
             return List.of();
         }
-        return DAO.getInstance().getWaiverDocuments(orgId, Cached.YES);
+        return DAO.getInstance().getWaiverDocuments(orgId, Cached.YES).stream()
+                .filter(doc -> canManage(orgId, doc.getKind()))
+                .toList();
     }
 
     /** The org's TRIP documents only (the library page's trip table), retired ones included. */
@@ -235,13 +269,15 @@ public class WaiverCommands {
             case PRIVACY -> Text.get("common.privacyPolicy");
             case TERMS -> Text.get("common.termsOfUse");
             case SUPPORT -> Text.get("common.support");
+            case STORE_TERMS -> Text.get("common.storeTerms");
+            case STORE_REFUND -> Text.get("common.storeRefundPolicy");
             case TRIP -> null;
         };
     }
 
     /** The org's live (not retired) document of a policy kind, or null; null too for a caller who may not manage. */
     public WaiverDocument policyDocument(final String orgId, final AdminDocKind kind) {
-        if (kind == null || !kind.isPolicy() || !canManage(orgId)) {
+        if (kind == null || !kind.isPolicy() || !canManage(orgId, kind)) {
             return null;
         }
         return livePolicy(DAO.getInstance().getWaiverDocuments(orgId, Cached.YES), kind).orElse(null);
@@ -250,10 +286,15 @@ public class WaiverCommands {
     /**
      * The newest published version of the org's live addition to a policy page, or empty: what the public
      * Privacy, Terms and Support pages show below the platform text. Public text, so no gate and no caller: only
-     * the cached per-org read, which an anonymous visitor's page may make without a session.
+     * the cached per-org read, which an anonymous visitor's page may make without a session. A store policy is
+     * answered only while the organization's store is available (a cached read of the organization, no caller):
+     * with the store off it has no terms to show.
      */
     public Optional<WaiverVersion> publishedPolicy(final String orgId, final AdminDocKind kind) {
         if (orgId == null || orgId.isBlank() || kind == null || !kind.isPolicy()) {
+            return Optional.empty();
+        }
+        if (kind.isStorePolicy() && !storeSource.get().isAvailable(orgId)) {
             return Optional.empty();
         }
         return livePolicy(DAO.getInstance().getWaiverDocuments(orgId, Cached.YES), kind)
@@ -288,10 +329,11 @@ public class WaiverCommands {
 
     /** One of the org's documents; null when unknown or not manageable by the caller. */
     public WaiverDocument document(final String orgId, final String id) {
-        if (!canManage(orgId)) {
+        if (!canManageSome(orgId)) {
             return null;
         }
-        return DAO.getInstance().getWaiverDocument(orgId, id, Cached.YES).orElse(null);
+        final WaiverDocument doc = DAO.getInstance().getWaiverDocument(orgId, id, Cached.YES).orElse(null);
+        return (doc != null && canManage(orgId, doc.getKind())) ? doc : null;
     }
 
     /** The text of one version (the newest for 0); null when unknown or not manageable. */
@@ -340,10 +382,10 @@ public class WaiverCommands {
      */
     public Result createDocument(final String orgId, final AdminDocKind kind, final String title,
             final String bodyHtml, final String note) {
-        if (!canManage(orgId)) {
+        final AdminDocKind docKind = (kind == null) ? AdminDocKind.TRIP : kind;
+        if (!canManage(orgId, docKind)) {
             return refusal(Result.NOT_ALLOWED, Text.get("api.orgWaivers.adminRequired"));
         }
-        final AdminDocKind docKind = (kind == null) ? AdminDocKind.TRIP : kind;
         final String docTitle = docKind.isPolicy() ? policyTitle(docKind) : title;
         final String problem = problemWith(docTitle, bodyHtml, note);
         if (problem != null) {
@@ -373,10 +415,13 @@ public class WaiverCommands {
      */
     public Result publishVersion(final String orgId, final String id, final String title, final String bodyHtml,
             final String note) {
-        if (!canManage(orgId)) {
+        if (!canManageSome(orgId)) {
             return refusal(Result.NOT_ALLOWED, Text.get("api.orgWaivers.adminRequired"));
         }
         final WaiverDocument fresh = DAO.getInstance().getWaiverDocument(orgId, id, Cached.NO).orElse(null);
+        if (fresh != null && !canManage(orgId, fresh.getKind())) {
+            return refusal(Result.NOT_ALLOWED, Text.get("api.orgWaivers.adminRequired"));
+        }
         final String docTitle = (fresh != null && fresh.getKind().isPolicy()) ? fresh.getTitle() : title;
         final String problem = problemWith(docTitle, bodyHtml, note);
         if (problem != null) {
@@ -402,10 +447,13 @@ public class WaiverCommands {
 
     /** Retires (hides from the trip pickers) or restores a document. Trips already requiring it keep it. */
     public Result setRetired(final String orgId, final String id, final boolean retired) {
-        if (!canManage(orgId)) {
+        if (!canManageSome(orgId)) {
             return refusal(Result.NOT_ALLOWED, Text.get("api.orgWaivers.adminRequired"));
         }
         final WaiverDocument fresh = DAO.getInstance().getWaiverDocument(orgId, id, Cached.NO).orElse(null);
+        if (fresh != null && !canManage(orgId, fresh.getKind())) {
+            return refusal(Result.NOT_ALLOWED, Text.get("api.orgWaivers.adminRequired"));
+        }
         if (fresh == null) {
             return refusal(Result.NOT_FOUND, Text.get("feedback.waiverCommands.documentGone"));
         }

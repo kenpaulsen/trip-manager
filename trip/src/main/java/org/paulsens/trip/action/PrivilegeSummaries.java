@@ -31,7 +31,7 @@ import org.paulsens.trip.model.Privilege;
 public final class PrivilegeSummaries {
     /**
      * Display names, as message keys, for the global-only bases. A base that is also org-scoped (content,
-     * media, audit, lodging) takes its name from {@link OrgCommands#orgPrivName}, so one rename reaches both
+     * media, audit, lodging) takes its name from {@link OrgPrivNames#orgPrivName}, so one rename reaches both
      * rows, and so does the inert global row of a base that MOVED to org scope (people, finance viewing).
      * Others show raw.
      */
@@ -126,12 +126,12 @@ public final class PrivilegeSummaries {
 
     /** A site-wide base's display name: the global-only names, else the shared org-scoped one, else raw. */
     static String siteName(final String base) {
-        return GLOBAL_NAMES.containsKey(base) ? Text.get(GLOBAL_NAMES.get(base)) : OrgCommands.orgPrivName(base);
+        return GLOBAL_NAMES.containsKey(base) ? Text.get(GLOBAL_NAMES.get(base)) : OrgPrivNames.orgPrivName(base);
     }
 
     private OrgPrivs orgPrivs(final OrgView view, final Person.Id personId) {
         return new OrgPrivs(view.org().getName(), view.org().isAdmin(personId),
-                namesHeld(view.privs(), personId, OrgCommands::orgPrivName));
+                namesHeld(view.privs(), personId, OrgPrivNames::orgPrivName));
     }
 
     /** The org's view, read once per request; null when hidden from the caller or unknown. */

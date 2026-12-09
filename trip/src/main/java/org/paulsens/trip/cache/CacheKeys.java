@@ -72,6 +72,13 @@ public final class CacheKeys {
     // WAIVER_PREFIX + orgId. Both are the WAIVER cache scope.
     public static final String WAIVER_ACCEPT_PREFIX = FORMAT_VERSION + "waiver_accept:";
 
+    // An organization's store settings are point entries: STORE_SETTINGS_PREFIX + {orgId} (one row per org, and
+    // "none" is cached too: the menu asks of every organization, most of which have no store).
+    public static final String STORE_SETTINGS_PREFIX = FORMAT_VERSION + "store_settings:";
+    // An organization's catalog: one partition hash per org (STORE_PRODUCT_PREFIX + {orgId}), field = the
+    // product id. Orders are never cached. Both prefixes are the STORE cache scope.
+    public static final String STORE_PRODUCT_PREFIX = FORMAT_VERSION + "store_product:";
+
     // Organizations: the whole (small) table in ONE hash, like config/media -- org lists render on ordinary
     // admin pages and pickers, so a read must be one HGETALL. Membership rows are a per-org partition hash
     // (append the orgId); the reverse edge is Person.orgIds, so there is no by-person partition.

@@ -81,6 +81,15 @@ public class LedgerCommands {
     }
 
     /**
+     * The title of a statement's "Store purchases" group (docs/store.md): the rows a paid store order wrote, which
+     * are with the organization and on no trip, in the request's language. Also what the transactions API titles
+     * such a row with, so the apps and the Balance page name the group alike.
+     */
+    public static String storeGroupTitle() {
+        return Text.get("feedback.ledgerCommands.storeGroupTitle");
+    }
+
+    /**
      * Where an account stands with one organization, and the ONE spelling of each state in words: the Balance
      * page's chip, its plain-language line, its family pills and its closing line all read these, so a wording
      * change (or a fifth state) lands on every one of them at once.
@@ -203,11 +212,19 @@ public class LedgerCommands {
      * after it in date order. {@code group} marks a Shared or Batch row (edited on the group page, by
      * {@code groupId}); the ids are for links and for commands that resolve the row again at click time.
      * {@code personName} is the row owner's full name, {@code personPreferredName} the first name they go by.
+     * {@code storeOrderId} is the store order the row belongs to (the page links it), null for every other row;
+     * such a row is never edited or deleted by hand ({@code TransactionsCommands.storeRowProblem}).
      */
     public record Row(String txId, Person.Id personId, String personName, String personPreferredName,
             String groupId, boolean group,
             boolean shared, LocalDateTime date, String category, String note, String txType, double amount,
-            double running, double statementRunning, String tripId, String eventId, String eventTitle) {
+            double running, double statementRunning, String tripId, String eventId, String eventTitle,
+            String storeOrderId) {
+        /** Whether a paid store order wrote this row: it opens the order, and offers no edit or delete. */
+        public boolean storeRow() {
+            return storeOrderId != null;
+        }
+
         /** Whether the amount counts against the person (a charge) rather than for them. */
         public boolean charge() {
             return amount < 0;
@@ -228,13 +245,20 @@ public class LedgerCommands {
      * statement decides it for all its subjects together (a family's statement by the family's balance), and it
      * is always false on the one-trip statement of {@code tripStatement}, which has no organization balance to
      * judge by. It changes no figure: charges, payments and the balance stay this trip's own.
+     *
+     * <p>{@code store} marks the one "Store purchases" group (docs/store.md): the rows of the organization's
+     * paid store orders, which are on no trip ({@code assigned} is false, {@code tripId} null). It comes after
+     * the trips and before the rows not yet assigned to a trip, is never {@code payableInApp} (an order is paid
+     * before it exists) and never {@code coveredByCredit}.
      */
     public record TripGroup(String tripId, String title, LocalDateTime startDate, LocalDateTime endDate,
             boolean assigned, List<Row> rows, double charges, double payments, double balance, long balanceCents,
-            boolean payableInApp, boolean coveredByCredit) {
+            boolean payableInApp, boolean coveredByCredit, boolean store) {
 
         /** What the Balance page calls the one group of rows on no trip (its card's {@code data-trip}). */
         public static final String UNASSIGNED_KEY = "unassigned";
+        /** What it calls the store group: its own key, or the two trip-less cards would share one. */
+        public static final String STORE_KEY = "store";
 
         /**
          * How much of this trip's charges has been paid, 0 to 100, for the card's progress bar: rounded DOWN, so
@@ -262,16 +286,23 @@ public class LedgerCommands {
             return Math.abs(balanceCents) / 100d;
         }
 
-        /** The card's key on the page: the trip's id, or {@link #UNASSIGNED_KEY} for the rows on no trip. */
+        /**
+         * The card's key on the page: the trip's id, {@link #STORE_KEY} for the store group, or
+         * {@link #UNASSIGNED_KEY} for the rows on no trip.
+         */
         public String key() {
+            if (store) {
+                return STORE_KEY;
+            }
             return assigned ? tripId : UNASSIGNED_KEY;
         }
     }
 
     /**
      * One organization's statement for the subject(s): the header (who is owed, how much, {@link State}), the
-     * rows grouped by trip (newest trip first, unassigned rows last) and, for several subjects, each one's
-     * balance. An organization the viewer may not see, or none at all, is the EMPTY statement: no name, no rows.
+     * rows grouped by trip (newest trip first, then the store purchases, unassigned rows last) and, for several
+     * subjects, each one's balance. An organization the viewer may not see, or none at all, is the EMPTY
+     * statement: no name, no rows.
      */
     public record Statement(String orgId, String orgName, boolean unassigned, State state, double balance,
             long balanceCents, double charges, double payments, int rowCount, List<TripGroup> trips,

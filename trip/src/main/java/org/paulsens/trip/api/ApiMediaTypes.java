@@ -45,6 +45,8 @@ public final class ApiMediaTypes {
     public static final String BLOCKS_V1 = "application/vnd.trip.blocks.v1+json";
     public static final String PUSH_V1 = "application/vnd.trip.push.v1+json";
     public static final String DISCOVER_V1 = "application/vnd.trip.discover.v1+json";
+    /** One organization's store: the anonymous storefront and the signed-in store API (docs/store.md). */
+    public static final String STORE_V1 = "application/vnd.trip.store.v1+json";
 
     private static final String PREFIX = "application/";
     private static final String SUFFIX = "+json";

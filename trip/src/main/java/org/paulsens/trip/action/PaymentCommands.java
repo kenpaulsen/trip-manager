@@ -78,6 +78,11 @@ public class PaymentCommands {
     private final Supplier<PaymentMailer> mailerSource;
     /** Priced checkout's finalize step (docs/checkout.md); created lazily, it builds a PaymentCommands too. */
     private final Supplier<CheckoutCommands> checkoutSource;
+    /**
+     * The store's half of an order payment (docs/store.md): the order row, its Bill, inventory and mail. Lazy for
+     * the same reason as checkout's, and asked only for a payment that {@code hasOrder()}.
+     */
+    private final Supplier<StoreOrders> storeSource;
 
     public PaymentCommands() {
         this(Caller::current);
@@ -104,6 +109,16 @@ public class PaymentCommands {
             final AuditCommands audit, final PaymentRecorder recorder,
             final BiFunction<PaymentProcessorConfig, Boolean, PaymentProcessor> processors,
             final Supplier<PaymentMailer> mailerSource, final Supplier<CheckoutCommands> checkoutSource) {
+        this(callerSource, orgs, audit, recorder, processors, mailerSource, checkoutSource,
+                () -> new StoreOrders(callerSource));
+    }
+
+    /** Test seam with the store's order hooks handed in as well. */
+    public PaymentCommands(final Supplier<Caller> callerSource, final OrgCommands orgs,
+            final AuditCommands audit, final PaymentRecorder recorder,
+            final BiFunction<PaymentProcessorConfig, Boolean, PaymentProcessor> processors,
+            final Supplier<PaymentMailer> mailerSource, final Supplier<CheckoutCommands> checkoutSource,
+            final Supplier<StoreOrders> storeSource) {
         this.callerSource = callerSource;
         this.orgs = orgs;
         this.audit = audit;
@@ -111,6 +126,7 @@ public class PaymentCommands {
         this.processors = processors;
         this.mailerSource = mailerSource;
         this.checkoutSource = checkoutSource;
+        this.storeSource = storeSource;
     }
 
     // ------------------------------------------------------------------ page-facing views
@@ -267,17 +283,36 @@ public class PaymentCommands {
     Payment newPayment(final Trip trip, final Person payer, final PaymentProcessorConfig config,
             final TripPaymentConfig effective, final List<Payment.Allocation> allocations, final long donation,
             final boolean sandbox) {
+        return newOrgPayment(trip.getOrgId(), trip.getId(), payer, config, effective.getFeesPaidBy(), allocations,
+                donation, sandbox);
+    }
+
+    /**
+     * {@link #newPayment} for an organization, with or without a trip: the one builder of a CREATED processor
+     * payment. A trip's payment names its trip and takes its organization; a store order's
+     * (docs/store.md) names the organization alone ({@code tripId} null), which is what every later step reads
+     * to know there are no trip books to write to. The caller sets what rides the payment ({@code checkout},
+     * {@code order}) afterwards, through the setters.
+     *
+     * <p>{@code feesPaidBy} is the caller's to decide. The store always passes {@code ORGANIZATION} and no
+     * donation (a buyer is charged the price they were shown, never a processing fee on top,
+     * which several states' surcharge laws and California's SB 478 forbid), so its charged total is the order's
+     * total exactly and the capture's gross check compares against what the buyer agreed to.
+     */
+    Payment newOrgPayment(final String orgId, final String tripId, final Person payer,
+            final PaymentProcessorConfig config, final FeesPaidBy feesPaidBy,
+            final List<Payment.Allocation> allocations, final long donation, final boolean sandbox) {
         final long credits = allocations.stream().mapToLong(Payment.Allocation::getAmountCents).sum();
-        final Fees fees = feesFor(config, effective.getFeesPaidBy() == FeesPaidBy.PAYER, credits, donation, false);
+        final Fees fees = feesFor(config, feesPaidBy == FeesPaidBy.PAYER, credits, donation, false);
         return Payment.builder()
-                .tripId(trip.getId())
-                .orgId(trip.getOrgId())
+                .tripId(tripId)
+                .orgId(orgId)
                 .payerId(payer.getId())
                 .processorConfigId(config.getId().getValue())
                 .processorType(config.getType())
                 .allocations(allocations)
                 .donationCents(donation)
-                .feesPaidBy(effective.getFeesPaidBy())
+                .feesPaidBy(feesPaidBy)
                 // Stored whoever pays it: the receipt and the mailer report the fee in the organization-pays case
                 // too, and totalChargedCents (below) is what takes payerPays into account.
                 .creditFeeCents(fees.creditFeeCents())
@@ -295,6 +330,19 @@ public class PaymentCommands {
      */
     Start startPrepared(final Trip trip, final Payment payment, final PaymentProcessorConfig config,
             final Person payer, final String pageUrl, final String orderDescription) {
+        return startPrepared(payment, config, payer,
+                pageUrl + "?trip=" + trip.getId() + "&payment=" + payment.getPaymentId(), orderDescription);
+    }
+
+    /**
+     * {@link #startPrepared(Trip, Payment, PaymentProcessorConfig, Person, String, String)} on the address the
+     * processor returns to, already built: {@code returnBase} is the completing page with everything it needs to
+     * find the payment again ({@code ...?trip=..&payment=..} for a trip's pages, {@code ...?org=..&payment=..}
+     * for the store's checkout, which has no trip). The cancel address is that plus {@code &cancelled=true}, and
+     * a redirect processor appends its token to either.
+     */
+    Start startPrepared(final Payment payment, final PaymentProcessorConfig config, final Person payer,
+            final String returnBase, final String orderDescription) {
         final Caller current = caller();
         try {
             DAO.getInstance().createPayment(payment);
@@ -305,15 +353,14 @@ public class PaymentCommands {
         }
         audit.payment(payment, true, sandboxTag(payment) + "Payment started by "
                 + payer.getEmail() + ": " + MoneyMath.formatCents(payment.getTotalChargedCents())
-                + " to trip " + trip.getId() + " (" + payment.getAllocations().size() + " traveler(s), donation "
+                + " to " + targetOf(payment) + " (" + payment.getAllocations().size() + " traveler(s), donation "
                 + MoneyMath.formatCents(payment.getDonationCents()) + ", via " + config.getDisplayLabel()
                 + (payment.hasCheckout() ? ", registration checkout" : "") + ")",
                 current.auditActor());
         try {
             final PaymentProcessor processor = processors.apply(config, payment.isSandbox());
-            final String base = pageUrl + "?trip=" + trip.getId() + "&payment=" + payment.getPaymentId();
-            final PaymentProcessor.CreatedOrder order = processor.createOrder(payment, orderDescription, base,
-                    base + "&cancelled=true");
+            final PaymentProcessor.CreatedOrder order = processor.createOrder(payment, orderDescription,
+                    returnBase, returnBase + "&cancelled=true");
             payment.setOrderRef(order.orderRef());
             DAO.getInstance().transitionPayment(payment, Payment.Status.CREATED);
             return Start.of(payment, order, orgNameOf(payment), payer.getEmail());
@@ -372,9 +419,22 @@ public class PaymentCommands {
             return Completion.of("failed", Text.get("feedback.paymentCommands.registrationNotSaved"));
         }
         audit.payment(payment, true, sandboxTag(payment) + "Offline payment entered: "
-                + MoneyMath.formatCents(payment.getCapturedGrossCents()) + " (" + payment.getCaptureId() + ") to trip "
-                + payment.getTripId(), current.auditActor());
+                + MoneyMath.formatCents(payment.getCapturedGrossCents()) + " (" + payment.getCaptureId() + ") to "
+                + targetOf(payment), current.auditActor());
         return complete(payment, null, current, Door.PAYER).withOffline(payment);
+    }
+
+    /**
+     * {@link #recordOffline} for a payment with NO processor step at all (a store order whose total is $0),
+     * answered as the {@link Start} its caller's contract returns: the payment is recorded here and now, and the
+     * start says so ({@code Start.isAlreadyComplete}). Null when the payment could not even be stored, the one
+     * way {@code recordOffline} answers {@code failed}; any later trouble leaves a CAPTURED payment the return
+     * page's completion door and the reconciliation list finish, so the start is still answered.
+     */
+    Start recordFree(final Payment payment, final Person payer) {
+        final Completion completion = recordOffline(payment);
+        return "failed".equals(completion.getStatus()) ? null
+                : Start.completed(payment, orgNameOf(payment), payer.getEmail());
     }
 
     /** Who is finishing a payment: decides what a held payment, or one already given up here, may do. */
@@ -390,9 +450,10 @@ public class PaymentCommands {
     private Completion complete(final Payment payment, final String token, final Caller current, final Door door) {
         switch (payment.getStatus()) {
             case RECORDED -> {
-                if (payment.hasCheckout() && payment.getCheckout().getFinalizedAt() == null && !payment.isSandbox()) {
+                if (owesFinalize(payment)) {
                     // Recorded by a build that predates checkout (a rolling deploy): the money is in, the
                     // registrations are owed. Finalizing is idempotent, so this only ever completes the job.
+                    // The same for a store order whose row was never stamped as written.
                     return finalizeRecorded(payment, current);
                 }
                 return recordedOutcome(payment, Text.get("feedback.paymentCommands.alreadyRecorded"));
@@ -418,6 +479,15 @@ public class PaymentCommands {
             }
         }
         return recordNow(payment, current);
+    }
+
+    /** Whether a RECORDED payment still owes what rides on it: a checkout's party, or a store's order. */
+    private static boolean owesFinalize(final Payment payment) {
+        if (payment.isSandbox()) {
+            return false;
+        }
+        return (payment.hasCheckout() && payment.getCheckout().getFinalizedAt() == null)
+                || (payment.hasOrder() && payment.getOrder().getFinalizedAt() == null);
     }
 
     private static Completion givenUpOutcome(final Payment payment) {
@@ -597,7 +667,7 @@ public class PaymentCommands {
     }
 
     private Completion recordNow(final Payment payment, final Caller current) {
-        final Trip trip = DAO.getInstance().getTrip(payment.getTripId(), Cached.NO).orElse(null);
+        final Trip trip = tripOf(payment);
         final String orgName = orgNameOf(payment);
         final PaymentProcessorConfig config = configOf(payment);
         final String processorName = processorNameOf(payment, config);
@@ -609,6 +679,13 @@ public class PaymentCommands {
                 // leaves the row CAPTURED for the reconciliation Finish, which re-runs both idempotently. Before
                 // the RECORDED transition, so that put also stores what finalize stamped on the party.
                 checkoutSource.get().finalizeParty(payment, trip);
+            }
+            if (payment.hasOrder()) {
+                // A store order, in that same guarded step and for the same reasons: the order row (created only
+                // if absent), its Bill and the inventory commit, each idempotent, so the return page, the webhook
+                // and Finish may all run it. It throws when a write fails, which leaves the payment CAPTURED for
+                // Finish; it stamps the pending order as written, and the RECORDED put below stores that stamp.
+                storeSource.get().finalizeOrderAs(payment, current.auditActor());
             }
         } catch (final RuntimeException ex) {
             // Money HAS moved; the payment stays CAPTURED and the reconciliation list owns it now.
@@ -632,7 +709,14 @@ public class PaymentCommands {
         } catch (final RuntimeException | IOException ex) {
             log.error("Unable to persist RECORDED for payment {}", payment.getPaymentId(), ex);
         }
-        if (!payment.isSandbox()) {
+        if (!payment.isSandbox() && payment.hasOrder()) {
+            // A store order: its own confirmation and the store's staff notice, from the order as it is STORED.
+            // No push: the apps have no store screens yet, and the payment push opens a trip's payments. This is
+            // the RECORDED winner only, exactly like the mail below (a loser adopted the winner's outcome above).
+            if (!storeSource.get().confirmed(payment, current.auditActor())) {
+                audit.payment(payment, false, "Confirmation email was not sent", current.auditActor());
+            }
+        } else if (!payment.isSandbox()) {
             // The payer's phone/browser hears first; off-thread and never able to fail the record.
             org.paulsens.trip.push.PushNotifications.getInstance().paymentRecorded(payment, trip, orgName);
             final TripPaymentConfig effective = orgs.effectivePaymentConfig(trip);
@@ -657,17 +741,28 @@ public class PaymentCommands {
                 : Text.get("feedback.paymentCommands.sandboxCompleted"));
     }
 
-    /** The RECORDED repair: finalize a checkout's party and store the stamp; never re-mails (the record did). */
+    /**
+     * The RECORDED repair: finalize a checkout's party, or a store's order, and store the stamp; never re-mails
+     * (the record did).
+     */
     private Completion finalizeRecorded(final Payment payment, final Caller current) {
-        final Trip trip = DAO.getInstance().getTrip(payment.getTripId(), Cached.NO).orElse(null);
         try {
-            checkoutSource.get().finalizeParty(payment, trip);
+            if (payment.hasCheckout()) {
+                checkoutSource.get().finalizeParty(payment, tripOf(payment));
+            }
+            if (payment.hasOrder()) {
+                storeSource.get().finalizeOrderAs(payment, current.auditActor());
+            }
             DAO.getInstance().transitionPayment(payment, Payment.Status.RECORDED);
         } catch (final RuntimeException | IOException ex) {
-            log.error("Unable to finalize the registrations of recorded payment {}", payment.getPaymentId(), ex);
-            return Completion.of("mismatch", Text.get("feedback.paymentCommands.receivedRegisteringProblem"));
+            log.error("Unable to finalize what recorded payment {} pays for ({})", payment.getPaymentId(),
+                    targetOf(payment), ex);
+            return Completion.of("mismatch", payment.hasOrder()
+                    ? Text.get("feedback.paymentCommands.receivedOrderProblem")
+                    : Text.get("feedback.paymentCommands.receivedRegisteringProblem"));
         }
-        audit.payment(payment, true, "Registrations written for a payment recorded earlier", current.auditActor());
+        audit.payment(payment, true, payment.hasOrder() ? "Store order written for a payment recorded earlier"
+                : "Registrations written for a payment recorded earlier", current.auditActor());
         return recordedOutcome(payment, Text.get("feedback.paymentCommands.alreadyRecorded"));
     }
 
@@ -757,8 +852,30 @@ public class PaymentCommands {
             log.warn("Unable to mark payment {} cancelled", payment.getPaymentId(), ex);
             return false;
         }
+        givenUp(payment);
         audit.payment(payment, true, sandboxTag(payment) + note, current.auditActor());
         return true;
+    }
+
+    /**
+     * What every writer of a terminal CANCELLED or FAILED status calls once ITS conditional put has succeeded
+     * ({@link #markCanceled}, {@link #markFailed}, {@link #startFailed}, {@link #failFromWebhook}): a store
+     * order's payment gives back what checkout reserved for it. After the put and never before: the put is what
+     * makes this writer the one that gave the payment up, so a loser of that race releases nothing. Never throws,
+     * because the status is already stored and the callers go on to audit and mail; a reservation that is not
+     * released expires by itself (the inventory contract). A payment brought back by {@link #paidAfterGivenUp}
+     * still finalizes: committing tolerates a released reservation.
+     */
+    private void givenUp(final Payment payment) {
+        if (!payment.hasOrder()) {
+            return;
+        }
+        try {
+            storeSource.get().released(payment);
+        } catch (final RuntimeException ex) {
+            log.error("Payment {} was given up, but its store order's reservation was not released",
+                    payment.getPaymentId(), ex);
+        }
     }
 
     private PaymentProcessor.OrderState releaseAtProcessor(final Payment payment) {
@@ -816,18 +933,31 @@ public class PaymentCommands {
             log.warn("Unable to mark payment {} failed from the webhook", payment.getPaymentId(), ex);
             return false;
         }
+        givenUp(payment);
         audit.payment(payment, false, sandboxTag(payment) + "Payment failed at the processor (via webhook): "
                 + reason, current.auditActor());
         if (!payment.isSandbox()) {
-            final Trip trip = DAO.getInstance().getTrip(payment.getTripId(), Cached.NO).orElse(null);
-            final boolean mailed = mailerSource.get().sendPaymentFailed(payment, trip,
-                    orgs.effectivePaymentConfig(trip), orgNameOf(payment), displayNameOf(configOf(payment)),
-                    reason, notifyEmail(payment, trip), current.auditActor());
+            final boolean mailed = sendPaymentFailed(payment, reason, current);
             if (!mailed) {
                 audit.payment(payment, false, "Payment-failed email was not sent", current.auditActor());
             }
         }
         return true;
+    }
+
+    /**
+     * The payment-failed notice, from whoever sells what the payment was for. A store order has no trip, so the
+     * trip ladder would answer the SITE's From and template values with a blank trip title: the store's mailer
+     * sends it from the organization's own rung and names the order instead.
+     */
+    private boolean sendPaymentFailed(final Payment payment, final String reason, final Caller current) {
+        final String processorName = displayNameOf(configOf(payment));
+        if (payment.hasOrder()) {
+            return storeSource.get().paymentFailed(payment, reason, processorName, current.auditActor());
+        }
+        final Trip trip = tripOf(payment);
+        return mailerSource.get().sendPaymentFailed(payment, trip, orgs.effectivePaymentConfig(trip),
+                orgNameOf(payment), processorName, reason, notifyEmail(payment, trip), current.auditActor());
     }
 
     /**
@@ -915,15 +1045,38 @@ public class PaymentCommands {
             return Completion.of("unchanged", Text.get("feedback.paymentCommands.nothingRefunded"));
         }
         final String processorName = displayNameOf(config);
+        return applyRefund(stored, refunded, processorName, " reported by " + processorName + " (via webhook)",
+                current);
+    }
+
+    /**
+     * Writes a payment's CUMULATIVE refund: the ledger row(s) first, then the payment's own figure under the
+     * optimistic lock. The half of {@link #refundOnce} that does not care who says how much went back, shared
+     * with the staff's hand entry ({@link #recordManualRefund}). {@code processorName} is what the ledger row
+     * names the processor as; {@code source} is the audit line's own word for who said so
+     * (" reported by Stripe (via webhook)"). Answers the outcome, or null when the replace lost to another
+     * writer: the caller reads again and decides what figure is true before the next pass.
+     *
+     * <p>Every pass rewrites the rows, an unchanged total included, and for a store order that covers the order's
+     * half too ({@code StoreOrders.refundedAs}: the Bill's reversal, the order's refunded figures and status), in
+     * the same guarded step: it is what repairs what a lost race left stale, and a failure there is a
+     * {@code pending} like a failed ledger write, never a refund recorded on the payment and missing from the
+     * order.
+     */
+    private Completion applyRefund(final PaymentDAO.Stored stored, final long refunded, final String processorName,
+            final String source, final Caller current) {
+        final Payment payment = stored.payment();
         final String txId;
         try {
             // Always, even when the total is unchanged: this is what repairs a stale row a lost race left.
             txId = recorder.recordRefund(payment, refunded, orgNameOf(payment), processorName);
+            if (payment.hasOrder()) {
+                storeSource.get().refundedAs(payment, refunded, current.auditActor());
+            }
         } catch (final RuntimeException ex) {
             log.error("Refund ledger write failed for payment {}", payment.getPaymentId(), ex);
             audit.payment(payment, false, sandboxTag(payment) + "Refund of " + MoneyMath.formatCents(refunded)
-                    + " reported by " + processorName + " (via webhook) but the ledger write FAILED",
-                    current.auditActor());
+                    + source + " but the ledger write FAILED", current.auditActor());
             return Completion.of("pending", Text.get("feedback.paymentCommands.refundNotRecorded"));
         }
         final boolean alreadyNoted = refunded == payment.getRefundedCents()
@@ -944,11 +1097,94 @@ public class PaymentCommands {
             }
             audit.payment(payment, true, sandboxTag(payment) + "Refund of " + MoneyMath.formatCents(refunded)
                     + (refunded > 0L && refunded < payment.getCapturedGrossCents() ? " (partial)" : "")
-                    + (refunded == 0L ? " (reversed)" : "") + " reported by " + processorName + " (via webhook)"
+                    + (refunded == 0L ? " (reversed)" : "") + source
                     + (txId == null ? "; sandbox, nothing written" : "; ledger row " + txId), current.auditActor());
         }
         return Completion.of(payment.isSandbox() ? "sandbox" : "refunded",
                 Text.get("feedback.paymentCommands.refundRecorded", MoneyMath.formatCents(refunded)));
+    }
+
+    /**
+     * A refund a store's staff record BY HAND for an order paid through a processor that reports none here
+     * (PayPal), or paid offline: the same rows a processor's refund writes, through the same code
+     * ({@link #applyRefund}). It moves NO money: the organization refunds the buyer in its processor's console
+     * (or hands the cash back) itself, and this records that it did. A Stripe payment is refused: Stripe's
+     * refunds arrive by webhook with the processor's own cumulative figure, and a hand entry beside it would be
+     * overwritten by the next event or double the refund until then. Callers authorize ({@code StoreOrders}:
+     * the order's store admin).
+     *
+     * <p>{@code amountCents} is THIS refund; the stored cumulative figure plus it is worked out ONCE, from the
+     * first read, and is what gets written. Two submits of one refund therefore converge on one figure instead
+     * of adding twice: the second loses the content-compare. A loser is never simply retried (its figure was
+     * worked out from a row that has since changed, and nothing here can say which refund is true); it re-reads,
+     * rewrites the rows from the WINNER's stored figure, so the ledger and the order agree with the payment
+     * again, and answers {@code conflict} for the person to look and enter the refund again if it is still owed.
+     *
+     * <p>Statuses: {@code refunded}, {@code notfound} (no such order payment in this organization),
+     * {@code refused} (Stripe, a sandbox or unrecorded payment, an amount that is not positive or exceeds what
+     * is left), {@code conflict} (changed meanwhile), {@code pending} (a write failed; nothing is claimed).
+     */
+    Completion recordManualRefund(final String paymentId, final String orgId, final long amountCents,
+            final String note) {
+        final Caller current = caller();
+        long target = -1L;
+        for (int attempt = 0; attempt < REFUND_ATTEMPTS; attempt++) {
+            final PaymentDAO.Stored stored = DAO.getInstance().getPaymentStored(paymentId).orElse(null);
+            final Payment payment = stored == null ? null : stored.payment();
+            if (payment == null || !payment.hasOrder() || orgId == null || !orgId.equals(payment.getOrgId())) {
+                return Completion.of("notfound", Text.get("api.payments.unknownPayment"));
+            }
+            final boolean repairing = attempt > 0;
+            final String refusal = manualRefundRefusal(payment, repairing ? null : amountCents);
+            if (refusal != null) {
+                return Completion.of("refused", refusal);
+            }
+            // A repair pass writes the figure the winner stored, never this entry's own.
+            target = repairing ? payment.getRefundedCents() : payment.getRefundedCents() + amountCents;
+            final Completion outcome = applyRefund(stored, target, processorNameOf(payment, configOf(payment)),
+                    " recorded by hand by " + current.auditActor().email() + " (this app moved no money)"
+                            + (note == null || note.isBlank() ? "" : ": " + note.trim()), current);
+            if (outcome != null) {
+                return repairing ? Completion.of("conflict", Text.get("feedback.paymentCommands.refundChanged"))
+                        : outcome;
+            }
+        }
+        log.warn("Hand-entered refund for payment {} lost {} races in a row (last figure {})", paymentId,
+                REFUND_ATTEMPTS, target);
+        return Completion.of("pending", Text.get("feedback.paymentCommands.refundNotRecorded"));
+    }
+
+    /**
+     * Whether {@link #recordManualRefund} would accept SOME amount on this organization's order payment right
+     * now: the same refusals it makes itself ({@link #manualRefundRefusal}: not Stripe, recorded, not a dry run),
+     * and something left to refund. For the staff page's "Record a refund" button, so it is shown only where the
+     * submit would be taken; the submit still judges for itself, on its own fresh read. False for a payment that
+     * is unknown, has no order, or is another organization's. Callers authorize, as for the command.
+     */
+    boolean acceptsManualRefund(final String paymentId, final String orgId) {
+        final Payment payment = (paymentId == null || paymentId.isBlank()) ? null
+                : DAO.getInstance().getPayment(paymentId).orElse(null);
+        return payment != null && payment.hasOrder() && orgId != null && orgId.equals(payment.getOrgId())
+                && manualRefundRefusal(payment, null) == null
+                && payment.getCreditTotalCents() > payment.getRefundedCents();
+    }
+
+    /**
+     * Why a refund may not be entered by hand on this payment, or null. {@code amountCents} null judges the
+     * payment alone (a repair pass enters no amount of its own).
+     */
+    private static String manualRefundRefusal(final Payment payment, final Long amountCents) {
+        if (payment.getProcessorType() == ProcessorType.STRIPE) {
+            return Text.get("feedback.paymentCommands.refundStripeByWebhook");
+        }
+        if (payment.isSandbox() || payment.getStatus() != Payment.Status.RECORDED) {
+            return Text.get("feedback.paymentCommands.refundPaymentNotRecorded");
+        }
+        final long left = payment.getCreditTotalCents() - payment.getRefundedCents();
+        if (amountCents != null && (amountCents <= 0L || amountCents > left)) {
+            return Text.get("feedback.paymentCommands.refundTooMuch", MoneyMath.formatCents(Math.max(left, 0L)));
+        }
+        return null;
     }
 
     private static Caller systemCaller() {
@@ -1116,6 +1352,7 @@ public class PaymentCommands {
         payment.setStatus(Payment.Status.FAILED);
         try {
             DAO.getInstance().transitionPayment(payment, Payment.Status.CREATED);
+            givenUp(payment);
         } catch (final RuntimeException | IOException ex) {
             log.warn("Unable to mark payment {} failed", payment.getPaymentId(), ex);
         }
@@ -1129,6 +1366,7 @@ public class PaymentCommands {
         payment.setStatus(Payment.Status.FAILED);
         try {
             DAO.getInstance().transitionPayment(payment, Payment.Status.CREATED);
+            givenUp(payment);
         } catch (final RuntimeException | IOException ex) {
             log.warn("Unable to mark payment {} failed", payment.getPaymentId(), ex);
         }
@@ -1162,6 +1400,50 @@ public class PaymentCommands {
                 Organization.Id.from(trip.getOrgId()),
                 PaymentProcessorConfig.Id.from(effective.getProcessorConfigId()), Cached.NO).orElse(null);
         return (config == null || !config.isEnabled()) ? null : config;
+    }
+
+    /**
+     * The trip a payment is for, read fresh, or null: a store order's payment has an organization and NO trip
+     * (docs/store.md), and a trip may have been deleted since. THE one read of a payment's trip on the
+     * completion paths ({@link #recordNow}, {@link #finalizeRecorded}, the failed-payment mail), so "no trip" is
+     * decided in one place and the DAO is never asked for a blank id. Every caller copes with null: the ledger
+     * rows then take the payment's own organization, and the mail and push fall back to the organization.
+     */
+    private static Trip tripOf(final Payment payment) {
+        final String tripId = payment.getTripId();
+        if (tripId == null || tripId.isBlank()) {
+            return null;
+        }
+        return DAO.getInstance().getTrip(tripId, Cached.NO).orElse(null);
+    }
+
+    /**
+     * What a payment is for, in the audit trail's fixed English: "trip {id}", or "store order {number}" for an
+     * order's payment, which has no trip to name.
+     */
+    private static String targetOf(final Payment payment) {
+        return payment.hasOrder() ? "store order " + payment.getOrder().getOrderNumber()
+                : "trip " + payment.getTripId();
+    }
+
+    /**
+     * What a payment is for, as the reconciliation page's row names it, in the reader's language: the trip's
+     * title, or "Store order {number}" for an order's payment (the only place an abandoned or held store payment
+     * is visible, since no order exists before it is recorded). Blank for a trip that is gone. An instance
+     * method so EL can call it; the page reads this instead of looking the trip up by {@code pmt.tripId}, which
+     * is null for an order.
+     */
+    public String describe(final Payment payment) {
+        if (payment == null) {
+            return "";
+        }
+        if (payment.hasOrder()) {
+            return Text.get("feedback.paymentCommands.storeOrderLabel", payment.getOrder().getOrderNumber());
+        }
+        final String tripId = payment.getTripId();
+        final Trip trip = tripId == null || tripId.isBlank() ? null
+                : DAO.getInstance().getTrip(tripId, Cached.YES).orElse(null);
+        return trip == null || trip.getTitle() == null ? "" : trip.getTitle();
     }
 
     private static PaymentProcessorConfig configOf(final Payment payment) {
@@ -1263,7 +1545,16 @@ public class PaymentCommands {
      * Finish on another host is not the payment's.
      */
     private String notifyEmail(final Payment payment, final Trip trip) {
-        final String orgId = PaymentMailer.orgOf(payment, trip);
+        return orgNotifyEmail(PaymentMailer.orgOf(payment, trip));
+    }
+
+    /**
+     * {@link #notifyEmail}'s rule for an organization already in hand: its OWN payment notify address, blank
+     * when it has set none or its row does not answer, and the site's value only for no organization at all.
+     * Public and static for the store's mail ({@code pay/StoreMailer}), whose payments have an organization and
+     * no trip: one spelling of the owner's rule, so a store order can never copy another tenant's mailbox.
+     */
+    public static String orgNotifyEmail(final String orgId) {
         if (orgId == null || orgId.isBlank()) {
             return new ConfigCommands().siteString(KnownSettings.PAYMENT_NOTIFY_EMAIL);
         }
@@ -1419,8 +1710,28 @@ public class PaymentCommands {
             return start;
         }
 
+        /**
+         * The start of a payment that was FINISHED as it started: a store order that cost nothing, recorded at
+         * once along the offline path (docs/store.md). It carries the payment's id and neither a redirect nor an
+         * inline form ({@link #isAlreadyComplete}); the page goes straight to its own return address, whose
+         * completion door answers the recorded outcome. No field is added for it: the class is parked in views.
+         */
+        static Start completed(final Payment payment, final String merchantName, final String payerEmail) {
+            final Start start = new Start();
+            start.paymentId = payment.getPaymentId();
+            start.merchantName = merchantName;
+            start.payerEmail = payerEmail;
+            start.totalCents = payment.getTotalChargedCents();
+            return start;
+        }
+
         public boolean isInline() {
             return clientSecret != null;
+        }
+
+        /** Whether nothing is left for the payer to do: no approval page to open and no form to confirm. */
+        public boolean isAlreadyComplete() {
+            return paymentId != null && approvalUrl == null && clientSecret == null;
         }
 
         public String getTotalFormatted() {

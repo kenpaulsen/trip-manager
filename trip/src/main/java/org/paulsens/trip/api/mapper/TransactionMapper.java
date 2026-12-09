@@ -12,6 +12,9 @@ import org.paulsens.trip.model.Transaction;
  * <p>{@code userAmount} is left to the resource: it is computed by
  * {@code TransactionsCommands.getUserAmount}, which divides a shared amount across the group, and duplicating
  * that arithmetic in a mapper is how two places end up disagreeing about what somebody owes.
+ *
+ * <p>{@code storeOrderId} maps by name, out only: nothing reads it back from a body ({@code TransactionsResource}
+ * applies the editable fields one by one), so a client cannot mark or unmark a row as a store order's.
  */
 @Mapper(uses = ValueMappers.class)
 public interface TransactionMapper {

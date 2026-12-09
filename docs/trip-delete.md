@@ -92,6 +92,12 @@ they are the permanent record of the deletion itself.
   1000, shown as `1000+`.
 - The payment blocker check is a `payments` table scan (`getAllPayments` -- the table is uncached and has no
   trip index). Blockers are memoized per request, and the page only computes them for users who can delete.
+- A store product that names the trip (`StoreProduct.tripIds`, `docs/store.md`) keeps the deleted trip's id: the
+  cascade does not touch the store. A `TRAVELERS` product whose trips are all gone is then visible to no buyer,
+  the sales-by-trip report keeps the trip's row with a blank title, and making the product ACTIVE is refused ("A
+  product can name only this organization's own trips") while the id is there. A Save from the product editor
+  takes it out: its trip checkboxes offer only trips that still exist (`StoreProductCommands.setTripIds` for a
+  Java caller). Past orders are untouched: their lines hold the trip ids as sold.
 
 ## Tests
 

@@ -104,6 +104,7 @@ public final class LedgerBindingCli {
         final List<String> lines = List.of("Ledger snapshot (as of " + snapshot.asOf() + ")",
                 "  rows: " + snapshot.allRows() + "; live: " + snapshot.liveRows(),
                 "  partitions with live rows: " + snapshot.balance().size(),
+                // Store order rows are on no trip by design and are not in this figure (LedgerData.Row.awaitsTrip).
                 "  live rows bound to no trip: " + snapshot.unboundLive().size(),
                 "  trips: " + snapshot.tripTotals().size() + "; not ended: " + snapshot.tripBound().size());
         LedgerFiles.writeLines(dir.resolve("snapshot.txt"), lines);

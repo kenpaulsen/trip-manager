@@ -394,7 +394,7 @@ public class TripUtilCommands {
      */
     static String notAllowedMessage(final String privName) {
         final String base = (privName == null) ? "" : privName.trim();
-        final String roleName = OrgCommands.tripRoleName(base);
+        final String roleName = OrgPrivNames.tripRoleName(base);
         final String description = PrivilegeCommands.canonicalDescription(base);
         if (roleName != null) {
             return Text.get("feedback.tripUtilCommands.needsRole", roleName);

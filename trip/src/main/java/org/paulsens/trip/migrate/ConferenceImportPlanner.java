@@ -792,6 +792,11 @@ public class ConferenceImportPlanner {
             if (tripId == null && old.hasNonNull("deleted")) {
                 // A deleted row lost its binding with the delete; it is history, in no balance, and comes along.
                 work.notes.add("Deleted transaction " + text(old, "txId") + " has no trip binding in the export.");
+            } else if (tripId == null && old.hasNonNull("storeOrderId")) {
+                // A store order's row is on no trip by design (docs/store.md) and carries its organization: not a
+                // legacy trip-less row, so no blocker and no trip to name. It comes along as it is.
+                work.notes.add("Transaction " + text(old, "txId") + " belongs to store order "
+                        + text(old, "storeOrderId") + " and is imported on no trip.");
             } else if (tripId == null) {
                 // Refused, not imported unbound: a live ledger row with no trip is on nobody's books and in no
                 // organization's statement by trip (the write invariant, TransactionsCommands.tripProblem).

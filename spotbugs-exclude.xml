@@ -171,6 +171,13 @@
         <Method name="remember"/>
         <Bug pattern="INSECURE_COOKIE"/>
     </Match>
+    <!-- The store cart cookie (docs/store.md, "The cart"): the same SecureCookies.flagFor, the same false positive.
+         Added 2026-12-09 with the store, pending the owner's approval. -->
+    <Match>
+        <Class name="org.paulsens.trip.action.StoreCartCookies"/>
+        <Method name="write"/>
+        <Bug pattern="INSECURE_COOKIE"/>
+    </Match>
 
     <!-- ==================================== randomness, secrets ==================================== -->
     <!-- Timing jitter (cache soft-TTL spread, digest retry delay): nothing is gained by predicting it. -->

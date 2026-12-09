@@ -21,6 +21,7 @@ import org.paulsens.trip.model.ProcessorType;
 import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.pay.PaymentRecorder;
+import org.paulsens.trip.store.CartLine;
 import org.testng.Assert;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
@@ -394,6 +395,47 @@ public class LedgerWriteInvariantsTest {
         final Trip settled = DAO.getInstance().getTrip(trip.getId(), Cached.NO).orElseThrow();
         Assert.assertNull(settled.getLedgerMoveFrom(), "a finished move leaves no marker on the trip");
         Assert.assertTrue(asOrgAdmin.saveTrip(settled));
+    }
+
+    /**
+     * A store order's rows are the selling organization's, on no trip: a trip that moves to another organization
+     * takes the rows on ITS books and leaves the buyer's store rows where the sale was made (docs/store.md).
+     */
+    @Test
+    public void aMovedTripsReStampLeavesTheSamePersonsStoreRowsWithTheSeller() throws IOException {
+        final Person traveler = TenancyFixtures.savedPerson("ShopMove");
+        final TestShops.Shop shop = TestShops.open("MoveFrom", traveler);
+        final Organization from = DAO.getInstance().getOrganization(Organization.Id.from(shop.orgId()), Cached.NO)
+                .orElseThrow();
+        final Organization to = TenancyFixtures.org("MoveTo", traveler);
+        final Trip trip = TenancyFixtures.tripOwnedBy(from, traveler);
+        final Transaction bill = payment(traveler.getId(), -400f);
+        Assert.assertTrue(txs.saveFromPage(siteAdmin, bill, trip.getId()));
+        final StoreFlow flow = StoreFlow.of(traveler);
+        final String paymentId = flow.start(shop.orgId(), List.of(new CartLine(shop.mugVariantId(), 1)),
+                TestShops.MUG_TOTAL_CENTS).getPaymentId();
+        Assert.assertEquals(flow.checkout().complete(shop.orgId(), paymentId, null).getStatus(), "recorded");
+        final List<Transaction> storeRows = flow.rowsOf(paymentId);
+        Assert.assertEquals(storeRows.size(), 2);
+
+        final Trip moving = DAO.getInstance().getTrip(trip.getId(), Cached.NO).orElseThrow();
+        moving.setOrgId(to.getId().getValue());
+        Assert.assertTrue(new TripCommands(TenancyFixtures::asSiteAdmin).saveTrip(moving));
+
+        Assert.assertEquals(stored(bill).getOrgId(), to.getId().getValue(), "the trip's row follows its trip");
+        Assert.assertEquals(flow.rowsOf(paymentId), storeRows, "the store rows are as the order wrote them");
+        Assert.assertTrue(storeRows.stream().allMatch(row -> shop.orgId().equals(row.getOrgId())));
+        Assert.assertEquals(flow.orderOf(paymentId).getOrgId(), shop.orgId());
+        // What the buyer sees: the trip's bill with the new organization, the purchase still with the seller.
+        final LedgerCommands ledger = new LedgerCommands(() -> TenancyFixtures.callerFor(traveler));
+        final LedgerCommands.Statement seller = ledger.statement(List.of(traveler.getId()), shop.orgId());
+        Assert.assertEquals(seller.trips().size(), 1);
+        Assert.assertTrue(seller.trips().get(0).store());
+        Assert.assertEquals(seller.rowCount(), 2);
+        Assert.assertEquals(seller.balanceCents(), 0L);
+        final LedgerCommands.Statement moved = ledger.statement(List.of(traveler.getId()), to.getId().getValue());
+        Assert.assertEquals(moved.balanceCents(), -40000L);
+        Assert.assertTrue(moved.trips().stream().noneMatch(LedgerCommands.TripGroup::store));
     }
 
     /** A {@link TripCommands.LedgerRowReader} that counts what a save asks of the ledger. */

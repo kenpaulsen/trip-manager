@@ -24,8 +24,8 @@ import static org.testng.Assert.assertTrue;
  */
 public class SiteMenuTest {
 
-    private static final List<String> BUILT_INS = List.of("@home", "@about", "@trips", "@admin", "@help", "@donate",
-            "@pay");
+    private static final List<String> BUILT_INS = List.of("@home", "@about", "@trips", "@store", "@admin", "@help",
+            "@donate", "@pay");
 
     // ------------------------------------------------------------------ legacy rows
 
@@ -38,10 +38,10 @@ public class SiteMenuTest {
 
         final List<SitePage> tree = SiteMenu.normalize(stored);
 
-        assertEquals(names(tree), List.of("@home", "@about", "@trips", "@admin", "@help", "about", "board", "faq",
-                "link-1a2b3c4d", "novena", "odd", "bare", "@donate", "@pay"));
-        assertEquals(names(SiteMenu.top(tree)), List.of("@home", "@about", "@trips", "@admin", "@help", "novena",
-                "odd", "bare"), "today's order, then what was out of the menu");
+        assertEquals(names(tree), List.of("@home", "@about", "@trips", "@store", "@admin", "@help", "about", "board",
+                "faq", "link-1a2b3c4d", "novena", "odd", "bare", "@donate", "@pay"));
+        assertEquals(names(SiteMenu.top(tree)), List.of("@home", "@about", "@trips", "@store", "@admin", "@help",
+                "novena", "odd", "bare"), "today's order, then what was out of the menu");
         assertEquals(names(SiteMenu.childrenOf(tree, "@about")), List.of("about", "board"));
         assertEquals(names(SiteMenu.childrenOf(tree, "@help")), List.of("faq", "link-1a2b3c4d", "@donate", "@pay"),
                 "the organization's Help entries come before Donate and Make Payment, as they always did");
@@ -57,7 +57,7 @@ public class SiteMenuTest {
         assertEquals(names(SiteMenu.normalize(null)), BUILT_INS);
         assertEquals(names(SiteMenu.normalize(List.of())), BUILT_INS);
         assertEquals(names(SiteMenu.top(SiteMenu.normalize(null))),
-                List.of("@home", "@about", "@trips", "@admin", "@help"));
+                List.of("@home", "@about", "@trips", "@store", "@admin", "@help"));
         assertTrue(hidden(SiteMenu.normalize(null)).isEmpty());
     }
 
@@ -73,13 +73,70 @@ public class SiteMenuTest {
 
         final List<SitePage> tree = SiteMenu.normalize(stored);
 
-        assertEquals(names(tree), List.of("@home", "@about", "@help", "a", "@trips", "@admin", "@donate", "top",
-                "@pay"), "a missing built-in goes right after the one before it; Make Payment at the end");
+        assertEquals(names(tree), List.of("@home", "@about", "@help", "a", "@trips", "@store", "@admin", "@donate",
+                "top", "@pay"), "a missing built-in goes right after the one before it; Make Payment at the end");
+        assertEquals(row(tree, "@store"), SitePage.builtIn(BuiltIn.STORE),
+                "the Store row a tree stored before it existed lacks: added as it ships, after Trips where Trips is");
         assertEquals(row(tree, "@help"), help);
         assertEquals(row(tree, "@trips"), trips);
         assertEquals(row(tree, "top"), top, "once a build with the tree saved the list, HIDDEN alone hides nothing");
         assertEquals(names(hidden(tree)), List.of("@trips", "@donate"));
         assertEquals(names(SiteMenu.childrenOf(tree, "@help")), List.of("a", "@donate", "@pay"));
+    }
+
+    /**
+     * The Store row came after the tree: a list stored without one gets it right after Trips when it is read, so
+     * no organization's row is migrated, and the list itself is left as it was until the next write stores it.
+     */
+    @Test
+    public void theStoreRowIsReadIntoAStoredTreeThatHasNoneRightAfterTrips() {
+        final List<SitePage> stored = List.of(SitePage.builtIn(BuiltIn.HOME), SitePage.builtIn(BuiltIn.ABOUT),
+                SitePage.builtIn(BuiltIn.TRIPS), SitePage.builtIn(BuiltIn.ADMIN), SitePage.builtIn(BuiltIn.HELP),
+                page("faq", "HELP").withParent("@help"), SitePage.builtIn(BuiltIn.DONATE),
+                SitePage.builtIn(BuiltIn.PAY));
+        final List<SitePage> before = List.copyOf(stored);
+
+        final List<SitePage> tree = SiteMenu.normalize(stored);
+
+        assertEquals(names(tree), List.of("@home", "@about", "@trips", "@store", "@admin", "@help", "faq", "@donate",
+                "@pay"), "one more row, after Trips; every stored row where it was");
+        assertEquals(stored, before, "reading adds the row to the answer, never to the stored list");
+        final SitePage store = row(tree, "@store");
+        assertNull(store.parent(), "at the top level");
+        assertNull(store.title(), "under the application's own label");
+        assertFalse(store.isHidden(), "shown, as far as the list goes: whether a store is open is not the list's");
+        assertEquals(names(SiteMenu.stored(stored)), names(tree), "and the next write stores it there");
+        assertEquals(SiteMenu.normalize(tree), tree, "a list that has the row is read as it is");
+
+        final List<SitePage> movedTrips = List.of(SitePage.builtIn(BuiltIn.HELP), SitePage.builtIn(BuiltIn.TRIPS),
+                SitePage.builtIn(BuiltIn.HOME), SitePage.builtIn(BuiltIn.ADMIN));
+        assertEquals(names(SiteMenu.top(SiteMenu.normalize(movedTrips))),
+                List.of("@help", "@trips", "@store", "@home", "@about", "@admin"),
+                "it follows Trips to wherever the organization moved Trips");
+    }
+
+    /** A stored Store row is the organization's like any built-in: where they put it, renamed, hidden. */
+    @Test
+    public void aStoredStoreRowKeepsItsPositionTitleAndHiding() {
+        final SitePage shop = SitePage.builtIn(BuiltIn.STORE).withTitle("Shop").withHidden(true);
+        final List<SitePage> stored = List.of(shop, SitePage.builtIn(BuiltIn.HOME), SitePage.builtIn(BuiltIn.ABOUT),
+                SitePage.builtIn(BuiltIn.TRIPS), SitePage.builtIn(BuiltIn.ADMIN), SitePage.builtIn(BuiltIn.HELP));
+
+        final List<SitePage> tree = SiteMenu.normalize(stored);
+
+        assertEquals(names(SiteMenu.top(tree)), List.of("@store", "@home", "@about", "@trips", "@admin", "@help"),
+                "first, where it was stored, not back after Trips");
+        assertEquals(row(tree, "@store"), shop, "its title and its hiding are kept");
+        assertEquals(names(hidden(tree)), List.of("@store"));
+        assertTrue(BuiltIn.STORE.hideable(), "Store may be hidden: only Admin may not");
+        assertTrue(BuiltIn.STORE.isTopLevel());
+        assertFalse(BuiltIn.STORE.holdsChildren(), "it is a link, not a menu");
+
+        final SitePage misplaced = SitePage.builtIn(BuiltIn.STORE).withParent("@help");
+        final List<SitePage> repaired = SiteMenu.normalize(List.of(SitePage.builtIn(BuiltIn.HELP), misplaced));
+        assertNull(row(repaired, "@store").parent(), "a built-in is put back at the top level");
+        assertFalse(SiteMenu.mayHold(repaired, "@store", page("x", null)), "and holds no row");
+        assertEquals(SiteMenu.misfit(repaired, "@about", row(repaired, "@store")), SiteMenu.Misfit.FIXED);
     }
 
     @Test
@@ -161,8 +218,8 @@ public class SiteMenuTest {
 
         final List<SitePage> tree = SiteMenu.normalize(stored);
 
-        assertEquals(names(tree), List.of("@admin", "@help", "@home", "@about", "@trips", "@pay", "twice", "orphan",
-                "under-page", "under-trips", "under-donate", "self", "menu-0000000a", "menu-0000000b",
+        assertEquals(names(tree), List.of("@admin", "@help", "@home", "@about", "@trips", "@store", "@pay", "twice",
+                "orphan", "under-page", "under-trips", "under-donate", "self", "menu-0000000a", "menu-0000000b",
                 "menu-00000001", "menu-00000002", "in-two", "in-one", "@later", "@donate"),
                 "nothing named is lost, the first of a name wins, and a stored row keeps its place");
         assertFalse(row(tree, "@admin").isHidden(), "Admin is never hidden");

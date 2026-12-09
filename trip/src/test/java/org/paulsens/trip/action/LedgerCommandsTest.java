@@ -403,7 +403,7 @@ public class LedgerCommandsTest {
      * per-organization balances add up to the org-blind balance of the same reach, and every row of that reach
      * is in exactly one organization's statement (so nothing a person could see before can vanish).
      */
-    private static void assertAddsUpAndEveryRowIsShownOnce(final LedgerCommands ledger, final Person.Id who,
+    static void assertAddsUpAndEveryRowIsShownOnce(final LedgerCommands ledger, final Person.Id who,
             final List<Transaction> reach, final double orgBlind) {
         final List<Person.Id> subject = List.of(who);
         final List<OrgBalance> balances = ledger.orgBalances(subject);
@@ -1158,7 +1158,7 @@ public class LedgerCommandsTest {
     private static LedgerCommands.TripGroup group(final String tripId, final double charges, final double payments) {
         final long cents = Math.round((payments - charges) * 100d);
         return new LedgerCommands.TripGroup(tripId, "Trip " + tripId, null, null, tripId != null, List.of(), charges,
-                payments, payments - charges, cents, false, false);
+                payments, payments - charges, cents, false, false, false);
     }
 
     @Test
@@ -1190,6 +1190,214 @@ public class LedgerCommandsTest {
         final LedgerCommands.Statement loose = new LedgerCommands.Statement("org", "Org", false,
                 LedgerCommands.State.OWES, -10d, -1000L, 10d, 0d, 0, List.of(group(null, 10d, 0d)), List.of());
         Assert.assertEquals(loose.openKey(null), LedgerCommands.TripGroup.UNASSIGNED_KEY);
+    }
+
+    // ------------------------------------------------------------------ store purchases (docs/store.md)
+
+    /** A row a store order wrote, written straight to the table: this organization's, on no trip, marked. */
+    private static Transaction storeRow(final Person.Id who, final String orgId, final float amount,
+            final int daysAgo) {
+        final Transaction tx = loose(who, orgId, amount, daysAgo);
+        tx.setStoreOrderId("20261209000000-" + tx.getTxId());
+        tx.setCategory("Store");
+        try {
+            Assert.assertTrue(DAO.getInstance().saveTransaction(tx));
+        } catch (final IOException ex) {
+            throw new IllegalStateException(ex);
+        }
+        return tx;
+    }
+
+    /**
+     * A paid store order's rows are one group of their own, "Store purchases": after the trips and before the
+     * legacy rows on no trip, each row naming its order. Two groups with no trip side by side used to be
+     * impossible; the order between them is decided by rank, never by comparing two missing trips.
+     */
+    @Test
+    public void storePurchasesAreOneGroupAfterTheTripsAndBeforeTheRowsOnNoTrip() {
+        final Person buyer = TenancyFixtures.savedPerson("Shopper");
+        final Organization org = TenancyFixtures.org("Shop", buyer);
+        final String orgId = org.getId().getValue();
+        final Trip old = trip(org, -200, buyer);
+        final Trip next = trip(org, 30, buyer);
+        row(buyer.getId(), old, -100f, 220);
+        row(buyer.getId(), old, 100f, 210);
+        row(buyer.getId(), next, -300f, 9);
+        row(buyer.getId(), next, 300f, 8);
+        final Transaction stray = loose(buyer.getId(), orgId, 25f, 100);
+        final Transaction paid = storeRow(buyer.getId(), orgId, 126.60f, 3);
+        final Transaction billed = storeRow(buyer.getId(), orgId, -126.60f, 2);
+        final List<Person.Id> subject = List.of(buyer.getId());
+
+        final Statement statement = as(buyer).statement(subject, orgId);
+
+        Assert.assertEquals(statement.trips().stream().map(TripGroup::key).toList(),
+                List.of(next.getId(), old.getId(), TripGroup.STORE_KEY, TripGroup.UNASSIGNED_KEY));
+        final TripGroup store = statement.trips().get(2);
+        Assert.assertTrue(store.store());
+        Assert.assertEquals(store.title(), "Store purchases");
+        Assert.assertEquals(store.title(), LedgerCommands.storeGroupTitle());
+        Assert.assertFalse(store.assigned());
+        Assert.assertNull(store.tripId());
+        Assert.assertNull(store.startDate());
+        Assert.assertNull(store.endDate());
+        Assert.assertEquals(store.rows().stream().map(Row::txId).toList(), List.of(paid.getTxId(), billed.getTxId()),
+                "in date order, like every group");
+        Assert.assertEquals(store.rows().get(0).storeOrderId(), paid.getStoreOrderId());
+        Assert.assertTrue(store.rows().stream().allMatch(Row::storeRow));
+        Assert.assertTrue(store.rows().stream().allMatch(shown -> shown.tripId() == null && shown.eventId() == null));
+        Assert.assertEquals(store.charges(), 126.60d, 1e-4);
+        Assert.assertEquals(store.payments(), 126.60d, 1e-4);
+        Assert.assertEquals(store.balanceCents(), 0L);
+        Assert.assertEquals(store.paidPercent(), 100);
+        // The other groups are what they were: no trip row, and no legacy row, carries the store's mark.
+        Assert.assertFalse(statement.trips().get(0).store());
+        final TripGroup unassigned = statement.trips().get(3);
+        Assert.assertFalse(unassigned.store());
+        Assert.assertEquals(unassigned.title(), "Not yet assigned to a trip");
+        Assert.assertEquals(unassigned.rows().stream().map(Row::txId).toList(), List.of(stray.getTxId()));
+        Assert.assertTrue(statement.trips().stream().filter(group -> !group.store())
+                .flatMap(group -> group.rows().stream()).noneMatch(Row::storeRow));
+        Assert.assertEquals(statement.rowCount(), 7);
+        Assert.assertEquals(statement.balanceCents(), 2500L, "the purchase moved the balance by nothing");
+        assertAddsUpAndEveryRowIsShownOnce(as(buyer), buyer.getId(), txs.getTransactions(buyer.getId()),
+                txs.getBalance(buyer.getId()));
+
+        // With no trip rows at all the two trip-less groups still order: store first, then the legacy rows.
+        final Person shopperOnly = TenancyFixtures.savedPerson("OnlyShops");
+        TenancyFixtures.addMember(org, shopperOnly);
+        loose(shopperOnly.getId(), orgId, -5f, 50);
+        storeRow(shopperOnly.getId(), orgId, 10f, 1);
+        loose(shopperOnly.getId(), orgId, 5f, 40);
+        storeRow(shopperOnly.getId(), orgId, -10f, 0);
+        final Statement tripless = as(shopperOnly).statement(List.of(shopperOnly.getId()), orgId);
+        Assert.assertEquals(tripless.trips().stream().map(TripGroup::key).toList(),
+                List.of(TripGroup.STORE_KEY, TripGroup.UNASSIGNED_KEY));
+        Assert.assertEquals(tripless.trips().get(0).rows().size(), 2);
+        Assert.assertEquals(tripless.trips().get(1).rows().size(), 2);
+        Assert.assertEquals(tripless.openKey(null), "", "nothing due anywhere: every card closed");
+    }
+
+    /**
+     * A store group is never payable in the app and never "covered by a credit", whatever its balance: an order is
+     * paid before its rows exist, so an amount due there is a refund still being recorded, not a demand. The trip
+     * groups beside it keep their own rule.
+     */
+    @Test
+    public void aStoreGroupIsNeverPayableInTheAppAndNeverCoveredByCredit() {
+        final Person buyer = TenancyFixtures.savedPerson("MidRefund");
+        final String orgId = FakeData.CFPW_ORG_ID;      // CFPW's trips take a payment in the app
+        final Trip due = trip(orgId, 40, buyer);
+        row(buyer.getId(), due, -200f, 10);
+        final Transaction billed = storeRow(buyer.getId(), orgId, -50f, 2);
+        final List<Person.Id> subject = List.of(buyer.getId());
+
+        // The organization is owed (trip $200 + store $50): the trip offers a payment, the store group never.
+        Statement statement = as(buyer).statement(subject, orgId);
+        TripGroup store = statement.trips().get(1);
+        Assert.assertTrue(store.store());
+        Assert.assertEquals(store.balanceCents(), -5000L);
+        Assert.assertFalse(store.payableInApp());
+        Assert.assertFalse(store.payOffered());
+        Assert.assertFalse(store.coveredByCredit());
+        Assert.assertTrue(statement.trips().get(0).payableInApp(), "the trip beside it is payable as ever");
+        Assert.assertTrue(statement.trips().get(0).payOffered());
+        Assert.assertEquals(store.rows().get(0).storeOrderId(), billed.getStoreOrderId());
+
+        // A credit elsewhere covers the trip's shortfall; the store group is still not "covered".
+        final Trip overpaid = trip(orgId, -60, buyer);
+        row(buyer.getId(), overpaid, 400f, 70);
+        statement = as(buyer).statement(subject, orgId);
+        Assert.assertEquals(statement.state(), State.CREDIT);
+        store = statement.trips().stream().filter(TripGroup::store).findFirst().orElseThrow();
+        Assert.assertFalse(store.coveredByCredit());
+        Assert.assertFalse(store.payOffered());
+        Assert.assertTrue(statement.trips().get(0).coveredByCredit(), "the due trip is covered, as before the store");
+        Assert.assertEquals(statement.trips().stream().map(TripGroup::key).toList(),
+                List.of(due.getId(), overpaid.getId(), TripGroup.STORE_KEY));
+    }
+
+    /**
+     * Who sees a store group is who sees the organization's statement, by the rules that were there: the buyer,
+     * whoever acts for them, a site administrator, and the organization's own staff with money reach. On a site
+     * that does not reach the organization it does not exist, for anyone.
+     */
+    @Test
+    public void aStoreGroupIsShownOnlyWhereAndToWhomTheOrganizationsStatementIs() {
+        final Person buyer = TenancyFixtures.savedPerson("Buyer");
+        final Person manager = Person.builder().first("Parent").last("T" + TenancyFixtures.unique())
+                .email("tf.storeparent." + TenancyFixtures.unique() + "@example.com").build();
+        manager.setManagedUsers(List.of(buyer.getId()));
+        TenancyFixtures.saved(manager);
+        final Person staff = TenancyFixtures.savedPerson("StoreStaff");
+        final Person finance = TenancyFixtures.savedPerson("StoreFinance");
+        final Person neighbor = TenancyFixtures.savedPerson("NeighborAdmin");
+        final Person bystander = TenancyFixtures.savedPerson("Member");
+        final Organization seller = TenancyFixtures.org("Seller", staff, finance, bystander);
+        final Organization other = TenancyFixtures.orgWithAdmin(neighbor);
+        TenancyFixtures.makeOrgAdmin(seller, staff);
+        grantViewFinances(seller, finance);
+        final String sellerId = seller.getId().getValue();
+        // The buyer is NOT a member of the seller: buying joins nobody, and their own statement is theirs anyway.
+        final Transaction paid = storeRow(buyer.getId(), sellerId, 30f, 2);
+        final Transaction billed = storeRow(buyer.getId(), sellerId, -30f, 1);
+        final List<Person.Id> subject = List.of(buyer.getId());
+
+        for (final LedgerCommands viewer : List.of(as(buyer), as(manager), asSiteAdmin(), as(staff), as(finance))) {
+            final Statement statement = viewer.statement(subject, sellerId);
+            Assert.assertEquals(statement.orgName(), seller.getName());
+            Assert.assertEquals(statement.trips().size(), 1);
+            Assert.assertTrue(statement.trips().get(0).store());
+            Assert.assertEquals(txIds(statement), List.of(paid.getTxId(), billed.getTxId()));
+            Assert.assertEquals(statement.state(), State.PAID_UP);
+        }
+        for (final LedgerCommands viewer : List.of(as(neighbor), as(bystander),
+                new LedgerCommands(() -> Caller.of(null)))) {
+            Assert.assertEquals(viewer.statement(subject, sellerId), Statement.none(),
+                    "another organization's admin, a plain member and nobody at all see no such statement");
+            Assert.assertEquals(viewer.orgBalances(subject), List.of());
+        }
+        Assert.assertEquals(as(neighbor).statement(subject, other.getId().getValue()).rowCount(), 0,
+                "their own organization's statement for this person holds nothing of the seller's");
+
+        // The site gate: CFPW's store rows are on the shared host and not on Acme's.
+        final Person cfpwBuyer = TenancyFixtures.savedPerson("SharedHost");
+        final Transaction onShared = storeRow(cfpwBuyer.getId(), FakeData.CFPW_ORG_ID, 12f, 1);
+        final List<Person.Id> cfpwSubject = List.of(cfpwBuyer.getId());
+        final LedgerCommands own = as(cfpwBuyer);
+        Assert.assertEquals(txIds(onSite(SHARED, () -> own.statement(cfpwSubject, FakeData.CFPW_ORG_ID))),
+                List.of(onShared.getTxId()));
+        Assert.assertEquals(onSite(ACME_SITE, () -> own.statement(cfpwSubject, FakeData.CFPW_ORG_ID)),
+                Statement.none(), "another tenant's host lists none of it, the buyer's own visit included");
+        Assert.assertEquals(onSite(ACME_SITE, () -> own.orgBalances(cfpwSubject)), List.of());
+        Assert.assertEquals(onSite(ACME_SITE, () -> asSiteAdmin().statement(cfpwSubject, FakeData.CFPW_ORG_ID)),
+                Statement.none());
+        for (final SiteContext site : List.of(ACME_SITE, SHARED)) {
+            final List<Transaction> reach = onSite(site, () -> txs.getTransactions(cfpwBuyer.getId()));
+            final double orgBlind = onSite(site, () -> txs.getBalance(cfpwBuyer.getId()));
+            onSite(site, () -> addsUp(own, cfpwBuyer.getId(), reach, orgBlind));
+        }
+    }
+
+    /** A stray binding never moves a store row onto a trip: the mark decides, before any binding is read. */
+    @Test
+    public void aStoreRowStaysInTheStoreGroupEvenIfSomethingBoundItToATrip() {
+        final Person buyer = TenancyFixtures.savedPerson("Bound");
+        final Organization org = TenancyFixtures.org("Bound", buyer);
+        final Trip someTrip = trip(org, 20, buyer);
+        final Transaction marked = storeRow(buyer.getId(), org.getId().getValue(), -15f, 1);
+        Assert.assertTrue(DAO.getInstance().saveBinding(key(marked), BindingType.TRANSACTION, someTrip.getId(),
+                BindingType.TRIP, true));
+
+        final Statement statement = as(buyer).statement(List.of(buyer.getId()), org.getId().getValue());
+
+        Assert.assertEquals(statement.trips().size(), 1);
+        Assert.assertTrue(statement.trips().get(0).store());
+        Assert.assertNull(statement.trips().get(0).rows().get(0).tripId());
+        Assert.assertFalse(LedgerStatements.isStoreRow(null));
+        final Transaction blankMark = new Transaction(buyer.getId(), null, null);
+        blankMark.setStoreOrderId(" ");
+        Assert.assertFalse(LedgerStatements.isStoreRow(blankMark), "a blank mark is no mark");
     }
 
     /**

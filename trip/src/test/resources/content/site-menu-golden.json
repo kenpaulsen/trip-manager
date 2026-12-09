@@ -10,6 +10,8 @@
     }, {
       "name" : "@trips"
     }, {
+      "name" : "@store"
+    }, {
       "name" : "@admin"
     }, {
       "name" : "@help"
@@ -30,6 +32,9 @@
       "name" : "@trips",
       "placement" : "HIDDEN"
     }, {
+      "name" : "@store",
+      "placement" : "HIDDEN"
+    }, {
       "name" : "@admin",
       "placement" : "HIDDEN"
     }, {
@@ -45,9 +50,9 @@
       "parent" : "@help"
     } ],
     "newRowIndex" : {
-      "" : 5,
-      "@about" : 5,
-      "@help" : 5
+      "" : 6,
+      "@about" : 6,
+      "@help" : 6
     }
   }, {
     "name" : "a list from before the tree",
@@ -81,6 +86,8 @@
       "name" : "@about"
     }, {
       "name" : "@trips"
+    }, {
+      "name" : "@store"
     }, {
       "name" : "@admin"
     }, {
@@ -128,6 +135,9 @@
       "name" : "@trips",
       "placement" : "HIDDEN"
     }, {
+      "name" : "@store",
+      "placement" : "HIDDEN"
+    }, {
       "name" : "@admin",
       "placement" : "HIDDEN"
     }, {
@@ -169,9 +179,9 @@
       "parent" : "@help"
     } ],
     "newRowIndex" : {
-      "" : 9,
-      "@about" : 9,
-      "@help" : 9
+      "" : 10,
+      "@about" : 10,
+      "@help" : 10
     }
   }, {
     "name" : "a tree as stored",
@@ -265,6 +275,8 @@
       "placement" : "HIDDEN",
       "hidden" : true
     }, {
+      "name" : "@store"
+    }, {
       "name" : "@admin",
       "placement" : "HIDDEN"
     }, {
@@ -320,6 +332,9 @@
       "placement" : "HIDDEN",
       "hidden" : true
     }, {
+      "name" : "@store",
+      "placement" : "HIDDEN"
+    }, {
       "name" : "@admin",
       "placement" : "HIDDEN"
     }, {
@@ -341,10 +356,10 @@
       "parent" : "@help"
     } ],
     "newRowIndex" : {
-      "" : 10,
-      "@about" : 10,
-      "menu.0a1b2c3d" : 10,
-      "@help" : 10
+      "" : 11,
+      "@about" : 11,
+      "menu.0a1b2c3d" : 11,
+      "@help" : 11
     }
   }, {
     "name" : "a tree with rows added the old way and built-ins moved",
@@ -405,6 +420,8 @@
     }, {
       "name" : "@trips"
     }, {
+      "name" : "@store"
+    }, {
       "name" : "@admin"
     }, {
       "name" : "about",
@@ -460,6 +477,9 @@
       "name" : "@trips",
       "placement" : "HIDDEN"
     }, {
+      "name" : "@store",
+      "placement" : "HIDDEN"
+    }, {
       "name" : "@admin",
       "placement" : "HIDDEN"
     }, {
@@ -493,9 +513,9 @@
       "parent" : "@help"
     } ],
     "newRowIndex" : {
-      "" : 12,
-      "@help" : 12,
-      "@about" : 12
+      "" : 13,
+      "@help" : 13,
+      "@about" : 13
     }
   }, {
     "name" : "three levels, and a sub-menu",
@@ -548,6 +568,8 @@
     }, {
       "name" : "@trips"
     }, {
+      "name" : "@store"
+    }, {
       "name" : "@admin"
     }, {
       "name" : "@help"
@@ -591,6 +613,9 @@
       "placement" : "HIDDEN"
     }, {
       "name" : "@trips",
+      "placement" : "HIDDEN"
+    }, {
+      "name" : "@store",
       "placement" : "HIDDEN"
     }, {
       "name" : "@admin",
@@ -638,12 +663,12 @@
       "parent" : "@help"
     } ],
     "newRowIndex" : {
-      "" : 10,
-      "@about" : 10,
-      "@help" : 10,
-      "menu.11111111" : 10,
-      "menu.22222222" : 10,
-      "menu.33333333" : 10
+      "" : 11,
+      "@about" : 11,
+      "@help" : 11,
+      "menu.11111111" : 11,
+      "menu.22222222" : 11,
+      "menu.33333333" : 11
     }
   }, {
     "name" : "a malformed list is repaired",
@@ -731,6 +756,8 @@
     }, {
       "name" : "@trips"
     }, {
+      "name" : "@store"
+    }, {
       "name" : "@admin"
     }, {
       "name" : "@help"
@@ -817,6 +844,9 @@
       "name" : "@trips",
       "placement" : "HIDDEN"
     }, {
+      "name" : "@store",
+      "placement" : "HIDDEN"
+    }, {
       "name" : "@admin",
       "placement" : "HIDDEN"
     }, {
@@ -902,14 +932,14 @@
       "parent" : "@help"
     } ],
     "newRowIndex" : {
-      "" : 19,
-      "@about" : 19,
-      "@help" : 5,
-      "menu.aaaaaaaa" : 19,
-      "menu.bbbbbbbb" : 19,
-      "menu.cccccccc" : 19,
-      "menu.dddddddd" : 19,
-      "menu.eeeeeeee" : 19
+      "" : 20,
+      "@about" : 20,
+      "@help" : 6,
+      "menu.aaaaaaaa" : 20,
+      "menu.bbbbbbbb" : 20,
+      "menu.cccccccc" : 20,
+      "menu.dddddddd" : 20,
+      "menu.eeeeeeee" : 20
     }
   }, {
     "name" : "rows listed before the menus that hold them",
@@ -961,6 +991,8 @@
       "name" : "@about"
     }, {
       "name" : "@trips"
+    }, {
+      "name" : "@store"
     }, {
       "name" : "@admin"
     }, {
@@ -1017,6 +1049,9 @@
       "name" : "@trips",
       "placement" : "HIDDEN"
     }, {
+      "name" : "@store",
+      "placement" : "HIDDEN"
+    }, {
       "name" : "@admin",
       "placement" : "HIDDEN"
     }, {
@@ -1071,12 +1106,12 @@
       "parent" : "@help"
     } ],
     "newRowIndex" : {
-      "" : 14,
-      "@about" : 14,
-      "@help" : 14,
-      "menu.cccc0003" : 14,
-      "menu.cccc0002" : 14,
-      "menu.cccc0001" : 14
+      "" : 15,
+      "@about" : 15,
+      "@help" : 15,
+      "menu.cccc0003" : 15,
+      "menu.cccc0002" : 15,
+      "menu.cccc0001" : 15
     }
   } ]
 }

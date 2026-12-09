@@ -12,14 +12,16 @@ import org.paulsens.trip.cache.CacheKeys;
 import org.paulsens.trip.cache.WindowCounter;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.model.SettingDef;
 
 /**
- * The fixed-window limit on the endpoints that answer anyone, counted per client address: Discover has no
- * account to count against, so the address is all there is. On the {@code ChatRateLimiter} pattern, and for its
- * reasons: <b>this class holds no per-client state</b> (the counter lives in the shared cache with the window
- * length in its key, so it is right across servers and survives this object, which is built per request), and a
- * limit <b>fails open</b>: when the cache cannot count, requests are served and a per-server fallback keeps a
- * ceiling, because failing closed would take a public list down over a cache blip.
+ * The fixed-window limit on the endpoints that answer anyone (Discover, and one organization's storefront),
+ * counted per client address: there is no account to count against, so the address is all there is. On the
+ * {@code ChatRateLimiter} pattern, and for its reasons: <b>this class holds no per-client state</b> (the counter
+ * lives in the shared cache with the window length in its key, so it is right across servers and survives this
+ * object, which is built per request), and a limit <b>fails open</b>: when the cache cannot count, requests are
+ * served and a per-server fallback keeps a ceiling, because failing closed would take a public list down over a
+ * cache blip.
  *
  * <p>The address is {@code getRemoteAddr()}, which the container's {@code RemoteIpValve} has already replaced
  * with the client's own (the load balancer's {@code X-Forwarded-For}); the header is never read here, since a
@@ -31,8 +33,10 @@ import org.paulsens.trip.dynamo.DAO;
 @Slf4j
 public class PublicRateLimiter {
 
-    /** The one public surface counted today; a second would count separately under its own name. */
+    /** Discover's count. Each public surface counts separately under its own name, with its own settings. */
     static final String DISCOVER = "discover";
+    /** The anonymous storefront's count ({@code StorefrontResource}, docs/store.md). */
+    static final String STOREFRONT = "storefront";
 
     /** The fallback forgets everything at this size: a ceiling on memory, since its keys are caller-chosen. */
     static final int FALLBACK_MAX_KEYS = 10_000;
@@ -45,6 +49,10 @@ public class PublicRateLimiter {
 
     private final CacheClient cacheClient;
     private final ConfigCommands config;
+    /** Which surface this instance counts, and the two settings that bound it. */
+    private final String surface;
+    private final SettingDef limitSetting;
+    private final SettingDef windowSetting;
     /** Set only by the test constructor; null reads the settings on each check, so a change needs no restart. */
     private final Integer fixedLimit;
     private final Integer fixedWindowSeconds;
@@ -53,19 +61,35 @@ public class PublicRateLimiter {
     public record Decision(boolean allowed, int retryAfterSeconds) {
     }
 
+    /** Discover's limiter. */
     public PublicRateLimiter() {
-        this(DAO.getInstance().getCacheClient(), new ConfigCommands(), null, null);
+        this(DAO.getInstance().getCacheClient(), new ConfigCommands(), DISCOVER, KnownSettings.DISCOVER_RATE_LIMIT,
+                KnownSettings.DISCOVER_RATE_WINDOW_SECONDS, null, null);
+    }
+
+    /**
+     * The anonymous storefront's limiter: its own count (a visitor browsing a store does not use up their
+     * Discover allowance, nor the other way round) under its own two settings.
+     */
+    public static PublicRateLimiter forStorefront() {
+        return new PublicRateLimiter(DAO.getInstance().getCacheClient(), new ConfigCommands(), STOREFRONT,
+                KnownSettings.STORE_RATE_LIMIT, KnownSettings.STORE_RATE_WINDOW_SECONDS, null, null);
     }
 
     /** Test constructor: pins the limit and window so a case does not depend on the config table. */
     PublicRateLimiter(final CacheClient cacheClient, final int limit, final int windowSeconds) {
-        this(cacheClient, new ConfigCommands(), Math.max(1, limit), Math.max(1, windowSeconds));
+        this(cacheClient, new ConfigCommands(), DISCOVER, KnownSettings.DISCOVER_RATE_LIMIT,
+                KnownSettings.DISCOVER_RATE_WINDOW_SECONDS, Math.max(1, limit), Math.max(1, windowSeconds));
     }
 
-    private PublicRateLimiter(final CacheClient cacheClient, final ConfigCommands config, final Integer fixedLimit,
+    private PublicRateLimiter(final CacheClient cacheClient, final ConfigCommands config, final String surface,
+            final SettingDef limitSetting, final SettingDef windowSetting, final Integer fixedLimit,
             final Integer fixedWindowSeconds) {
         this.cacheClient = cacheClient;
         this.config = config;
+        this.surface = surface;
+        this.limitSetting = limitSetting;
+        this.windowSetting = windowSetting;
         this.fixedLimit = fixedLimit;
         this.fixedWindowSeconds = fixedWindowSeconds;
     }
@@ -75,18 +99,18 @@ public class PublicRateLimiter {
         COUNTER.clearForTest();
     }
 
-    /** Counts one Discover request from {@code remoteAddr} and says whether it may be served. */
+    /** Counts one request to this limiter's surface from {@code remoteAddr} and says whether it may be served. */
     public Decision check(final String remoteAddr, final Instant now) {
         final int window = windowSeconds();
         final long epochSec = now.getEpochSecond();
-        final long count = count(CacheKeys.publicRateLimitKey(DISCOVER, clientKey(remoteAddr), window, epochSec),
+        final long count = count(CacheKeys.publicRateLimitKey(surface, clientKey(remoteAddr), window, epochSec),
                 window);
         if (count <= limit()) {
             return new Decision(true, 0);
         }
         // Cheap stdout marker for ad-hoc log searches; deliberately no audit row: an anonymous script hammering a
         // public URL must not be able to write to an append-only trail.
-        log.info("PUBLIC-RATE-LIMIT surface={} client={}", DISCOVER, clientKey(remoteAddr));
+        log.info("PUBLIC-RATE-LIMIT surface={} client={}", surface, clientKey(remoteAddr));
         return new Decision(false, (int) Math.max(1L, window - (epochSec % window)));
     }
 
@@ -115,12 +139,12 @@ public class PublicRateLimiter {
 
     private int limit() {
         return fixedLimit != null ? fixedLimit
-                : config.getInt(KnownSettings.DISCOVER_RATE_LIMIT, 1, Integer.MAX_VALUE);
+                : config.getInt(limitSetting, 1, Integer.MAX_VALUE);
     }
 
     private int windowSeconds() {
         return fixedWindowSeconds != null ? fixedWindowSeconds
-                : config.getInt(KnownSettings.DISCOVER_RATE_WINDOW_SECONDS, 1, Integer.MAX_VALUE);
+                : config.getInt(windowSetting, 1, Integer.MAX_VALUE);
     }
 
     private long count(final String key, final int windowSeconds) {

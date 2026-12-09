@@ -263,6 +263,39 @@ public class PrivilegeCommandsTest {
         assertEquals(PrivilegeCommands.ACCOMMODATION_ADMIN, "accommodationAdmin", "the stored base name is unchanged");
     }
 
+    /**
+     * The Store's two privileges (docs/store.md, "Access"): org-scoped, so the hub and the People page pick them
+     * up like any other; and opt-in, the one list that keeps them out of every allow-list.
+     */
+    @Test
+    public void theStoresPrivilegesAreOrgScopedOptInAndNowhereElse() {
+        final List<String> store = List.of(PrivilegeCommands.STORE_ADMIN, PrivilegeCommands.STORE_ITEMS);
+        assertEquals(store, List.of("storeAdmin", "storeItems"), "the stored base names");
+        assertEquals(PrivilegeCommands.OPT_IN_BASES, store, "the opt-in bases are exactly these two, in this order");
+        assertEquals(PrivilegeCommands.ORG_SCOPED_BASES.subList(PrivilegeCommands.ORG_SCOPED_BASES.size() - 2,
+                PrivilegeCommands.ORG_SCOPED_BASES.size()), store, "the last two org-scoped bases");
+        assertTrue(PrivilegeCommands.ORG_HUB_BASES.containsAll(store), "a store grant opens the org dashboard");
+        assertTrue(privCmds.knownBases("ORG").containsAll(store), "the org privilege editor names them");
+        for (final String base : store) {
+            assertTrue(org.paulsens.trip.model.Organization.isOptInBase(base), "the model's mapping is the source");
+            for (final String kind : List.of("GLOBAL", "TRIP", "ACCOMMODATION")) {
+                assertFalse(privCmds.knownBases(kind).contains(base), base + " is offered for " + kind);
+            }
+            assertFalse(PrivilegeCommands.TRIP_SCOPED_BASES.contains(base));
+            assertFalse(PrivilegeCommands.ORG_EDITOR_BASES.contains(base), "a store grant edits no site");
+        }
+        for (final String base : PrivilegeCommands.ORG_SCOPED_BASES) {
+            assertEquals(PrivilegeCommands.OPT_IN_BASES.contains(base), store.contains(base),
+                    base + ": no other org base is opt-in");
+        }
+        assertEquals(privCmds.baseDescription(PrivilegeCommands.STORE_ADMIN),
+                "Run the organization's store: settings, tax, policies, orders, reports and products");
+        assertEquals(privCmds.baseDescription(PrivilegeCommands.STORE_ITEMS),
+                "Manage the store's products and their pictures");
+        assertEquals(PrivilegeCommands.canonicalDescription(" storeItems "),
+                privCmds.baseDescription(PrivilegeCommands.STORE_ITEMS), "trimmed, with or without an instance");
+    }
+
     private Privilege getTestPriv() {
         return new Privilege(RandomData.genAlpha(8), RandomData.genAlpha(18), List.of(hasAccess1, hasAccess2));
     }

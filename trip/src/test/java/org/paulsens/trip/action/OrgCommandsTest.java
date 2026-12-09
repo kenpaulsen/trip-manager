@@ -994,6 +994,15 @@ public class OrgCommandsTest {
 
     // ------------------------------------------------------------------ org-scoped privileges
 
+    /**
+     * The org-scoped bases an allow-list decides: every one but the Store's two. Those are opt-in (owner,
+     * 2026-12-09): no allow-list names them, a never-set one included, and an organization may grant them only
+     * once a site administrator turned its store on ({@code OrgStorePrivilegesTest} holds that side).
+     */
+    private static final List<String> ALLOW_LIST_ORG_BASES = PrivilegeCommands.ORG_SCOPED_BASES.stream()
+            .filter(base -> !List.of(PrivilegeCommands.STORE_ADMIN, PrivilegeCommands.STORE_ITEMS).contains(base))
+            .toList();
+
     @Test
     public void thePrivilegesTabListsEveryOrgBaseWithItsHolders() throws IOException {
         final Person orgAdmin = savedPerson();
@@ -1004,8 +1013,10 @@ public class OrgCommandsTest {
         assertTrue(realPrivs(orgAdmin).grantOrgPrivilege(orgId, member.getId(), PrivilegeCommands.PEOPLE_ADMIN));
 
         final List<OrgCommands.OrgPrivilegeRow> rows = realPrivs(orgAdmin).orgPrivilegeRows(orgId);
-        assertEquals(rows.stream().map(OrgCommands.OrgPrivilegeRow::base).toList(),
-                PrivilegeCommands.ORG_SCOPED_BASES, "every org base, in order, held or not");
+        assertEquals(rows.stream().map(OrgCommands.OrgPrivilegeRow::base).toList(), ALLOW_LIST_ORG_BASES,
+                "every org base, in order, held or not; the Store's two only where the store is turned on");
+        assertEquals(ALLOW_LIST_ORG_BASES.size(), PrivilegeCommands.ORG_SCOPED_BASES.size() - 2,
+                "and exactly those two are left out");
         final OrgCommands.OrgPrivilegeRow peopleAdmin = rows.get(0);
         assertEquals(peopleAdmin.name(), "People Admin");
         assertFalse(peopleAdmin.description().isBlank());
@@ -1085,8 +1096,8 @@ public class OrgCommandsTest {
         final OrgCommands cmds = realPrivs(orgAdmin);
 
         assertEquals(cmds.heldOrgPrivs(orgId, member.getId()), List.of(), "nothing held yet");
-        assertEquals(cmds.addableOrgPrivs(orgId, member.getId()).size(),
-                PrivilegeCommands.ORG_SCOPED_BASES.size(), "null allow-list: everything addable");
+        assertEquals(cmds.addableOrgPrivs(orgId, member.getId()).stream().map(def -> def.get("base")).toList(),
+                ALLOW_LIST_ORG_BASES, "null allow-list: everything addable, but never the Store's opt-in privileges");
 
         assertTrue(cmds.grantOrgPrivilege(orgId, member.getId(), PrivilegeCommands.ADD_TRIP));
         final List<java.util.Map<String, String>> held = cmds.heldOrgPrivs(orgId, member.getId());
@@ -1215,8 +1226,8 @@ public class OrgCommandsTest {
         final String orgId = acme.getId().getValue();
         final OrgCommands cmds = realPrivs(orgAdmin);
 
-        assertEquals(cmds.grantableOrgPrivileges(orgId), PrivilegeCommands.ORG_SCOPED_BASES,
-                "Never-restricted means every org base");
+        assertEquals(cmds.grantableOrgPrivileges(orgId), ALLOW_LIST_ORG_BASES,
+                "Never-restricted means every org base an allow-list decides: the Store's two are opt-in");
         assertTrue(admin().setGrantablePrivileges(orgId,
                 List.of(PrivilegeCommands.TRIP_MGR, PrivilegeCommands.ADD_TRIP)));
         assertEquals(cmds.grantableOrgPrivileges(orgId), List.of(PrivilegeCommands.ADD_TRIP));
@@ -1231,7 +1242,8 @@ public class OrgCommandsTest {
         assertEquals(admin().grantableTripBases(trip), PrivilegeCommands.TRIP_SCOPED_BASES,
                 "Site admins are unfiltered");
         assertEquals(cmds.allGrantableBases().size(),
-                PrivilegeCommands.TRIP_SCOPED_BASES.size() + PrivilegeCommands.ORG_SCOPED_BASES.size());
+                PrivilegeCommands.TRIP_SCOPED_BASES.size() + ALLOW_LIST_ORG_BASES.size(),
+                "the allow-list checkboxes: every trip role and every org base but the opt-in ones");
         assertEquals(cmds.tripRoleDefs(trip), List.of(java.util.Map.of("name", "Editor Admin",
                         "desc", trip.getTitle() + " - Editor Admin", "base", PrivilegeCommands.TRIP_MGR)),
                 "Role defs mirror the allow-list filter with the editor's display names");
@@ -1264,8 +1276,8 @@ public class OrgCommandsTest {
     @Test
     @SuppressWarnings("deprecation")
     public void theRetiredLodgingManagerIsNoTripRole() {
-        assertEquals(OrgCommands.tripRoleName(PrivilegeCommands.LODGING_MANAGER), null);
-        assertEquals(OrgCommands.tripRoleName(PrivilegeCommands.REGISTRATION_ADMIN), "Registration Admin");
+        assertEquals(OrgPrivNames.tripRoleName(PrivilegeCommands.LODGING_MANAGER), null);
+        assertEquals(OrgPrivNames.tripRoleName(PrivilegeCommands.REGISTRATION_ADMIN), "Registration Admin");
         assertFalse(admin().allTripRoleBases().contains(PrivilegeCommands.LODGING_MANAGER));
         assertFalse(admin().allGrantableBases().contains(PrivilegeCommands.LODGING_MANAGER));
     }

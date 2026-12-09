@@ -50,6 +50,22 @@ public final class ReaderLanguage {
     }
 
     /**
+     * The language for {@code person} about something of {@code org} that is on no trip (a store order's
+     * confirmation, docs/store.md): their saved choice where that organization's site offers it, else the
+     * language its site lists first. {@link #of(Person, Trip)} with no trip would read the SHARED site's
+     * languages, which are not the selling organization's.
+     */
+    public static Locale ofCustomer(final Person person, final Organization org) {
+        final List<Language> offered = offeredBy(org);
+        if (offered.size() == 1) {
+            return offered.get(0).getLocale();
+        }
+        final List<String> wishes = new ArrayList<>();
+        wishes.add(person == null ? null : person.getLanguage());
+        return LanguageChooser.choose(offered, wishes).getLocale();
+    }
+
+    /**
      * The language for someone with no account yet (an invitation to an organization): nobody's choice to honor,
      * so the language the organization's site lists first.
      */

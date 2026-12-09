@@ -41,6 +41,8 @@ public final class AuditEventBuilder {
     public static final String TARGET_RESERVATION = "reservation";
     public static final String TARGET_RATE_PLAN = "ratePlan";
     public static final String TARGET_WAIVER = "waiver";
+    /** An organization's store; the id says what of it: {@code settings}, {@code product:{id}}, {@code order:{id}}. */
+    public static final String TARGET_STORE = "store";
 
     private final AuditAction action;
     private final AuditOutcome outcome;

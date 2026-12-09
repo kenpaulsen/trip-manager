@@ -30,7 +30,8 @@ public class ApiSurfaceTest {
             MediaResource.class, OrgWaiversResource.class,
             PasskeyResource.class, PaymentsResource.class, PeopleResource.class, PrivilegesResource.class,
             PushResource.class,
-            RegistrationsResource.class, StripeWebhookResource.class, TodosResource.class,
+            RegistrationsResource.class, StorefrontResource.class, StoreResource.class,
+            StripeWebhookResource.class, TodosResource.class,
             TransactionsResource.class, TripsResource.class, TripWaiversResource.class);
 
     @Test
@@ -66,11 +67,14 @@ public class ApiSurfaceTest {
         // deliberate exceptions, because ways IN have to work without a session; they bind per-method instead.
         for (final Class<?> resource : RESOURCES) {
             if (resource == AuthResource.class || resource == PasskeyResource.class
-                    || resource == StripeWebhookResource.class || resource == DiscoverResource.class) {
+                    || resource == StripeWebhookResource.class || resource == DiscoverResource.class
+                    || resource == StorefrontResource.class) {
                 // The webhook's caller is Stripe's server: no session exists; its authority is the HMAC
                 // signature over the body, verified against the config's stored secret (see the class).
                 // Discover is open ON PURPOSE (medjugorje#155): it answers callers with no account, with a
                 // public shape only; theDiscoverResourceIsOpenAndReadOnly pins what "open" may mean there.
+                // The storefront is open on purpose too (docs/store.md): one organization's public catalog,
+                // GET only, in allow-list shapes (docs/discover-tenancy-review.md, "Storefront").
                 continue;
             }
             Assert.assertNotNull(resource.getAnnotation(TripApi.class),

@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.stream.Stream;
 import org.paulsens.trip.action.LedgerStatements;
 import org.paulsens.trip.action.TripLedgerTotals;
 import org.paulsens.trip.action.TripLedgerTotals.Bucket;
@@ -361,6 +362,61 @@ public class LedgerBindingTest {
         assertEquals(totals.cents(Bucket.USER), 0);
         assertEquals(totals.rows(), 3, "a row without an amount is listed all the same");
         assertEquals(snapshot.unboundLive(), List.of());
+    }
+
+    /**
+     * A store order's rows are on no trip BY DESIGN (docs/store.md): the migration that hunts legacy trip-less
+     * rows never offers one a trip, alone or as a member of a group, and never counts one as "bound to no trip".
+     * They are still rows: hashed, and in the balance.
+     */
+    @Test
+    public void aStoreOrdersRowsAreNeverOfferedATripAndNeverCountedAsUnbound() {
+        final String ann = ledger.person("Ann", "Alpha");
+        final String bob = ledger.person("Bob", "Alpha");
+        final String trip = ledger.endedTrip("The trip", ann, bob);
+        final String legacy = ledger.row(ann, 100, EARLY_2024);
+        final String paid = storeRow(ledger.row(ann, 126.60, EARLY_2024));
+        final String billed = storeRow(ledger.row(ann, -126.60, EARLY_2024));
+        // A group one of whose rows carries the store's mark: the other member's row is planned without it.
+        final String group = uuid();
+        final String annShare = storeRow(ledger.groupRow(ann, Transaction.Type.Shared, group, 40, EARLY_2024,
+                List.of(ann, bob)));
+        final String bobShare = ledger.groupRow(bob, Transaction.Type.Shared, group, 40, EARLY_2024,
+                List.of(ann, bob));
+
+        final LedgerBindingPlan plan = plan();
+
+        assertEquals(bindOf(plan, legacy).tripId(), trip, "the legacy row beside them is planned as ever");
+        assertEquals(bindOf(plan, bobShare).tripId(), trip);
+        for (final String key : List.of(paid, billed, annShare)) {
+            assertNull(bindOf(plan, key), "never bound");
+            assertNull(openOf(plan, key), "and never put to the owner as an open question");
+            assertTrue(ledger.data().row(key).storeRow());
+            assertFalse(ledger.data().row(key).awaitsTrip(ledger.data()));
+        }
+        assertFalse(ledger.data().row(legacy).storeRow());
+        assertTrue(ledger.data().row(legacy).awaitsTrip(ledger.data()));
+
+        final LedgerSnapshot snapshot = LedgerSnapshot.of(ledger.data(), TODAY);
+        assertEquals(snapshot.unboundLive(), Stream.of(legacy, bobShare).sorted().toList());
+        assertTrue(snapshot.liveHashes().keySet().containsAll(Set.of(paid, billed, annShare)));
+        assertEquals(snapshot.balance().get(ann), 120d, 1e-4, "100 + 126.60 - 126.60 + her half of the 40");
+        assertEquals(snapshot.balanceByOrg().get(ann).get(ORG), 120d, 1e-4);
+
+        // A deleted store row is not waiting for a trip either, and a legacy row stops waiting once bound.
+        final Transaction gone = ledger.tx(billed);
+        gone.delete();
+        ledger.put(gone);
+        ledger.bind(legacy, trip);
+        assertFalse(ledger.data().row(billed).awaitsTrip(ledger.data()));
+        assertFalse(ledger.data().row(legacy).awaitsTrip(ledger.data()));
+    }
+
+    /** Marks a stored row as a store order's; answers its key. */
+    private String storeRow(final String key) {
+        final Transaction tx = ledger.tx(key);
+        tx.setStoreOrderId("20240201120000-" + tx.getTxId());
+        return ledger.put(tx);
     }
 
     // ------------------------------------------------------------------ the applier

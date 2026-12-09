@@ -103,7 +103,23 @@ Stop using, Delete, the "Classes on this page" report and the CodeMirror complet
 `web/StylesheetServlet`; see `docs/conference.md` "Look and feel"), `pageStyles` (PageStylesheets -- which
 stylesheet each content page links and who owns the choice: the trip, the organization row, or the shared
 `site.pageStylesheets` setting; the head link of every content page; see `docs/content-templates.md`, "A page's own
-stylesheet"), `deploy`, `json`, `tripUtil`.
+stylesheet"), the Store's beans (`docs/store.md`, required before touching any of them; every one answers for ONE
+organization): `storeAccess` (StoreAccess -- the store's gates: available, open, `canManageStore`, `canManageItems`;
+the site administrator's opt-in switch `setStoreAvailable`; `orgIdFor`, THE organization of a store page, and
+`viewer`, the caller as that organization's products see them), `store` (StoreCatalog -- the storefront's reads: the
+catalog, one product, variants and option pills, badges and order windows, the seller's identity, the published
+policies, every store URL), `storeCart` (StoreCartCommands -- the cart cookie's commands and the quote; `priced` is
+THE pricing rule and the only caller of `store/StoreQuotes.quote`), `storeCheckout` (StoreCheckoutCommands -- starts
+an order's payment on the payment pipeline and is the return page's completion and cancel doors), `storeOrders`
+(StoreOrders -- a buyer's orders, one order, the staff's recorded refund, and the payment pipeline's hooks that write
+the order, its ledger rows and its refund arithmetic), `storeSettings` (StoreSettingsCommands -- the open switch and
+why a store cannot open, the general form, pickup locations and their tax rates, the two store policies),
+`storeProducts` (StoreProductCommands -- the product editor on a heap draft, `StoreProductDrafts`, with the variant
+grid, `StoreVariantGrid`), `storePictures` (StorePictureCommands -- a product's square pictures) and
+`storePhotoUpload` (StorePictureUploadBean -- their upload through the shared crop dialog), `storeOrderAdmin`
+(StoreOrderAdminCommands -- the staff's order list, search, pickup list and the ready / picked-up steps),
+`storeReports` (StoreReportCommands -- the period reports, the CSV files and the QuickBooks journal over the pure
+`store/StoreReports`), `deploy`, `json`, `tripUtil`.
 
 Rules for these beans: `CLAUDE.md` ("Rules that apply everywhere") and `.claude/rules/page-state.md`.
 

@@ -161,6 +161,43 @@ public final class StarterTranslations {
                     <p style="font-size:0.85em;color:#666;">{{orgName}} &middot; referenca {{captureId}}
                     &middot; {{paymentDate}}</p>
                     """),
+            // ---------------------------------------------------------------- store-order-confirmation
+            new Version(StarterTemplates.STORE_ORDER_CONFIRMATION_ID, Language.Spanish,
+                    "Pedido {{orderNumber}} confirmado - {{orgName}}",
+                    """
+                    <p>Hola, {{buyerName}}:</p>
+                    <p>Gracias por tu pedido a <b>{{orgName}}</b>. Tu número de pedido es
+                    <b>{{orderNumber}}</b>.</p>
+                    {{itemsBlock}}
+                    <p>Subtotal: {{subtotal}}</p>
+                    {{taxLine}}
+                    <p>Total pagado: <b>{{totalPaid}}</b> ({{paymentMethod}})</p>
+                    <p><b>Recogida</b></p>
+                    {{pickupBlock}}
+                    <p><a href="{{orderUrl}}">Ver tu pedido</a> &middot;
+                    <a href="{{policyUrl}}">Términos de venta y política de reembolsos</a></p>
+                    <p style="font-size:0.85em;color:#666;">Vendido por {{orgName}}{{sellerBlock}}</p>
+                    <p style="font-size:0.85em;color:#666;">UniteTrip proporciona el software y no es el
+                    vendedor. Referencia {{captureId}} &middot; {{paymentDate}}</p>
+                    """),
+            new Version(StarterTemplates.STORE_ORDER_CONFIRMATION_ID, Language.Croatian,
+                    "Narudžba {{orderNumber}} potvrđena - {{orgName}}",
+                    """
+                    <p>Pozdrav, {{buyerName}},</p>
+                    <p>Hvala vam na narudžbi. Prodavatelj: <b>{{orgName}}</b>. Broj vaše narudžbe:
+                    <b>{{orderNumber}}</b>.</p>
+                    {{itemsBlock}}
+                    <p>Međuzbroj: {{subtotal}}</p>
+                    {{taxLine}}
+                    <p>Ukupno uplaćeno: <b>{{totalPaid}}</b> ({{paymentMethod}})</p>
+                    <p><b>Preuzimanje</b></p>
+                    {{pickupBlock}}
+                    <p><a href="{{orderUrl}}">Pogledajte svoju narudžbu</a> &middot;
+                    <a href="{{policyUrl}}">Uvjeti prodaje i pravila povrata</a></p>
+                    <p style="font-size:0.85em;color:#666;">Prodavatelj: {{orgName}}{{sellerBlock}}</p>
+                    <p style="font-size:0.85em;color:#666;">UniteTrip pruža softver i nije prodavatelj.
+                    Referenca {{captureId}} &middot; {{paymentDate}}</p>
+                    """),
             // ---------------------------------------------------------------- org-invite
             new Version(StarterTemplates.ORG_INVITE_ID, Language.Spanish,
                     "{{orgName}} te invita a {{siteHost}}",

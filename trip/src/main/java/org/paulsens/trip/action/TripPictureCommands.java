@@ -9,7 +9,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
@@ -114,9 +113,6 @@ public class TripPictureCommands extends PhotoUploadBean {
      */
     private static final ReentrantLock[] TRIP_LOCKS =
             Stream.generate(ReentrantLock::new).limit(64).toArray(ReentrantLock[]::new);
-
-    /** The last key-stem number handed out ({@link #nextStamp}). */
-    private static final AtomicLong STAMP = new AtomicLong();
 
     private final LocalObjectStore localStore = new LocalObjectStore(LOCAL_STORE_MAX_BYTES);
 
@@ -331,8 +327,7 @@ public class TripPictureCommands extends PhotoUploadBean {
                             Text.get("feedback.photoUploadBean.rejected.picture", ex.getMessage())));
         }
         final String stem = PREFIX + tripId + "/" + nextStamp();
-        final TripPicture picture = new TripPicture(stem, cleanAlt(alt), renditions.width(), renditions.height(),
-                String.format("#%06x", renditions.averageRgb()));
+        final TripPicture picture = PictureStore.pictureOf(stem, cleanAlt(alt), renditions);
         if (!storeAll(picture, renditions.jpegs())) {
             removeAll(picture);
             return Prepared.failed(PictureResult.fail(PictureResult.Status.FAILED,
@@ -341,13 +336,9 @@ public class TripPictureCommands extends PhotoUploadBean {
         return new Prepared(picture, smallWarning(renditions), null);
     }
 
-    /**
-     * The number a new picture's key stem ends in: the clock's milliseconds, pushed forward by one whenever two
-     * uploads would otherwise share a millisecond. Uploads to one trip run in parallel, and two pictures with one
-     * stem would overwrite each other's objects and be listed twice.
-     */
+    /** The number a new picture's key stem ends in ({@link PictureStore#nextStamp}): never the same twice. */
     static long nextStamp() {
-        return STAMP.updateAndGet(prev -> Math.max(prev + 1, System.currentTimeMillis()));
+        return PictureStore.nextStamp();
     }
 
     /**
@@ -521,11 +512,7 @@ public class TripPictureCommands extends PhotoUploadBean {
 
     /** The alt text to store: trimmed, at most {@value #MAX_ALT} characters, blank as null. */
     static String cleanAlt(final String alt) {
-        if (alt == null || alt.isBlank()) {
-            return null;
-        }
-        final String trimmed = alt.trim();
-        return trimmed.length() > MAX_ALT ? trimmed.substring(0, MAX_ALT) : trimmed;
+        return PictureStore.cleanAlt(alt, MAX_ALT);
     }
 
     // ------------------------------------------------------------------ the dialog
@@ -713,11 +700,12 @@ public class TripPictureCommands extends PhotoUploadBean {
 
     /** The URL a browser loads one rendition from: the CDN when configured, the trip-picture servlet locally. */
     public String url(final TripPicture picture, final int width) {
-        if (picture == null) {
-            return null;
-        }
-        final String key = picture.keyAt(width);
-        return media.isUploadEnabled() ? media.publicUrl(key) : contextPath() + "/trip-pictures/" + key;
+        return PictureStore.url(media, this::localBase, picture, width);
+    }
+
+    /** Where local mode serves the keys from: {@code web/TripPictureServlet}'s mount. */
+    private String localBase() {
+        return contextPath() + "/trip-pictures/";
     }
 
     /** The full-width rendition's URL. */
@@ -839,22 +827,7 @@ public class TripPictureCommands extends PhotoUploadBean {
      * 1920 copy cost several times the bytes for a picture a few inches wide, and slow connections paid for it.
      */
     public String srcsetUpTo(final TripPicture picture, final int maxWidth) {
-        if (picture == null) {
-            return "";
-        }
-        final StringBuilder set = new StringBuilder();
-        int last = 0;
-        for (final int width : TripPicture.WIDTHS) {
-            if (width > maxWidth) {
-                break;
-            }
-            final int real = Math.min(width, picture.getWidth());
-            if (real > last) {
-                set.append(set.isEmpty() ? "" : ", ").append(url(picture, width)).append(' ').append(real).append('w');
-                last = real;
-            }
-        }
-        return set.toString();
+        return PictureStore.srcsetUpTo(picture, maxWidth, width -> url(picture, width));
     }
 
     // ------------------------------------------------------------------ the trip-delete cascade
@@ -872,44 +845,18 @@ public class TripPictureCommands extends PhotoUploadBean {
             removeAll(picture);
             removed += TripPicture.WIDTHS.size();
         }
-        final String prefix = PREFIX + trip.getId() + "/";
-        if (media.isUploadEnabled()) {
-            final List<String> keys = media.listKeys(prefix);
-            keys.forEach(media::deleteObject);
-            removed += keys.size();
-            if (!keys.isEmpty()) {
-                media.invalidateCdn(List.of("/" + prefix + "*"));
-            }
-        } else {
-            removed += localStore.removeByPrefix(prefix);
-        }
-        return removed;
+        return removed + PictureStore.removeByPrefix(media, localStore, PREFIX + trip.getId() + "/");
     }
 
     // ------------------------------------------------------------------ storage
 
     private boolean storeAll(final TripPicture picture, final List<byte[]> jpegs) {
-        for (int i = 0; i < TripPicture.WIDTHS.size(); i++) {
-            final String key = picture.keyAt(TripPicture.WIDTHS.get(i));
-            if (media.isUploadEnabled()) {
-                if (!media.putObject(key, jpegs.get(i), "image/jpeg", CACHE_SECONDS, false)) {
-                    return false;
-                }
-            } else {
-                localStore.put(key, jpegs.get(i));
-            }
-        }
-        return true;
+        return PictureStore.storeAll(media, localStore, picture, jpegs, CACHE_SECONDS);
     }
 
     /** Deletes every rendition and (privacy, not correctness) invalidates their CDN paths. */
     private void removeAll(final TripPicture picture) {
-        if (media.isUploadEnabled()) {
-            picture.getKeys().forEach(media::deleteObject);
-            media.invalidateCdn(picture.getKeys().stream().map(key -> "/" + key).toList());
-        } else {
-            picture.getKeys().forEach(localStore::remove);
-        }
+        PictureStore.removeAll(media, localStore, picture);
     }
 
     // ------------------------------------------------------------------ seams

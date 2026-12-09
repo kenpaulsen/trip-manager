@@ -588,6 +588,8 @@ public final class FakeData {
         seedOrgScopedPrivileges(commands, kevin);
         seedOrgSiteEditor(commands);
         seedOrgFinanceViewer(commands);
+        // After the grants above: Acme's allow-list is set by then, and the store's grants must stand in spite of it.
+        FakeStore.seed(commands, admin, kevin);
         // Each org SITE gets its default home page and its starter Editable Pages (About Us, Board of Directors)
         // through the same once-only seeding a slug assignment triggers in production, so acme.localhost /
         // beta.localhost show what a new tenant sees. Runs after addFakeContent: the starter rows pin the

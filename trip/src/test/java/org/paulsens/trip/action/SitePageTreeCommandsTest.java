@@ -84,8 +84,8 @@ public class SitePageTreeCommandsTest {
 
         assertTrue(admin.rename(orgId, "@trips", "Journeys"));
         final List<SitePage> stored = reread(org).getSitePages();
-        assertEquals(names(stored), List.of("@home", "@about", "@trips", "@admin", "@help", "about", "faq", "novena",
-                "@donate", "@pay"), "the first write stores the built-in rows");
+        assertEquals(names(stored), List.of("@home", "@about", "@trips", "@store", "@admin", "@help", "about", "faq",
+                "novena", "@donate", "@pay"), "the first write stores the built-in rows, Store after Trips");
         assertEquals(SiteMenu.find(stored, "about"), new SitePage("about", "About Us", null, "ABOUT")
                 .withParent("@about"), "with the placement an older build reads beside the tree");
         assertEquals(SiteMenu.find(stored, "novena"), new SitePage("novena", "Novena", null, "HIDDEN")
@@ -160,8 +160,8 @@ public class SitePageTreeCommandsTest {
         assertEquals(admin.addedName(), "", "off a request there is nothing to remember");
         assertEquals(names(admin.treeOf(orgId)), List.of("@home", "@about", "@trips", "@admin", "@help", menu),
                 "a blank parent (what a page sends for none) is the top level");
-        assertEquals(names(reread(org).getSitePages()).subList(0, 5), BUILT_INS.subList(0, 5),
-                "the first added row stores the built-in rows");
+        assertEquals(names(reread(org).getSitePages()).subList(0, 6), BUILT_INS.subList(0, 6),
+                "the first added row stores the built-in rows, the Store row the admin tree leaves out included");
 
         assertTrue(admin.addMenu(orgId, "Guides", menu));
         final String sub = admin.childrenOf(orgId, menu).get(0).name();
@@ -521,6 +521,79 @@ public class SitePageTreeCommandsTest {
         assertFalse(admin.canHide(admin.rowOf(orgId, "@admin")) || admin.canHide(null));
         assertTrue(admin.canRestrict(admin.rowOf(orgId, "@trips")));
         assertFalse(admin.canRestrict(admin.rowOf(orgId, "@admin")) || admin.canRestrict(null));
+    }
+
+    /**
+     * The Store row (docs/store.md): stored for every organization once its tree is stored, a row of the admin
+     * tree only for an organization that HAS a store, and on the site's menu only while that store is open. It
+     * is the organization's to rename, move and hide like any built-in, and closing the store takes it off the
+     * menu at once.
+     */
+    @Test
+    public void theStoreRowIsManagedOnlyWhereAStoreIsAvailableAndListedOnlyWhileItIsOpen() throws Exception {
+        final Person orgAdmin = savedPerson();
+        final Organization org = hostedOrgWithAdmin(orgAdmin);
+        final String orgId = org.getId().getValue();
+        final SitePageCommands admin = commandsFor(orgAdmin);
+        final SiteContext site = SiteContext.org(org.getId(), org.getSlug(), org.getSlug() + ".unitetrip.com");
+        final SitePageCommands visitor = new SitePageCommands(() -> Caller.of(null));
+        assertTrue(admin.addPageIn(orgId, "Mission", "mission", "@about"));
+
+        assertTrue(names(reread(org).getSitePages()).contains("@store"), "stored with the other built-in rows");
+        assertNull(admin.rowOf(orgId, "@store"), "no store: the replica never names the row");
+        assertFalse(names(admin.treeOf(orgId)).contains("@store") || names(admin.barOf(orgId)).contains("@store"));
+        assertFalse(names(onSite(site, visitor::getMenuTop)).contains("@store"));
+
+        StoreTestOrgs.turnOn(org);
+
+        final SitePage row = admin.rowOf(orgId, "@store");
+        assertEquals(names(admin.barOf(orgId)), List.of("@home", "@about", "@trips", "@store", "@admin", "@help"),
+                "a store that is available: the row is the organization's to manage, after Trips");
+        assertFalse(admin.inMenu(orgId, row), "but the site's menu leaves it out until the store opens");
+        assertEquals(admin.absentReason(orgId, row), "Shown only while the organization's store is open.");
+        assertEquals(admin.builtInSummary(orgId, row), admin.absentReason(orgId, row));
+        assertFalse(names(onSite(site, visitor::getMenuTop)).contains("@store"), "available is not open");
+        assertTrue(admin.canHide(row) && admin.canRestrict(row), "hideable and restrictable, unlike Admin");
+        assertFalse(admin.canHold(orgId, "@store"), "it is a link, not a menu");
+        assertEquals(onSite(site, () -> admin.hrefOf(row)), "/store/index.jsf",
+                "the storefront with no organization named: an org site answers with its own store");
+        assertEquals(admin.iconOf(row), "pi pi-shopping-bag");
+        assertEquals(admin.titleOf(row), "Store", "the application's own label");
+
+        StoreTestOrgs.open(org);
+
+        assertTrue(admin.inMenu(orgId, row));
+        assertEquals(admin.absentReason(orgId, row), "");
+        assertEquals(admin.builtInSummary(orgId, row), "Opens the organization's store.");
+        assertEquals(names(onSite(site, visitor::getMenuTop)),
+                List.of("@home", "@about", "@trips", "@store", "@admin", "@help"), "open: on the menu, after Trips");
+
+        assertTrue(admin.rename(orgId, "@store", "Shop"));
+        assertTrue(admin.moveTo(orgId, "@store", null, "@home"));
+        assertEquals(names(onSite(site, visitor::getMenuTop)),
+                List.of("@store", "@home", "@about", "@trips", "@admin", "@help"), "where the organization put it");
+        assertEquals(admin.titleOf(admin.rowOf(orgId, "@store")), "Shop", "under the title it was given");
+        assertFalse(admin.moveTo(orgId, "@store", "@about", null), "a built-in stays at the top level");
+        assertFalse(admin.removeEntry(orgId, "@store"), "and is never removed");
+        assertTrue(admin.setHidden(orgId, "@store", true));
+        assertFalse(names(onSite(site, visitor::getMenuTop)).contains("@store"), "hidden by the organization");
+        assertEquals(admin.absentReason(orgId, admin.rowOf(orgId, "@store")), "", "hidden is tagged as hidden");
+        assertTrue(admin.setHidden(orgId, "@store", false));
+        assertEquals(names(onSite(site, visitor::getMenuTop)).get(0), "@store");
+
+        StoreTestOrgs.enable(org, false);
+        assertFalse(names(onSite(site, visitor::getMenuTop)).contains("@store"),
+                "its admin closed the store: the row leaves the menu on the very next request");
+        assertFalse(admin.inMenu(orgId, admin.rowOf(orgId, "@store")));
+        StoreTestOrgs.enable(org, true);
+        assertEquals(names(onSite(site, visitor::getMenuTop)).get(0), "@store");
+
+        StoreTestOrgs.turnOff(org);
+        assertFalse(names(onSite(site, visitor::getMenuTop)).contains("@store"), "the site administrator's switch");
+        assertNull(admin.rowOf(orgId, "@store"), "and the replica forgets the row again");
+        final SitePage stored = SiteMenu.find(reread(org).getSitePages(), "@store");
+        assertEquals(stored.title(), "Shop", "what is stored keeps its title and its place for when it comes back");
+        assertEquals(names(reread(org).getSitePages()).get(0), "@store");
     }
 
     /** Who can see a row, for a page, a link and a menu, with the privilege gate as holder, outsider and visitor. */

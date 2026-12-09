@@ -247,6 +247,11 @@ public class TransactionsResource extends BaseResource {
         if (tx == null || !gate().mayWriteRow(tripId, tx)) {
             return error(404, ApiErrors.NOT_FOUND, Text.get("api.transactions.noSuchTransaction"));
         }
+        final String storeProblem = TransactionsCommands.storeRowProblem(tx);
+        if (storeProblem != null) {
+            // Before the trip rule: a store order's row is on no trip, and "name its trip" is the wrong answer.
+            return error(409, ApiErrors.CONFLICT, storeProblem);
+        }
         // A stored row on no trip is GIVEN ?trip= by the save, and that bind is held to the write invariant
         // like a new row's: a real trip that has an organization, and the row's own organization when it
         // carries one. Otherwise a site admin's save could put a row on a trip that does not exist, or on
@@ -367,6 +372,11 @@ public class TransactionsResource extends BaseResource {
         if (tx == null || !gate().mayWriteRow(tripId, tx)) {
             return error(404, ApiErrors.NOT_FOUND, Text.get("api.transactions.noSuchTransaction"));
         }
+        final String storeProblem = TransactionsCommands.storeRowProblem(tx);
+        if (storeProblem != null) {
+            // A store order's row is never deleted: a refund is recorded on the order instead.
+            return error(409, ApiErrors.CONFLICT, storeProblem);
+        }
         if (tx.isShared() && !confirmUndo && transactions.getUserIdsForGroup(tx).size() == 1) {
             return error(409, ApiErrors.CONFLICT,
                     Text.get("api.transactions.confirmUndoRequired"));
@@ -406,11 +416,17 @@ public class TransactionsResource extends BaseResource {
         final Float share = Beans.get(TransactionsCommands.class).getUserAmount(tx);
         final List<String> tripIds = boundTrips(tx);
         final Optional<Trip> shown = shownTrip(tripIds, mapped.orgId());
+        // A store order's row is on no trip: it is titled as the website's statement titles its group, so a client
+        // that names a group from the row's title shows "Store purchases" too. The apps of 2026-12 title every
+        // row with no tripIds "Not on a trip" themselves and ignore this, which keeps them working unchanged.
+        final String title = LedgerStatements.isStoreRow(tx) ? LedgerCommands.storeGroupTitle()
+                : shown.map(Trip::getTitle).orElse(null);
         final TransactionDto withShare = new TransactionDto(mapped.txId(), mapped.userId(), mapped.groupId(),
                 mapped.type(), mapped.txType(), mapped.txDate(), mapped.amount(), share, mapped.category(),
                 mapped.note(), mapped.deleted(), mapped.groupPeople(), tripIds, mapped.orgId(),
-                orgName(mapped.orgId()), shown.map(Trip::getTitle).orElse(null),
-                shown.map(Trip::getStartDate).orElse(null), shown.map(Trip::getEndDate).orElse(null));
+                orgName(mapped.orgId()), title,
+                shown.map(Trip::getStartDate).orElse(null), shown.map(Trip::getEndDate).orElse(null),
+                mapped.storeOrderId());
         return staff ? withShare : withShare.withoutGroupPeople();
     }
 

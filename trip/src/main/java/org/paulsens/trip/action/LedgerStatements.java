@@ -79,10 +79,17 @@ public final class LedgerStatements {
     /** Trips newest first, one with no start date after the dated ones: the pickers' order, ties by id. */
     private static final Comparator<Trip> NEWEST_FIRST = TripCommands.NEWEST_FIRST.thenComparing(Trip::getId);
 
-    /** A statement's groups: its trips newest first, then the one group of rows on no trip. */
+    /**
+     * A statement's groups: its trips newest first, then the store purchases, then the one group of rows on no
+     * trip. The rank decides between the two trip-less groups, so the trip comparator is only ever handed trips:
+     * it would throw on the null a second trip-less group brought when the unassigned group was the only one.
+     */
     private static final Comparator<List<Placed>> GROUP_ORDER = Comparator
-            .comparing((List<Placed> rows) -> rows.getFirst().trip() == null)
-            .thenComparing(rows -> rows.getFirst().trip(), NEWEST_FIRST);
+            .comparingInt((List<Placed> rows) -> rows.getFirst().rank())
+            .thenComparing(rows -> rows.getFirst().trip(), Comparator.nullsLast(NEWEST_FIRST));
+
+    /** The group key of the store purchases: no trip id can equal it (a trip id is never blank-padded). */
+    private static final String STORE_GROUP = " store";
 
     /** One org's visible rows, by subject, in partition order. */
     private static final class OrgRows {
@@ -93,8 +100,32 @@ public final class LedgerStatements {
         }
     }
 
-    /** A row on its way into a statement: the transaction, its share, and where its bindings put it. */
-    private record Placed(Transaction tx, double amount, Trip trip, String eventId) {
+    /**
+     * A row on its way into a statement: the transaction, its share, and where it belongs: on the trip its
+     * bindings name, among the store purchases ({@code store}), or on no trip at all.
+     */
+    private record Placed(Transaction tx, double amount, Trip trip, String eventId, boolean store) {
+
+        /** A row on a trip (or on none): what every row was before the store. */
+        Placed(final Transaction tx, final double amount, final Trip trip, final String eventId) {
+            this(tx, amount, trip, eventId, false);
+        }
+
+        /** Where the row's group sorts: trips, then store purchases, then the rows on no trip. */
+        int rank() {
+            if (trip != null) {
+                return 0;
+            }
+            return store ? 1 : 2;
+        }
+
+        /** The key rows are grouped by: the trip's id, else which of the two trip-less groups. */
+        String groupKey() {
+            if (trip != null) {
+                return trip.getId();
+            }
+            return store ? STORE_GROUP : "";
+        }
     }
 
     private final Source source;
@@ -252,6 +283,11 @@ public final class LedgerStatements {
      * never under a trip title the organization's staff have no business reading, and logged.
      */
     private Placed place(final Transaction tx, final String orgId, final Map<String, Optional<Trip>> tripMemo) {
+        if (isStoreRow(tx)) {
+            // Before any binding read: a store order's rows are bound to nothing by design (docs/store.md), so
+            // the read would only cost a round trip per row, and a stray binding must never move one onto a trip.
+            return new Placed(tx, shareOf(tx), null, null, true);
+        }
         final String key = keyOf(tx);
         final String tripId = source.bindings(key, BindingType.TRIP).stream().findFirst().orElse(null);
         final Trip trip = tripId == null ? null : tripMemo.computeIfAbsent(tripId, this::storedTrip).orElse(null);
@@ -265,6 +301,14 @@ public final class LedgerStatements {
         }
         final String eventId = source.bindings(key, BindingType.TRIP_EVENT).stream().findFirst().orElse(null);
         return new Placed(tx, shareOf(tx), trip, eventId);
+    }
+
+    /**
+     * THE test for a row a paid store order wrote ({@code Transaction.storeOrderId}): the statement here, the
+     * transactions API's row title and the edit refusal ({@code TransactionsCommands.storeRowProblem}) all ask it.
+     */
+    public static boolean isStoreRow(final Transaction tx) {
+        return tx != null && tx.getStoreOrderId() != null && !tx.getStoreOrderId().isBlank();
     }
 
     /** A binding may name a trip that is gone, or a row that never got an id: neither is a trip to group by. */
@@ -287,7 +331,7 @@ public final class LedgerStatements {
             final boolean orgNotOwed) {
         final Map<String, List<Placed>> byTrip = new LinkedHashMap<>();
         for (final Placed row : placed) {
-            byTrip.computeIfAbsent(row.trip() == null ? "" : row.trip().getId(), key -> new ArrayList<>()).add(row);
+            byTrip.computeIfAbsent(row.groupKey(), key -> new ArrayList<>()).add(row);
         }
         final Labels labels = new Labels();
         return byTrip.values().stream()
@@ -324,11 +368,19 @@ public final class LedgerStatements {
             shown.add(rowOf(row, running, statementRunning.get(keyOf(row.tx())), labels));
         }
         final long cents = cents(running);
+        // The rows of a group are all of one kind (groupKey), so the first one says which group this is.
+        final boolean store = trip == null && !rows.isEmpty() && rows.getFirst().store();
+        if (store) {
+            // Never payable in the app and never "covered by a credit": an order is paid before its rows exist,
+            // so a store group with an amount due is a refund still being recorded, not a demand.
+            return new TripGroup(null, LedgerCommands.storeGroupTitle(), null, null, false, List.copyOf(shown),
+                    charges, payments, running, cents, false, false, true);
+        }
         return new TripGroup(trip == null ? null : trip.getId(),
                 trip == null ? LedgerCommands.unassignedTripTitle() : trip.getTitle(),
                 trip == null ? null : trip.getStartDate(), trip == null ? null : trip.getEndDate(), trip != null,
                 List.copyOf(shown), charges, payments, running, cents,
-                trip != null && cents < 0 && source.payableInApp(trip), cents < 0 && orgNotOwed);
+                trip != null && cents < 0 && source.payableInApp(trip), cents < 0 && orgNotOwed, false);
     }
 
     private Row rowOf(final Placed row, final double running, final double statementRunning, final Labels labels) {
@@ -341,7 +393,8 @@ public final class LedgerStatements {
                 tx.isShared(), tx.getTxDate(), tx.getCategory(), tx.getNote(),
                 tx.getTxType() == null ? "" : tx.getTxType().name(), row.amount(), running, statementRunning,
                 row.trip() == null ? null : row.trip().getId(), row.eventId(),
-                row.eventId() == null ? "" : labels.eventTitles.computeIfAbsent(row.eventId(), source::eventTitle));
+                row.eventId() == null ? "" : labels.eventTitles.computeIfAbsent(row.eventId(), source::eventTitle),
+                isStoreRow(tx) ? tx.getStoreOrderId() : null);
     }
 
     // ------------------------------------------------------------------ one trip's books

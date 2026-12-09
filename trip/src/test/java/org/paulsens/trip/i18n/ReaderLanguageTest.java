@@ -8,6 +8,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import org.paulsens.trip.action.ConfigCommands;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
@@ -84,6 +85,28 @@ public class ReaderLanguageTest {
         Assert.assertEquals(ReaderLanguage.ofStaffAddress(office.getEmail() + ",x@example.org",
                 betaTrip(null)), Locale.ENGLISH, "a list of addresses");
         Assert.assertEquals(ReaderLanguage.ofStaffAddress(" ", (Trip) null), Locale.ENGLISH);
+    }
+
+    /**
+     * A customer of an organization, about something on no trip (a store order's confirmation): their own choice
+     * where the SELLER's site offers it, else the language that site lists first. Never the shared site's
+     * languages, which is what asking with no trip would read.
+     */
+    @Test
+    public void aCustomerReadsTheirOwnLanguageWhereTheSellersSiteOffersIt() {
+        final Organization beta = betaTrip(null).getOrganization();
+        Assert.assertEquals(ReaderLanguage.ofCustomer(reader("es"), beta), ES);
+        Assert.assertEquals(ReaderLanguage.ofCustomer(reader("hr"), beta), HR);
+        Assert.assertEquals(ReaderLanguage.ofCustomer(reader(null), beta), Locale.ENGLISH, "the site's first");
+        Assert.assertEquals(ReaderLanguage.ofCustomer(reader("klingon"), beta), Locale.ENGLISH);
+        Assert.assertEquals(ReaderLanguage.ofCustomer(null, beta), Locale.ENGLISH, "nobody's choice to honor");
+        Assert.assertEquals(ReaderLanguage.of(reader("es"), null), Locale.ENGLISH,
+                "the same reader with no trip and no organization is on the shared site, which is why this exists");
+        // A seller whose site offers one language sends that one; no organization is the shared site.
+        final Organization cfpw = DAO.getInstance().getOrganization(Organization.Id.from(FakeData.CFPW_ORG_ID),
+                Cached.YES).orElseThrow();
+        Assert.assertEquals(ReaderLanguage.ofCustomer(reader("es"), cfpw), Locale.ENGLISH);
+        Assert.assertEquals(ReaderLanguage.ofCustomer(reader("es"), null), Locale.ENGLISH);
     }
 
     @Test

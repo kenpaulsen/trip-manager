@@ -338,7 +338,7 @@ public class MailTemplateVersionsTest {
      */
     @Test
     public void theShippedVersionsKeepTheirStartersTokens() {
-        Assert.assertEquals(StarterTranslations.VERSIONS.size(), 22, "eleven emails, in Spanish and Croatian");
+        Assert.assertEquals(StarterTranslations.VERSIONS.size(), 24, "twelve emails, in Spanish and Croatian");
         final Map<String, ContentTemplate> starters = StarterTemplates.all().stream()
                 .collect(java.util.stream.Collectors.toMap(ContentTemplate::getId, t -> t));
         for (final StarterTranslations.Version version : StarterTranslations.VERSIONS) {
@@ -355,6 +355,11 @@ public class MailTemplateVersionsTest {
                 Assert.assertFalse(INFORMAL_CROATIAN.matcher(version.subject() + version.body()).find(),
                         "Croatian mail says \"vi\" (docs/i18n.md): " + version.id());
             }
+        }
+        // The store's order confirmation is the twelfth: both of its versions ship, so the loop above held them.
+        for (final Language language : List.of(Language.Spanish, Language.Croatian)) {
+            Assert.assertNotNull(StarterTranslations.of(StarterTemplates.STORE_ORDER_CONFIRMATION_ID, language),
+                    "the store order confirmation in " + language);
         }
         Assert.assertNull(StarterTranslations.of(StarterTemplates.ORG_INVITE_ID, Language.English));
         Assert.assertNull(StarterTranslations.of(StarterTemplates.TEXT_ONLY_ID, Language.Spanish));

@@ -10,11 +10,13 @@ import org.paulsens.trip.action.Caller;
 import org.paulsens.trip.action.OrgCommands;
 import org.paulsens.trip.action.PersonCommands;
 import org.paulsens.trip.action.PrivilegeCommands;
+import org.paulsens.trip.action.StoreStaffFixtures;
 import org.paulsens.trip.action.TripCommands;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
+import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.WaiverAcceptance;
@@ -158,6 +160,122 @@ public class WaiversResourceTest extends ResourceTestSupport {
         assertError(lib.list(otherOrg), 403, ApiErrors.FORBIDDEN);
         assertError(lib.create(otherOrg, CSRF_OK, Map.of("kind", "PRIVACY", "bodyHtml", BODY)), 403,
                 ApiErrors.FORBIDDEN);
+    }
+
+    // ------------------------------------------------------------------ the store's two policies
+
+    /** A fresh resource for one caller: a resource keeps the caller it first resolved. */
+    private OrgWaiversResource libraryAs(final Person person) {
+        signedInAs(person.getId());
+        return resource(new OrgWaiversResource());
+    }
+
+    private OrgWaiversResource libraryAsSiteAdmin() {
+        signedInAsSiteAdmin(Person.Id.newInstance());
+        return resource(new OrgWaiversResource());
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<String> kindsListed(final OrgWaiversResource lib, final String org) {
+        final Response listed = lib.list(org);
+        assertOk(listed);
+        return ((List<Map<String, Object>>) listed.getEntity()).stream().map(doc -> (String) doc.get("kind"))
+                .sorted().toList();
+    }
+
+    @Test
+    public void aStoreAdminDrivesTheStorePoliciesOverRestAndNoOtherDocument() {
+        final Organization shop = StoreStaffFixtures.orgWithStore("Rest policies");
+        final String org = shop.getId().getValue();
+        final Person storeAdmin = StoreStaffFixtures.memberHolding(shop, "Sasha", PrivilegeCommands.STORE_ADMIN);
+        final Person docs = StoreStaffFixtures.memberHolding(shop, "Dora", PrivilegeCommands.DOC_ADMIN);
+        final Response release = libraryAs(docs).create(org, CSRF_OK, Map.of("title", "Release", "bodyHtml", BODY));
+        assertOk(release);
+        final String releaseId = (String) body(release).get("id");
+
+        final Response created = libraryAs(storeAdmin).create(org, CSRF_OK,
+                Map.of("kind", "store_terms", "title", "Typed", "bodyHtml", "<p>Sold by us.</p>"));
+        assertOk(created);
+        assertEquals(body(created).get("kind"), "STORE_TERMS");
+        assertEquals(body(created).get("title"), "Terms of Sale", "a policy kind's title is fixed");
+        final String termsId = (String) body(created).get("id");
+        final Response next = libraryAs(storeAdmin).publish(org, termsId, CSRF_OK, Map.of("bodyHtml", "<p>v2</p>"));
+        assertOk(next);
+        assertEquals(body(next).get("currentVersion"), 2);
+        assertEquals(body(libraryAs(storeAdmin).get(org, termsId, null)).get("bodyHtml"), "<p>v2</p>");
+        assertError(libraryAs(storeAdmin).create(org, CSRF_OK, Map.of("kind", "STORE_TERMS", "bodyHtml", BODY)), 400,
+                ApiErrors.VALIDATION_FAILED);
+        assertOk(libraryAs(docs).create(org, CSRF_OK, Map.of("kind", "STORE_REFUND", "bodyHtml", "<p>30 days.</p>")));
+
+        assertEquals(kindsListed(libraryAs(storeAdmin), org), List.of("STORE_REFUND", "STORE_TERMS"),
+                "the Store Admin is listed the two store policies and nothing of the library");
+        assertEquals(kindsListed(libraryAs(docs), org), List.of("STORE_REFUND", "STORE_TERMS", "TRIP"));
+        assertError(libraryAs(storeAdmin).get(org, releaseId, null), 404, ApiErrors.NOT_FOUND);
+        assertError(libraryAs(storeAdmin).publish(org, releaseId, CSRF_OK, Map.of("bodyHtml", "<p>Mine.</p>")), 403,
+                ApiErrors.FORBIDDEN);
+        assertError(libraryAs(storeAdmin).update(org, releaseId, CSRF_OK, Map.of("retired", true)), 403,
+                ApiErrors.FORBIDDEN);
+        for (final String kind : List.of("TRIP", "PRIVACY", "TERMS", "SUPPORT")) {
+            assertError(libraryAs(storeAdmin).create(org, CSRF_OK, Map.of("kind", kind, "title", "T",
+                    "bodyHtml", BODY)), 403, ApiErrors.FORBIDDEN);
+        }
+        assertOk(libraryAs(storeAdmin).update(org, termsId, CSRF_OK, Map.of("retired", true)));
+        assertOk(libraryAs(storeAdmin).update(org, termsId, CSRF_OK, Map.of("retired", false)));
+
+        assertError(libraryAs(stranger).list(org), 403, ApiErrors.FORBIDDEN);
+        assertError(libraryAs(stranger).get(org, termsId, null), 403, ApiErrors.FORBIDDEN);
+        assertError(libraryAs(stranger).create(org, CSRF_OK, Map.of("kind", "STORE_TERMS", "bodyHtml", BODY)), 403,
+                ApiErrors.FORBIDDEN);
+        assertError(libraryAs(admin).publish(org, termsId, CSRF_OK, Map.of("bodyHtml", "<p>Theirs.</p>")), 403,
+                ApiErrors.FORBIDDEN);
+        assertError(libraryAs(storeAdmin).create(orgId, CSRF_OK, Map.of("kind", "STORE_TERMS", "bodyHtml", BODY)),
+                403, ApiErrors.FORBIDDEN);
+    }
+
+    private void assertEveryStorePolicyWriteRefused(final OrgWaiversResource lib, final String org,
+            final String termsId) {
+        assertError(lib.create(org, CSRF_OK, Map.of("kind", "STORE_TERMS", "bodyHtml", BODY)), 403,
+                ApiErrors.FORBIDDEN);
+        assertError(lib.create(org, CSRF_OK, Map.of("kind", "STORE_REFUND", "bodyHtml", BODY)), 403,
+                ApiErrors.FORBIDDEN);
+        assertError(lib.publish(org, termsId, CSRF_OK, Map.of("bodyHtml", "<p>While off.</p>")), 403,
+                ApiErrors.FORBIDDEN);
+        assertError(lib.update(org, termsId, CSRF_OK, Map.of("retired", true)), 403, ApiErrors.FORBIDDEN);
+    }
+
+    @Test
+    public void theStorePoliciesDoNotExistOverRestWhileTheStoreIsNotAvailable() {
+        final Organization shop = StoreStaffFixtures.orgWithStore("Rest off");
+        final String org = shop.getId().getValue();
+        final Person storeAdmin = StoreStaffFixtures.memberHolding(shop, "Sasha", PrivilegeCommands.STORE_ADMIN);
+        final Person docs = StoreStaffFixtures.memberHolding(shop, "Dora", PrivilegeCommands.DOC_ADMIN);
+        final String termsId = (String) body(libraryAs(storeAdmin).create(org, CSRF_OK,
+                Map.of("kind", "STORE_TERMS", "bodyHtml", "<p>Sold by us.</p>"))).get("id");
+        final String releaseId = (String) body(libraryAs(docs).create(org, CSRF_OK,
+                Map.of("title", "Release", "bodyHtml", BODY))).get("id");
+        final String privacyId = (String) body(libraryAs(docs).create(org, CSRF_OK,
+                Map.of("kind", "PRIVACY", "bodyHtml", BODY))).get("id");
+
+        StoreStaffFixtures.available(org, false);
+        assertError(libraryAs(storeAdmin).list(org), 403, ApiErrors.FORBIDDEN);
+        assertError(libraryAs(storeAdmin).get(org, termsId, null), 403, ApiErrors.FORBIDDEN);
+        // One caller at a time: a resource resolves its caller on first use, from the request as it is THEN.
+        assertEveryStorePolicyWriteRefused(libraryAs(storeAdmin), org, termsId);
+        assertEveryStorePolicyWriteRefused(libraryAs(docs), org, termsId);
+        assertEveryStorePolicyWriteRefused(libraryAsSiteAdmin(), org, termsId);
+        assertEquals(kindsListed(libraryAs(docs), org), List.of("PRIVACY", "TRIP"),
+                "the library lists no store policy of a store that is off");
+        assertEquals(kindsListed(libraryAsSiteAdmin(), org), List.of("PRIVACY", "TRIP"));
+        assertError(libraryAs(docs).get(org, termsId, null), 404, ApiErrors.NOT_FOUND);
+        assertError(libraryAsSiteAdmin().get(org, termsId, null), 404, ApiErrors.NOT_FOUND);
+
+        assertOk(libraryAs(docs).publish(org, releaseId, CSRF_OK, Map.of("bodyHtml", "<p>Still editable.</p>")));
+        assertOk(libraryAs(docs).publish(org, privacyId, CSRF_OK, Map.of("bodyHtml", "<p>Still ours.</p>")));
+        assertOk(libraryAs(docs).create(org, CSRF_OK, Map.of("kind", "SUPPORT", "bodyHtml", BODY)));
+
+        StoreStaffFixtures.available(org, true);
+        assertEquals(body(libraryAs(storeAdmin).get(org, termsId, null)).get("version"), 1,
+                "turned on again, the policy is where it was");
     }
 
     @Test

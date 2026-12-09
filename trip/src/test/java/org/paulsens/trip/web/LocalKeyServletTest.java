@@ -12,6 +12,7 @@ import org.paulsens.trip.action.AlbumLibrary;
 import org.paulsens.trip.action.BadgePhotoCommands;
 import org.paulsens.trip.action.BrandingPhotos;
 import org.paulsens.trip.action.LodgingUploadCommands;
+import org.paulsens.trip.action.StorePictureCommands;
 import org.paulsens.trip.action.TripPictureCommands;
 import org.paulsens.trip.action.TripStylesheets;
 import org.paulsens.trip.api.Beans;
@@ -50,6 +51,9 @@ public class LocalKeyServletTest {
             {new Case<>(new StylesheetServlet(), TripStylesheets.class, "org/org-1/stylesheets/pw-styles.css",
                     "text/css; charset=utf-8", "no-cache",
                     store -> store.localGet("org/org-1/stylesheets/pw-styles.css"))},
+            {new Case<>(new StorePictureServlet(), StorePictureCommands.class, "storePictures/org-1/p1/1-480.jpg",
+                    "image/jpeg", LocalKeyServlet.PUBLIC_HOUR,
+                    store -> store.localGet("storePictures/org-1/p1/1-480.jpg"))},
         };
     }
 

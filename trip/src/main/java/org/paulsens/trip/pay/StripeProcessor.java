@@ -198,7 +198,7 @@ public final class StripeProcessor implements PaymentProcessor {
     @Override
     public CreatedOrder createOrder(final Payment payment, final String description,
             final String returnUrl, final String cancelUrl) {
-        final PaymentIntentCreateParams params = PaymentIntentCreateParams.builder()
+        final PaymentIntentCreateParams.Builder intentParams = PaymentIntentCreateParams.builder()
                 .setAmount(payment.getTotalChargedCents())
                 .setCurrency(USD)
                 .setAutomaticPaymentMethods(PaymentIntentCreateParams.AutomaticPaymentMethods.builder()
@@ -206,9 +206,18 @@ public final class StripeProcessor implements PaymentProcessor {
                         .build())
                 .setDescription(Util.truncate(description, 1000))
                 .putMetadata("paymentId", payment.getPaymentId())
-                .putMetadata("tripId", payment.getTripId())
-                .putMetadata("sandbox", Boolean.toString(payment.isSandbox()))
-                .build();
+                .putMetadata("sandbox", Boolean.toString(payment.isSandbox()));
+        // What the payment is for, as the Stripe dashboard shows it: its trip, or for a store order (which has
+        // no trip, docs/store.md) the organization and the order. Never a key with no value.
+        if (payment.getTripId() != null && !payment.getTripId().isBlank()) {
+            intentParams.putMetadata("tripId", payment.getTripId());
+        }
+        if (payment.hasOrder()) {
+            intentParams.putMetadata("orgId", payment.getOrgId());
+            intentParams.putMetadata("storeOrderId", payment.getOrder().getOrderId());
+            intentParams.putMetadata("storeOrderNumber", payment.getOrder().getOrderNumber());
+        }
+        final PaymentIntentCreateParams params = intentParams.build();
         final PaymentIntent intent;
         try {
             intent = PaymentIntent.create(params, options(secretKey, baseUrl, payment.getPaymentId()));

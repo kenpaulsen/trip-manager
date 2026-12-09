@@ -14,6 +14,7 @@ import org.paulsens.trip.action.AuditCommands;
 import org.paulsens.trip.action.BindingCommands;
 import org.paulsens.trip.action.PersonCommands;
 import org.paulsens.trip.action.PrivilegeCommands;
+import org.paulsens.trip.action.StoreFlow;
 import org.paulsens.trip.action.TenancyFixtures;
 import org.paulsens.trip.action.TransactionsCommands;
 import org.paulsens.trip.api.dto.OrgBalanceDto;
@@ -25,6 +26,7 @@ import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Registration;
 import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.util.TestPeople;
 import org.testng.Assert;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.BeforeMethod;
@@ -273,7 +275,7 @@ public class TransactionsResourceTest extends ResourceTestSupport {
         Mockito.when(transactions.getUserAmount(created)).thenReturn(75f);
 
         final TransactionDto body = new TransactionDto(null, null, null, null, "Bill", null, 75f, null,
-                "lodging", "deposit", false, null, null, null, null, null, null, null);
+                "lodging", "deposit", false, null, null, null, null, null, null, null, null);
         assertOk(resource.create(OTHER.getValue(), CSRF_OK, TRIP_ID, body));
         // Bound to the trip the way the page's Save binds it: the ledger's trip filter sees the new row.
         Mockito.verify(transactions).saveOnTrip(ArgumentMatchers.same(created), tripWithId(TRIP_ID),
@@ -327,7 +329,7 @@ public class TransactionsResourceTest extends ResourceTestSupport {
         Mockito.when(transactions.getUserAmount(existing)).thenReturn(80f);
 
         final TransactionDto body = new TransactionDto(null, null, null, null, null, null, 80f, null,
-                null, "amended", false, null, null, null, null, null, null, null);
+                null, "amended", false, null, null, null, null, null, null, null, null);
         assertOk(resource.update(ME.getValue(), existing.getTxId(), CSRF_OK, TRIP_ID, body));
 
         Assert.assertEquals(existing.getAmount(), 80f);
@@ -511,7 +513,7 @@ public class TransactionsResourceTest extends ResourceTestSupport {
         Mockito.when(transactions.getTransactions(traveler)).thenReturn(List.of(row));
         final TransactionsResource admin = as(holderOf(PrivilegeCommands.TRIP_FIN_ADMIN, mine));
         final TransactionDto zero = new TransactionDto(null, null, null, null, null, null, 0f, null,
-                null, "zeroed", false, null, null, null, null, null, null, null);
+                null, "zeroed", false, null, null, null, null, null, null, null, null);
 
         assertError(admin.update(traveler.getValue(), row.getTxId(), CSRF_OK, mine.getId(), zero),
                 404, ApiErrors.NOT_FOUND);
@@ -553,7 +555,7 @@ public class TransactionsResourceTest extends ResourceTestSupport {
         assertOk(read);
         Assert.assertEquals(((TransactionDto) read.getEntity()).tripIds(), List.of(mine.getId()));
         final TransactionDto amended = new TransactionDto(null, null, null, null, null, null, -150f, null,
-                null, "amended", false, null, null, null, null, null, null, null);
+                null, "amended", false, null, null, null, null, null, null, null, null);
         assertOk(admin.update(traveler.getValue(), row.getTxId(), CSRF_OK, mine.getId(), amended));
         Assert.assertEquals(row.getAmount(), -150f);
         Assert.assertEquals(tripsOf(row), List.of(mine.getId()), "still on the same books");
@@ -806,6 +808,89 @@ public class TransactionsResourceTest extends ResourceTestSupport {
         Assert.assertNull(stray.get(0).orgId());
         Assert.assertNull(stray.get(0).orgName(), "a row with no organization names none");
         Assert.assertEquals(rows(own.forPerson(traveler.getValue(), null, "no-such-org")), List.of());
+    }
+
+    // ------------------------------------------------------------------ a store order's rows (docs/store.md)
+
+    /**
+     * A paid store order's rows are read like any other, each naming its order and titled as the website's
+     * statement titles their group; and they are nobody's to change or delete through this API: a refund is
+     * recorded on the order. The refusal is a 409 with the sentence that says so, before the trip rule (whose
+     * "name the trip" would be the wrong advice) and whatever {@code ?trip=} says.
+     */
+    @Test
+    public void aStoreOrdersRowsAreReadWithTheirOrderAndRefusedForEveryWrite() throws IOException {
+        FakeData.addFakeData();
+        final Person buyer = TestPeople.savedPerson("apistore");
+        final StoreFlow flow = StoreFlow.of(buyer);
+        final String paymentId = flow.buyGolden();
+        final String orderId = flow.orderOf(paymentId).getOrderId();
+        final String sentence = "This row belongs to store order " + flow.orderOf(paymentId).getOrderNumber()
+                + ". Record a refund on the order instead.";
+        final List<Transaction> stored = flow.rowsOf(paymentId);
+        final Transaction ordinary = storedRow(buyer.getId(), FakeData.CFPW_ORG_ID, -5f);
+        Mockito.when(transactions.getTransactions(buyer.getId()))
+                .thenReturn(List.of(stored.get(0), stored.get(1), ordinary));
+        for (final Transaction row : stored) {
+            Mockito.when(transactions.getTransaction(buyer.getId(), row.getTxId())).thenReturn(row);
+        }
+
+        // The buyer reads their own rows: the order on each, the group's title, no trip and no dates.
+        final TransactionsResource own = as(buyer.getId());
+        final List<TransactionDto> read = rows(own.forPerson(buyer.getId().getValue(), null, null));
+        Assert.assertEquals(read.size(), 3);
+        for (final TransactionDto row : read.subList(0, 2)) {
+            Assert.assertEquals(row.storeOrderId(), orderId);
+            Assert.assertEquals(row.tripTitle(), "Store purchases");
+            Assert.assertEquals(row.tripIds(), List.of());
+            Assert.assertNull(row.tripStartDate());
+            Assert.assertNull(row.tripEndDate());
+            Assert.assertEquals(row.orgId(), FakeData.CFPW_ORG_ID);
+            Assert.assertEquals(row.category(), row.txId().endsWith("-bill") ? "Store" : "Payment");
+        }
+        Assert.assertNull(read.get(2).storeOrderId(), "an ordinary row names no order");
+        Assert.assertNull(read.get(2).tripTitle(), "and takes no title from the store");
+        final TransactionDto one = (TransactionDto) own.get(buyer.getId().getValue(), paymentId + "-bill", null)
+                .getEntity();
+        Assert.assertEquals(one.storeOrderId(), orderId);
+        Assert.assertEquals(one.tripTitle(), "Store purchases");
+        Assert.assertEquals(one.withoutGroupPeople().storeOrderId(), orderId, "it survives redaction");
+        Assert.assertEquals(one.amount(), -126.60f);
+
+        // Every write, by a site administrator, with a trip named and with none: 409, and nothing is touched.
+        signedInAsSiteAdmin(ME);
+        final TransactionsResource admin = resource(new TransactionsResource());
+        final TransactionDto zero = new TransactionDto(null, null, null, null, null, null, 0f, null,
+                null, "zeroed", false, null, null, null, null, null, null, null, null);
+        for (final Transaction row : stored) {
+            for (final String trip : new String[] {TRIP_ID, null}) {
+                assertConflict(admin.update(buyer.getId().getValue(), row.getTxId(), CSRF_OK, trip, zero), sentence);
+                assertConflict(admin.delete(buyer.getId().getValue(), row.getTxId(), CSRF_OK, trip, true), sentence);
+                assertConflict(admin.delete(buyer.getId().getValue(), row.getTxId(), CSRF_OK, trip, false),
+                        sentence);
+            }
+        }
+        Mockito.verify(transactions, Mockito.never()).saveOnTrip(ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.anyBoolean());
+        Mockito.verify(transactions, Mockito.never()).deleteForPerson(ArgumentMatchers.any(), ArgumentMatchers.any());
+        Mockito.verifyNoInteractions(audit);
+        Assert.assertEquals(flow.rowsOf(paymentId), stored, "both rows are as the order wrote them");
+
+        // A trip's finance admin does not learn the row exists: it is on no trip's books.
+        final Trip theirs = ledgerTrip(buyer.getId());
+        final TransactionsResource finance = as(holderOf(PrivilegeCommands.TRIP_FIN_ADMIN, theirs));
+        assertError(finance.update(buyer.getId().getValue(), paymentId + "-pay", CSRF_OK, theirs.getId(), zero),
+                404, ApiErrors.NOT_FOUND);
+        assertError(finance.delete(buyer.getId().getValue(), paymentId + "-pay", CSRF_OK, theirs.getId(), true),
+                404, ApiErrors.NOT_FOUND);
+        assertError(finance.get(buyer.getId().getValue(), paymentId + "-pay", theirs.getId()),
+                404, ApiErrors.NOT_FOUND);
+        Assert.assertEquals(rows(finance.forPerson(buyer.getId().getValue(), theirs.getId(), null)), List.of());
+    }
+
+    private void assertConflict(final Response response, final String sentence) {
+        assertError(response, 409, ApiErrors.CONFLICT);
+        Assert.assertEquals(((Map<?, ?>) response.getEntity()).get("message"), sentence);
     }
 
     @SuppressWarnings("unchecked")

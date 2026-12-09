@@ -283,7 +283,8 @@ public class PaymentMailer {
         return PersonNames.displayOr(person, personId.getValue());
     }
 
-    private static String joinAddresses(final String a, final String b) {
+    /** Two bcc lists as one, either of which may be blank; null for none. Shared with {@code StoreMailer}. */
+    static String joinAddresses(final String a, final String b) {
         final boolean hasA = a != null && !a.isBlank();
         final boolean hasB = b != null && !b.isBlank();
         if (hasA && hasB) {

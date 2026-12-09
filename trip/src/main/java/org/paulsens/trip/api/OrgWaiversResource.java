@@ -23,7 +23,10 @@ import org.paulsens.trip.model.WaiverVersion;
 
 /**
  * An organization's document library (its admins and Documents Admins), a THIN wrapper over
- * {@link WaiverCommands}: list, read a version, create, publish the next version, retire. There is no delete and
+ * {@link WaiverCommands}: list, read a version, create, publish the next version, retire. Who may read or change a
+ * document is decided per KIND by {@link WaiverCommands#canManage(String, AdminDocKind)}, inside every command:
+ * the store's two policies (STORE_TERMS, STORE_REFUND) also admit the store's managers, and do not exist over this
+ * API for an organization whose store is not available. There is no delete and
  * no edit-in-place -- every change of title or text is a new version, because signatures name versions. Every
  * document carries its {@code kind} (TRIP, or a policy page's addition: PRIVACY, TERMS, SUPPORT). See
  * {@code docs/waivers.md}.
@@ -52,7 +55,7 @@ public class OrgWaiversResource extends BaseResource {
     @Produces({V1, MediaType.APPLICATION_JSON})
     public Response list(@PathParam("orgId") final String orgId) {
         final WaiverCommands waivers = waivers();
-        if (!waivers.canManage(orgId)) {
+        if (!waivers.canManageSome(orgId)) {
             return error(403, ApiErrors.FORBIDDEN, Text.get("api.orgWaivers.adminRequired"));
         }
         final List<Map<String, Object>> out = new ArrayList<>();
@@ -69,7 +72,7 @@ public class OrgWaiversResource extends BaseResource {
     public Response get(@PathParam("orgId") final String orgId, @PathParam("id") final String id,
             @QueryParam("version") final Integer version) {
         final WaiverCommands waivers = waivers();
-        if (!waivers.canManage(orgId)) {
+        if (!waivers.canManageSome(orgId)) {
             return error(403, ApiErrors.FORBIDDEN, Text.get("api.orgWaivers.adminRequired"));
         }
         final WaiverDocument doc = waivers.document(orgId, id);

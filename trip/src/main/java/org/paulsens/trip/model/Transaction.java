@@ -36,6 +36,13 @@ public final class Transaction implements Serializable {
      * Writers that know the trip stamp it from the trip's org.
      */
     private String orgId;
+    /**
+     * The store order ({@code StoreOrder.orderId}) this row belongs to (docs/store.md): set on the Bill and the
+     * Payment a paid order writes, and on the rows a refund of it writes; null on every other row. Such a row has
+     * an organization and NO trip, sits in the statement's "Store purchases" group, and is never edited or
+     * deleted by hand. Setter-populated, like {@link #orgId}: rebuilding a row through a constructor drops it.
+     */
+    private String storeOrderId;
 
     @JsonCreator
     public Transaction(

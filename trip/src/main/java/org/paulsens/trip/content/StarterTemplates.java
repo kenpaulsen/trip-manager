@@ -46,6 +46,8 @@ public final class StarterTemplates {
     public static final String PAYMENT_FAILED_ID = "payment-failed";
     /** A priced checkout's confirmation: who is registered as what, for how much (docs/checkout.md). */
     public static final String CHECKOUT_CONFIRMATION_ID = "checkout-confirmation";
+    /** A paid store order's confirmation: number, seller, items, tax, total, pickup, policies (docs/store.md). */
+    public static final String STORE_ORDER_CONFIRMATION_ID = "store-order-confirmation";
     public static final String ORG_INVITE_ID = "org-invite";
 
     // The BAND family (2026-09): full-bleed page sections for a marketing-style home page. STANDARD bands
@@ -97,7 +99,8 @@ public final class StarterTemplates {
             CONTAINER_ID, PILGRIMAGES_ID, PHOTO_ALBUMS_ID, FILE_ID, DOCUMENT_LIST_ID, PERSON_ID, PEOPLE_LIST_ID,
             SPACER_ID,
             REGISTRATION_RECEIVED_ID, REGISTRATION_APPROVED_ID, SUPPORT_REQUEST_ID,
-            PAYMENT_CONFIRMATION_ID, PAYMENT_FAILED_ID, CHECKOUT_CONFIRMATION_ID, ORG_INVITE_ID,
+            PAYMENT_CONFIRMATION_ID, PAYMENT_FAILED_ID, CHECKOUT_CONFIRMATION_ID, STORE_ORDER_CONFIRMATION_ID,
+            ORG_INVITE_ID,
             BAND_HERO_ID, BAND_SPLIT_ID, BAND_CTA_ID, BAND_TESTIMONIAL_ID, BAND_TEXT_ID,
             FEATURE_CARD_ID, STAT_ITEM_ID,
             BAND_FEATURES_ID, BAND_STATS_ID, BAND_FAQ_ID, BAND_LOGOS_ID,
@@ -116,7 +119,8 @@ public final class StarterTemplates {
                 tagged(person(), "people"), tagged(peopleList(), "people", "group"),
                 tagged(spacer(), "spacer", "space", "layout"),
                 registrationReceived(), registrationApproved(), supportRequest(),
-                paymentConfirmation(), paymentFailed(), checkoutConfirmation(), orgInvite(),
+                paymentConfirmation(), paymentFailed(), checkoutConfirmation(), storeOrderConfirmation(),
+                orgInvite(),
                 band(bandHero(), "hero", "header", "banner"), band(bandSplit(), "text", "picture"),
                 band(bandCta(), "button", "invitation", "cta"), band(bandTestimonial(), "testimonial", "quote"),
                 band(bandText(), "text"),
@@ -635,6 +639,42 @@ public final class StarterTemplates {
         return mail(CHECKOUT_CONFIRMATION_ID, "Registration confirmed - {{tripTitle}}",
                 "Sent when a priced checkout is paid: each person's registration type, price, status and ticket; "
                         + "the name doubles as the subject line.", body);
+    }
+
+    /**
+     * Sent to the buyer when a store order is paid (docs/store.md, "The confirmation"). Tokens, filled by
+     * {@code StoreMailer}, never by authors: buyerName, orgName (the SELLER: the organization), orderNumber,
+     * itemsBlock (raw HTML: each item with its options, quantity and price), subtotal, taxLine (raw HTML: one
+     * paragraph naming the jurisdiction and the tax, or nothing for a store that collects none), totalPaid,
+     * paymentMethod (how it was paid), pickupBlock (raw HTML: where and when to pick up), orderUrl, policyUrl (the
+     * store's Terms of Sale and Refund policy as the buyer accepted them), sellerBlock (raw HTML: the seller's
+     * postal address and contact email as the order snapshotted them, each after a line break; nothing for an
+     * order holding neither), captureId, paymentDate.
+     *
+     * <p>The last two paragraphs say who the seller is, with its address, and that the platform is not. Every
+     * order confirmation must: an organization rewording its copy keeps both.
+     */
+    private static ContentTemplate storeOrderConfirmation() {
+        final String body = """
+                <p>Dear {{buyerName}},</p>
+                <p>Thank you for your order from <b>{{orgName}}</b>. Your order number is
+                <b>{{orderNumber}}</b>.</p>
+                {{itemsBlock}}
+                <p>Subtotal: {{subtotal}}</p>
+                {{taxLine}}
+                <p>Total paid: <b>{{totalPaid}}</b> ({{paymentMethod}})</p>
+                <p><b>Pickup</b></p>
+                {{pickupBlock}}
+                <p><a href="{{orderUrl}}">See your order</a> &middot;
+                <a href="{{policyUrl}}">Terms of Sale and Refund policy</a></p>
+                <p style="font-size:0.85em;color:#666;">Sold by {{orgName}}{{sellerBlock}}</p>
+                <p style="font-size:0.85em;color:#666;">UniteTrip provides the software and is not the seller.
+                Reference {{captureId}} &middot; {{paymentDate}}</p>
+                """;
+        return mail(STORE_ORDER_CONFIRMATION_ID, "Order {{orderNumber}} confirmed - {{orgName}}",
+                "Sent when a store order is paid: the order number, the seller, each item, the tax, the total, how "
+                        + "it was paid, where to pick it up and the store's policies; the name doubles as the "
+                        + "subject line.", body);
     }
 
     private static ContentTemplate paymentFailed() {

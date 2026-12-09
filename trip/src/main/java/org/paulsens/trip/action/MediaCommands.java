@@ -95,6 +95,13 @@ public class MediaCommands {
      */
     public static final String ORG_KEY_PREFIX = "org/";
 
+    /**
+     * Where a store's product pictures live: {@code storePictures/{orgId}/{productId}/...} (docs/store.md). Its own
+     * reserved prefix, not under {@link #ORG_KEY_PREFIX}: that one is the media LIBRARY's namespace, whose rows and
+     * rules these objects have none of (a product's picture list is the inventory, like a trip's).
+     */
+    public static final String STORE_PICTURES_PREFIX = "storePictures/";
+
     private volatile S3Client s3;
     private volatile S3Presigner presigner;
     private volatile CloudFrontClient cloudFront;
@@ -989,10 +996,10 @@ public class MediaCommands {
 
     /**
      * Whether {@code key} lives where a DIFFERENT feature or site reads: profile photos, chat photos, badge
-     * images and trip pictures index their whole prefixes, so a caller-chosen key under any of them would be writing
-     * into someone else's namespace; and {@code org/...} is an organization's namespace, which only that
-     * org's own site may write (a shared host never writes under {@code org/} at all). A malformed key
-     * counts as reserved -- there is no safe answer for it.
+     * images, trip pictures and store product pictures index their whole prefixes, so a caller-chosen key under any
+     * of them would be writing into someone else's namespace; and {@code org/...} is an organization's namespace,
+     * which only that org's own site may write (a shared host never writes under {@code org/} at all). A malformed
+     * key counts as reserved -- there is no safe answer for it.
      */
     public static boolean isReservedKey(final String key) {
         final String cleanKey = normalizeKey(key);
@@ -1002,6 +1009,7 @@ public class MediaCommands {
                 || cleanKey.startsWith(BadgePhotoCommands.PREFIX)
                 || cleanKey.startsWith(TripPictureCommands.PREFIX)
                 || cleanKey.startsWith(ExpenseReceipts.KEY_PREFIX)
+                || cleanKey.startsWith(STORE_PICTURES_PREFIX)
                 || isForeignOrgKey(cleanKey);
     }
 

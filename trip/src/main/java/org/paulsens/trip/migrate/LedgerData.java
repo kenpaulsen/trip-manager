@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import org.paulsens.trip.action.LedgerStatements;
 import org.paulsens.trip.action.TransactionsCommands;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.CompositeKey;
@@ -107,6 +108,20 @@ final class LedgerData {
 
         boolean grouped() {
             return tx.getGroupId() != null && !tx.getGroupId().isBlank();
+        }
+
+        /**
+         * Whether a paid store order wrote this row ({@code Transaction.storeOrderId}, docs/store.md). Such a row
+         * is on no trip BY DESIGN, with its organization stamped: it is not one of the legacy trip-less rows this
+         * migration hunts, and binding it to a trip would put merchandise on that trip's books.
+         */
+        boolean storeRow() {
+            return LedgerStatements.isStoreRow(tx);
+        }
+
+        /** Whether this live row still awaits its trip: bound to none, and not a store order's. */
+        boolean awaitsTrip(final LedgerData data) {
+            return live() && !storeRow() && data.tripsOf(key()).isEmpty();
         }
     }
 

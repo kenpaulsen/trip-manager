@@ -13,9 +13,11 @@ import org.paulsens.trip.model.Person.Sex;
 import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.util.RandomData;
+import org.paulsens.trip.util.TestPeople;
 import org.testng.annotations.Test;
 
 import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertTrue;
 
@@ -143,6 +145,148 @@ public class TransactionsCommandsTest {
             final Transaction row = txCmds.getTransactions(uid).get(0);
             assertEquals(row.getOrgId(), org.paulsens.trip.dynamo.FakeData.CFPW_ORG_ID,
                     "Every row of a group save carries the trip's org");
+        }
+    }
+
+    // ------------------------------------------------------------------ a store order's rows (docs/store.md)
+
+    /**
+     * The rows a paid store order wrote are the order's, not anybody's to edit: every door a person reaches a row
+     * through refuses one, with a sentence that names the order and says what to do instead, and nothing is
+     * written. Asked BEFORE the trip rule, whose "choose a trip" is the wrong advice for a row that is on none.
+     */
+    @Test
+    public void aStoreOrdersRowsAreRefusedByEveryEditAndDeleteDoor() {
+        FakeData.initFakeData();
+        FakeData.addFakeData();
+        final Person buyer = TestPeople.savedPerson("storerow");
+        final StoreFlow flow = StoreFlow.of(buyer);
+        final String paymentId = flow.buyGolden();
+        final String number = flow.orderOf(paymentId).getOrderNumber();
+        final String sentence = "This row belongs to store order " + number
+                + ". Record a refund on the order instead.";
+        final TripFinanceGate siteAdmin = TripFinanceGate.forCaller(TenancyFixtures::siteAdminCaller);
+        final List<Transaction> before = flow.rowsOf(paymentId);
+        assertEquals(before.size(), 2);
+
+        for (final Transaction row : before) {
+            assertEquals(TransactionsCommands.storeRowProblem(row), sentence);
+            // The transaction page's Save, with a trip chosen and with none.
+            for (final String tripId : new String[] {FakeData.FAKE_TRIP_ID, null, "none"}) {
+                final Transaction edited = stored(row);
+                edited.setAmount(1f);
+                edited.setNote("edited by hand");
+                assertEquals(growlOf(() -> txCmds.saveFromPage(siteAdmin, edited, tripId)),
+                        "Not saved: " + sentence);
+            }
+            // Every delete affordance.
+            assertEquals(growlOf(() -> txCmds.deleteForPerson(stored(row))), sentence);
+            assertEquals(growlOf(() -> txCmds.deleteTransaction(stored(row))), sentence);
+            assertEquals(growlOf(() -> txCmds.removeFromGroup(stored(row))), sentence);
+            assertEquals(growlOf(() -> txCmds.deleteGroup(stored(row))), sentence);
+        }
+        assertEquals(flow.rowsOf(paymentId), before, "not one byte of either row changed");
+        assertTrue(DAO.getInstance().getBindings(txCmds.getBind().key(buyer.getId().getValue(), paymentId + "-pay"),
+                BindingType.TRANSACTION, BindingType.TRIP, Cached.NO).isEmpty(), "and neither was put on a trip");
+        assertEquals(txCmds.getBalance(buyer.getId()), 0.0, 1e-9);
+
+        // A row whose order cannot be read is still refused, named by the order's id.
+        final Transaction orphan = stored(before.get(0));
+        orphan.setStoreOrderId("20260101000000-gone");
+        assertEquals(TransactionsCommands.storeRowProblem(orphan),
+                "This row belongs to store order 20260101000000-gone. Record a refund on the order instead.");
+        assertNull(TransactionsCommands.storeRowProblem(null));
+    }
+
+    /**
+     * A store order's rows carry no group, so the group editor never finds one. Should one ever carry a group id,
+     * the group doors hold the line too: the save is refused with the order's sentence, and no group delete
+     * removes the row.
+     */
+    @Test
+    public void theGroupDoorsNeverChangeOrDeleteAStoreRow() throws Exception {
+        FakeData.initFakeData();
+        FakeData.addFakeData();
+        final Person buyer = TestPeople.savedPerson("storegroup");
+        final String groupId = "store-group-" + TestPeople.unique();
+        final Transaction row = new Transaction(UUID.randomUUID().toString(), buyer.getId(), groupId,
+                Transaction.Type.Shared, Transaction.TransactionType.Bill, LocalDateTime.now(), -40f, "Store",
+                "Store order 1209-TEST: 1 x Mug $40.00", List.of(buyer.getId()));
+        row.setOrgId(FakeData.CFPW_ORG_ID);
+        row.setStoreOrderId("20261209000000-none");
+        assertTrue(DAO.getInstance().saveTransaction(row));
+        final String sentence = "This row belongs to store order 20261209000000-none. Record a refund on the order "
+                + "instead.";
+
+        final TransactionsCommands.GroupSave save = txCmds.saveGroup(groupId, List.of(buyer.getId()),
+                Transaction.Type.Shared, Transaction.TransactionType.Bill, LocalDateTime.now(), -10f, "Store", "x",
+                FakeData.FAKE_TRIP_ID, null, List.of(buyer.getId()));
+        assertFalse(save.saved());
+        assertEquals(save.problem(), sentence);
+        assertEquals(growlOf(() -> txCmds.saveGroupTransaction(groupId, List.of(buyer.getId()),
+                Transaction.Type.Shared, Transaction.TransactionType.Bill, LocalDateTime.now(), -10f, "Store", "x",
+                null, null, List.of(buyer.getId()))), "Not saved: " + sentence);
+        assertEquals(growlOf(() -> txCmds.deleteForPerson(stored(row))), sentence);
+        assertEquals(growlOf(() -> txCmds.deleteGroup(stored(row))), sentence);
+        assertEquals(growlOf(() -> txCmds.removeFromGroup(stored(row))), sentence);
+        // The group editor's "unselect everyone" and the delete by id reach the last line behind every delete.
+        assertFalse(txCmds.deleteGroupById(groupId, List.of(buyer.getId())));
+        assertFalse(txCmds.saveGroup(groupId, List.of(buyer.getId()), Transaction.Type.Shared,
+                Transaction.TransactionType.Bill, LocalDateTime.now(), -10f, "Store", "x", null, null, List.of())
+                .saved());
+        assertEquals(stored(row), row, "the row is as it was written");
+    }
+
+    /**
+     * The store's mark is never the page's to set: an ordinary row saved with a {@code storeOrderId} on the
+     * page's copy is stored without one. And the trip rule is exactly what it was for every ordinary row: a new
+     * one with no trip is still refused, with the trip rule's own sentence.
+     */
+    @Test
+    public void anOrdinaryRowNeverTakesAStoreMarkAndStillNeedsItsTrip() {
+        FakeData.initFakeData();
+        FakeData.addFakeData();
+        final TripFinanceGate siteAdmin = TripFinanceGate.forCaller(TenancyFixtures::siteAdminCaller);
+        final Person traveler = TestPeople.savedPerson("ordinary");
+        final Transaction forged = new Transaction(traveler.getId(), null, null);
+        forged.setAmount(25f);
+        forged.setStoreOrderId("20261209000000-forged");
+        assertNull(TransactionsCommands.storeRowProblem(new Transaction(traveler.getId(), null, null)));
+        assertTrue(txCmds.saveFromPage(siteAdmin, forged, FakeData.FAKE_TRIP_ID));
+        assertNull(stored(forged).getStoreOrderId(), "dropped: the row is an ordinary one, on its trip");
+        assertEquals(stored(forged).getOrgId(), FakeData.CFPW_ORG_ID);
+
+        // Edited later with the mark on the page's copy again: still an ordinary row, still editable.
+        final Transaction again = stored(forged);
+        again.setAmount(30f);
+        again.setStoreOrderId("20261209000000-forged");
+        assertTrue(txCmds.saveFromPage(siteAdmin, again, FakeData.FAKE_TRIP_ID));
+        assertNull(stored(forged).getStoreOrderId());
+        assertEquals(stored(forged).getAmount(), 30f);
+        assertTrue(txCmds.deleteForPerson(stored(forged)), "and deletable, as ever");
+
+        // A new ordinary row with no trip: the trip rule, unchanged, whatever mark the page's copy carries.
+        for (final String noTrip : new String[] {null, "", "none"}) {
+            final Transaction tripless = new Transaction(traveler.getId(), null, null);
+            tripless.setAmount(10f);
+            tripless.setStoreOrderId("20261209000000-forged");
+            assertEquals(growlOf(() -> txCmds.saveFromPage(siteAdmin, tripless, noTrip)),
+                    "Not saved: " + TransactionsCommands.NEEDS_TRIP);
+            assertNull(stored(tripless), "nothing is written");
+        }
+        assertEquals(TransactionsCommands.tripProblem(null, null, null), TransactionsCommands.NEEDS_TRIP);
+    }
+
+    private static Transaction stored(final Transaction tx) {
+        return DAO.getInstance().getTransaction(tx.getUserId(), tx.getTxId(), Cached.NO).orElse(null);
+    }
+
+    /** The one line the page's growl shows for a command that must answer false. */
+    private static String growlOf(final java.util.function.BooleanSupplier refused) {
+        try (StoreFlow.PageRequest request = StoreFlow.PageRequest.open()) {
+            assertFalse(refused.getAsBoolean());
+            assertEquals(request.growls().size(), 1, request.growls().toString());
+            return request.growls().get(0);
         }
     }
 

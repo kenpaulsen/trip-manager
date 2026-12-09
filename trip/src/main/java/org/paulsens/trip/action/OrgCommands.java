@@ -298,13 +298,16 @@ public class OrgCommands {
     /** {@link #saveOrganization} once the caller is known to be allowed this edit (see {@link OrgSaveScope}). */
     boolean saveAuthorized(final Organization org) {
         final Caller current = caller();
-        final Organization stored = findOrganization(org.getId().getValue());
+        // Uncached: the opt-in features below are taken from this row, and the put replaces exactly its version.
+        final Organization stored = freshOrg(org.getId().getValue());
         if (stored == null) {
             return fail(Text.get("feedback.shared.unableToSave"), Text.get("feedback.orgCommands.unknownOrg"));
         }
         if (org.getName() == null || org.getName().isBlank()) {
             return fail(Text.get("feedback.orgCommands.nameRequired"), Text.get("feedback.orgCommands.needsName"));
         }
+        // A site administrator's alone (StoreAccess.setStoreAvailable): no save of an edited copy can change them.
+        org.setOptInFeatures(stored.getOptInFeatures());
         if (!saveOrgOrWarn(org)) {
             return false;
         }
@@ -1082,26 +1085,6 @@ public class OrgCommands {
         return PrivilegeCommands.ORG_SCOPED_BASES.stream().filter(org::mayGrant).toList();
     }
 
-    /** Message keys of the trip-scoped role bases' display names, as the trip editor labels them. */
-    private static final Map<String, String> TRIP_ROLE_NAMES = Map.of(
-            PrivilegeCommands.TRIP_MGR, "feedback.orgCommands.roleEditorAdmin",
-            PrivilegeCommands.TRIP_FIN_ADMIN, "feedback.orgCommands.roleFinanceAdmin",
-            PrivilegeCommands.TRIP_FIN_VIEW, "feedback.orgCommands.roleFinanceViewer",
-            PrivilegeCommands.TRIP_VIEW, "feedback.orgCommands.roleViewer",
-            PrivilegeCommands.CHAT_MGR, "feedback.orgCommands.roleChatAdmin",
-            PrivilegeCommands.REGISTRATION_ADMIN, "feedback.orgCommands.roleRegistrationAdmin",
-            PrivilegeCommands.CHECKIN_STAFF, "feedback.orgCommands.roleCheckinStaff");
-
-    /** The trip editor's display name for a trip-scoped role base, or null when the base is not one. */
-    static String tripRoleName(final String base) {
-        return (base == null || !TRIP_ROLE_NAMES.containsKey(base)) ? null : roleLabel(base);
-    }
-
-    /** The role's display name in the reader's language, or the base itself when it has none. */
-    private static String roleLabel(final String base) {
-        return TRIP_ROLE_NAMES.containsKey(base) ? Text.get(TRIP_ROLE_NAMES.get(base)) : base;
-    }
-
     /**
      * The trip editor's manager-role definitions ({@code name} / {@code desc} / {@code base} maps), built
      * from {@link #grantableTripBases} so the rendered role list and the {@link #setTripRole} enforcement
@@ -1126,7 +1109,7 @@ public class OrgCommands {
     }
 
     private Map<String, String> roleDef(final Trip trip, final String base) {
-        final String name = roleLabel(base);
+        final String name = OrgPrivNames.roleLabel(base);
         return Map.of("name", name, "desc", trip.getTitle() + " - " + name, "base", base);
     }
 
@@ -1155,7 +1138,7 @@ public class OrgCommands {
 
     private Map<String, String> heldRoleDef(final Trip trip, final String base,
             final boolean grantable) {
-        final String name = roleLabel(base);
+        final String name = OrgPrivNames.roleLabel(base);
         return Map.of("name", name, "desc", trip.getTitle() + " - " + name, "base", base,
                 "grantable", Boolean.toString(grantable));
     }
@@ -1206,10 +1189,10 @@ public class OrgCommands {
         for (final String base : CREATOR_TRIP_BASES) {
             if (current.isSiteAdmin() || owner.mayGrant(base)) {
                 final Privilege row = priv.getOrCreate(base, trip.getId(),
-                        trip.getTitle() + " - " + Text.forLocale(Locale.ENGLISH, TRIP_ROLE_NAMES.get(base)));
+                        trip.getTitle() + " - " + OrgPrivNames.englishRoleName(base));
                 priv.savePrivilege(row.withNewPerson(current.personId()), current.auditActor());
             } else {
-                missing.add(Text.forLocale(Locale.ENGLISH, TRIP_ROLE_NAMES.get(base)));
+                missing.add(OrgPrivNames.englishRoleName(base));
             }
         }
         if (!missing.isEmpty()) {
@@ -1291,7 +1274,8 @@ public class OrgCommands {
         if (!PrivilegeCommands.ORG_SCOPED_BASES.contains(base)) {
             return fail(Text.get("feedback.orgCommands.grantFailed"), Text.get("feedback.orgCommands.notScoped", base));
         }
-        if (!caller().isSiteAdmin() && !org.mayGrant(base)) {
+        // Site admins pass the allow-list, never an opt-in feature that is off: turning it on is their own switch.
+        if (!org.mayGrant(base) && (!caller().isSiteAdmin() || Organization.isOptInBase(base))) {
             return fail(Text.get("feedback.orgCommands.unavailable"), Text.get("feedback.orgCommands.noAccess", base));
         }
         if (!isMember(orgId, personId)) {
@@ -1323,25 +1307,6 @@ public class OrgCommands {
         return priv.savePrivilege(row.withoutPerson(personId), caller().auditActor());
     }
 
-    /** Message keys of the org-scoped privilege bases' display names (the trip roster's labels). */
-    private static final Map<String, String> ORG_PRIV_NAMES = Map.ofEntries(
-            Map.entry(PrivilegeCommands.PEOPLE_ADMIN, "feedback.orgCommands.privPeopleAdmin"),
-            Map.entry(PrivilegeCommands.ADD_TRIP, "feedback.orgCommands.privCreateTrips"),
-            Map.entry(PrivilegeCommands.ADD_CONFERENCE, "feedback.orgCommands.privCreateConferences"),
-            Map.entry(PrivilegeCommands.EMAIL_ADMIN, "feedback.orgCommands.privEmailAdmin"),
-            Map.entry(PrivilegeCommands.PAYMENTS_ADMIN, "feedback.orgCommands.privPaymentsAdmin"),
-            Map.entry(PrivilegeCommands.EDITOR, "feedback.orgCommands.privOrgEditor"),
-            Map.entry(PrivilegeCommands.WEBDEV, "feedback.orgCommands.privOrgWebDev"),
-            Map.entry(PrivilegeCommands.DOC_ADMIN, "feedback.orgCommands.privDocAdmin"),
-            Map.entry(PrivilegeCommands.AUDIT_ADMIN, "feedback.orgCommands.privAuditViewer"),
-            Map.entry(PrivilegeCommands.LODGING_ADMIN, "feedback.orgCommands.privLodgingAdmin"),
-            Map.entry(PrivilegeCommands.VIEW_FINANCES, "feedback.orgCommands.roleFinanceViewer"));
-
-    /** The display name of an org-scoped privilege base ("People Admin"), or the base itself when unnamed. */
-    static String orgPrivName(final String base) {
-        return ORG_PRIV_NAMES.containsKey(base) ? Text.get(ORG_PRIV_NAMES.get(base)) : base;
-    }
-
     /** One org-scoped privilege and who holds it here: a row of the settings page's Privileges tab. */
     public record OrgPrivilegeRow(String base, String name, String description, List<String> holders) {
     }
@@ -1354,10 +1319,13 @@ public class OrgCommands {
      * and site admins only (the page's own gate), empty for everyone else.
      */
     public List<OrgPrivilegeRow> orgPrivilegeRows(final String orgId) {
-        if (orgId == null || orgId.isBlank() || !canManageOrg(orgId)) {
+        final Organization org = findOrganization(orgId);
+        if (org == null || !canManageOrg(orgId)) {
             return List.of();
         }
+        // An opt-in feature's rows (the Store's) only where the feature is on: elsewhere they name nothing.
         return PrivilegeCommands.ORG_SCOPED_BASES.stream()
+                .filter(base -> !Organization.isOptInBase(base) || org.mayGrant(base))
                 .map(base -> orgPrivilegeRow(base, orgId))
                 .toList();
     }
@@ -1368,7 +1336,7 @@ public class OrgCommands {
                 .map(people::getPerson)
                 .map(PersonNames::display)
                 .toList();
-        return new OrgPrivilegeRow(base, orgPrivName(base),
+        return new OrgPrivilegeRow(base, OrgPrivNames.orgPrivName(base),
                 PrivilegeCommands.canonicalDescription(base), holders);
     }
 
@@ -1420,7 +1388,7 @@ public class OrgCommands {
     }
 
     private Map<String, String> orgPrivDef(final String base) {
-        return Map.of("name", orgPrivName(base),
+        return Map.of("name", OrgPrivNames.orgPrivName(base),
                 "desc", privCommands().baseDescription(base), "base", base);
     }
 
@@ -2212,10 +2180,12 @@ public class OrgCommands {
         return (org.getGrantablePrivileges() == null) ? allGrantableBases() : org.getGrantablePrivileges();
     }
 
-    /** Every base name an allow-list may contain, for the site-admin editor's checkboxes. */
+    /** Every base name an allow-list may contain, for the site-admin editor's checkboxes: no opt-in base (the
+     *  Store's follow {@code Organization.optInFeatures} alone, {@link Organization#mayGrant}). */
     public List<String> allGrantableBases() {
         final List<String> all = new ArrayList<>(PrivilegeCommands.TRIP_SCOPED_BASES);
         all.addAll(PrivilegeCommands.ORG_SCOPED_BASES);
+        all.removeAll(PrivilegeCommands.OPT_IN_BASES);
         return all;
     }
 
@@ -2230,14 +2200,14 @@ public class OrgCommands {
             return "";
         }
         final boolean perTrip = PrivilegeCommands.TRIP_SCOPED_BASES.contains(base);
-        final String name = perTrip ? roleLabel(base) : orgPrivName(base);
+        final String name = perTrip ? OrgPrivNames.roleLabel(base) : OrgPrivNames.orgPrivName(base);
         return Text.get(perTrip ? "feedback.orgCommands.grantablePerTrip" : "feedback.orgCommands.grantableOrgWide",
                 name, PrivilegeCommands.canonicalDescription(base));
     }
 
     private static boolean isGrantableBase(final String base) {
         return PrivilegeCommands.TRIP_SCOPED_BASES.contains(base)
-                || PrivilegeCommands.ORG_SCOPED_BASES.contains(base);
+                || PrivilegeCommands.ORG_SCOPED_BASES.contains(base) && !Organization.isOptInBase(base);
     }
 
     private PrivilegeCommands privCommands() {
@@ -2532,7 +2502,15 @@ public class OrgCommands {
     /** The ladder minus the trip's own overlay (org &rarr; site): what each payment-dialog Inherit choice gives. Its
      *  org From is {@link #orgPaymentFrom}, so the Inherit label, the composer seed and receipts name one address. */
     public TripPaymentConfig inheritedPaymentConfig(final Trip trip) {
-        final Organization owner = ownerOf(trip);
+        return orgRung(ownerOf(trip));
+    }
+
+    /** The ladder for a payment with NO trip (a store order): the organization's rung over the site's. Never null. */
+    public TripPaymentConfig orgPaymentConfig(final String orgId) {
+        return orgRung(findOrganization(orgId));
+    }
+
+    private TripPaymentConfig orgRung(final Organization owner) {
         final String orgFrom = orgPaymentFrom(owner);
         final TripPaymentConfig rung = (owner == null) ? new TripPaymentConfig() : owner.getPaymentDefaults();
         return (orgFrom == null) ? rung.overlayOn(siteDefaults())
@@ -2542,7 +2520,18 @@ public class OrgCommands {
     /** The payment From a trip inherits (the ladder minus its own override): {@link #orgPaymentFrom}, else the site's
      *  {@code payment.mail.from}, else the Site email. Also PaymentMailer's fallback. */
     public String inheritedPaymentFrom(final Trip trip) {
-        final String own = orgPaymentFrom(ownerOf(trip));
+        return inheritedFrom(ownerOf(trip));
+    }
+
+    /** {@link #sendablePaymentFrom} for a payment with no trip: {@code config}'s From while the organization may
+     *  send from it, else what the organization inherits; null stays null (no From, no mail). */
+    public String sendableOrgPaymentFrom(final String orgId, final TripPaymentConfig config) {
+        final String from = config.getMailFrom();
+        return (from == null || isOrgFromSendable(orgId, from)) ? from : inheritedFrom(findOrganization(orgId));
+    }
+
+    private String inheritedFrom(final Organization owner) {
+        final String own = orgPaymentFrom(owner);
         if (own != null) {
             return own;
         }

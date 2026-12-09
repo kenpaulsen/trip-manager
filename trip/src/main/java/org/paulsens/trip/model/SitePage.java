@@ -142,13 +142,20 @@ public record SitePage(String name, String title, String url, String placement,
     /**
      * The menu's built-in rows. They are rows like any other so an organization can rename, reorder and hide them,
      * but what they show is the application's, they are never removed, and each stays where it belongs: the first
-     * five at the top level, Donate and Make Payment inside Help.
+     * six at the top level, Donate and Make Payment inside Help.
      */
     public enum BuiltIn {
         HOME("@home", "common.home", true, false),
         /** The About menu: holds the organization's own rows. */
         ABOUT("@about", "common.about", true, true),
         TRIPS("@trips", "common.trips", true, false),
+        /**
+         * The organization's store ({@code docs/store.md}): listed only while the store is open
+         * ({@code StoreAccess.isOpen}), so most sites never show it. After Trips: a list stored before this row
+         * existed gets it there when it is read ({@code SiteMenu.normalize}), with no migration. A build from
+         * before the row reads it as a reserved name it does not know and keeps it, hidden.
+         */
+        STORE("@store", "common.store", true, false),
         /** Never hidden: hiding it would lock the admins out of the page that shows it again. */
         ADMIN("@admin", "common.admin", false, false),
         /** The Help menu: holds the organization's own rows, and {@link #DONATE} and {@link #PAY}. */

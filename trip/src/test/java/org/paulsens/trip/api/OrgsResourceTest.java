@@ -3,8 +3,12 @@ package org.paulsens.trip.api;
 import jakarta.ws.rs.core.Response;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.mockito.Mockito;
 import org.paulsens.trip.action.PersonCommands;
+import org.paulsens.trip.action.StoreAccess;
+import org.paulsens.trip.action.TenancyFixtures;
+import org.paulsens.trip.action.TestCallers;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.testng.Assert;
@@ -137,6 +141,42 @@ public class OrgsResourceTest extends ResourceTestSupport {
         assertError(resource.saveProfile(orgId, CSRF_OK, Map.of("allowsSharedSites", true)), 403,
                 ApiErrors.FORBIDDEN);
         Assert.assertFalse(stored(id).allowsSharedSites(), "a member's write changed nothing");
+    }
+
+    /**
+     * The profile write is one more writer of the organization row, and the store's switch is a site
+     * administrator's alone (docs/store.md, "Access"): the write keeps the switch as stored, on and off, and a
+     * body that names it changes nothing, whoever sends it.
+     */
+    @Test
+    public void theProfileWriteKeepsTheStoreSwitchAndCannotSetIt() {
+        signedInAsSiteAdmin(ME);
+        final String onId = createOrg("Store on " + System.nanoTime());
+        final String offId = createOrg("Store off " + System.nanoTime());
+        final Person.Id orgAdmin = somebody("Org admin");
+        for (final String orgId : List.of(onId, offId)) {
+            assertOk(resource.setAdmin(orgId, orgAdmin.getValue(), CSRF_OK, Map.of("admin", true)));
+        }
+        Assert.assertTrue(new StoreAccess(TenancyFixtures::siteAdminCaller).setStoreAvailable(onId, true),
+                "the one writer: a site administrator's switch");
+        final Map<String, Object> body = Map.of("allowsSharedSites", false,
+                "optInFeatures", List.of("store"), "store", true);
+        final Map<String, Object> clearing = Map.of("allowsSharedSites", true, "optInFeatures", List.of());
+
+        assertOk(resource.saveProfile(offId, CSRF_OK, body));
+        assertOk(resource.saveProfile(onId, CSRF_OK, clearing));
+        signedInAs(orgAdmin);
+        resource = resource(new OrgsResource());
+        assertOk(resource.saveProfile(offId, CSRF_OK, body));
+        assertOk(resource.saveProfile(onId, CSRF_OK, clearing));
+
+        Assert.assertFalse(stored(Organization.Id.from(offId)).allowsSharedSites(), "the write itself was saved");
+        Assert.assertEquals(stored(Organization.Id.from(offId)).getOptInFeatures(), Set.of(),
+                "naming the switch in the body turns nothing on");
+        Assert.assertEquals(stored(Organization.Id.from(onId)).getOptInFeatures(),
+                Set.of(Organization.FEATURE_STORE), "and a store that is on stays on through the save");
+        Assert.assertFalse(new StoreAccess(() -> TestCallers.person(orgAdmin)).setStoreAvailable(offId, true),
+                "nor does the organization's own admin turn it on through the bean");
     }
 
     private static Organization stored(final Organization.Id id) {

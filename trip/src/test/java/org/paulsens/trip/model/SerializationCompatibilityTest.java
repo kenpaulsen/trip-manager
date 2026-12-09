@@ -35,6 +35,25 @@ import org.paulsens.trip.action.TripEventForm;
 import org.paulsens.trip.model.chat.ChatChannel;
 import org.paulsens.trip.model.chat.ChatMessage;
 import org.paulsens.trip.model.chat.ChatPage;
+import org.paulsens.trip.model.store.OrderAcceptance;
+import org.paulsens.trip.model.store.OrderLine;
+import org.paulsens.trip.model.store.OrderRefund;
+import org.paulsens.trip.model.store.OrderStatus;
+import org.paulsens.trip.model.store.PendingOrder;
+import org.paulsens.trip.model.store.PickupLocation;
+import org.paulsens.trip.model.store.PickupSnapshot;
+import org.paulsens.trip.model.store.ProductKind;
+import org.paulsens.trip.model.store.ProductOption;
+import org.paulsens.trip.model.store.ProductStatus;
+import org.paulsens.trip.model.store.ProductVisibility;
+import org.paulsens.trip.model.store.StoreAccounts;
+import org.paulsens.trip.model.store.StoreOrder;
+import org.paulsens.trip.model.store.StoreProduct;
+import org.paulsens.trip.model.store.StoreSettings;
+import org.paulsens.trip.model.store.StoreVariant;
+import org.paulsens.trip.model.store.TaxCategory;
+import org.paulsens.trip.model.store.TaxLevel;
+import org.paulsens.trip.model.store.TaxMode;
 import org.testng.Assert;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.DataProvider;
@@ -197,7 +216,21 @@ public class SerializationCompatibilityTest {
                     BrandingPhotos.Version::key),
             of(SupportChatCommands.SupportMessage.class,
                     () -> new SupportChatCommands.SupportMessage("Ada", "2026-09-02 12:00", "Hello"),
-                    SupportChatCommands.SupportMessage::author));
+                    SupportChatCommands.SupportMessage::author),
+            // The store's models (docs/store.md): a pending order rides a Payment, the rest are page rows.
+            of(StoreSettings.class, SerializationCompatibilityTest::storeSettings, StoreSettings::getName),
+            of(StoreAccounts.class, () -> StoreAccounts.builder().sales("Shop Sales").build(), StoreAccounts::getSales),
+            of(PickupLocation.class, SerializationCompatibilityTest::pickupLocation, PickupLocation::getName),
+            of(TaxLevel.class, () -> new TaxLevel("State", 62_500), TaxLevel::getLabel),
+            of(StoreProduct.class, SerializationCompatibilityTest::storeProduct, StoreProduct::getTitle),
+            of(ProductOption.class, SerializationCompatibilityTest::productOption, ProductOption::getName),
+            of(StoreVariant.class, SerializationCompatibilityTest::storeVariant, StoreVariant::getVariantId),
+            of(PendingOrder.class, SerializationCompatibilityTest::pendingOrder, PendingOrder::getOrderNumber),
+            of(StoreOrder.class, SerializationCompatibilityTest::storeOrder, StoreOrder::getOrderNumber),
+            of(OrderLine.class, SerializationCompatibilityTest::orderLine, OrderLine::getTitle),
+            of(OrderRefund.class, () -> new OrderRefund(AT.plusDays(3), 4547L, 347L), OrderRefund::getCents),
+            of(OrderAcceptance.class, SerializationCompatibilityTest::orderAcceptance, OrderAcceptance::getTermsSha256),
+            of(PickupSnapshot.class, () -> PickupSnapshot.of(pickupLocation()), PickupSnapshot::getJurisdictionLabel));
 
     // ------------------------------------------------------------------ factories (deterministic)
 
@@ -479,6 +512,84 @@ public class SerializationCompatibilityTest {
 
     private static PrivacyView privacyView() {
         return PrivacyView.of(person(), person(), false);
+    }
+
+    private static PickupLocation pickupLocation() {
+        return PickupLocation.builder().id("PKCFPW0001").name("Welcome Desk").address("100 Example Street")
+                .instructions("Sundays").jurisdictionLabel("Texas state and local sales tax").ratePpm(82_500)
+                .levels(List.of(new TaxLevel("State", 62_500), new TaxLevel("Local", 20_000)))
+                .taxableOverrides(Map.of(TaxCategory.FOOD, Boolean.FALSE)).build();
+    }
+
+    private static StoreSettings storeSettings() {
+        final StoreSettings settings = StoreSettings.builder().orgId("org-acme").enabled(true).name("Acme Store")
+                .timeZone("America/Chicago")
+                .categories(List.of("Apparel")).collectsTax(true).taxMode(TaxMode.MANUAL)
+                .pickupLocations(List.of(pickupLocation())).notifyEmails(List.of("store@acme.example"))
+                .updatedBy(ADA).updated(AT).version(2L).build();
+        // Setter-populated, like Payment.checkout: who the seller is.
+        settings.setSellerAddress("200 Sample Avenue\nRiverton, OR 97000");
+        settings.setSellerEmail("orders@acme.example");
+        settings.setSellerPhone("555-0100");
+        return settings;
+    }
+
+    private static ProductOption productOption() {
+        return ProductOption.builder().name("Color").values(List.of("Navy", "Heather Gray"))
+                .swatches(Map.of("Navy", "#1f2a44")).build();
+    }
+
+    private static StoreVariant storeVariant() {
+        return StoreVariant.builder().variantId("VHDY000001").optionValues(List.of("M", "Navy")).priceCents(4200L)
+                .compareAtCents(4800L).sku("HOODIE-M-NVY").weightGrams(450).pictureIndex(0).active(false).build();
+    }
+
+    private static StoreProduct storeProduct() {
+        return StoreProduct.builder().orgId("org-acme").productId("PRDHDY0001").title("Pilgrim Hoodie")
+                .descriptionHtml("<p>Warm.</p>")
+                .pictures(List.of(
+                        new TripPicture("storePictures/org-acme/PRDHDY0001/1", "Hoodie", 1920, 1920, "#1f2a44")))
+                .status(ProductStatus.ACTIVE).kind(ProductKind.PHYSICAL).category("Apparel").tags(List.of("hoodie"))
+                .taxCategory(TaxCategory.CLOTHING).options(List.of(productOption()))
+                .variants(List.of(storeVariant())).availableUntil(AT.plusDays(90)).maxPerOrder(10).featured(true)
+                .sortOrder(1).pickupNote("At the airport")
+                .finalSale(true).tripIds(List.of("trip-rome")).visibility(ProductVisibility.TRAVELERS)
+                .firstActiveAt(AT).createdBy(ADA).created(AT).updated(AT).version(3L).build();
+    }
+
+    private static OrderLine orderLine() {
+        return OrderLine.builder().productId("PRDHDY0001").variantId("VHDY000001").title("Pilgrim Hoodie")
+                .options(Map.of("Size", "M")).sku("HOODIE-M-NVY").category("Apparel").unitCents(4200L).quantity(2)
+                .taxCategory(TaxCategory.CLOTHING).taxableCents(8400L).ratePpm(82_500).taxCents(693L).finalSale(true)
+                .tripIds(List.of("trip-rome")).pickupNote("At the airport").build();
+    }
+
+    private static OrderAcceptance orderAcceptance() {
+        return OrderAcceptance.builder().termsDocId("doc-terms").termsVersion(2).termsSha256("aa11")
+                .refundDocId("doc-refund").refundVersion(1).refundSha256("bb22").acceptedAt(AT).ip("203.0.113.7")
+                .userAgent("Test/1.0").build();
+    }
+
+    private static PendingOrder pendingOrder() {
+        return PendingOrder.builder().orderId("20260902120000-pay-1").orderNumber("0902-7K3Q")
+                .lines(List.of(orderLine())).pickup(PickupSnapshot.of(pickupLocation())).subtotalCents(8400L)
+                .taxCents(693L).totalCents(9093L).taxMode(TaxMode.MANUAL).acceptance(orderAcceptance()).createdAt(AT)
+                .build();
+    }
+
+    private static StoreOrder storeOrder() {
+        final StoreOrder order = StoreOrder.builder().orderId("20260902120000-pay-1").orderNumber("0902-7K3Q")
+                .paymentId("pay-1").orgId("org-acme").buyerId(ADA).buyerName("Ada Lovelace")
+                .buyerEmail("ada@example.com").sellerName("Acme Inc")
+                .sellerAddress("200 Sample Avenue\nRiverton, OR 97000").sellerEmail("orders@acme.example")
+                .lines(List.of(orderLine()))
+                .pickup(PickupSnapshot.of(pickupLocation())).subtotalCents(8400L).taxCents(693L).totalCents(9093L)
+                .taxMode(TaxMode.MANUAL).acceptance(orderAcceptance()).status(OrderStatus.PICKED_UP)
+                .readyAt(AT.plusDays(1)).pickedUpAt(AT.plusDays(2)).pickedUpBy(BOB).refundedCents(4547L)
+                .refundedTaxCents(347L).createdAt(AT).version(4L).build();
+        // Setter-populated, like Payment.checkout: the dated refund behind the two cumulative figures.
+        order.addRefund(AT.plusDays(3), 4547L, 347L);
+        return order;
     }
 
     // ------------------------------------------------------------------ the generator

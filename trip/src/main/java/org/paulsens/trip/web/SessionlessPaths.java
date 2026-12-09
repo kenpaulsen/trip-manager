@@ -5,7 +5,8 @@ import jakarta.servlet.http.HttpServletRequest;
 /**
  * The request paths that are served with no session at all: nothing on them may read one, create one, restore one
  * from a remember-me cookie or resolve a bearer token. Today that is Discover ({@code /api/discover/},
- * medjugorje#155), which answers anyone on the internet with public data.
+ * medjugorje#155) and the anonymous storefront ({@code /api/storefront/}, docs/store.md), each of which answers
+ * anyone on the internet with public data.
  *
  * <p>Why a rule rather than "the resource just never asks for the session": the session is touched BEFORE a
  * resource runs. {@link RememberMeFilter} turns a remember-me cookie into a new session (a Valkey write and two
@@ -18,6 +19,8 @@ import jakarta.servlet.http.HttpServletRequest;
 public final class SessionlessPaths {
 
     private static final String DISCOVER = "/api/discover";
+    /** One organization's public catalog and quote. The signed-in store API is {@code /api/store}, NOT this. */
+    private static final String STOREFRONT = "/api/storefront";
 
     private SessionlessPaths() {
     }
@@ -33,8 +36,12 @@ public final class SessionlessPaths {
      */
     public static boolean matches(final HttpServletRequest request) {
         final String path = routedPath(request);
-        // Ends at a path boundary: /api/discovery (some later, unrelated resource) is not this.
-        return path != null && (path.equals(DISCOVER) || path.startsWith(DISCOVER + "/"));
+        return path != null && (isUnder(path, DISCOVER) || isUnder(path, STOREFRONT));
+    }
+
+    /** Ends at a path boundary: /api/discovery (some later, unrelated resource) is not /api/discover. */
+    private static boolean isUnder(final String path, final String root) {
+        return path.equals(root) || path.startsWith(root + "/");
     }
 
     /**

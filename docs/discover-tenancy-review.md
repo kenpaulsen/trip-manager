@@ -253,6 +253,43 @@ price, cover picture, the registration chip, and the owner's name), with no staf
 owner's own site; no page about the trip is served on the partner's host. Both consents are explicit and
 per-organization, and neither Shared sites nor Discover changes because of it.
 
+## Storefront: the second anonymous surface (2026-12, `docs/store.md`)
+
+`StorefrontResource` (`/api/storefront/{orgId}`, `.../products/{id}`, `.../quote`) answers anyone too, and is
+sessionless by the same rule (`web/SessionlessPaths`). It is NOT a read across organizations, and it stays that
+way: there is no endpoint without an organization in its path, and none that lists stores.
+
+- **Which organization.** The one in the path, and only when it has an OPEN store (`StoreAccess.isOpen`: the
+  site administrator's switch, the organization's own, and a payable processor) that the request's site reaches
+  (`ListingScope.reachable`, the gate of every page and API read of an organization's things: an organization's
+  own host reaches only itself, the home site every organization, a shared site the organizations it curates).
+  So acme's host never answers for another organization's store, whatever id is in the path.
+- **One miss.** An unknown organization, no store, a closed store, an organization this host does not reach, an
+  unknown product and a product that is not for everyone are the same 404 with the same body. Nothing confirms
+  that an organization, a store or a product exists.
+- **What is said.** Products are read as `Viewer.anonymous()`: ACTIVE and of `EVERYONE` visibility. A
+  signed-in-only product, or one for a trip's travelers, is absent from the catalog, a 404 by id, and a quote
+  line with a `NOT_VISIBLE` problem and nothing else (`StoreDtoMapper.line` sends no product fields for a line
+  the quote withheld, nor for a product no catalog lists: one that is no longer ACTIVE, and an ACTIVE one with
+  no variant on sale, which is on no shelf and a 404 by id). The shapes are allow-list records mapped BY HAND in
+  `api/mapper/StoreDtoMapper`
+  (`StorefrontDto`, `StoreProductDto`, `StoreVariantDto`, `StoreOptionDto`, `StorePickupDto`, `StoreQuoteDto`):
+  no model object is serialized. Left out on purpose: a variant's SKU, barcode, weight and dimensions; a
+  product's status, tags, tax category, sort order, creator, timestamps, version and the ids of the trips it is
+  gear for (`tripGear` says only that it is); the settings' notify addresses, processor config and tax levels.
+  Everything sent is already on the organization's public store pages.
+- **Who is asking.** Nobody: not `@TripApi`, no `personId()`, and its `StoreAccess` is built on a caller source
+  that throws, so a read that starts to depend on the caller fails at once. The catalog answers are
+  `Cache-Control: public, max-age=60`; a quote is `no-store`. `Vary: Accept, Accept-Language`.
+- **Rate.** `PublicRateLimiter.forStorefront()`: its own count, under `store.rate.limit` /
+  `store.rate.windowSeconds`, so browsing a store and browsing Discover do not use up each other's allowance.
+- **Before adding to it:** a new field goes into the DTO and `StoreDtoMapper` together, and only if a signed-out
+  visitor already sees it on the store's pages; a new endpoint names one organization in its path and passes
+  the same gate (`StorefrontResource.refusal`), or it needs the owner.
+
+The signed-in `StoreResource` (`/api/store`) is `@TripApi` and gated by the same reach rule; it reads the catalog
+for its caller (`StoreAccess.viewer`) and an order only by organization AND id for its buyer or the store's staff.
+
 ## Before changing any of this
 
 - A new field: add it to `DiscoverTripDto`, to the allow-list in `DiscoverTripDtoAllowListTest`, and to the

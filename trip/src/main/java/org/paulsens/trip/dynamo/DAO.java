@@ -77,6 +77,9 @@ import org.paulsens.trip.model.chat.ChatPage;
 import org.paulsens.trip.model.chat.ChatReaction;
 import org.paulsens.trip.model.chat.ChatReactionSummary;
 import org.paulsens.trip.model.chat.PhotoChatMeta;
+import org.paulsens.trip.model.store.StoreOrder;
+import org.paulsens.trip.model.store.StoreProduct;
+import org.paulsens.trip.model.store.StoreSettings;
 import org.paulsens.trip.security.PasswordHasher;
 import org.paulsens.trip.security.Pepper;
 import org.paulsens.trip.site.DiscoverIndex;
@@ -99,6 +102,7 @@ public final class DAO {
     private final BudgetDAO budgetDao;
     private final ExpenseReportDAO expenseDao;
     private final WaiverDAO waiverDao;
+    private final StoreDAO storeDao;
     private final ReminderDAO reminderDao;
     private final PaymentDAO paymentDao;
     private final MailRouteDAO mailRouteDao;
@@ -142,6 +146,7 @@ public final class DAO {
         this.budgetDao = new BudgetDAO(mapper, persistence, cacheClient);
         this.expenseDao = new ExpenseReportDAO(mapper, persistence, cacheClient);
         this.waiverDao = new WaiverDAO(mapper, persistence, cacheClient);
+        this.storeDao = new StoreDAO(mapper, persistence, cacheClient);
         // No cacheClient: the plan decides whether mail may go out and a send claim must never be a cache entry.
         this.reminderDao = new ReminderDAO(mapper, persistence);
         // No cacheClient: payment rows authorize captures and steer money; a stale read double-charges.
@@ -496,6 +501,51 @@ public final class DAO {
     }
     public List<WaiverAcceptance> getWaiverAcceptances(final String tripId, final Person.Id personId) {
         return waiverDao.getAcceptances(tripId, personId);
+    }
+
+    // The store (see StoreDAO, docs/store.md): an org's settings and catalog are cached, versioned rows (a save
+    // throws ConditionalCheckFailedException on a lost race and IllegalArgumentException over the item cap).
+    public Optional<StoreSettings> getStoreSettings(final String orgId, final Cached cached) {
+        return NearCacheContext.call(cached, () -> storeDao.getSettings(orgId));
+    }
+    public Boolean saveStoreSettings(final StoreSettings settings) throws IOException {
+        return storeDao.saveSettings(settings);
+    }
+    public List<StoreProduct> getStoreProducts(final String orgId, final Cached cached) {
+        return NearCacheContext.call(cached, () -> storeDao.getProducts(orgId));
+    }
+    public Optional<StoreProduct> getStoreProduct(final String orgId, final String productId, final Cached cached) {
+        return NearCacheContext.call(cached, () -> storeDao.getProduct(orgId, productId));
+    }
+    public Boolean saveStoreProduct(final StoreProduct product) throws IOException {
+        return storeDao.saveProduct(product);
+    }
+    public Boolean deleteStoreProduct(final String orgId, final String productId) {
+        return storeDao.deleteProduct(orgId, productId);
+    }
+    // Store orders are UNCACHED and never deleted, so their reads take no Cached flag. A range is a key query
+    // on the order id's UTC stamp: name a period, the partition is unbounded.
+    /** True when this call wrote the order; false when it already existed (finalize ran before). */
+    public boolean createStoreOrder(final StoreOrder order) throws IOException {
+        return storeDao.createOrder(order);
+    }
+    public Optional<StoreOrder> getStoreOrder(final String orgId, final String orderId) {
+        return storeDao.getOrder(orgId, orderId);
+    }
+    public Boolean saveStoreOrder(final StoreOrder order) throws IOException {
+        return storeDao.saveOrder(order);
+    }
+    public List<StoreOrder> queryStoreOrders(final String orgId, final LocalDateTime fromInclusive,
+            final LocalDateTime toExclusive) {
+        return storeDao.queryOrders(orgId, fromInclusive, toExclusive);
+    }
+    public List<StoreOrder> queryStoreOrdersPage(final String orgId, final LocalDateTime fromInclusive,
+            final LocalDateTime toExclusive, final String beforeOrderId, final int limit) {
+        return storeDao.queryOrdersPage(orgId, fromInclusive, toExclusive, beforeOrderId, limit);
+    }
+    /** EVERY organization's orders of one buyer: the caller keeps only the organizations it may show. */
+    public List<StoreOrder> getStoreOrdersOfBuyer(final Person.Id buyerId) {
+        return storeDao.ordersOfBuyer(buyerId);
     }
 
     // Trip reminders (see ReminderDAO): the trip's scheduled messages (one versioned row; throws
@@ -1132,7 +1182,7 @@ public final class DAO {
      */
     public enum CacheScope {
         PERSON, FAMILY, TRIP, TRIP_EVENT, REG, TX, TODO, PDV, PRIV, CONFIG, MEDIA, TEMPLATE, CONTENT,
-        ORG, BINDING, LODGING, BUDGET, EXPENSE, WAIVER, CHAT_MEMBERS, ALL
+        ORG, BINDING, LODGING, BUDGET, EXPENSE, WAIVER, STORE, CHAT_MEMBERS, ALL
     }
 
     /**
@@ -1186,6 +1236,7 @@ public final class DAO {
             case BUDGET -> clearPrefix(CacheKeys.BUDGET_PREFIX);
             case EXPENSE -> clearPrefix(CacheKeys.EXPENSE_PREFIX);
             case WAIVER -> clearWaiverScope();
+            case STORE -> clearStoreScope();
             case CHAT_MEMBERS -> clearChatMembersScope();
             case ALL -> clearAllScope();
         };
@@ -1303,6 +1354,13 @@ public final class DAO {
         cacheClient.clearNamespace(CacheKeys.WAIVER_PREFIX);
         cacheClient.clearNamespace(CacheKeys.WAIVER_ACCEPT_PREFIX);
         return List.of(CacheKeys.WAIVER_PREFIX, CacheKeys.WAIVER_ACCEPT_PREFIX);
+    }
+
+    /** Every organization's store settings and catalog. Orders are not cached, so there is nothing of theirs. */
+    private List<String> clearStoreScope() {
+        cacheClient.clearNamespace(CacheKeys.STORE_SETTINGS_PREFIX);
+        cacheClient.clearNamespace(CacheKeys.STORE_PRODUCT_PREFIX);
+        return List.of(CacheKeys.STORE_SETTINGS_PREFIX, CacheKeys.STORE_PRODUCT_PREFIX);
     }
 
     private List<String> clearBindingScope() {

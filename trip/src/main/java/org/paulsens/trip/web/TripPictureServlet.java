@@ -11,7 +11,7 @@ import org.paulsens.trip.api.Beans;
  * must behave like production. Uploads do NOT come through here: they ride the shared JSF dialog's multipart form
  * into {@code TripPictureCommands}, or the REST edge's raw body, so there is no POST and no multipart-config.
  */
-public class TripPictureServlet extends LocalKeyServlet {
+public class TripPictureServlet extends PictureKeyServlet {
 
     private transient TripPictureCommands tripPictures;
 
@@ -20,20 +20,13 @@ public class TripPictureServlet extends LocalKeyServlet {
     }
 
     @Override
-    protected String contentTypeOf(final String key) {
-        return key.startsWith(TripPictureCommands.PREFIX) ? "image/jpeg" : null;
+    protected String prefix() {
+        return TripPictureCommands.PREFIX;
     }
 
     @Override
     protected Optional<byte[]> localGet(final String key) {
         return pictures().localGet(key);
-    }
-
-    // public, unlike the badge and lodging servlets' private: a trip picture is a cover anonymous visitors
-    // see (Discover, the listing), and the production CDN caches it shared, which local mode mirrors.
-    @Override
-    protected String cacheControl() {
-        return PUBLIC_HOUR;
     }
 
     private TripPictureCommands pictures() {

@@ -69,6 +69,13 @@ public final class OrgPageBootstrap {
      */
     public static final String PAY_PAGE = "pay";
 
+    /**
+     * The store's name ({@code /store}, docs/store.md). The store is not a content page and holds nothing under this
+     * key; the name is reserved ({@link #isReservedPageName}) so that no Editable Page can be created as
+     * {@code /p/store} beside the menu's own Store row. A page of that name stored before the store existed stays.
+     */
+    public static final String STORE_PAGE = "store";
+
     private static final String ORG_PAGE_PREFIX = "page:org:";
     private static final String SHARED_PAGE_PREFIX = "page:shared:";
     private static final String MARKETING_PAGE_PREFIX = "page:unitetrip:";
@@ -123,10 +130,11 @@ public final class OrgPageBootstrap {
 
     /**
      * Whether {@code name} is a page name the app keeps for itself, which an Editable Page may therefore not take: the
-     * home page's and the pay page's. Both are well-formed names ({@link #isPageName}); they are just not free.
+     * home page's, the pay page's and the store's. All are well-formed names ({@link #isPageName}); they are just
+     * not free.
      */
     public static boolean isReservedPageName(final String name) {
-        return HOME_PAGE.equals(name) || PAY_PAGE.equals(name);
+        return HOME_PAGE.equals(name) || PAY_PAGE.equals(name) || STORE_PAGE.equals(name);
     }
 
     /** The section key of an organization's "How to pay" page: {@code page:org:{uuid}:pay}. */

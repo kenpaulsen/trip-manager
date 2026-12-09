@@ -950,10 +950,10 @@ public class SitePageCommandsTest {
 
         assertFalse(admin.addPageIn(orgId, "Clash", "menu-00000001", "@about"), "its name is taken all the same");
         assertTrue(admin.removeEntry(orgId, "a"));
-        assertEquals(names(reread(org).getSitePages()), List.of("@home", "@help", "@about", "@trips", "@admin", link,
-                "b", "menu-00000001", "@donate", "@pay"),
+        assertEquals(names(reread(org).getSitePages()), List.of("@home", "@help", "@about", "@trips", "@store",
+                "@admin", link, "b", "menu-00000001", "@donate", "@pay"),
                 "the tree rows stay where they were, and the write stored the built-in rows the list lacked");
-        assertEquals(reread(org).getSitePages().get(7), SitePage.menu("menu-00000001", "Resources")
+        assertEquals(reread(org).getSitePages().get(8), SitePage.menu("menu-00000001", "Resources")
                 .withPlacement(Placement.HIDDEN), "a menu is never mirrored into About for an older build");
     }
 
@@ -1004,8 +1004,8 @@ public class SitePageCommandsTest {
         return pages.addLinkIn(orgId, title, url, "@" + where.toLowerCase(Locale.ROOT));
     }
 
-    static final List<String> BUILT_INS = List.of("@home", "@about", "@trips", "@admin", "@help", "@donate",
-            "@pay");
+    static final List<String> BUILT_INS = List.of("@home", "@about", "@trips", "@store", "@admin", "@help",
+            "@donate", "@pay");
 
     static List<String> names(final List<SitePage> pages) {
         return pages.stream().map(SitePage::name).toList();

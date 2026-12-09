@@ -43,6 +43,7 @@ import org.paulsens.trip.model.SitePage.BuiltIn;
 import org.paulsens.trip.model.SitePage.Sidebar;
 import org.paulsens.trip.site.SiteContext;
 import org.paulsens.trip.site.SiteIndex;
+import org.paulsens.trip.store.StorePaths;
 import org.paulsens.trip.util.Util;
 import org.paulsens.trip.web.RequestLocale;
 
@@ -82,6 +83,11 @@ public class SitePageCommands {
     static final int MAX_MENUS = 20;
     /** Where Make Payment leads: the org-aware How to pay page. */
     static final String PAY_URL = "/trip/pay.jsf";
+    /**
+     * The Store row's link: the storefront with NO organization named, which an org site answers with its own
+     * store and any other host with the one open store it reaches ({@code StoreAccess.orgIdFor}).
+     */
+    static final String STORE_URL = StorePaths.INDEX;
     /** The request attribute holding the name of the row this request added ({@link #addedName}). */
     private static final String ADDED_NAME = "orgPagesAdded";
     /** The request attribute holding the menus this request's reader gets ({@link #menuOf}), before the org id. */
@@ -97,6 +103,7 @@ public class SitePageCommands {
     private final Supplier<Caller> callerSource;
     private final OrgCommands orgs;
     private final ContentCommands content;
+    private final StoreAccess store;
 
     public SitePageCommands() {
         this(Caller::current);
@@ -108,6 +115,7 @@ public class SitePageCommands {
         this.orgs = new OrgCommands(callerSource);
         this.content = new ContentCommands();
         this.content.setCallerSource(callerSource);
+        this.store = new StoreAccess(callerSource);
     }
 
     // ------------------------------------------------------------------ reads
@@ -398,7 +406,7 @@ public class SitePageCommands {
     /** A privilege base in the words the People page uses ("People Admin"); "" for none. */
     public String privilegeLabel(final String base) {
         final String clean = Util.trimToNull(base);
-        return clean == null ? "" : OrgCommands.orgPrivName(clean);
+        return clean == null ? "" : OrgPrivNames.orgPrivName(clean);
     }
 
     /** An access in the admin page's words, by {@link Access} name (a row's own, or a choice of the panel). */
@@ -429,6 +437,16 @@ public class SitePageCommands {
      */
     public boolean tripsInMenu(final String orgId) {
         return !isPlatform(orgId);
+    }
+
+    /**
+     * Whether {@code orgId}'s menu has a Store row: only while its store is OPEN ({@link StoreAccess#isOpen}: a
+     * site administrator made it available, its admin switched it on, a processor resolves), asked on every
+     * request, so closing the store takes the row away at once. The ONE place that says so: the menu bar
+     * ({@link #getMenuTop}) and the Menus and Pages replica ({@link #inMenu}) both read it.
+     */
+    public boolean storeInMenu(final String orgId) {
+        return store.isOpen(orgId);
     }
 
     /**
@@ -556,6 +574,7 @@ public class SitePageCommands {
         return switch (fixed) {
             case HOME -> "/";
             case PAY -> PAY_URL;
+            case STORE -> STORE_URL;
             case DONATE -> currentDonateUrl();
             case ABOUT, TRIPS, ADMIN, HELP -> "";
         };
@@ -673,6 +692,7 @@ public class SitePageCommands {
             case HOME -> "pi pi-home";
             case ABOUT -> "pi pi-info-circle";
             case TRIPS -> "pi pi-send";
+            case STORE -> "pi pi-shopping-bag";
             case ADMIN -> "pi pi-cog";
             case HELP -> "pi pi-question-circle";
             case DONATE -> "pi pi-heart";
@@ -986,6 +1006,8 @@ public class SitePageCommands {
                     : "feedback.sitePageCommands.summary.donate");
             case PAY -> Text.get(paymentInHelp(orgId) ? "feedback.sitePageCommands.summary.pay"
                     : "feedback.sitePageCommands.summary.payNever");
+            case STORE -> Text.get(storeInMenu(orgId) ? "feedback.sitePageCommands.summary.store"
+                    : "feedback.sitePageCommands.summary.storeClosed");
             case HOME, ABOUT, HELP -> "";
         };
     }
@@ -1195,6 +1217,7 @@ public class SitePageCommands {
         return switch (fixed) {
             case HOME, ADMIN -> true;
             case TRIPS -> tripsInMenu(orgId);
+            case STORE -> storeInMenu(orgId);
             case ABOUT, HELP -> !shownIn(orgId, rows, fixed.id()).isEmpty();
             case DONATE -> donateUrl(orgId) != null;
             case PAY -> paymentInHelp(orgId);
@@ -1825,9 +1848,17 @@ public class SitePageCommands {
      * at all for anyone else. Those reads take whatever organization id they are handed, and titles, addresses
      * and who-can-see-it of a site's unlisted rows are its managers' to read. The menu a reader gets
      * ({@link #getMenuTop}) and the page host never come through here.
+     *
+     * <p>The Store row is a row of it only for an organization that has a store ({@link StoreAccess#isAvailable}):
+     * the feature is a site administrator's to turn on, and until then the replica never names it.
      */
     private List<SitePage> adminTree(final String orgId) {
-        return OrgSaveScope.SITE_PAGES.allows(orgs, orgId) ? tree(orgId) : List.of();
+        if (!OrgSaveScope.SITE_PAGES.allows(orgs, orgId)) {
+            return List.of();
+        }
+        final List<SitePage> rows = tree(orgId);
+        return store.isAvailable(orgId) ? rows
+                : rows.stream().filter(row -> row.builtIn() != BuiltIn.STORE).toList();
     }
 
     /**

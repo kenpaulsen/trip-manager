@@ -112,6 +112,7 @@ caveat, is `.claude/rules/dependencies.md` (it loads with any `pom.xml`).
 | `push.md` | `push/`, `PushResource` | APNs + Web Push, devices, gates |
 | `payments.md` | `pay/`, main and test | processor error shapes, pointers to the payments and lodging docs |
 | `media.md` | `media/`, `ChatUploadServlet`, chat-photo beans | the chat-photo pipeline and rotation |
+| `store.md` | `store/`, `model/store/`, the `Store*` beans, `StoreDAO`, `StoreMailer`, the two store resources | the store rules an edit must not break, each with its why |
 | `security-headers.md` | the three header classes in `web/` | the security headers and CSP reports |
 | `audit-config-security.md` | `audit/`, `config/`, `security/` | audit sinks, `KnownSettings`, hashing and the pepper |
 | `scripts-migrations.md` | `scripts/`, `docs/migrations/`, `migrate/` | the scripts and the conference import CLI |
@@ -134,6 +135,7 @@ caveat, is `.claude/rules/dependencies.md` (it loads with any `pom.xml`).
 | `conference.md` (required) | conferences, typed registration questions, trip pages and their look |
 | `checkout.md` (required) | pricing or a checkout payment |
 | `checkin.md` (required) | tickets and check-in |
+| `store.md` (required) | a store's catalog, cart, checkout, orders, refunds, tax, reports; `Payment.order`; `Transaction.storeOrderId`; the storefront API |
 | `privacy-settings.md` | Person field visibility, redaction, the profile/contacts pages |
 | `content-templates.md` | `ContentCommands`, `TemplateCommands`, MAIL-kind templates |
 | `photo-comments.md` | photo threads, the summary fold, `purgeChannel`, `PhotoChatCommands` |

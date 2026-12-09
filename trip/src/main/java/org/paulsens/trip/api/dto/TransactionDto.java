@@ -37,13 +37,18 @@ public record TransactionDto(
         // The trip the row is shown under (its first bound trip, when that trip is the row's organization's) by
         // title and dates. A client cannot look these up itself: a charge may be on a trip the person is not on
         // the roster of, which neither their trip list nor the trip endpoint will name. Absent when there is none.
+        // For a store order's row (below) it is the title of the statement's "Store purchases" group instead, with
+        // no dates and no tripIds, so a client that titles a group from this names the store rows as the website does.
         String tripTitle,
         LocalDateTime tripStartDate,
-        LocalDateTime tripEndDate) {
+        LocalDateTime tripEndDate,
+        // The store order this row belongs to (docs/store.md): its payment, its Bill or a refund of it. Absent on
+        // every other row. Such a row is on no trip and cannot be changed or deleted through this API (409).
+        String storeOrderId) {
 
     /** This transaction without the list of who else shares it. */
     public TransactionDto withoutGroupPeople() {
         return new TransactionDto(txId, userId, groupId, type, txType, txDate, amount, userAmount, category,
-                note, deleted, null, tripIds, orgId, orgName, tripTitle, tripStartDate, tripEndDate);
+                note, deleted, null, tripIds, orgId, orgName, tripTitle, tripStartDate, tripEndDate, storeOrderId);
     }
 }

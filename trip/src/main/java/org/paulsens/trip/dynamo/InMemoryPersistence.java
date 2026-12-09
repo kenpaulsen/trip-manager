@@ -128,6 +128,13 @@ public class InMemoryPersistence implements Persistence {
             Map.entry(WaiverDAO.WAIVERS_TABLE, new TableKeys(WaiverDAO.ORG_ID, WaiverDAO.ID)),
             Map.entry(WaiverDAO.ACCEPTANCES_TABLE, new TableKeys(WaiverDAO.TRIP_ID, WaiverDAO.SK)),
             Map.entry(ReminderDAO.REMINDERS_TABLE, new TableKeys(ReminderDAO.TRIP_ID, ReminderDAO.ITEM)),
+            // The store round-trips locally (FakeData seeds two stores; the store pages edit and sell): settings
+            // and products are versioned rows behind caches, and an order's create-once put and its by-buyer
+            // index must be real, or a double finalize and "my orders" are untestable.
+            Map.entry(StoreDAO.SETTINGS_TABLE, new TableKeys(StoreDAO.ORG_ID, null)),
+            Map.entry(StoreDAO.PRODUCTS_TABLE, new TableKeys(StoreDAO.ORG_ID, StoreDAO.PRODUCT_ID)),
+            Map.entry(StoreDAO.ORDERS_TABLE, new TableKeys(StoreDAO.ORG_ID, StoreDAO.ORDER_ID,
+                    Map.of(StoreDAO.BY_BUYER, new TableKeys(StoreDAO.BUYER_ID, StoreDAO.ORDER_ID)))),
             // Forwarding routes are written in local mode (every organization save reconciles them), and their
             // one-owner-per-address put must be honestly refusable or the takeover guard is untestable.
             Map.entry(MailRouteDAO.MAIL_ROUTES_TABLE, new TableKeys(MailRouteDAO.ADDRESS, null)));
@@ -502,6 +509,13 @@ public class InMemoryPersistence implements Persistence {
         final AttributeValue lo = values.get(":lo");
         final AttributeValue hi = values.get(":hi");
         if (lo != null && hi != null) {
+            if (lo.s().compareTo(hi.s()) > 0) {
+                // DynamoDB answers 400 here, not an empty page: a store-orders page whose cursor lay before its
+                // range's start passed against this fake while it only filtered (2026-12-09).
+                throw new IllegalArgumentException("ValidationException: Invalid KeyConditionExpression: The "
+                        + "BETWEEN operator requires upper bound to be greater than or equal to lower bound; "
+                        + "lower bound operand: " + lo.s() + ", upper bound operand: " + hi.s());
+            }
             result.removeIf(item -> outsideRange(item.get(keys.sk), lo.s(), hi.s()));
         }
     }

@@ -67,11 +67,12 @@ public class SitePageTest {
     @Test
     public void theBuiltInsAreFixed() {
         assertEquals(Arrays.stream(BuiltIn.values()).map(BuiltIn::id).toList(),
-                List.of("@home", "@about", "@trips", "@admin", "@help", "@donate", "@pay"));
+                List.of("@home", "@about", "@trips", "@store", "@admin", "@help", "@donate", "@pay"));
         assertEquals(Arrays.stream(BuiltIn.values()).map(BuiltIn::labelKey).toList(), List.of("common.home",
-                "common.about", "common.trips", "common.admin", "common.help", "common.donate", "common.makePayment"));
+                "common.about", "common.trips", "common.store", "common.admin", "common.help", "common.donate",
+                "common.makePayment"));
         assertEquals(BuiltIn.topLevel(),
-                List.of(BuiltIn.HOME, BuiltIn.ABOUT, BuiltIn.TRIPS, BuiltIn.ADMIN, BuiltIn.HELP));
+                List.of(BuiltIn.HOME, BuiltIn.ABOUT, BuiltIn.TRIPS, BuiltIn.STORE, BuiltIn.ADMIN, BuiltIn.HELP));
         assertEquals(Arrays.stream(BuiltIn.values()).filter(BuiltIn::holdsChildren).toList(),
                 List.of(BuiltIn.ABOUT, BuiltIn.HELP));
         assertEquals(Arrays.stream(BuiltIn.values()).filter(which -> !which.hideable()).toList(),

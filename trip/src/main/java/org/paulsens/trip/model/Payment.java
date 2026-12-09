@@ -14,6 +14,7 @@ import java.util.UUID;
 import lombok.Builder;
 import lombok.Data;
 import lombok.Value;
+import org.paulsens.trip.model.store.PendingOrder;
 import org.paulsens.trip.util.Util;
 
 /**
@@ -93,6 +94,13 @@ public final class Payment implements Serializable {
      * Set through the setter, like {@link #checkout}.
      */
     private String pricedForMethod;
+    /**
+     * A store order waiting on this payment (docs/store.md): the exact order to write when it is recorded. Null
+     * for every other payment; such a payment has an organization and NO trip. Set through the setter, like
+     * {@link #checkout}; every transition puts the whole item, so it rides along. A build from before the field
+     * would drop it on its next transition of the row, which is why a store opens only once no such task runs.
+     */
+    private PendingOrder order;
 
     @Builder
     @JsonCreator
@@ -158,6 +166,14 @@ public final class Payment implements Serializable {
      */
     public boolean hasCheckout() {
         return checkout != null;
+    }
+
+    /**
+     * Whether this payment pays for a store order. Not a bean getter ({@code isOrder}), for the reason
+     * {@link #hasCheckout()} gives: Jackson would pair it with {@link #getOrder()} as one property.
+     */
+    public boolean hasOrder() {
+        return order != null;
     }
 
     /** Sum of the per-person credited amounts (fees and donation excluded). */

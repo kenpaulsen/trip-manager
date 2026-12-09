@@ -2,11 +2,13 @@ package org.paulsens.trip.migrate;
 
 import java.util.ArrayList;
 import java.util.List;
+import org.paulsens.trip.util.Csv;
 
 /**
  * The CSV the ledger migration writes for the owner and reads back (RFC 4180): a cell holding a comma, a quote, a
  * line break or edge spaces is quoted, a quote inside it doubled. The owner fills one column in a spreadsheet, so
- * typed text is also kept from being run as a formula there.
+ * typed text is also kept from being run as a formula there. The WRITING half is the shared {@link Csv} (the
+ * store's report exports write through it too); reading a file back is this tool's alone.
  */
 final class LedgerCsv {
     private LedgerCsv() {
@@ -14,26 +16,15 @@ final class LedgerCsv {
 
     /** One record, without its line end. */
     static String line(final List<String> cells) {
-        return String.join(",", cells.stream().map(LedgerCsv::cell).toList());
-    }
-
-    private static String cell(final String value) {
-        final String text = value == null ? "" : value;
-        final boolean quote = text.contains(",") || text.contains("\"") || text.contains("\n")
-                || text.contains("\r") || !text.equals(text.strip());
-        return quote ? "\"" + text.replace("\"", "\"\"") + "\"" : text;
+        return Csv.line(cells);
     }
 
     /**
-     * Text somebody TYPED (a name, a category, a note), made safe to open in a spreadsheet: one starting with
-     * {@code = + - @}, a tab or a carriage return would be evaluated as a formula, so it gets a leading
-     * apostrophe. Never applied to a cell this tool computes or reads back (ids, amounts, dates).
+     * Text somebody TYPED, kept from being run as a formula ({@link Csv#typed}). Never applied to a cell this
+     * tool computes or reads back (ids, amounts, dates).
      */
     static String typed(final String value) {
-        if (value == null || value.isEmpty()) {
-            return "";
-        }
-        return "=+-@\t\r".indexOf(value.charAt(0)) >= 0 ? "'" + value : value;
+        return Csv.typed(value);
     }
 
     /** Every record of a CSV text; a quoted cell may hold line breaks, and a spreadsheet's leading BOM is dropped. */

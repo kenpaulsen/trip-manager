@@ -26,7 +26,8 @@ has no role or privilege row, so these pages gate themselves in `initPage`, NOT 
 Media (`canViewOrgMedia`: site admins, global `mediaAdmin` or the org's Org Editors -- NOT org admins as such; links to
 `{site.hostFor(org)}/admin/media.jsf`, the library being host-scoped) and Audit Trail
 (`auditView.canView(org)`; `audit.jsf?orgId=`, org-keyed so it reads from any host) and Metrics (site admins,
-`metrics.hubUrl`: the org site's `metrics` Editable Page, `docs/metrics.md`). "Set up this
+`metrics.hubUrl`: the org site's `metrics` Editable Page, `docs/metrics.md`), and, for an organization whose
+store a site administrator has turned on, Store (`storeAccess.canManageItems`; "Opt-in features"). "Set up this
 organization": **Organization Settings** (`orgConfig.jsf`, one card for every setting), Payment Processors and
 Content Templates (`templates.jsf?orgId=`). The Content Templates card is gated exactly as the page is,
 `siteRoles.webDevHere() or siteRoles.emailAdminHere()`: it used to be offered to every org admin, and the page then
@@ -49,7 +50,7 @@ pattern; absent opens the first):
 | `trips` | Trips & money | `reg.allowEdits`, `lodging.bills.autoRecompute`, `finance.treasurer.email`, `payment.notify.email` |
 | `chat` | Chat | `chat.background.colors`, `chat.background.image`, `chat.reactions.palette` (each trip's chat can still override them in its own settings) |
 | `email` | Email | sending domains (site-admin only; the choices are the shared domains plus the org's own custom domain, "Sending domains"), default domain, a link to the org's email templates |
-| `privileges` | Privileges | the allow-list ("The per-org allow-list"), who holds which org-scoped privilege, pointers to where trip roles and Hotel Operators are granted, and for site admins a link (`toOrgPrivs`) to the raw row editor |
+| `privileges` | Privileges | the allow-list ("The per-org allow-list"), the Add-ons switch a site administrator turns the Store on with ("Opt-in features"), who holds which org-scoped privilege, pointers to where trip roles and Hotel Operators are granted, and for site admins a link (`toOrgPrivs`) to the raw row editor |
 
 Each tab has its own Save (`saveProfile`, `saveHome`, `saveTrips`, `saveChat`, `saveEmail`,
 `saveGrantable`; Appearance keeps its preview banner's Save/Reset) that processes that tab alone, so an edit
@@ -108,6 +109,8 @@ Privileges page once verified:
 | `editor`, `webdev`, `docAdmin` | That org's own site and documents: Org Editor, Org Web Dev, Documents Admin (see "Org-site roles"; they replaced the org-scoped `contentAdmin`/`mediaAdmin`, which are global-only now) |
 | `auditAdmin` | That org's own audit trail -- its site's view and its Dashboard card (also global: every trail); chip name "Audit Viewer" |
 | `viewFinances` | Read-only finances of that org's TRIPS: the money pages and the planning money (see "Finance viewers" below); chip name "Finance Viewer". Migrated 2026-11, NOT global, and the one org-scoped base that does not open the Dashboard |
+| `storeAdmin` | That org's Store (`docs/store.md`), and only while a site administrator has turned the store on for the org: the open switch, settings, pickup locations and tax, the two store policies, orders, refunds, reports; implies `storeItems`. Org admins are NOT implied. Opt-in, OUTSIDE the allow-list (see "Opt-in features" below); chip name "Store Admin" |
+| `storeItems` | That org's Store products and their pictures, nothing else; the same opt-in rule; chip name "Store Items" |
 
 `addTx` was deleted outright (its one button now uses `tripFinAdmin@trip`, like its destination always
 did). `privilegeAdmin`, `configAdmin`, `siteDeployer`, and `eventAdmin` remain global-only.
@@ -554,6 +557,43 @@ address of its own, and `OrgSendingAddress` (`#{orgMail}`) is the one place that
   drift. Site admins bypass the allow-list; revocation is never allow-list-checked (stale grants must stay
   removable).
 
+## Opt-in features (2026-12)
+
+A feature that is OFF for every organization until a site administrator turns it on. Today there is one, the
+Store (`docs/store.md`, "Access").
+
+- **`Organization.optInFeatures`** is a set of feature names (`Organization.FEATURE_STORE` = `store`), empty by
+  default: never null from the getter, absent from the row when empty, asked through `hasFeature(feature)`. Unlike
+  `grantablePrivileges` it has no "null means everything".
+- **`PrivilegeCommands.OPT_IN_BASES`** are the org-scoped bases that belong to an opt-in feature: `storeAdmin` and
+  `storeItems` (derived from `Organization`'s map of base to feature, `Organization.isOptInBase`). They are in
+  `ORG_SCOPED_BASES`, so the hub, the People page chips and the privilege summaries pick them up like any other.
+- **Why they are outside the allow-list.** A never-set allow-list allows everything, which is nearly every
+  organization. Inside the list, the store would have been grantable everywhere the day it shipped. So
+  `Organization.mayGrant(base)` answers `hasFeature(...)` for an opt-in base, whatever the list holds;
+  `allGrantableBases()`, the allow-list checkboxes and `setGrantablePrivileges` leave the two out (there is no
+  "ticked but off" state); `grantableOrgPrivileges` and the People page's "Add privilege" list offer them exactly
+  while the feature is on; and `grantOrgPrivilege` refuses one for an organization without the feature even from a
+  site administrator, the one place the site-admin bypass above does not apply. Revoking stays unchecked.
+- **Who flips it.** `StoreAccess.setStoreAvailable(orgId, on)`, site administrators only: it writes that ONE field
+  on a fresh read of the organization's row (the `setGrantablePrivileges` shape) and audits it as an
+  `ORGANIZATION` change. It is the field's only writer: `saveAuthorized`, the door of every edited-copy save
+  (`OrgSaveScope` included), copies the stored value over whatever the edited copy holds. The switch is on the
+  Privileges tab of `orgConfig.jsf`, in its own "Add-ons" group with its own Save, outside the allow-list's panel
+  so it never rides that list's Save; an org admin sees it read-only.
+- **Withdrawing it closes the store at once.** `StoreAccess.isAvailable` is asked at every use, with no site-admin
+  bypass: the menu row, the storefront and checkout go with the same request, and the page asks before turning
+  off a store that is open. Orders, their ledger rows and the grants stay. The grants are inert (the two store
+  gates answer false, and the rows leave the Privileges tab's holder list) but a chip already held still shows on
+  People and stays removable. Two generic readers still see an inert grant, by decision: `canViewOrgHub` opens the
+  hub for its holder, and `PrivilegeSummaries` names it.
+- **Where it shows.** The hub's **Store** card is drawn for whoever `storeAccess.canManageItems(org)`: it says Open
+  or Closed in words, tells a Store Admin how many orders wait to be handed out
+  (`storeOrderAdmin.countToHandOut`), and links to the Store area (`admin/orgStore.jsf`, its own tabbed page,
+  self-gated like the others). The site's menu gets the built-in `@store` row ("The menu tree").
+- A second opt-in feature is a new constant beside `FEATURE_STORE`, its bases in that map, and its own
+  site-administrator switch written the way `setStoreAvailable` writes this one.
+
 ## The privilege editors
 
 Where privileges are granted is deliberately CONTEXTUAL, and the Privileges tab says so rather than
@@ -962,8 +1002,12 @@ admin page (Menus & Pages) edits it through the writes by name below. The comman
   a menu by its name as well as its kind), `parent` (the row holding it; siblings keep list order), `hidden`
   (only `true` is stored), `privilege` (read with `Access.PRIVILEGE`: the org's admins and holders of that
   org-scoped privilege; an older build reads it as site admins only) and `redirect`. Built-in rows have names
-  no page can take (`SitePage.BuiltIn`: `@home`, `@about`, `@trips`, `@admin`, `@help`, and `@donate` and
-  `@pay` inside Help).
+  no page can take (`SitePage.BuiltIn`: `@home`, `@about`, `@trips`, `@store`, `@admin`, `@help`, and
+  `@donate` and `@pay` inside Help). `@store` (2026-12, after Trips, hideable) is the organization's Store:
+  `SiteMenu.normalize` inserts it into a stored list that has none, so there was no migration; the site's menu
+  shows it only while the store is OPEN (`storeInMenu`, which is `StoreAccess.isOpen`, asked on every request);
+  and the Menus & Pages replica lists the row only for an organization whose store is available ("Opt-in
+  features"). A build from before the row keeps it, hidden, as a reserved name it does not know.
 - Ask `isPage()`, `isLink()`, `isMenu()` or `isEntry()` (a page or a link), never `url == null`: a menu and a
   built-in row have no URL either, and no content. A row of a kind this build does not know (`!isKnown()`) is
   kept, hidden and inert: no page is served for it and no command reaches it.
@@ -977,7 +1021,7 @@ admin page (Menus & Pages) edits it through the writes by name below. The comman
   `SiteMenu.stored(rows)`: the tree with each row's legacy placement mirrored beside it (ABOUT or HELP for a
   shown page or link directly in that built-in, HIDDEN for everything else), so a rolled-back build still
   shows the About and Help menus it would have. An organization nobody has edited since keeps the list it
-  had. The first write of any kind stores the seven built-in rows.
+  had. The first write of any kind stores the eight built-in rows.
 - **Placements are read and mirrored, never commanded.** The two things kept for one release are the read
   rule (`SiteMenu.normalize`, which reads a list stored before the tree) and the mirrored `placement` a write
   stores beside the tree. `SiteMenu.at` places a STARTER page, which is defined with a placement, in a list
