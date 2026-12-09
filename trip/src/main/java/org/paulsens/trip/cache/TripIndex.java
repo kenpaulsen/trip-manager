@@ -292,7 +292,6 @@ public final class TripIndex {
         if (loadedAt == null && softRevalidate) {
             return buildAndAnswer(fromScan);
         }
-        maybeScheduleRebuild(loadedAt);
         final Set<String> members = cache.getSetMembers(CacheKeys.ORG_TRIPS_ORGS);
         if (softRevalidate && members.stream().noneMatch(member -> member.startsWith(EPOCH_PREFIX))) {
             // Every build plants the epoch, and only a drop of the whole set takes it: a set without one was lost
@@ -307,6 +306,9 @@ public final class TripIndex {
             log.warn("Trip index keys of an org are missing while the orgs set names it; rebuilding");
             return buildAndAnswer(fromScan);
         }
+        // Only AFTER this read: a stale read answers from the index it found, and a rebuild scheduled before the
+        // read could land first on a fast background thread (TripIndexTest's soft-stale case, 1 run in many).
+        maybeScheduleRebuild(loadedAt);
         return combine.apply(parts.stream().map(OrgPart::scores).toList());
     }
 
