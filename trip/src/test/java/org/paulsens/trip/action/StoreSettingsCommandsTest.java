@@ -2,12 +2,14 @@ package org.paulsens.trip.action;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import org.mockito.Mockito;
 import org.mockito.invocation.InvocationOnMock;
 import org.paulsens.trip.cache.Cached;
@@ -840,6 +842,35 @@ public class StoreSettingsCommandsTest {
         assertEquals(saved.getTaxableOverrides(), Map.of(TaxCategory.CLOTHING, false, TaxCategory.FOOD, true));
         assertFalse(saved.taxes(TaxCategory.CLOTHING));
         assertTrue(saved.taxes(TaxCategory.GENERAL), "a category the location says nothing about keeps its rule");
+    }
+
+    /**
+     * The pickup dialog reads and saves every tax category through one map built from TaxCategory, so a category
+     * added there is never drawn without being saved.
+     */
+    @Test
+    public void everyTaxCategoryIsReadAndSavedThroughOneMap() {
+        final Shop shop = readyShop(false);
+        final StoreSettingsCommands bean = shop.settings();
+        final PickupLocation pickup = bean.pickupForEdit(shop.orgId(), onlyPickupId(shop.orgId()));
+        final Map<String, String> choices = bean.taxableChoices(pickup);
+        assertEquals(choices.keySet(), Arrays.stream(TaxCategory.values()).map(Enum::name)
+                .collect(Collectors.toSet()), "one entry per category");
+        assertTrue(choices.values().stream().allMatch(StoreSettingsCommands.TAX_DEFAULT::equals), choices.toString());
+
+        choices.put("CLOTHING", StoreSettingsCommands.TAX_EXEMPT);
+        choices.put("FOOD", StoreSettingsCommands.TAX_TAXED);
+        choices.remove("BOOK");
+        assertTrue(bean.setTaxableAll(pickup, choices));
+        assertEquals(pickup.getTaxableOverrides(), Map.of(TaxCategory.CLOTHING, false, TaxCategory.FOOD, true));
+        assertEquals(bean.taxableChoices(pickup).get("CLOTHING"), StoreSettingsCommands.TAX_EXEMPT);
+
+        choices.put("CLOTHING", StoreSettingsCommands.TAX_DEFAULT);
+        assertTrue(bean.setTaxableAll(pickup, choices));
+        assertEquals(pickup.getTaxableOverrides(), Map.of(TaxCategory.FOOD, true), "back to the usual rule");
+        assertFalse(bean.setTaxableAll(null, choices));
+        assertFalse(bean.setTaxableAll(pickup, null));
+        assertEquals(pickup.getTaxableOverrides(), Map.of(TaxCategory.FOOD, true), "a refused call changes nothing");
     }
 
     // ------------------------------------------------------------------ the audit trail

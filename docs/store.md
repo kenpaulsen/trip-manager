@@ -744,6 +744,8 @@ boolean setLevelsText(PickupLocation location, String text)
 String taxableChoice(PickupLocation location, String category)   // "DEFAULT", "TAXED" or "EXEMPT"
 boolean taxedByDefault(String category)            // what DEFAULT means for a TaxCategory name
 boolean setTaxable(PickupLocation location, String category, String choice)
+Map<String, String> taxableChoices(PickupLocation location)   // every TaxCategory name -> its choice: the dialog's
+boolean setTaxableAll(PickupLocation location, Map<String, String> choices)   // menus and Save, never a hand list
 List<String> policyKinds()                         // "STORE_TERMS", "STORE_REFUND"
 String policyTitle(String kind)                    // "Terms of Sale", "Refund Policy"
 WaiverDocument policyDocument(String orgId, String kind)   // the live document to edit; null for none yet

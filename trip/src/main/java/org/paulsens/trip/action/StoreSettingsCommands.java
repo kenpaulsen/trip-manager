@@ -9,6 +9,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -574,6 +575,34 @@ public class StoreSettingsCommands {
             return TAX_DEFAULT;
         }
         return own ? TAX_TAXED : TAX_EXEMPT;
+    }
+
+    /**
+     * Every tax category's {@link #taxableChoice} at a location, keyed by the category's name: what the pickup
+     * dialog's menus bind to. Built from {@link TaxCategory} itself, so a category added there gets its menu AND
+     * is saved by {@link #setTaxableAll}, with nothing to list by hand on the page. A plain map of strings, so the
+     * dialog may keep it in its view.
+     */
+    public Map<String, String> taxableChoices(final PickupLocation location) {
+        final Map<String, String> choices = new HashMap<>();
+        for (final TaxCategory category : TaxCategory.values()) {
+            choices.put(category.name(), taxableChoice(location, category.name()));
+        }
+        return choices;
+    }
+
+    /**
+     * {@link #setTaxable} for every tax category from a {@link #taxableChoices} map; a category the map does not
+     * name goes back to the usual rule. False, changing nothing, without a location or a map.
+     */
+    public boolean setTaxableAll(final PickupLocation location, final Map<String, String> choices) {
+        if (location == null || choices == null) {
+            return false;
+        }
+        for (final TaxCategory category : TaxCategory.values()) {
+            setTaxable(location, category.name(), choices.get(category.name()));
+        }
+        return true;
     }
 
     /** Whether a category is taxed when a location says nothing about it: the label beside "Default". */
