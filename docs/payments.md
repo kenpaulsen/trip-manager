@@ -275,7 +275,8 @@ tenancy check; a foreign config id simply misses). Types: PAYPAL, STRIPE (stagea
 **Secrets never touch DynamoDB.** ONE Secrets Manager secret (`trip/payment-processors`, env
 `TRIP_PAYMENT_SECRET`, both task definitions) holds a JSON object keyed by config id --
 `security/ProcessorSecrets` (Pepper-style resolution; in-memory in local mode; the task role has Get+Put
-because org admins paste credentials through the UI, write-only fields; the page's setup checklist shows which are stored). A write replaces the
+because org admins paste credentials through the UI, write-only fields; the page's setup checklist shows which are
+stored). A write replaces the
 WHOLE secret, so `put` merges into a fresh read of the store and is REFUSED when that read fails or the body is not
 the expected JSON (2026-11: merging into a cache that never loaded erased every other organization's credentials); the
 cache is one immutable map swapped whole. Reads are cached 60 s: a stale map is served while one background read

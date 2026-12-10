@@ -36,7 +36,8 @@ its starter text once per organization; `docs/org-admin.md`, "The pay
 page"), `org` (OrgCommands -- organizations, THE tenancy boundary: membership, org-scoped privileges + the
 per-org allow-list, processor configs, the payment-config ladder; see `docs/org-admin.md` and `docs/payments.md` before
 touching), `procSetup` (ProcessorSetupCommands -- the org processor page's setup checklist, `pay/ProcessorSetup`, and
-its one Save; `docs/payments.md`, "Keys"), `tripPartners` (OrgTripPartners -- the organizations an org shares its public trips with, named by site
+its one Save; `docs/payments.md`, "Keys"),
+`tripPartners` (OrgTripPartners -- the organizations an org shares its public trips with, named by site
 address on the Profile tab; `docs/org-admin.md`, "Trip partners"), `orgMail` (OrgSendingAddress -- the address an
 organization mails From (its contact, its `<slug>@` alias, the shared no-reply or a site admin's custom From), the
 tenancy rule on the org-site base domain, and `inboundRoutes`, which addresses are forwarded to which contact;
