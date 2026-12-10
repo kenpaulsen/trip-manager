@@ -73,12 +73,13 @@ public class PaymentsResource extends BaseResource {
     }
 
     private static Map<String, Object> tripLine(final org.paulsens.trip.action.PaymentCommands.PayLine line) {
+        final org.paulsens.trip.action.LedgerCommands.PayTrip payTrip = line.trip();
         final Map<String, Object> trip = new LinkedHashMap<>();
-        trip.put("tripId", line.tripId());
-        trip.put("title", line.title());
-        trip.put("balanceCents", line.balanceCents());
-        trip.put("coveredByCredit", line.coveredByCredit());
-        trip.put("pageTrip", line.pageTrip());
+        trip.put("tripId", payTrip.tripId());
+        trip.put("title", payTrip.title());
+        trip.put("balanceCents", payTrip.balanceCents());
+        trip.put("coveredByCredit", payTrip.coveredByCredit());
+        trip.put("pageTrip", payTrip.pageTrip());
         return trip;
     }
 

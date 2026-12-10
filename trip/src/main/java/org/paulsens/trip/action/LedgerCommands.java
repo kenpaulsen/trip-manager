@@ -2,6 +2,8 @@ package org.paulsens.trip.action;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Named;
+import java.io.Serial;
+import java.io.Serializable;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -540,10 +542,19 @@ public class LedgerCommands {
      * with the same organization covers its shortfall ({@link TripGroup#coveredByCredit}: the row stays, with a
      * note, by owner decision 2026-12-09). {@code pageTrip} marks the trip the page was opened for.
      */
-    public record PayTrip(String tripId, String title, long balanceCents, boolean coveredByCredit, boolean pageTrip) {
+    public record PayTrip(String tripId, String title, long balanceCents, boolean coveredByCredit, boolean pageTrip)
+            implements Serializable {
+        @Serial
+        private static final long serialVersionUID = 1L; // Pinned: SerializationCompatibilityTest says when to bump.
+
         /** The balance without its sign, for "$X due" / "$X credit" wording. */
         public double magnitude() {
             return Math.abs(balanceCents) / 100d;
+        }
+
+        /** Whether the trip's balance is an amount due (a credit or zero is not). */
+        public boolean due() {
+            return balanceCents < 0L;
         }
     }
 

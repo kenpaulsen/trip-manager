@@ -26,6 +26,7 @@ import org.paulsens.trip.action.BudgetViews;
 import org.paulsens.trip.action.ChatCommands;
 import org.paulsens.trip.action.DateSpanForm;
 import org.paulsens.trip.action.ExpenseViews;
+import org.paulsens.trip.action.LedgerCommands;
 import org.paulsens.trip.action.PaymentCommands;
 import org.paulsens.trip.action.PrivacyView;
 import org.paulsens.trip.action.ProfilePhotos;
@@ -211,8 +212,8 @@ public class SerializationCompatibilityTest {
             of(PaymentCommands.Start.class, PaymentCommands.Start::new, PaymentCommands.Start::getTotalFormatted),
             // The payment page's per-trip boxes (2026-12), frozen in its view.
             of(PaymentCommands.PayForm.class, () -> new PaymentCommands.PayForm(List.of(new PaymentCommands.PayLine(
-                    "L0", "person-ada", "trip-golden", "Golden Trip", -5000L, false, true)), true),
-                    form -> form.lines().get(0).title()),
+                    "L0", "person-ada", new LedgerCommands.PayTrip("trip-golden", "Golden Trip", -5000L, false, true))),
+                    true), form -> form.lines().get(0).trip().title()),
             of(ProfilePhotos.Slot.class, () -> new ProfilePhotos.Slot(1, "profile/person-ada/1-3.jpg", "/u/1"),
                     ProfilePhotos.Slot::key),
             of(BrandingPhotos.Version.class,

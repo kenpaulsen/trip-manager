@@ -250,23 +250,24 @@ public class PaymentRecorder {
                 byTrip.computeIfAbsent(tripId, key -> new ArrayList<>()).add(allocation);
             }
         }
-        final List<String> tripIds = new ArrayList<>();
-        final List<List<Payment.Allocation>> groups = new ArrayList<>();
+        // One ordered list of (trip, its credits): the own trip first, then the others by id. Weights, fees and
+        // parts are all read from it, so they cannot fall out of step.
+        final List<Map.Entry<String, List<Payment.Allocation>>> groups = new ArrayList<>();
         if (!own.isEmpty()) {
-            tripIds.add(ownTrip);
-            groups.add(own);
+            groups.add(Map.entry(ownTrip == null ? "" : ownTrip, own));
         }
-        byTrip.forEach((tripId, credits) -> addGroup(tripIds, groups, tripId, credits));
-        final long[] credits = groups.stream().mapToLong(PaymentRecorder::sumOf).toArray();
+        // Copies, never the entry set's own objects: a map may reuse them (SpotBugs DMI_ENTRY_SETS_MAY_REUSE...).
+        byTrip.forEach((tripId, credits) -> groups.add(Map.entry(tripId, credits)));
+        final long[] credits = groups.stream().mapToLong(group -> sumOf(group.getValue())).toArray();
         // No credits (a donation alone) means no parts, and no credit fee to split among them.
         final long[] fees = credits.length == 0 ? credits
                 : MoneyMath.apportion(Math.max(0L, payment.getCreditFeeCents()), credits);
         final List<TripPart> parts = new ArrayList<>();
         for (int i = 0; i < groups.size(); i++) {
-            final String tripId = tripIds.get(i);
-            final String prefix = Objects.equals(tripId, ownTrip) ? payment.getPaymentId()
-                    : payment.getPaymentId() + "-t-" + tripId;
-            parts.add(new TripPart(tripId, prefix, groups.get(i), credits[i], fees[i]));
+            final boolean isOwn = i == 0 && !own.isEmpty();
+            final String tripId = isOwn ? ownTrip : groups.get(i).getKey();
+            final String prefix = isOwn ? payment.getPaymentId() : payment.getPaymentId() + "-t-" + tripId;
+            parts.add(new TripPart(tripId, prefix, groups.get(i).getValue(), credits[i], fees[i]));
         }
         return parts;
     }
@@ -288,12 +289,6 @@ public class PaymentRecorder {
             shares.put(parts.get(i).tripId(), split[i]);
         }
         return shares;
-    }
-
-    private static void addGroup(final List<String> tripIds, final List<List<Payment.Allocation>> groups,
-            final String tripId, final List<Payment.Allocation> credits) {
-        tripIds.add(tripId);
-        groups.add(credits);
     }
 
     private static long sumOf(final List<Payment.Allocation> credits) {

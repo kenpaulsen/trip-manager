@@ -195,25 +195,15 @@ public class PaymentCommands {
     }
 
     /**
-     * One amount box on the payment page (2026-12, per-trip amounts): whose ({@code personId}), for which trip,
-     * and that trip's balance as the page opened ({@link LedgerCommands.PayTrip}). {@code key} is what the page's
-     * amounts map binds the box into. Frozen in the view on first render; the start re-checks every box against a
-     * fresh read ({@link #startPayment(Trip, PayForm, Map, Object, boolean, String)}).
+     * One amount box on the payment page (2026-12, per-trip amounts): whose ({@code personId}), and the trip it is
+     * for with that trip's balance as the page opened ({@code trip}, the ledger's own row: the page and the REST
+     * answer read it, so a field added there reaches both). {@code key} is what the page's amounts map binds the
+     * box into. Frozen in the view on first render; the start re-checks every box against a fresh read
+     * ({@link #startPayment(Trip, PayForm, Map, Object, boolean, String)}).
      */
-    public record PayLine(String key, String personId, String tripId, String title, long balanceCents,
-            boolean coveredByCredit, boolean pageTrip) implements Serializable {
+    public record PayLine(String key, String personId, LedgerCommands.PayTrip trip) implements Serializable {
         @Serial
         private static final long serialVersionUID = 1L; // Pinned: SerializationCompatibilityTest says when to bump.
-
-        /** The balance without its sign, for "$X due" / "$X credit" wording. */
-        public double magnitude() {
-            return Math.abs(balanceCents) / 100d;
-        }
-
-        /** Whether the trip's balance is an amount due (a credit or zero is not). */
-        public boolean due() {
-            return balanceCents < 0L;
-        }
     }
 
     /**
@@ -256,8 +246,7 @@ public class PaymentCommands {
                     othersApart = true;
                     continue;
                 }
-                lines.add(new PayLine("L" + lines.size(), entry.getKey(), payTrip.tripId(), payTrip.title(),
-                        payTrip.balanceCents(), payTrip.coveredByCredit(), payTrip.pageTrip()));
+                lines.add(new PayLine("L" + lines.size(), entry.getKey(), payTrip));
             }
         }
         return new PayForm(List.copyOf(lines), othersApart);
@@ -290,7 +279,8 @@ public class PaymentCommands {
         for (final PayLine line : form.lines()) {
             final Object amount = amounts.get(line.key());
             if (amount != null) {
-                byTrip.computeIfAbsent(line.tripId(), tripId -> new LinkedHashMap<>()).put(line.personId(), amount);
+                byTrip.computeIfAbsent(line.trip().tripId(), tripId -> new LinkedHashMap<>())
+                        .put(line.personId(), amount);
             }
         }
         return byTrip;
@@ -901,19 +891,30 @@ public class PaymentCommands {
     }
 
     /**
-     * For a payment that paid several trips, the processor's ACTUAL fee as each trip's share (2026-12): no ledger row
-     * carries it (no fee rows, ever), so the audit trail is where the split is kept. Empty otherwise.
+     * For a payment that paid several trips, the processor's ACTUAL fee on the trips' part, as each trip's share
+     * (2026-12): no ledger row carries it (no fee rows, ever), so the audit trail is where the split is kept. The
+     * processor's fee is on the whole charge, so a donation's part of it comes off first, in proportion to the
+     * amounts (the donation's rows stay on the payment's own trip), and only the credits' part is split by trip, as
+     * the credit rows split the quoted fee. Empty otherwise.
      */
     private static String actualFeeNote(final Payment payment) {
         if (payment.getActualFeeCents() == null) {
             return "";
         }
-        final Map<String, Long> shares = PaymentRecorder.feeSharesByTrip(payment, payment.getActualFeeCents());
+        final long credits = payment.getCreditTotalCents();
+        final long donation = Math.max(0L, payment.getDonationCents());
+        if (credits <= 0L) {
+            return "";
+        }
+        final long creditsFee = MoneyMath.apportion(Math.max(0L, payment.getActualFeeCents()),
+                new long[]{credits, donation})[0];
+        final Map<String, Long> shares = PaymentRecorder.feeSharesByTrip(payment, creditsFee);
         if (shares.size() < 2) {
             return "";
         }
-        return "; the processor's fee " + MoneyMath.formatCents(payment.getActualFeeCents()) + " by trip: "
-                + shares.entrySet().stream().map(share -> "trip " + share.getKey() + " "
+        return "; the processor's fee " + MoneyMath.formatCents(payment.getActualFeeCents())
+                + (donation > 0L ? ", " + MoneyMath.formatCents(creditsFee) + " of it on the trips' part" : "")
+                + ", by trip: " + shares.entrySet().stream().map(share -> "trip " + share.getKey() + " "
                         + MoneyMath.formatCents(share.getValue())).collect(Collectors.joining(", "));
     }
 
@@ -1590,7 +1591,7 @@ public class PaymentCommands {
             final boolean severalTrips = lines.stream()
                     .anyMatch(line -> !Objects.equals(line.tripId(), payment.getTripId()));
             completion.dryRunLines = lines.stream()
-                    .map(line -> (severalTrips ? tripTitleOf(line.tripId()) + ": " : "")
+                    .map(line -> (severalTrips ? PaymentMailer.tripTitleOf(line.tripId()) + ": " : "")
                             + MoneyMath.formatCents(line.amountCents()) + " (" + line.txType() + ") "
                             + line.description())
                     .toList();
@@ -1627,12 +1628,6 @@ public class PaymentCommands {
             return null;
         }
         return DAO.getInstance().getTrip(tripId, Cached.NO).orElse(null);
-    }
-
-    /** A trip's title for a dry-run line; its id when the trip is gone. */
-    private static String tripTitleOf(final String tripId) {
-        return (tripId == null || tripId.isBlank()) ? "" : DAO.getInstance().getTrip(tripId, Cached.YES)
-                .map(Trip::getTitle).orElse(tripId);
     }
 
     /**

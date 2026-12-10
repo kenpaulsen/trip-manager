@@ -1577,14 +1577,14 @@ public class PaymentCommandsTest {
         final PaymentCommands commands = commandsFor(payer, false);
 
         final PaymentCommands.PayForm form = commands.payForm(trip(), List.of(payer.getId().getValue()));
-        assertEquals(form.lines().stream().map(PaymentCommands.PayLine::tripId).toList(),
+        assertEquals(form.lines().stream().map(line -> line.trip().tripId()).toList(),
                 List.of(FakeData.FAKE_TRIP_ID, second), "the page's trip first, then each due trip paid together");
-        assertTrue(form.lines().get(0).pageTrip());
-        assertEquals(form.lines().get(0).balanceCents(), 0L, "nothing billed yet: a deposit may be paid early");
-        assertEquals(form.lines().get(1).balanceCents(), -5000L);
-        assertTrue(form.lines().get(1).due());
-        assertEquals(form.lines().get(1).magnitude(), 50d, "the page shows the amount due unsigned");
-        assertFalse(form.lines().get(0).due(), "nothing due on the page's own trip");
+        assertTrue(form.lines().get(0).trip().pageTrip());
+        assertEquals(form.lines().get(0).trip().balanceCents(), 0L, "nothing billed yet: a deposit may be paid early");
+        assertEquals(form.lines().get(1).trip().balanceCents(), -5000L);
+        assertTrue(form.lines().get(1).trip().due());
+        assertEquals(form.lines().get(1).trip().magnitude(), 50d, "the page shows the amount due unsigned");
+        assertFalse(form.lines().get(0).trip().due(), "nothing due on the page's own trip");
         assertTrue(form.othersApart(), "the Summer Demo is due but paid on its own page");
 
         final Map<String, Object> amounts = Map.of("L0", "10", "L1", "50");
@@ -1603,7 +1603,7 @@ public class PaymentCommandsTest {
         assertEquals(txCmds.getTransaction(payer.getId(), paymentId + "-t-" + second + "-pay").getAmount(), 50f,
                 "the second trip's amount, on the second trip's books");
         final PaymentCommands.PayForm after = commands.payForm(trip(), List.of(payer.getId().getValue()));
-        assertEquals(after.lines().stream().map(PaymentCommands.PayLine::tripId).toList(),
+        assertEquals(after.lines().stream().map(line -> line.trip().tripId()).toList(),
                 List.of(FakeData.FAKE_TRIP_ID), "the second trip is paid up, so no longer asked for");
     }
 
@@ -1616,13 +1616,22 @@ public class PaymentCommandsTest {
         final Person payer = savedPerson();
         final String second = cfpwTrip("Per-trip refund");
         owe(payer, second, -300f);
-        final PaymentCommands commands = commandsFor(payer, true);
+        final AuditCommands audit = Mockito.spy(new AuditCommands());
+        final PaymentCommands commands = commandsFor(payer, true, false, PaymentProcessors::forConfig, audit);
         final Map<String, Map<String, Object>> tripAmounts = new LinkedHashMap<>();
         tripAmounts.put(FakeData.FAKE_TRIP_ID, Map.of(payer.getId().getValue(), "100"));
         tripAmounts.put(second, Map.of(payer.getId().getValue(), "300"));
-        final String paymentId = commands.startTripsPayment(trip(), tripAmounts, null, false,
+        final String paymentId = commands.startTripsPayment(trip(), tripAmounts, "100", false,
                 "http://localhost/trip/payment.jsf").getPaymentId();
         assertEquals(commands.completePayment(paymentId, null).getStatus(), "recorded");
+        // The processor's actual fee is on the whole charge: the donation's part comes off before the trips split it.
+        final ArgumentCaptor<String> lines = ArgumentCaptor.forClass(String.class);
+        Mockito.verify(audit, Mockito.atLeastOnce()).payment(ArgumentMatchers.any(Payment.class),
+                ArgumentMatchers.eq(true), lines.capture(), ArgumentMatchers.any());
+        final String recorded = lines.getAllValues().stream().filter(line -> line.startsWith("Payment recorded"))
+                .findFirst().orElseThrow();
+        assertTrue(recorded.contains(" of it on the trips' part, by trip: trip " + FakeData.FAKE_TRIP_ID + " $")
+                && recorded.contains(", trip " + second + " $"), recorded);
         final int rows = txCmds.getTransactions(payer.getId()).size();
         assertEquals(commands.completePayment(paymentId, null).getStatus(), "recorded", "the return page again");
         assertEquals(txCmds.getTransactions(payer.getId()).size(), rows, "no second set of rows");

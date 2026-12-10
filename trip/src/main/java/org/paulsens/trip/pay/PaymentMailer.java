@@ -304,10 +304,16 @@ public class PaymentMailer {
                 .collect(Collectors.joining());
     }
 
-    /** A trip's title for the amounts list; its id when the trip is gone (never blank: the line must say something). */
-    private static String tripTitleOf(final String tripId) {
+    /**
+     * A trip's title for a line naming what a payment paid (the amounts list here, the sandbox dry run's rows); its
+     * id when the trip is gone or untitled, so the line always says something. Blank only for no trip at all.
+     */
+    public static String tripTitleOf(final String tripId) {
+        if (tripId == null || tripId.isBlank()) {
+            return "";
+        }
         return DAO.getInstance().getTrip(tripId, Cached.YES).map(Trip::getTitle)
-                .filter(title -> !title.isBlank()).orElse(tripId);
+                .filter(title -> title != null && !title.isBlank()).orElse(tripId);
     }
 
     private String nameOf(final Person.Id personId) {
