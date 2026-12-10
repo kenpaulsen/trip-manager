@@ -85,11 +85,13 @@ public class PaymentsResourceTest extends ResourceTestSupport {
         Assert.assertEquals(repriced.get("totalCents"), 2017L);
         Assert.assertEquals(repriced.get("totalFormatted"), "$20.17");
         Assert.assertEquals(repriced.get("creditFeeCents"), 17L);
+        Assert.assertEquals(repriced.get("pricedFor"), "us_bank_account", "the page keeps a card off this total");
 
         @SuppressWarnings("unchecked")
         final Map<String, Object> again = (Map<String, Object>) resource.method(paymentId, CSRF_OK, null).getEntity();
         Assert.assertEquals(again.get("changed"), true, "a null body reads as 'card': back to the card rate");
         Assert.assertEquals(again.get("totalCents"), 2124L);
+        Assert.assertNull(again.get("pricedFor"), "the card estimate is for every method");
 
         assertError(resource.method("no-such-payment", CSRF_OK, new PaymentsResource.MethodRequest("card")), 404,
                 ApiErrors.NOT_FOUND);

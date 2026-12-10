@@ -27,14 +27,10 @@ public final class FakeProcessor implements PaymentProcessor {
     /** The orders whose capture reports one cent less than the order was for (see {@link #captureShort}). */
     private static final Set<String> SHORT_CAPTURES = ConcurrentHashMap.newKeySet();
 
-    /**
-     * {@code bank} = the payer paid "as bank" (the fake checkout's async door) at any point; {@code onlyMethod}
-     * = the one method a re-price locked the order to, null for none.
-     */
-    private record Order(long cents, String paymentId, boolean async, long refundedCents, boolean bank,
-            String onlyMethod) {
+    /** {@code bank} = the payer paid "as bank" (the fake checkout's async door) at any point. */
+    private record Order(long cents, String paymentId, boolean async, long refundedCents, boolean bank) {
         Order(final long cents, final String paymentId) {
-            this(cents, paymentId, false, 0L, false, null);
+            this(cents, paymentId, false, 0L, false);
         }
 
         String methodType() {
@@ -91,10 +87,6 @@ public final class FakeProcessor implements PaymentProcessor {
         if (order.async()) {
             return CaptureResult.pending("FAKE-PI-" + orderRef.substring(5));
         }
-        if (order.onlyMethod() != null && !order.onlyMethod().equals(order.methodType())) {
-            // What Stripe does with a card on a bank-locked intent: it refuses the confirm, so nothing was paid.
-            return CaptureResult.pending(null);
-        }
         final long fee = MoneyMath.donationFeeCents(order.cents(), ProcessorType.FAKE.getDefaultFeeBps())
                 + ProcessorType.FAKE.getDefaultFeeFixedCents();
         final long gross = SHORT_CAPTURES.contains(orderRef) ? order.cents() - 1 : order.cents();
@@ -121,8 +113,7 @@ public final class FakeProcessor implements PaymentProcessor {
         if (order == null) {
             return false;
         }
-        ORDERS.put(orderRef, new Order(order.cents(), order.paymentId(), true, order.refundedCents(), true,
-                order.onlyMethod()));
+        ORDERS.put(orderRef, new Order(order.cents(), order.paymentId(), true, order.refundedCents(), true));
         return true;
     }
 
@@ -145,8 +136,8 @@ public final class FakeProcessor implements PaymentProcessor {
         if (order == null) {
             return null;
         }
-        ORDERS.put(orderRef, new Order(order.cents(), order.paymentId(), false, order.refundedCents(), order.bank(),
-                order.onlyMethod()));
+        ORDERS.put(orderRef, new Order(order.cents(), order.paymentId(), false, order.refundedCents(),
+                order.bank()));
         return order.paymentId();
     }
 
@@ -159,8 +150,7 @@ public final class FakeProcessor implements PaymentProcessor {
         if (order == null || cents < 0 || cents > order.cents()) {
             return null;
         }
-        ORDERS.put(orderRef, new Order(order.cents(), order.paymentId(), order.async(), cents, order.bank(),
-                order.onlyMethod()));
+        ORDERS.put(orderRef, new Order(order.cents(), order.paymentId(), order.async(), cents, order.bank()));
         return order.paymentId();
     }
 
@@ -170,15 +160,18 @@ public final class FakeProcessor implements PaymentProcessor {
         return (order == null) ? OptionalLong.empty() : OptionalLong.of(order.refundedCents());
     }
 
-    /** Re-prices like Stripe would, locking the order to {@code onlyMethod} when the price is for one method. */
+    /**
+     * Re-prices like Stripe does: the amount only. Nothing stops a card from paying a bank-priced total, as at
+     * Stripe, so the capture's method check is what holds one (docs/payments.md, "A card at the bank price").
+     */
     @Override
-    public Repriced reprice(final String orderRef, final long cents, final String onlyMethod) {
+    public Repriced reprice(final String orderRef, final long cents) {
         final Order order = (orderRef == null) ? null : ORDERS.get(orderRef);
         if (order == null || cents <= 0) {
             throw new ProcessorException("The test processor could not re-price the payment.");
         }
-        ORDERS.put(orderRef, new Order(cents, order.paymentId(), order.async(), order.refundedCents(), order.bank(),
-                onlyMethod));
-        return (onlyMethod == null) ? Repriced.REPRICED : Repriced.REPRICED_LOCKED;
+        ORDERS.put(orderRef, new Order(cents, order.paymentId(), order.async(), order.refundedCents(),
+                order.bank()));
+        return Repriced.REPRICED;
     }
 }

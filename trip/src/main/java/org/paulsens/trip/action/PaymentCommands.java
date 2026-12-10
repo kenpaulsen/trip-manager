@@ -770,9 +770,12 @@ public class PaymentCommands {
         }
         applyCapture(payment, result);
         final boolean mismatch = result.grossCents() != payment.getTotalChargedCents();
+        final String wrongMethod = mismatch ? null : wrongMethodReason(payment, result, config);
         if (mismatch) {
             // Stored WITH the capture, in the same put: the hold has to outlive this request.
             payment.setHeldReason(mismatchReason(payment));
+        } else if (wrongMethod != null) {
+            payment.setHeldReason(wrongMethod);
         }
         payment.setStatus(Payment.Status.CAPTURED);
         try {
@@ -789,29 +792,39 @@ public class PaymentCommands {
                     + "; NOT recorded (held for an administrator)", current.auditActor());
             return heldOutcome(payment, door);
         }
-        noteMethodMismatch(payment, result, config, current);
+        if (wrongMethod != null) {
+            audit.payment(payment, false, sandboxTag(payment) + "Captured, but " + wrongMethod
+                    + "; NOT recorded (held for an administrator)", current.auditActor());
+            return (door == Door.ADMIN) ? heldOutcome(payment, door)
+                    : Completion.of("mismatch", Text.get("feedback.paymentCommands.heldWrongMethod"));
+        }
         return null;
     }
 
     /**
-     * A method other than the one the total was priced for paid it (a card at the bank-debit price). The
-     * processor is asked to refuse that ({@code PaymentProcessor.reprice}'s lock), so this is the case where it
-     * would not or could not: the money is in at the lower total, so the payment is recorded as paid and the
-     * shortfall is put on the audit trail for the organization (owner's decision, 2026-11-12).
+     * Why a capture must be HELD because a method other than the one the total was priced for paid it (a card
+     * at the bank-debit price); null when the method is the priced-for one, or the total is the card estimate
+     * every method may pay. This check is THE guard on the bank price: the processor is not asked to refuse
+     * other methods (Stripe will not narrow an intent created with automatic payment methods), and the page's
+     * word about the picked method is not proof of what pays. A capture that does not name its method is held
+     * too. Held, never recorded: an administrator's Finish records it (the organization absorbs the
+     * difference) or the administrator refunds it (owner's decision 2026-12-09; until then it was recorded as
+     * paid and only audited).
      */
-    private void noteMethodMismatch(final Payment payment, final PaymentProcessor.CaptureResult result,
-            final PaymentProcessorConfig config, final Caller current) {
+    private String wrongMethodReason(final Payment payment, final PaymentProcessor.CaptureResult result,
+            final PaymentProcessorConfig config) {
         final String pricedFor = payment.getPricedForMethod();
-        if (pricedFor == null || result.methodType() == null || pricedFor.equals(result.methodType())) {
-            return;
+        if (pricedFor == null || pricedFor.equals(result.methodType())) {
+            return null;
         }
         final long anyMethodTotal = feesFor(config, payment.isPayerPaysFee(), payment.getCreditTotalCents(),
                 payment.getDonationCents(), false).totalCents();
-        audit.payment(payment, false, sandboxTag(payment) + "Paid with " + result.methodType()
-                + " at the total priced for " + pricedFor + ": " + MoneyMath.formatCents(result.grossCents())
-                + " collected, " + MoneyMath.formatCents(anyMethodTotal - payment.getTotalChargedCents())
-                + " less than the " + MoneyMath.formatCents(anyMethodTotal) + " that method is charged; recorded "
-                + "as paid, the organization absorbs the difference", current.auditActor());
+        final String method = (result.methodType() == null) ? "a method the processor did not name"
+                : result.methodType();
+        return "paid with " + method + " at the total priced for " + pricedFor + ": "
+                + MoneyMath.formatCents(result.grossCents()) + " collected, "
+                + MoneyMath.formatCents(anyMethodTotal - payment.getTotalChargedCents()) + " less than the "
+                + MoneyMath.formatCents(anyMethodTotal) + " that method is charged";
     }
 
     private Completion recordNow(final Payment payment, final Caller current) {
@@ -1411,10 +1424,10 @@ public class PaymentCommands {
      * everything else answers the CURRENT total unchanged, so the page never shows a figure the processor will
      * not charge. The apps' native sheet has no method callback, so they keep the card estimate.
      *
-     * <p>The page's word about the method is not proof of what pays, so the bank price is LOCKED to bank
-     * debits at the processor ({@code PaymentProcessor.reprice}) and the payment remembers what its total is
-     * priced for ({@code Payment.pricedForMethod}); a card that pays it anyway is noticed at capture
-     * ({@link #noteMethodMismatch}).
+     * <p>The page's word about the method is not proof of what pays, and the processor still offers every
+     * method at the new total, so the payment remembers what its total is priced for
+     * ({@code Payment.pricedForMethod}) and a card that pays a bank price anyway is HELD at capture
+     * ({@link #wrongMethodReason}).
      */
     public Reprice selectMethod(final String paymentId, final String methodType) {
         final Caller current = caller();
@@ -1436,7 +1449,7 @@ public class PaymentCommands {
         final PaymentProcessor.Repriced repriced;
         try {
             repriced = processors.apply(config, payment.isSandbox()).reprice(payment.getOrderRef(),
-                    fees.totalCents(), bank ? BANK_METHOD : null);
+                    fees.totalCents());
         } catch (final RuntimeException ex) {
             log.warn("Re-pricing payment {} at the processor failed: {}", payment.getPaymentId(), ex.getMessage());
             return unchanged;
@@ -1444,7 +1457,6 @@ public class PaymentCommands {
         if (repriced == PaymentProcessor.Repriced.UNSUPPORTED) {
             return unchanged;
         }
-        final boolean locked = repriced == PaymentProcessor.Repriced.REPRICED_LOCKED;
         payment.setCreditFeeCents(fees.creditFeeCents());
         payment.setDonationFeeCents(fees.donationFeeCents());
         payment.setTotalChargedCents(fees.totalCents());
@@ -1461,9 +1473,8 @@ public class PaymentCommands {
         }
         audit.payment(payment, true, sandboxTag(payment) + "Payment re-priced for " + (bank ? "a bank debit"
                 : "a card") + ": fee " + MoneyMath.formatCents(fees.creditFeeCents()) + ", total "
-                + MoneyMath.formatCents(fees.totalCents()) + (locked ? " (the processor will refuse any other "
-                        + "method at this total)" : ""), current.auditActor());
-        return Reprice.of(payment, true, locked);
+                + MoneyMath.formatCents(fees.totalCents()), current.auditActor());
+        return Reprice.of(payment, true);
     }
 
     // ------------------------------------------------------------------ local-mode fake processor hooks
@@ -2015,22 +2026,16 @@ public class PaymentCommands {
 
     /**
      * The answer to a method pick inside the inline form: the payment's (possibly re-priced) fee and total,
-     * and whether anything changed. Returned over REST only (the page's script reads it), so a record.
+     * whether anything changed, and the one method the total is priced for ({@code Payment.pricedForMethod}, null
+     * for the card estimate). The page keeps Pay off while that is a bank debit and another method is picked: a
+     * refused re-price answers here unchanged, and a card paying that total would be held at capture. Returned
+     * over REST only (the page's script reads it), so a record.
      */
     public record Reprice(String paymentId, long creditFeeCents, long totalCents, String totalFormatted,
-            boolean changed, boolean methodLocked) {
+            boolean changed, String pricedForMethod) {
         static Reprice of(final Payment payment, final boolean changed) {
-            return of(payment, changed, false);
-        }
-
-        /**
-         * {@code methodLocked}: the processor now accepts ONLY the method this total is priced for. The page
-         * must then leave its mounted form alone (a refresh would drop the other methods' tabs and with them
-         * the payer's way back); picking another method re-prices and lifts the lock.
-         */
-        static Reprice of(final Payment payment, final boolean changed, final boolean methodLocked) {
             return new Reprice(payment.getPaymentId(), payment.getCreditFeeCents(), payment.getTotalChargedCents(),
-                    MoneyMath.formatCents(payment.getTotalChargedCents()), changed, methodLocked);
+                    MoneyMath.formatCents(payment.getTotalChargedCents()), changed, payment.getPricedForMethod());
         }
     }
 

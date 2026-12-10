@@ -15,6 +15,7 @@ import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
+import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.BindingType;
 import org.paulsens.trip.model.Config;
 import org.paulsens.trip.model.FeesPaidBy;
@@ -824,45 +825,141 @@ public class PaymentCommandsTest {
     }
 
     /**
-     * The lock is the processor's to enforce; when it does not (it would not narrow the order), a card can pay
-     * the bank-debit total. The money is in, so the payment is recorded, and the shortfall goes on the audit
-     * trail for the organization (owner's decision 2026-11-12).
+     * THE guard on the bank price (owner's decision 2026-12-09): nothing at the processor stops a card from
+     * paying a bank-priced total (Stripe will not narrow an intent created with automatic payment methods), so
+     * the capture's method check must HOLD it -- captured, reason stored, never recorded -- through every door
+     * but an administrator's Finish.
      */
     @Test
-    public void aCardThatPaysABankPricedTotalIsRecordedAndFlaggedOnTheAuditTrail() {
+    public void aCardThatPaysABankPricedTotalIsHeldAndNeverRecorded() {
         final Person payer = savedPerson();
         final PaymentProcessor processor = Mockito.mock(PaymentProcessor.class);
         Mockito.when(processor.createOrder(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
                 ArgumentMatchers.any())).thenReturn(PaymentProcessor.CreatedOrder.inline("pi_card", "pk", "sec"));
-        Mockito.when(processor.reprice("pi_card", 2017L, "us_bank_account"))
-                .thenReturn(PaymentProcessor.Repriced.REPRICED);
+        Mockito.when(processor.reprice("pi_card", 2017L)).thenReturn(PaymentProcessor.Repriced.REPRICED);
         Mockito.when(processor.capture("pi_card")).thenReturn(new PaymentProcessor.CaptureResult(
                 PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_card", 2017L, OptionalLong.empty(), "card"));
         final AuditCommands audit = Mockito.spy(new AuditCommands());
         final PaymentCommands commands = commandsFor(payer, false, false, (config, sandbox) -> processor, audit);
         final String paymentId = commands.startPayment(inlineTrip(), Map.of(payer.getId().getValue(), "20"), null,
                 false, "http://localhost/trip/payment.jsf").getPaymentId();
-        final PaymentCommands.Reprice bank = commands.selectMethod(paymentId, "us_bank_account");
-        assertTrue(bank.changed());
-        assertFalse(bank.methodLocked(), "this processor did not lock the order");
+        assertTrue(commands.selectMethod(paymentId, "us_bank_account").changed());
 
-        assertEquals(commands.completePayment(paymentId, null).getStatus(), "recorded");
+        final PaymentCommands.Completion paid = commands.completePayment(paymentId, null);
+        assertEquals(paid.getStatus(), "mismatch");
+        assertEquals(paid.getMessage(), Text.get("feedback.paymentCommands.heldWrongMethod"),
+                "the payer is told why it waits");
+        final String reason = "paid with card at the total priced for us_bank_account: $20.17 collected, "
+                + "$1.07 less than the $21.24 that method is charged";
+        final Payment held = DAO.getInstance().getPayment(paymentId).orElseThrow();
+        assertEquals(held.getStatus(), Payment.Status.CAPTURED, "the money is in");
+        assertEquals(held.getHeldReason(), reason, "stored with the capture, so it outlives this request");
+        assertTrue(txCmds.getTransactions(payer.getId()).isEmpty(), "NOT recorded");
         Mockito.verify(audit).payment(ArgumentMatchers.any(Payment.class), ArgumentMatchers.eq(false),
-                ArgumentMatchers.eq("Paid with card at the total priced for us_bank_account: $20.17 collected, "
-                        + "$1.07 less than the $21.24 that method is charged; recorded as paid, the organization "
-                        + "absorbs the difference"), ArgumentMatchers.any());
+                ArgumentMatchers.eq("Captured, but " + reason + "; NOT recorded (held for an administrator)"),
+                ArgumentMatchers.any());
+
+        // Every other door finds it held: a reload of the return page, and the webhook.
+        assertEquals(commands.completePayment(paymentId, null).getStatus(), "mismatch", "the payer, again");
+        assertEquals(commands.completeFromWebhook(paymentId).getStatus(), "mismatch", "the webhook");
+        assertEquals(DAO.getInstance().getPayment(paymentId).orElseThrow().getStatus(), Payment.Status.CAPTURED);
+        assertTrue(txCmds.getTransactions(payer.getId()).isEmpty(), "still nothing on the ledger");
+
+        // The reconciliation page shows why; only an administrator's Finish records it.
+        final PaymentCommands admin = commandsFor(savedPersonAsSiteAdmin(), false);
+        assertEquals(admin.holdOf(held), reason);
+        assertEquals(admin.adminComplete(paymentId).getStatus(), "recorded");
         assertFalse(txCmds.getTransactions(payer.getId()).isEmpty());
+        assertEquals(admin.holdOf(DAO.getInstance().getPayment(paymentId).orElseThrow()), "", "no longer held");
     }
 
-    /** The method the total was priced for paying it is the normal case: nothing to flag. */
+    /**
+     * The guard holds through whichever door captures first: Stripe's webhook usually beats the return page,
+     * and an administrator's Finish may be the first to look. The admin is told the reason; only a second
+     * Finish, on the now-held row, records it.
+     */
+    @Test
+    public void aCardAtTheBankPriceIsHeldWhenTheWebhookOrAnAdminCapturesFirst() {
+        final Person payer = savedPerson();
+        final PaymentProcessor processor = Mockito.mock(PaymentProcessor.class);
+        Mockito.when(processor.createOrder(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any())).thenReturn(PaymentProcessor.CreatedOrder.inline("pi_door", "pk", "sec"));
+        Mockito.when(processor.reprice(ArgumentMatchers.eq("pi_door"), ArgumentMatchers.anyLong()))
+                .thenReturn(PaymentProcessor.Repriced.REPRICED);
+        Mockito.when(processor.capture("pi_door")).thenReturn(new PaymentProcessor.CaptureResult(
+                PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_door", 2017L, OptionalLong.empty(), "card"));
+        final PaymentCommands commands = commandsFor(payer, false, (config, sandbox) -> processor);
+
+        final String viaWebhook = commands.startPayment(inlineTrip(), Map.of(payer.getId().getValue(), "20"), null,
+                false, "http://localhost/trip/payment.jsf").getPaymentId();
+        commands.selectMethod(viaWebhook, "us_bank_account");
+        assertEquals(commands.completeFromWebhook(viaWebhook).getStatus(), "mismatch");
+        assertEquals(DAO.getInstance().getPayment(viaWebhook).orElseThrow().getStatus(), Payment.Status.CAPTURED);
+        assertEquals(commands.completePayment(viaWebhook, null).getMessage(),
+                Text.get("feedback.paymentCommands.heldForReview"), "the payer's return page finds it held");
+        assertTrue(txCmds.getTransactions(payer.getId()).isEmpty());
+
+        final String viaAdmin = commands.startPayment(inlineTrip(), Map.of(payer.getId().getValue(), "20"), null,
+                false, "http://localhost/trip/payment.jsf").getPaymentId();
+        commands.selectMethod(viaAdmin, "us_bank_account");
+        final PaymentCommands admin = commandsFor(savedPersonAsSiteAdmin(), false,
+                (config, sandbox) -> processor);
+        final PaymentCommands.Completion first = admin.adminComplete(viaAdmin);
+        assertEquals(first.getStatus(), "mismatch", "the admin's first Finish captures it and holds it");
+        assertTrue(first.getMessage().contains("paid with card at the total priced for us_bank_account"),
+                first.getMessage());
+        assertTrue(txCmds.getTransactions(payer.getId()).isEmpty(), "nothing recorded by the first Finish");
+        assertEquals(admin.adminComplete(viaAdmin).getStatus(), "recorded", "the second Finish records it");
+    }
+
+    /** A capture that does not name its method is held on a bank price too: only a bank debit may pay one. */
+    @Test
+    public void anUnnamedMethodThatPaysABankPricedTotalIsHeld() {
+        final Person payer = savedPerson();
+        final PaymentProcessor processor = Mockito.mock(PaymentProcessor.class);
+        Mockito.when(processor.createOrder(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any())).thenReturn(PaymentProcessor.CreatedOrder.inline("pi_anon", "pk", "sec"));
+        Mockito.when(processor.reprice("pi_anon", 2017L)).thenReturn(PaymentProcessor.Repriced.REPRICED);
+        Mockito.when(processor.capture("pi_anon")).thenReturn(new PaymentProcessor.CaptureResult(
+                PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_anon", 2017L, OptionalLong.empty()));
+        final PaymentCommands commands = commandsFor(payer, false, (config, sandbox) -> processor);
+        final String paymentId = commands.startPayment(inlineTrip(), Map.of(payer.getId().getValue(), "20"), null,
+                false, "http://localhost/trip/payment.jsf").getPaymentId();
+        commands.selectMethod(paymentId, "us_bank_account");
+        assertEquals(commands.completePayment(paymentId, null).getStatus(), "mismatch");
+        assertEquals(DAO.getInstance().getPayment(paymentId).orElseThrow().getHeldReason(),
+                "paid with a method the processor did not name at the total priced for us_bank_account: $20.17 "
+                        + "collected, $1.07 less than the $21.24 that method is charged");
+        assertTrue(txCmds.getTransactions(payer.getId()).isEmpty());
+
+        assertEquals(commandsFor(savedPersonAsSiteAdmin(), false).adminComplete(paymentId).getStatus(), "recorded",
+                "an administrator's Finish records it");
+    }
+
+    /** A card paying the card estimate is the normal case: no hold, whatever method pays. */
+    @Test
+    public void aCardThatPaysTheCardEstimateIsRecorded() {
+        final Person payer = savedPerson();
+        final PaymentProcessor processor = Mockito.mock(PaymentProcessor.class);
+        Mockito.when(processor.createOrder(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any())).thenReturn(PaymentProcessor.CreatedOrder.inline("pi_est", "pk", "sec"));
+        Mockito.when(processor.capture("pi_est")).thenReturn(new PaymentProcessor.CaptureResult(
+                PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_est", 2124L, OptionalLong.empty(), "card"));
+        final PaymentCommands commands = commandsFor(payer, false, (config, sandbox) -> processor);
+        final String paymentId = commands.startPayment(inlineTrip(), Map.of(payer.getId().getValue(), "20"), null,
+                false, "http://localhost/trip/payment.jsf").getPaymentId();
+        assertEquals(commands.completePayment(paymentId, null).getStatus(), "recorded");
+        assertNull(DAO.getInstance().getPayment(paymentId).orElseThrow().getHeldReason());
+    }
+
+    /** The method the total was priced for paying it is the normal case: nothing held, nothing flagged. */
     @Test
     public void aBankDebitThatPaysABankPricedTotalIsNotFlagged() {
         final Person payer = savedPerson();
         final PaymentProcessor processor = Mockito.mock(PaymentProcessor.class);
         Mockito.when(processor.createOrder(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
                 ArgumentMatchers.any())).thenReturn(PaymentProcessor.CreatedOrder.inline("pi_ach", "pk", "sec"));
-        Mockito.when(processor.reprice("pi_ach", 2017L, "us_bank_account"))
-                .thenReturn(PaymentProcessor.Repriced.REPRICED_LOCKED);
+        Mockito.when(processor.reprice("pi_ach", 2017L)).thenReturn(PaymentProcessor.Repriced.REPRICED);
         Mockito.when(processor.capture("pi_ach")).thenReturn(new PaymentProcessor.CaptureResult(
                 PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_ach", 2017L, OptionalLong.empty(),
                 "us_bank_account"));
@@ -870,11 +967,12 @@ public class PaymentCommandsTest {
         final PaymentCommands commands = commandsFor(payer, false, false, (config, sandbox) -> processor, audit);
         final String paymentId = commands.startPayment(inlineTrip(), Map.of(payer.getId().getValue(), "20"), null,
                 false, "http://localhost/trip/payment.jsf").getPaymentId();
-        assertTrue(commands.selectMethod(paymentId, "us_bank_account").methodLocked());
+        assertTrue(commands.selectMethod(paymentId, "us_bank_account").changed());
         assertEquals(commands.completePayment(paymentId, null).getStatus(), "recorded");
+        assertNull(DAO.getInstance().getPayment(paymentId).orElseThrow().getHeldReason());
         Mockito.verify(audit, Mockito.never()).payment(ArgumentMatchers.any(Payment.class),
                 ArgumentMatchers.eq(false),
-                ArgumentMatchers.contains("Paid with"), ArgumentMatchers.any());
+                ArgumentMatchers.contains("NOT recorded"), ArgumentMatchers.any());
     }
 
     /**
@@ -1114,7 +1212,7 @@ public class PaymentCommandsTest {
 
         final PaymentCommands.Reprice bank = commands.selectMethod(paymentId, "us_bank_account");
         assertTrue(bank.changed());
-        assertTrue(bank.methodLocked(), "the processor now refuses anything but a bank debit at this total");
+        assertEquals(bank.pricedForMethod(), "us_bank_account");
         assertEquals(bank.totalCents(), 2017L, "2000 + ceil(2000 x 80 / 9920)");
         assertEquals(bank.totalFormatted(), "$20.17");
         assertEquals(bank.creditFeeCents(), 17L);
@@ -1127,16 +1225,14 @@ public class PaymentCommandsTest {
         assertFalse(commands.selectMethod(paymentId, "us_bank_account").changed(), "same method = nothing moves");
         final PaymentCommands.Reprice card = commands.selectMethod(paymentId, "card");
         assertTrue(card.changed());
-        assertFalse(card.methodLocked());
         assertEquals(card.totalCents(), 2124L, "back to the card estimate");
+        assertNull(card.pricedForMethod());
         assertNull(DAO.getInstance().getPayment(paymentId).orElseThrow().getPricedForMethod());
         assertFalse(commands.selectMethod(paymentId, "link").changed(), "any non-bank method is the card rate");
 
-        // Bank-priced again: a card cannot pay it (the processor refuses the confirm, so nothing completed) ...
+        // Bank-priced again, and the bank debit it is priced for pays it (a card would be held: see
+        // aCardThatPaysABankPricedTotalIsHeldAndNeverRecorded). The capture agrees with the re-priced total.
         assertEquals(commands.selectMethod(paymentId, "us_bank_account").totalCents(), 2017L);
-        assertEquals(commands.completePayment(paymentId, null).getStatus(), "pending");
-        assertEquals(DAO.getInstance().getPayment(paymentId).orElseThrow().getStatus(), Payment.Status.CREATED);
-        // ... and the bank debit it is priced for does. The capture agrees with the re-priced total.
         assertTrue(commands.fakeMarkAsync(stored.getOrderRef()));
         assertEquals(commands.fakeSettle(stored.getOrderRef()).getStatus(), "recorded");
         assertEquals(DAO.getInstance().getPayment(paymentId).orElseThrow().getCapturedGrossCents(), 2017L);
@@ -1172,16 +1268,20 @@ public class PaymentCommandsTest {
 
         // A processor whose order cannot be re-priced (the SPI default): the quoted total stands.
         final PaymentProcessor fixed = Mockito.mock(PaymentProcessor.class);
-        Mockito.when(fixed.reprice(ArgumentMatchers.any(), ArgumentMatchers.anyLong(), ArgumentMatchers.any()))
+        Mockito.when(fixed.reprice(ArgumentMatchers.any(), ArgumentMatchers.anyLong()))
                 .thenReturn(PaymentProcessor.Repriced.UNSUPPORTED);
         final PaymentCommands.Reprice stuck = commandsFor(payer, false, (cfg, sandbox) -> fixed)
                 .selectMethod(paymentId, "card");
         assertFalse(stuck.changed());
         final PaymentProcessor refusing = Mockito.mock(PaymentProcessor.class);
-        Mockito.when(refusing.reprice(ArgumentMatchers.any(), ArgumentMatchers.anyLong(), ArgumentMatchers.any()))
+        Mockito.when(refusing.reprice(ArgumentMatchers.any(), ArgumentMatchers.anyLong()))
                 .thenThrow(new PaymentProcessor.ProcessorException("no"));
-        assertFalse(commandsFor(payer, false, (cfg, sandbox) -> refusing).selectMethod(paymentId, "card").changed(),
-                "a processor refusal keeps the old total rather than showing one it will not charge");
+        final PaymentCommands.Reprice refused = commandsFor(payer, false, (cfg, sandbox) -> refusing)
+                .selectMethod(paymentId, "card");
+        assertFalse(refused.changed(), "a processor refusal keeps the old total rather than showing one it will not "
+                + "charge");
+        assertEquals(refused.pricedForMethod(), "us_bank_account",
+                "and says it is still the bank price, so the page keeps a card from paying it");
     }
 
     @Test

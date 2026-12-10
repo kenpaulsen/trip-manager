@@ -102,12 +102,6 @@ public class StripeProcessorTest {
         }
     }
 
-    private List<Seen> allSeen() {
-        synchronized (seen) {
-            return List.copyOf(seen);
-        }
-    }
-
     private StripeProcessor processor() {
         return new StripeProcessor(PK, SK, true, baseUrl);
     }
@@ -395,79 +389,29 @@ public class StripeProcessorTest {
         assertTrue(processor().refundedCents(null).isEmpty());
     }
 
-    @Test
-    public void rePricingUpdatesTheIntentsAmountAndRefusalsThrow() {
-        routes.put("/v1/payment_intents/pi_open", new Canned(200,
-                intent("pi_open", "requires_payment_method", 0L, "usd") + "}"));
-        assertEquals(processor().reprice("pi_open", 2124L, null), PaymentProcessor.Repriced.REPRICED);
-        final Seen sent = lastSeen();
-        assertEquals(sent.method(), "POST");
-        assertTrue(sent.path().endsWith("/v1/payment_intents/pi_open"));
-        assertTrue(sent.form().contains("amount=2124"), sent.form());
-        assertFalse(sent.form().contains("allowed_payment_method_types"), "an intent never locked is left open");
-
-        assertThrows(PaymentProcessor.ProcessorException.class, () -> processor().reprice("pi_missing", 5L, null));
-        assertThrows(PaymentProcessor.ProcessorException.class, () -> processor().reprice("pi_open", 0L, null));
-        assertThrows(PaymentProcessor.ProcessorException.class, () -> processor().reprice(null, 5L, null));
-    }
-
     /**
-     * A bank price is locked to bank debits AT STRIPE, so a card cannot pay it whatever the page claims, and
-     * the methods the intent offered are remembered so the card estimate can put them back.
+     * A re-price sends the amount and nothing else, whatever method it is for. Narrowing the methods
+     * ({@code allowed_payment_method_types}) is refused by Stripe with a 400 on an intent created with
+     * automatic payment methods, so the bank price is guarded at capture instead, never here.
      */
     @Test
-    public void aBankPriceLocksTheIntentToBankDebitsAndTheCardPriceUnlocksIt() {
+    public void rePricingSendsOnlyTheAmountAndRefusalsThrow() {
         routes.put("/v1/payment_intents/pi_open", new Canned(200,
                 intent("pi_open", "requires_payment_method", 0L, "usd")
                         + ",\"payment_method_types\":[\"card\",\"link\",\"us_bank_account\"]}"));
-        assertEquals(processor().reprice("pi_open", 2017L, "us_bank_account"),
-                PaymentProcessor.Repriced.REPRICED_LOCKED);
-        final String lock = lastSeen().form();
-        assertTrue(lock.contains("amount=2017"), lock);
-        assertTrue(lock.contains("allowed_payment_method_types[0]=us_bank_account"), lock);
-        assertFalse(lock.contains("allowed_payment_method_types[1]"), lock);
-        assertTrue(lock.contains("metadata[offeredMethods]=card,link,us_bank_account"), lock);
+        assertEquals(processor().reprice("pi_open", 2124L), PaymentProcessor.Repriced.REPRICED);
+        final Seen sent = lastSeen();
+        assertEquals(sent.method(), "POST");
+        assertTrue(sent.path().endsWith("/v1/payment_intents/pi_open"));
+        assertEquals(sent.form(), "amount=2124", "no method narrowing, no metadata");
 
-        // Locked now (the metadata says what it offered): the card estimate restores every method.
-        routes.put("/v1/payment_intents/pi_open", new Canned(200,
-                intent("pi_open", "requires_payment_method", 0L, "usd")
-                        + ",\"payment_method_types\":[\"us_bank_account\"],"
-                        + "\"metadata\":{\"offeredMethods\":\"card,link,us_bank_account\"}}"));
-        assertEquals(processor().reprice("pi_open", 2124L, null), PaymentProcessor.Repriced.REPRICED);
-        final String unlock = lastSeen().form();
-        assertTrue(unlock.contains("amount=2124"), unlock);
-        assertTrue(unlock.contains("allowed_payment_method_types[0]=card"), unlock);
-        assertTrue(unlock.contains("allowed_payment_method_types[2]=us_bank_account"), unlock);
-        assertTrue(unlock.contains("metadata[offeredMethods]="), unlock);
-        assertFalse(unlock.contains("metadata[offeredMethods]=card"), "an empty value unsets the key: " + unlock);
-
-        // A second bank pick while locked keeps the ORIGINAL list, not the narrowed one.
-        assertEquals(processor().reprice("pi_open", 2017L, "us_bank_account"),
-                PaymentProcessor.Repriced.REPRICED_LOCKED);
-        assertTrue(lastSeen().form().contains("metadata[offeredMethods]=card,link,us_bank_account"),
-                lastSeen().form());
-    }
-
-    /** An intent Stripe will not narrow is still re-priced, unlocked: the capture's method check covers it. */
-    @Test
-    public void anIntentStripeWillNotNarrowIsRePricedUnlocked() {
-        routes.put("/v1/payment_intents/pi_open", new Canned(200,
-                intent("pi_open", "requires_payment_method", 0L, "usd")
-                        + ",\"payment_method_types\":[\"card\",\"us_bank_account\"]}"));
+        assertThrows(PaymentProcessor.ProcessorException.class, () -> processor().reprice("pi_missing", 5L));
+        assertThrows(PaymentProcessor.ProcessorException.class, () -> processor().reprice("pi_open", 0L));
+        assertThrows(PaymentProcessor.ProcessorException.class, () -> processor().reprice(null, 5L));
+        assertThrows(PaymentProcessor.ProcessorException.class, () -> processor().reprice(" ", 5L));
         scripted.put("POST /v1/payment_intents/pi_open", new ArrayDeque<>(List.of(new Canned(400,
-                "{\"error\":{\"type\":\"invalid_request_error\",\"message\":\"not allowed here\"}}"))));
-        assertEquals(processor().reprice("pi_open", 2017L, "us_bank_account"), PaymentProcessor.Repriced.REPRICED);
-        final List<Seen> all = allSeen();
-        final Seen refused = all.get(all.size() - 2);
-        assertTrue(refused.form().contains("allowed_payment_method_types"), refused.form());
-        assertTrue(lastSeen().form().contains("amount=2017"), lastSeen().form());
-        assertFalse(lastSeen().form().contains("allowed_payment_method_types"), lastSeen().form());
-
-        // No method list to put back later means no lock either: it could never be lifted.
-        routes.put("/v1/payment_intents/pi_bare", new Canned(200,
-                intent("pi_bare", "requires_payment_method", 0L, "usd") + "}"));
-        assertEquals(processor().reprice("pi_bare", 2017L, "us_bank_account"), PaymentProcessor.Repriced.REPRICED);
-        assertFalse(lastSeen().form().contains("allowed_payment_method_types"), lastSeen().form());
+                "{\"error\":{\"type\":\"invalid_request_error\",\"message\":\"too late\"}}"))));
+        assertThrows(PaymentProcessor.ProcessorException.class, () -> processor().reprice("pi_open", 2017L));
     }
 
     @Test

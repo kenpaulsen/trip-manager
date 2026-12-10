@@ -155,6 +155,8 @@ problem's message is a whole sentence, because pages put it in a growl summary.
 - A gross mismatch HOLDS the payment in CAPTURED before recording (`Payment.heldReason`, stored with the capture),
   so NO registration exists until an admin's Finish on `admin/payments.jsf`. The webhook and a reload of the return
   page both answer `mismatch` and record nothing; until 2026-11 the hold was not stored and they recorded it.
+  A card (or any method but a bank debit) that pays a total priced for a bank debit is held the same way
+  (2026-12-09; `docs/payments.md`, "A card at the bank price is held at capture").
 - A payment RECORDED with an unfinalized party (written by a build that predates checkout) is finalized on its next
   completion visit, without a second mail.
 - A bank debit that is still settling keeps the payment CREATED: no registration exists until Stripe's webhook

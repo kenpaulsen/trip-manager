@@ -67,14 +67,15 @@ public interface PaymentProcessor {
 
     /**
      * Re-prices a not-yet-confirmed order (the payer picked a payment method whose fee differs, so the
-     * grossed-up total changed). {@code onlyMethod} names the one method the new price is FOR (a bank debit's
-     * lower total must not be payable by card); null means the price every method may pay (the card estimate),
-     * which also lifts an earlier restriction. Answers {@link Repriced#UNSUPPORTED} when this kind has no
-     * re-pricing (a redirect processor, whose amount is final once the payer is sent off). Throws
+     * grossed-up total changed). Only the amount changes: the methods offered stay whatever the processor's
+     * dashboard decides, so nothing here stops a card from paying a bank-priced total. That case is held at
+     * capture instead (docs/payments.md, "A card at the bank price is held at capture"). Answers
+     * {@link Repriced#UNSUPPORTED} when this kind has no re-pricing (a redirect processor, whose amount is final
+     * once the payer is sent off). Throws
      * {@link ProcessorException} when the processor refused or could not be reached, so the caller keeps the
      * old total rather than showing a figure the processor will not charge.
      */
-    default Repriced reprice(final String orderRef, final long cents, final String onlyMethod) {
+    default Repriced reprice(final String orderRef, final long cents) {
         return Repriced.UNSUPPORTED;
     }
 
@@ -82,10 +83,8 @@ public interface PaymentProcessor {
     enum Repriced {
         /** This kind of processor cannot re-price an order. */
         UNSUPPORTED,
-        /** The order carries the new amount and accepts every method. */
-        REPRICED,
-        /** The order carries the new amount and the processor will refuse any method but the one it is for. */
-        REPRICED_LOCKED
+        /** The order carries the new amount. */
+        REPRICED
     }
 
     /**

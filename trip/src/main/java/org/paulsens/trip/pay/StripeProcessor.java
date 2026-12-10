@@ -17,7 +17,6 @@ import com.stripe.param.PaymentIntentCreateParams;
 import com.stripe.param.PaymentIntentRetrieveParams;
 import com.stripe.param.PaymentIntentUpdateParams;
 import com.stripe.param.PaymentMethodDomainCreateParams;
-import java.util.List;
 import java.util.OptionalLong;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.i18n.Text;
@@ -47,10 +46,6 @@ public final class StripeProcessor implements PaymentProcessor {
     private static final String USD = "usd";
     private static final String TEST_MARKER = "_test_";
     private static final String LIVE_MARKER = "_live_";
-    /** The update parameter that narrows an intent to the listed methods (API 2026-08 and later). */
-    private static final String ALLOWED_METHODS = "allowed_payment_method_types";
-    /** Intent metadata: the comma-joined methods the intent offered before a re-price locked it to one. */
-    static final String METHODS_KEY = "offeredMethods";
 
     static {
         // Identifies the integration in Stripe's logs. Global by design and credential-free.
@@ -370,62 +365,25 @@ public final class StripeProcessor implements PaymentProcessor {
      * accepts a new amount while the intent is still awaiting a payment method or confirmation, which is
      * exactly when the page asks; anything else surfaces as a refusal and the page keeps the old total.
      *
-     * <p>A price that is FOR one method is locked to it ({@code allowed_payment_method_types}), so Stripe
-     * itself refuses a card on a bank-priced intent: the page's word about which method the payer picked is
-     * not proof of which one pays. The methods the intent offered before the lock are remembered in its
-     * metadata ({@link #METHODS_KEY}), because the lock replaces the dashboard's list and re-pricing back to
-     * the card estimate has to put that list back. An intent Stripe will not narrow is re-priced unlocked
-     * (the pre-2026-11 behavior) and the capture's method check is what notices a card then.
+     * <p>The amount is all that changes. Narrowing the intent to the priced-for method
+     * ({@code allowed_payment_method_types}) was tried and never worked: Stripe answers 400 for it on an intent
+     * created with {@code automatic_payment_methods}, which ours are, so the methods offered stay the
+     * dashboard's. A card that pays a bank-priced total is held at capture instead
+     * ({@code PaymentCommands.captureNow}; owner's decision 2026-12-09).
      */
     @Override
-    public Repriced reprice(final String orderRef, final long cents, final String onlyMethod) {
+    public Repriced reprice(final String orderRef, final long cents) {
         if (orderRef == null || orderRef.isBlank() || cents <= 0) {
             throw new ProcessorException("Stripe could not re-price the payment.");
         }
         try {
             final PaymentIntent intent = PaymentIntent.retrieve(orderRef, options(secretKey, baseUrl, null));
-            final String offered = (intent.getMetadata() == null) ? null : intent.getMetadata().get(METHODS_KEY);
-            final boolean locked = offered != null && !offered.isBlank();
-            if (onlyMethod != null) {
-                return lock(intent, cents, onlyMethod, locked ? offered : offeredBy(intent));
-            }
-            final PaymentIntentUpdateParams.Builder params = PaymentIntentUpdateParams.builder().setAmount(cents);
-            if (locked) {
-                // An empty metadata value unsets the key, so the next lock remembers the list afresh.
-                params.putExtraParam(ALLOWED_METHODS, List.of(offered.split(","))).putMetadata(METHODS_KEY, "");
-            }
-            intent.update(params.build(), options(secretKey, baseUrl, null));
+            intent.update(PaymentIntentUpdateParams.builder().setAmount(cents).build(),
+                    options(secretKey, baseUrl, null));
             return Repriced.REPRICED;
         } catch (final StripeException ex) {
             log.warn("Stripe PaymentIntent {} could not be re-priced to {}: {}", orderRef, cents, ex.getMessage());
             throw new ProcessorException("Stripe could not re-price the payment.", ex);
         }
-    }
-
-    private Repriced lock(final PaymentIntent intent, final long cents, final String onlyMethod,
-            final String offered) throws StripeException {
-        if (offered.isBlank()) {
-            // Nothing to put back later: a lock here could never be lifted, so the price goes unlocked.
-            intent.update(PaymentIntentUpdateParams.builder().setAmount(cents).build(),
-                    options(secretKey, baseUrl, null));
-            return Repriced.REPRICED;
-        }
-        try {
-            intent.update(PaymentIntentUpdateParams.builder().setAmount(cents)
-                    .putExtraParam(ALLOWED_METHODS, List.of(onlyMethod))
-                    .putMetadata(METHODS_KEY, offered).build(), options(secretKey, baseUrl, null));
-            return Repriced.REPRICED_LOCKED;
-        } catch (final InvalidRequestException ex) {
-            log.warn("Stripe would not restrict PaymentIntent {} to {}; re-pricing it unlocked: {}", intent.getId(),
-                    onlyMethod, ex.getMessage());
-            intent.update(PaymentIntentUpdateParams.builder().setAmount(cents).build(),
-                    options(secretKey, baseUrl, null));
-            return Repriced.REPRICED;
-        }
-    }
-
-    /** The methods the intent offers now, as Stripe resolved them from the organization's dashboard. */
-    private static String offeredBy(final PaymentIntent intent) {
-        return (intent.getPaymentMethodTypes() == null) ? "" : String.join(",", intent.getPaymentMethodTypes());
     }
 }

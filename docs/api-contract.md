@@ -790,9 +790,12 @@ must not keep an attempt "awaiting confirmation" on any answer but the last:
 A transport failure of the PayPal capture answers `pending`, never `failed` (2026-11): the money may have moved, and a
 later `complete` converges. `POST /api/payments/{paymentId}/method {type}` (2026-11; `type` is the processor's payment
 method type, `us_bank_account` or `card`) → `{paymentId, creditFeeCents, totalCents, totalFormatted, changed,
-methodLocked}`: re-prices a payer-pays Stripe payment for the picked method (the website's Payment Element calls it on
+pricedFor}`: re-prices a payer-pays Stripe payment for the picked method (the website's Payment Element calls it on
 its `change` event; PaymentSheet has no equivalent, so the apps need not call it) and answers the current total either
-way; `methodLocked` = the processor now refuses any other method at this total, until another pick re-prices it; 404 for
+way; `pricedFor` = the one method the total is priced for (`us_bank_account`), null for the card estimate (a refused
+re-price answers `changed` false and the old `pricedFor`). A card that pays a bank-priced total is held at capture and
+`complete` answers `mismatch`, so the page keeps Pay off while `pricedFor` is a bank debit and another method is picked
+(`methodLocked` was dropped 2026-12-09; no app read it); 404 for
 a payment the caller may not act on (its payer, a site admin, and for a checkout the trip's registration admins). `POST
 /api/webhooks/stripe/{configId}` is Stripe's, not a client's: no session, authenticated by the `Stripe-Signature`
 header; it takes the four `payment_intent.*` events plus `charge.refunded` / `charge.refund.updated` (a dashboard refund

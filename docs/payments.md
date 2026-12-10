@@ -744,28 +744,37 @@ Zeffy: a future record-only kind.
   `change` event names the picked method and `trip-js/payElement.js` posts it to
   `POST /api/payments/{id}/method`; `PaymentCommands.selectMethod` recomputes the gross-up for a
   `us_bank_account` at `ProcessorType.STRIPE`'s bank pricing (80 bps, $5.00 cap:
-  `MoneyMath.bankCreditFeeCents`), re-prices the PaymentIntent (`PaymentProcessor.reprice`, which also narrows
-  the intent to that method while it is bank-priced) and only then the `Payment` row, and the page rewrites
-  every `[data-pay-total]` and calls `elements.fetchUpdates()` unless the answer says `methodLocked` (below). A
+  `MoneyMath.bankCreditFeeCents`), re-prices the PaymentIntent (`PaymentProcessor.reprice`, the amount only)
+  and only then the `Payment` row, and the page rewrites every `[data-pay-total]` and calls
+  `elements.fetchUpdates()`. A
   card (or Link, or anything else) prices it back to the card estimate. Whoever may act on the payment
   (`PaymentCommands.mayComplete`: its payer, a site admin, a checkout's registration admins), CREATED
   only, payer-pays only, processors with bank pricing only; a processor refusal keeps the quoted total (the
   page must never show a figure the processor will not charge). The apps' PaymentSheet has no method
   callback and keeps the card estimate (the org keeps the difference; `actualFeeCents` records the truth).
-- **The bank price is locked to bank debits (owner's decision 2026-11-12).** The page's word about the picked
-  method is not proof of what pays: a payer could take the bank total and pay by card, and the organization
-  absorbed the card fee. `PaymentProcessor.reprice(orderRef, cents, onlyMethod)` now narrows the intent to
-  `us_bank_account` with the amount (`allowed_payment_method_types`, Stripe API 2026-08+), so Stripe itself
-  refuses a card at that total, and remembers the methods the intent offered in its metadata
-  (`offeredMethods`) so the card estimate can put them back (the narrowing replaces the dashboard's list).
-  `Payment.pricedForMethod` records what the stored total is priced for. The answer's `methodLocked` tells
-  `payElement.js` to leave the mounted form alone (a `fetchUpdates` would drop the other methods' tabs, and
-  with them the payer's way back to a card); picking another method re-prices and unlocks. **Fallback:** an
-  intent Stripe will not narrow is re-priced unlocked, as before, and a capture whose method is not the one
-  the total was priced for is RECORDED AS PAID with a failure-outcome audit line naming the shortfall
-  (`noteMethodMismatch`: "Paid with card at the total priced for us_bank_account: ... the organization
-  absorbs the difference"). NOT verified against live Stripe from this repo: `FakeProcessor` models the lock
-  (a card capture on a bank-locked order stays pending), and `StripeProcessorTest` pins the request shape.
+- **A card at the bank price is held at capture (owner's decision 2026-12-09).** The page's word about the
+  picked method is not proof of what pays: a payer could take the bank total and pay by card, leaving the
+  organization to absorb the card fee. `Payment.pricedForMethod` records what the stored total is priced for,
+  and `PaymentCommands.captureNow` checks the method the capture reports (`CaptureResult.methodType`) against
+  it, beside the gross-vs-expected check and in the same put as the capture: a bank-priced total paid by
+  anything but `us_bank_account` (or by a method the processor did not name) is CAPTURED and HELD, never
+  recorded. `heldReason` says "paid with card at the total priced for us_bank_account: $X collected, $Y less
+  than the $Z that method is charged", which the reconciliation page shows; the payer is told their payment
+  was received at the lower bank-debit total and waits for an administrator (`heldWrongMethod`); the webhook
+  and a reload of the return page find it held. An administrator's Finish records it (the organization
+  absorbs the difference) or the administrator refunds it at Stripe. The page also keeps Pay disabled while the
+  total is the bank price and another method is picked: the answer's `pricedFor` says what the total is
+  for, and a refused re-price answers unchanged, still bank-priced (`payElement.js`, `bankTotalOtherPick`).
+  **History:** from 2026-11-12 the re-price also narrowed the intent to `us_bank_account`
+  (`allowed_payment_method_types`) so Stripe would refuse a card, and the capture check only recorded the
+  payment and audited the shortfall. Sandbox testing on 2026-12-09 showed Stripe refuses that parameter with
+  a 400 on every intent created with `automatic_payment_methods` (ours are), so the lock never engaged and
+  each bank pick left a failing call in Stripe's logs; it was removed, and the capture check became the
+  guard. **Rejected:** creating intents with explicit `payment_method_types` so the lock would work. It
+  takes the choice of methods away from the Stripe dashboard (`admin/help/stripe.xhtml`, Step 5, tells
+  admins what to turn on), and our code would have to repeat Stripe's currency and amount filtering and keep
+  a per-org methods setting; the remaining gap needs a race or deliberate tampering, and the money is still
+  caught at capture.
 - **Wallets**: "Register this site for wallets" (`OrgCommands.registerPaymentDomain`, Stripe's
   PaymentMethodDomain API) once per host per org account; `WellKnownServlet` serves Stripe's
   `apple-developer-merchantid-domain-association` on every host. The iOS app's Apple Pay certificate is per

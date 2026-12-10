@@ -329,8 +329,7 @@ public class PayPalProcessorTest {
     public void redirectProcessorsHaveNoRefundReadAndNoRePricing() {
         final PayPalProcessor paypal = new PayPalProcessor("id", "secret", true);
         assertTrue(paypal.refundedCents("ORDER-1").isEmpty());
-        assertEquals(paypal.reprice("ORDER-1", 100L, null), PaymentProcessor.Repriced.UNSUPPORTED);
-        assertEquals(paypal.reprice("ORDER-1", 100L, "us_bank_account"), PaymentProcessor.Repriced.UNSUPPORTED);
+        assertEquals(paypal.reprice("ORDER-1", 100L), PaymentProcessor.Repriced.UNSUPPORTED);
     }
 
     /**
@@ -358,7 +357,7 @@ public class PayPalProcessorTest {
         };
         assertEquals(bare.cancel("REF"), PaymentProcessor.OrderState.OPEN);
         assertTrue(bare.refundedCents("REF").isEmpty());
-        assertEquals(bare.reprice("REF", 100L, "us_bank_account"), PaymentProcessor.Repriced.UNSUPPORTED);
+        assertEquals(bare.reprice("REF", 100L), PaymentProcessor.Repriced.UNSUPPORTED);
         assertEquals(bare.type().getLabel(), "Zeffy");
         assertFalse(bare.createOrder(payment(), "d", "http://r", "http://c").isInline());
         assertTrue(PaymentProcessor.CreatedOrder.inline("REF", "pk", "secret").isInline());
