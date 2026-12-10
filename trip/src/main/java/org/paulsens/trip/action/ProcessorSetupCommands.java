@@ -1,10 +1,13 @@
 package org.paulsens.trip.action;
 
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.faces.context.FacesContext;
 import jakarta.inject.Named;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.function.Supplier;
 import org.paulsens.trip.model.PaymentProcessorConfig;
 import org.paulsens.trip.model.ProcessorType;
@@ -69,6 +72,43 @@ public class ProcessorSetupCommands {
                 saved && orgs.hasProcessorSecret(configId, false), saved && orgs.hasProcessorSecret(configId, true),
                 saved && orgs.hasWebhookSecret(configId, false), saved && orgs.hasWebhookSecret(configId, true),
                 enabled);
+    }
+
+    /**
+     * Opens a config in the page's editing values ({@code viewScope.proc*}), or clears them for a new config when
+     * {@code configId} is blank, not this organization's, or the caller may not manage it. The page's first visit,
+     * its list and its Add processor all come here, so a new editing value is added in ONE place: a copy that
+     * missed it would show the field blank, and the next Save would write the blank over the stored value.
+     */
+    public void openInView(final String orgId, final String configId) {
+        final PaymentProcessorConfig config = orgs.canManageOrg(orgId) ? orgs.findProcessorConfig(orgId, configId)
+                : null;
+        final Map<String, Object> view = FacesContext.getCurrentInstance().getViewRoot().getViewMap();
+        viewValues(config).forEach((key, value) -> putOrRemove(view, key, value));
+    }
+
+    /** The page's editing values for {@code config}; null gives a new config's (all empty, not enabled). */
+    static Map<String, Object> viewValues(final PaymentProcessorConfig config) {
+        final boolean none = config == null;
+        final Map<String, Object> values = new LinkedHashMap<>();
+        values.put("procId", none ? null : config.getId().getValue());
+        values.put("procLabel", none ? null : config.getLabel());
+        values.put("procType", none || config.getType() == null ? null : config.getType().name());
+        values.put("procMode", none || config.getMode() == null ? null : config.getMode().name());
+        values.put("procEnabled", !none && config.isEnabled());
+        values.put("procClientId", none ? null : config.getPublicConfig().get("clientId"));
+        values.put("procSandboxClientId", none ? null : config.getSandboxPublicConfig().get("clientId"));
+        values.put("procFeeBps", none ? null : config.getFeeBps());
+        values.put("procFeeFixed", none ? null : config.getFeeFixedCents());
+        return values;
+    }
+
+    private static void putOrRemove(final Map<String, Object> view, final String key, final Object value) {
+        if (value == null) {
+            view.remove(key);
+        } else {
+            view.put(key, value);
+        }
     }
 
     /**

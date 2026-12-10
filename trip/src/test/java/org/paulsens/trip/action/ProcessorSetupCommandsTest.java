@@ -1,8 +1,11 @@
 package org.paulsens.trip.action;
 
 import java.io.IOException;
+import java.util.Map;
 import org.paulsens.trip.model.Organization;
+import org.paulsens.trip.model.PaymentProcessorConfig;
 import org.paulsens.trip.model.Person;
+import org.paulsens.trip.model.ProcessorType;
 import org.paulsens.trip.pay.ProcessorSetup;
 import org.testng.annotations.Test;
 
@@ -64,5 +67,31 @@ public class ProcessorSetupCommandsTest {
         final Person outsider = savedPerson();
         assertNull(new ProcessorSetupCommands(() -> holdingNothing(outsider)).save(acme.getId().getValue(), null,
                 "Theirs", "STRIPE", "SANDBOX", true, "", "pk_test_1", 0, 0, null, "sk_test_1", null, null));
+    }
+
+    /** The ONE list of the page's editing values: a config's own, or a new config's (empty, not enabled). */
+    @Test
+    public void theViewValuesAreAConfigsOwnOrANewOnes() {
+        final PaymentProcessorConfig config = PaymentProcessorConfig.builder()
+                .id(PaymentProcessorConfig.Id.from("cfg-1")).label("Acme Stripe").type(ProcessorType.STRIPE)
+                .mode(PaymentProcessorConfig.ProcessorMode.LIVE).enabled(true).feeBps(250).feeFixedCents(30)
+                .build();
+        config.getPublicConfig().put("clientId", "pk_live_1");
+        config.getSandboxPublicConfig().put("clientId", "pk_test_1");
+        final Map<String, Object> values = ProcessorSetupCommands.viewValues(config);
+        assertEquals(values.get("procId"), "cfg-1");
+        assertEquals(values.get("procLabel"), "Acme Stripe");
+        assertEquals(values.get("procType"), "STRIPE");
+        assertEquals(values.get("procMode"), "LIVE");
+        assertEquals(values.get("procEnabled"), true);
+        assertEquals(values.get("procClientId"), "pk_live_1");
+        assertEquals(values.get("procSandboxClientId"), "pk_test_1");
+        assertEquals(values.get("procFeeBps"), 250);
+        assertEquals(values.get("procFeeFixed"), 30);
+
+        final Map<String, Object> fresh = ProcessorSetupCommands.viewValues(null);
+        assertEquals(fresh.keySet(), values.keySet(), "a new config clears every value a config fills");
+        assertEquals(fresh.get("procEnabled"), false);
+        assertNull(fresh.get("procId"));
     }
 }

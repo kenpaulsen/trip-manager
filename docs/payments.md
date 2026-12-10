@@ -269,8 +269,9 @@ missing was a trip on some old rows (`docs/migrations/ledger-trip-binding.md`) a
 
 `PaymentProcessorConfig` rows live in `payment_processors` (PK **orgId**, SK id -- the partition IS the
 tenancy check; a foreign config id simply misses). Types: PAYPAL, STRIPE (stageable, unbuilt), ZEFFY
-(unbuilt), FAKE (local mode). Each carries public ids (`publicConfig.clientId` + a sandbox set), mode
-(SANDBOX/LIVE), and fee-estimate overrides (`feeBps`/`feeFixedCents`, 0 = the `ProcessorType` default).
+(unbuilt, so not configurable: the processor page does not offer it), FAKE (local mode). Each carries public
+ids (`publicConfig.clientId` + a sandbox set), mode (SANDBOX/LIVE), and fee-estimate overrides
+(`feeBps`/`feeFixedCents`, 0 = the `ProcessorType` default).
 
 **Secrets never touch DynamoDB.** ONE Secrets Manager secret (`trip/payment-processors`, env
 `TRIP_PAYMENT_SECRET`, both task definitions) holds a JSON object keyed by config id --
@@ -702,7 +703,8 @@ Zeffy: a future record-only kind.
 - **Keys**: per org, pasted on `admin/orgProcessors.jsf`, a setup checklist per config (`pay/ProcessorSetup`, the
   rule of which step is done, next, waiting on Stripe or later; through `#{procSetup}`). Under Mode LIVE a Stripe
   config's live steps wait on Stripe verifying the account; under Mode SANDBOX the primary set takes test keys, so
-  nothing waits. `publicConfig.clientId` /
+  nothing waits. A Stripe publishable key of the other mode (StripeProcessor refuses it) counts as missing, and
+  the page says so. `publicConfig.clientId` /
   `sandboxPublicConfig.clientId` = the live / test publishable key; a STRIPE config needs at least one (a new org
   rehearses on the test set before Stripe verifies it), and a set without its key fails "not configured" at
   checkout and in Test until it is pasted. Secret-store `clientSecret`/`clientSecretSandbox` = secret key,

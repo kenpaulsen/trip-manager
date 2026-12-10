@@ -528,10 +528,10 @@ public class PaymentCommandsTest {
                 .quote(stripeTrip, Map.of("x", "100"), null);
         assertEquals(quote.getProcessorLabel(), "Stripe");
 
-        assertTrue(orgCmds.saveProcessorConfig(stripeOrg.getId().getValue(), configId, "Zeffy Now",
-                "ZEFFY", "LIVE", true, null, null, 0, 0));
+        assertTrue(orgCmds.saveProcessorConfig(stripeOrg.getId().getValue(), configId, "PayPal Now",
+                "PAYPAL", "LIVE", true, null, null, 0, 0));
         assertEquals(commandsFor(savedPerson(), false)
-                .quote(stripeTrip, Map.of("x", "100"), null).getProcessorLabel(), "Zeffy");
+                .quote(stripeTrip, Map.of("x", "100"), null).getProcessorLabel(), "PayPal");
         assertTrue(quote.isPayable());
         assertEquals(quote.getTotalFormatted(), quote.getTotalCents() == 100_00L
                 ? "$100.00" : quote.getTotalFormatted());

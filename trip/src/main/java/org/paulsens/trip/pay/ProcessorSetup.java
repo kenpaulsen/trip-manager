@@ -21,8 +21,13 @@ import org.paulsens.trip.model.ProcessorType;
  * @param steps            the steps in order, the first TODO one marked NEXT.
  * @param travelersBlocked the config is enabled but its primary key or secret is missing, so trips that use it
  *                         cannot take a traveler's payment yet.
+ * @param liveKeyWrongMode a Stripe primary publishable key is stored for the other mode (a {@code pk_test_} key
+ *                         under Mode Live, a {@code pk_live_} key under Mode Sandbox): Stripe refuses every
+ *                         payment with it, so it counts as missing and the page says why.
+ * @param sandboxKeyWrongMode the Stripe sandbox publishable key is not a {@code pk_test_} key.
  */
-public record ProcessorSetup(List<Step> steps, boolean travelersBlocked) {
+public record ProcessorSetup(List<Step> steps, boolean travelersBlocked, boolean liveKeyWrongMode,
+        boolean sandboxKeyWrongMode) {
     public static final String BASICS = "basics";
     public static final String SANDBOX_KEYS = "sandboxKeys";
     public static final String SANDBOX_WEBHOOK = "sandboxWebhook";
@@ -79,16 +84,24 @@ public record ProcessorSetup(List<Step> steps, boolean travelersBlocked) {
             final String livePub, final String sandboxPub, final boolean liveSecret,
             final boolean sandboxSecret, final boolean liveHook, final boolean sandboxHook, final boolean enabled) {
         final List<Step> steps = new ArrayList<>();
+        final boolean stripe = type == ProcessorType.STRIPE;
+        // A Stripe key carries its mode in its prefix, and StripeProcessor refuses one of the other mode: a key
+        // that would be refused is no key at all here, or a config could read ready yet take no payment.
+        final boolean liveWrong = stripe && wrongMode(livePub, mode != ProcessorMode.LIVE);
+        final boolean sandboxWrong = stripe && wrongMode(sandboxPub, true);
         // Filled in counts, saved or not: a new Stripe config's first Save is refused without a publishable key,
         // and the step that key goes in must then be the one that opens, not the name step again.
         steps.add(new Step(BASICS, doneIf(type != null && !blank(label))));
-        final boolean liveKeys = !blank(livePub) && liveSecret;
-        if (type == ProcessorType.STRIPE) {
-            steps.add(new Step(SANDBOX_KEYS, doneIf(!blank(sandboxPub) && sandboxSecret)));
+        final boolean liveKeys = !blank(livePub) && !liveWrong && liveSecret;
+        if (stripe) {
+            steps.add(new Step(SANDBOX_KEYS, doneIf(!blank(sandboxPub) && !sandboxWrong && sandboxSecret)));
             steps.add(new Step(SANDBOX_WEBHOOK, doneIf(sandboxHook)));
-            // Live keys appear in the Stripe dashboard only once Stripe has verified the account; any live key
-            // pasted is the proof it has. Under SANDBOX mode the primary set holds test keys: nothing to wait on.
-            final boolean waitsOnStripe = mode == ProcessorMode.LIVE && blank(livePub) && !liveSecret;
+            // Live keys appear in the Stripe dashboard only once Stripe has verified the account; a live key
+            // pasted is the proof it has. A test key left in the primary set from Mode Sandbox is no such proof,
+            // and neither is the secret stored beside it. Under SANDBOX mode the primary set holds test keys:
+            // nothing to wait on.
+            final boolean waitsOnStripe = mode == ProcessorMode.LIVE
+                    && (liveWrong || (blank(livePub) && !liveSecret));
             if (mode == ProcessorMode.LIVE) {
                 steps.add(new Step(VERIFY, waitsOnStripe ? State.WAITING : State.DONE));
             }
@@ -105,7 +118,11 @@ public record ProcessorSetup(List<Step> steps, boolean travelersBlocked) {
             steps.set(next, new Step(steps.get(next).id(), State.NEXT));
         }
         final boolean needsKeys = type != null && type != ProcessorType.FAKE;
-        return new ProcessorSetup(steps, enabled && needsKeys && !liveKeys);
+        return new ProcessorSetup(steps, enabled && needsKeys && !liveKeys, liveWrong, sandboxWrong);
+    }
+
+    private static boolean wrongMode(final String key, final boolean testMode) {
+        return !blank(key) && StripeProcessor.keyModeProblem(key, testMode, "publishable") != null;
     }
 
     /** The named step's state as its enum name, or "" for a step this type does not have (EL-friendly). */

@@ -86,6 +86,38 @@ public class ProcessorSetupTest {
     }
 
     /**
+     * A Stripe key of the other mode is no key: Stripe refuses every payment with it. Test keys left in the primary
+     * set after switching to Mode Live do not prove Stripe verified the account, and a live key under Mode Sandbox
+     * (or in the sandbox set) does not finish its step either.
+     */
+    @Test
+    public void aStripeKeyOfTheOtherModeCountsAsMissing() {
+        final ProcessorSetup testKeysUnderLive = ProcessorSetup.of(ProcessorType.STRIPE, ProcessorMode.LIVE,
+                "Stripe", "pk_test_1", "pk_test_1", true, true, true, true, true);
+        assertEquals(testKeysUnderLive.state(ProcessorSetup.VERIFY), "WAITING");
+        assertEquals(testKeysUnderLive.state(ProcessorSetup.LIVE_KEYS), "LATER");
+        assertTrue(testKeysUnderLive.travelersBlocked());
+        assertTrue(testKeysUnderLive.liveKeyWrongMode());
+        assertFalse(testKeysUnderLive.ready());
+
+        final ProcessorSetup liveKeysUnderSandbox = ProcessorSetup.of(ProcessorType.STRIPE, ProcessorMode.SANDBOX,
+                "Stripe", "pk_live_1", "pk_live_2", true, true, true, true, true);
+        assertEquals(liveKeysUnderSandbox.current(), ProcessorSetup.SANDBOX_KEYS);
+        assertEquals(liveKeysUnderSandbox.state(ProcessorSetup.LIVE_KEYS), "TODO");
+        assertTrue(liveKeysUnderSandbox.travelersBlocked());
+        assertTrue(liveKeysUnderSandbox.liveKeyWrongMode());
+        assertTrue(liveKeysUnderSandbox.sandboxKeyWrongMode());
+
+        final ProcessorSetup right = ProcessorSetup.of(ProcessorType.STRIPE, ProcessorMode.SANDBOX, "Stripe",
+                "pk_test_1", "pk_test_2", true, true, true, true, true);
+        assertTrue(right.ready());
+        assertFalse(right.liveKeyWrongMode());
+        assertFalse(right.sandboxKeyWrongMode());
+        assertFalse(ProcessorSetup.of(ProcessorType.PAYPAL, ProcessorMode.LIVE, "PayPal", "pk_test_1", "x", true,
+                true, false, false, true).liveKeyWrongMode(), "only Stripe keys carry a mode");
+    }
+
+    /**
      * A new config the page has not saved yet: the name step is next until a label and type are in; then the
      * sandbox keys, because a Stripe config's first Save is refused without a publishable key.
      */

@@ -108,5 +108,9 @@ public class PaymentProcessorsTest {
         org.testng.Assert.assertTrue(org.paulsens.trip.model.ProcessorType.STRIPE.isConfigurable());
         org.testng.Assert.assertFalse(new org.paulsens.trip.action.OrgCommands().getProcessorTypes()
                 .contains("OFFLINE"), "an org can never set one up");
+        org.testng.Assert.assertFalse(org.paulsens.trip.model.ProcessorType.ZEFFY.isConfigurable(),
+                "not offered until it is built");
+        org.testng.Assert.assertFalse(new org.paulsens.trip.action.OrgCommands().getProcessorTypes()
+                .contains("ZEFFY"), "the processor page's type picker");
     }
 }

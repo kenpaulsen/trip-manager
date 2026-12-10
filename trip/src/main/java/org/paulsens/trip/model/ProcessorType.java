@@ -13,8 +13,11 @@ public enum ProcessorType {
      * is the default estimate; a US bank debit is 0.8% capped at $5.00, applied when the payer picks one.
      */
     STRIPE("Stripe", 290, 30, 80, 500),
-    /** Zeffy hosted forms: no capture API; record-only reconciliation. Not yet implemented. */
-    ZEFFY("Zeffy", 0, 0, 0, 0),
+    /**
+     * Zeffy hosted forms: no capture API; record-only reconciliation. Not yet implemented, so not configurable:
+     * the processor page offered it, and a config of it read as set up yet every payment through it threw.
+     */
+    ZEFFY("Zeffy", 0, 0, 0, 0, false),
     /**
      * Local-mode fake: drives the full flow in tests with no network. PayPal-like card fees so the math on
      * screen is realistic, Stripe-like bank pricing so the method-aware re-pricing can be exercised too.
@@ -65,7 +68,7 @@ public enum ProcessorType {
         return EnumLabels.of(this);
     }
 
-    /** Whether an organization can set this type up as a processor config (everything but OFFLINE). */
+    /** Whether an organization can set this type up as a processor config (not OFFLINE, nor ZEFFY until built). */
     public boolean isConfigurable() {
         return configurable;
     }

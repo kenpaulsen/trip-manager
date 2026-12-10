@@ -2462,7 +2462,8 @@ public class OrgCommands {
                 .get(sandbox ? "clientSecretSandbox" : "clientSecret");
         final String failure = new ProcessorPing().ping(config, sandbox, secret);
         if (failure != null) {
-            return fail(Text.get("feedback.orgCommands.connectionFailed", failure), failure);
+            // The reason is in the summary, the only part a growl shows: passing it as the detail too printed it twice.
+            return fail(Text.get("feedback.orgCommands.connectionFailed", failure), null);
         }
         PageFeedback.info(sandbox ? Text.get("feedback.orgCommands.connectionOkSandbox", config.getLabel())
                 : Text.get("feedback.orgCommands.connectionOk", config.getLabel()));
