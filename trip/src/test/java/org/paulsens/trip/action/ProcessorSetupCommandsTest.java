@@ -1,6 +1,7 @@
 package org.paulsens.trip.action;
 
 import java.io.IOException;
+import java.util.HashMap;
 import java.util.Map;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.PaymentProcessorConfig;
@@ -13,6 +14,7 @@ import static org.paulsens.trip.action.TenancyFixtures.orgWithAdmin;
 import static org.paulsens.trip.action.TestCallers.holdingNothing;
 import static org.paulsens.trip.util.TestPeople.savedPerson;
 import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNotNull;
 import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertTrue;
@@ -93,5 +95,39 @@ public class ProcessorSetupCommandsTest {
         assertEquals(fresh.keySet(), values.keySet(), "a new config clears every value a config fills");
         assertEquals(fresh.get("procEnabled"), false);
         assertNull(fresh.get("procId"));
+    }
+
+    /**
+     * The page's one loader: an org admin's pick fills the view with that config; an outsider's, or a blank id (Add
+     * processor), empties it, removing what the last pick left rather than keeping it.
+     */
+    @Test
+    public void openingAConfigFillsTheViewAndAnythingElseEmptiesIt() throws IOException {
+        final Person admin = savedPerson();
+        final String orgId = orgWithAdmin(admin).getId().getValue();
+        final ProcessorSetupCommands cmds = new ProcessorSetupCommands(() -> holdingNothing(admin));
+        final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", "LIVE", true, "pk_live_1", "pk_test_1",
+                250, 30, null, null, null, null);
+        assertNotNull(cfgId);
+
+        final Map<String, Object> view = new HashMap<>();
+        cmds.openInto(view, orgId, cfgId);
+        assertEquals(view.get("procId"), cfgId);
+        assertEquals(view.get("procLabel"), "Acme Stripe");
+        assertEquals(view.get("procType"), "STRIPE");
+        assertEquals(view.get("procMode"), "LIVE");
+        assertEquals(view.get("procClientId"), "pk_live_1");
+        assertEquals(view.get("procFeeBps"), 250);
+
+        final Map<String, Object> outsiders = new HashMap<>(view);
+        new ProcessorSetupCommands(() -> holdingNothing(savedPerson())).openInto(outsiders, orgId, cfgId);
+        assertFalse(outsiders.containsKey("procId"), "an outsider's pick opens nothing of the organization's");
+        assertFalse(outsiders.containsKey("procClientId"));
+        assertEquals(outsiders.get("procEnabled"), false);
+
+        cmds.openInto(view, orgId, "");
+        assertFalse(view.containsKey("procId"), "Add processor: a new config");
+        assertFalse(view.containsKey("procLabel"), "the last pick's values are removed, not kept");
+        assertEquals(view.get("procEnabled"), false);
     }
 }

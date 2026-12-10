@@ -81,9 +81,13 @@ public class ProcessorSetupCommands {
      * missed it would show the field blank, and the next Save would write the blank over the stored value.
      */
     public void openInView(final String orgId, final String configId) {
+        openInto(FacesContext.getCurrentInstance().getViewRoot().getViewMap(), orgId, configId);
+    }
+
+    /** {@link #openInView} on a given view map: the seam its test uses, since a view map needs a FacesContext. */
+    void openInto(final Map<String, Object> view, final String orgId, final String configId) {
         final PaymentProcessorConfig config = orgs.canManageOrg(orgId) ? orgs.findProcessorConfig(orgId, configId)
                 : null;
-        final Map<String, Object> view = FacesContext.getCurrentInstance().getViewRoot().getViewMap();
         viewValues(config).forEach((key, value) -> putOrRemove(view, key, value));
     }
 
