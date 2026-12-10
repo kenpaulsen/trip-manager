@@ -154,7 +154,7 @@ member.
 
 **Where a switch lands (2026-11-29).** Back on the page the manager was on, for the same trip:
 `tripUtil.switchTarget()`. The switch is a postback, which carries no query string, so every page DECLARES the
-parameters that identify it, first thing in `initPage` (`tripUtil.declareReturn("trip,id,print")`), and the
+parameters that identify it, first thing in `initPage` (`tripUtil.declareReturn("trip,id")`), and the
 declaration filters the first load's query string into the view. `id` is dropped on a person switch, because an
 explicit `?id=` outranks the switcher and would show the person just switched away from; a page whose `id` is not a
 person says so with a second list (`declareReturn("id,kind", "*")`). A page that shows a trip its URL did not name
