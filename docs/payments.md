@@ -120,9 +120,19 @@ proof compare the per-organization figures against. New pages read `#{ledger}`; 
   acts for them). A trip with no rows still answers its group; anyone else, an unknown trip and one this site
   does not serve get `Statement.none()` (no group). The page used to fold these totals in page script.
 - **`TripGroup.payableInApp`**: whether the trip takes a payment in the app
-  (`OrgCommands.effectivePaymentConfig(trip).payable`), resolved only for a group with an amount due and false
-  for every other, so the "Make a payment" button needs no bean call per trip. The button itself asks
-  `payOffered()` (next).
+  (`OrgCommands.effectivePaymentConfig(trip).payable`), resolved only for a group with an amount due or with no
+  rows yet (next) and false for every other, so the "Make a payment" button needs no bean call per trip. The
+  button itself asks `payOffered()`.
+- **Empty trip cards: pay before anything is billed** (owner decision 2026-12-09). `overview` and
+  `familyOverview` add an EMPTY group (no rows, zeroes) for each trip of the statement's organization a subject
+  is on (`tripsOn`: the roster, or an upcoming trip they filed a registration for, the viewer's reach applied)
+  that has not ended (its end date, else its start date, is today or later; an undated trip counts as ended),
+  and for the `?trip=` the page was opened from (`pinnedTripId`) even when it has ended. A trip with rows keeps
+  its card whether or not it has ended, as before. The card says "No charges or payments for this trip yet."
+  and, where `payableInApp`, offers "Make a payment" so a deposit can be paid early (the payment page takes any
+  amount). Figures, row counts and state do not change; `statement(subjects, org)` (the payment page, the
+  migration's verifier) is untouched. The Itinerary page offers the same early payment (`/trip/pay.jsf?trip=`)
+  to the traveler and their family manager on a trip paid in the app.
 - **A trip's shortfall covered by a credit elsewhere with the same organization** (owner decision 2026-11-20;
   the Balance page). A traveler who overpaid trip A by $200 and is $200 short on trip B owes the organization
   nothing, and the page used to say "all paid up" above a red "$200.00 due" card with a pay button. The

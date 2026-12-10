@@ -1408,4 +1408,84 @@ public class LedgerCommandsTest {
         final String id = subject.getFirst().getValue();
         return ledger.payBalances(List.of(id), null, false, orgId).forPerson(id);
     }
+
+    // ------------------------------------------------------------------ empty trip cards (2026-12-09)
+
+    private static List<String> keys(final Statement statement) {
+        return statement.trips().stream().map(TripGroup::key).toList();
+    }
+
+    /**
+     * A trip a traveler is on gets its card before anything is billed, with "Make a payment" where the trip is
+     * paid in the app, so a deposit can be paid early. An ended trip with no rows gets none; one with rows keeps
+     * its card as ever. The totals do not move.
+     */
+    @Test
+    public void everyTripNotYetEndedGetsACardEvenWithNoRows() {
+        final Person traveler = TenancyFixtures.savedPerson("Early");
+        final String orgId = FakeData.CFPW_ORG_ID;      // CFPW's trips take a payment in the app
+        final Trip upcoming = trip(orgId, 30, traveler);
+        final Trip underway = trip(orgId, -3, traveler);
+        final Trip endedEmpty = trip(orgId, -40, traveler);
+        final Trip endedPaid = trip(orgId, -90, traveler);
+        row(traveler.getId(), endedPaid, -100f, 95);
+        row(traveler.getId(), endedPaid, 100f, 94);
+        final List<Person.Id> subject = List.of(traveler.getId());
+
+        final Statement statement = as(traveler).overview(subject, orgId).statement();
+        Assert.assertEquals(keys(statement), List.of(upcoming.getId(), underway.getId(), endedPaid.getId()),
+                "newest first; the ended trip with no rows has no card");
+        final TripGroup early = statement.trips().getFirst();
+        Assert.assertEquals(early.rows(), List.of());
+        Assert.assertEquals(early.balanceCents(), 0L);
+        Assert.assertEquals(early.title(), upcoming.getTitle());
+        Assert.assertTrue(early.payableInApp(), "CFPW takes payments in the app");
+        Assert.assertTrue(early.payOffered(), "so the empty card offers an early payment");
+        Assert.assertFalse(early.coveredByCredit());
+        Assert.assertEquals(statement.rowCount(), 2, "the empty cards add no rows");
+        Assert.assertEquals(statement.balanceCents(), 0L);
+        Assert.assertEquals(statement.state(), State.PAID_UP);
+        Assert.assertFalse(statement.trips().get(2).payableInApp(), "a paid-up trip resolves no configuration");
+        // The one-organization read the payment page and the verifier use is unchanged.
+        Assert.assertEquals(keys(as(traveler).statement(subject, orgId)), List.of(endedPaid.getId()));
+    }
+
+    /** The trip the page was opened from gets its card even when it has ended; another organization's never. */
+    @Test
+    public void theTripThePageWasOpenedFromGetsItsCardEvenWhenEnded() {
+        final Person traveler = TenancyFixtures.savedPerson("Pinned");
+        final String orgId = FakeData.CFPW_ORG_ID;
+        final Trip ended = trip(orgId, -40, traveler);
+        final Organization other = TenancyFixtures.org("Elsewhere", traveler);
+        final Trip elsewhere = trip(other, -40, traveler);
+        final List<Person.Id> subject = List.of(traveler.getId());
+
+        final Overview page = as(traveler).overview(subject, orgId, ended.getId());
+        Assert.assertEquals(keys(page.statement()), List.of(ended.getId()));
+        Assert.assertEquals(page.statement().state(), State.NO_ACTIVITY, "an empty statement, now with its card");
+        Assert.assertEquals(page.statement().openKey(ended.getId()), ended.getId());
+        Assert.assertEquals(keys(as(traveler).overview(subject, orgId, elsewhere.getId()).statement()), List.of(),
+                "a trip of another organization is not added to this one's statement");
+        Assert.assertEquals(keys(as(traveler).overview(subject, orgId, UUID.randomUUID().toString()).statement()),
+                List.of(), "nor a trip the traveler is not on");
+    }
+
+    /** A family manager's statement gets each member's open trips; empty cards sort among the trips. */
+    @Test
+    public void aFamilyStatementGetsEveryMembersOpenTripsAmongTheirRows() {
+        final Person parent = TenancyFixtures.savedPerson("FamEarly");
+        final Person child = TenancyFixtures.savedPerson("FamEarlyKid");
+        final String orgId = FakeData.CFPW_ORG_ID;
+        final Trip later = trip(orgId, 60, child);
+        final Trip sooner = trip(orgId, 20, parent);
+        final Trip billed = trip(orgId, 40, parent);
+        row(parent.getId(), billed, -300f, 1);
+        loose(parent.getId(), orgId, -5f, 2);
+        final List<Person.Id> family = List.of(parent.getId(), child.getId());
+
+        final Statement statement = asSiteAdmin().familyOverview(family, family, orgId, null).statement();
+        Assert.assertEquals(keys(statement),
+                List.of(later.getId(), billed.getId(), sooner.getId(), TripGroup.UNASSIGNED_KEY));
+        Assert.assertEquals(statement.balanceCents(), -30_500L, "the figures are the rows' alone");
+    }
 }

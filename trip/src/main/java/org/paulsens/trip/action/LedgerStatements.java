@@ -62,7 +62,8 @@ public final class LedgerStatements {
 
         /**
          * Whether this trip takes a payment in the app (its effective payment configuration can take one). Asked
-         * only for a trip group with an amount due, so a statement of paid-up trips resolves no configuration.
+         * only for a trip group with an amount due or with no rows yet, so a statement of paid-up trips resolves
+         * no configuration.
          */
         boolean payableInApp(Trip trip);
 
@@ -87,6 +88,20 @@ public final class LedgerStatements {
     private static final Comparator<List<Placed>> GROUP_ORDER = Comparator
             .comparingInt((List<Placed> rows) -> rows.getFirst().rank())
             .thenComparing(rows -> rows.getFirst().trip(), Comparator.nullsLast(NEWEST_FIRST));
+
+    /** {@link #GROUP_ORDER} for finished groups: trips newest first (ties by id), the store, the rows on no trip. */
+    private static final Comparator<TripGroup> CARD_ORDER = Comparator
+            .comparingInt(LedgerStatements::cardRank)
+            .thenComparing(TripGroup::startDate,
+                    Comparator.nullsFirst(Comparator.<LocalDateTime>naturalOrder()).reversed())
+            .thenComparing(group -> Objects.toString(group.tripId(), ""));
+
+    private static int cardRank(final TripGroup group) {
+        if (group.assigned()) {
+            return 0;
+        }
+        return group.store() ? 1 : 2;
+    }
 
     /** The group key of the store purchases: no trip id can equal it (a trip id is never blank-padded). */
     private static final String STORE_GROUP = " store";
@@ -258,6 +273,36 @@ public final class LedgerStatements {
         }
         return new Statement(orgKey, balance.orgName(), unassigned, balance.state(), balance.balance(),
                 balance.balanceCents(), charges, payments, rows.count(), groups, breakdownOf(rows));
+    }
+
+    /**
+     * The statement with an EMPTY group (no rows, zeroes) for each of {@code trips} it has no group for, every
+     * group back in card order. Owner decision 2026-12-09: a traveler sees each trip they are on before anything
+     * is billed, with "Make a payment" where the trip is paid in the app, so a deposit can be paid early. The
+     * caller chooses the trips (this organization's, the viewer's reach already applied); totals, row count and
+     * state are untouched, since an empty group adds nothing to them.
+     */
+    Statement withEmptyTrips(final Statement statement, final Collection<Trip> trips) {
+        final List<String> shown = statement.trips().stream().filter(TripGroup::assigned).map(TripGroup::tripId)
+                .toList();
+        final List<TripGroup> groups = new ArrayList<>(statement.trips());
+        trips.stream().filter(trip -> !shown.contains(trip.getId())).map(this::emptyGroup).forEach(groups::add);
+        if (groups.size() == statement.trips().size()) {
+            return statement;
+        }
+        groups.sort(CARD_ORDER);
+        return new Statement(statement.orgId(), statement.orgName(), statement.unassigned(), statement.state(),
+                statement.balance(), statement.balanceCents(), statement.charges(), statement.payments(),
+                statement.rowCount(), List.copyOf(groups), statement.people());
+    }
+
+    /**
+     * A trip with no rows yet. {@code payableInApp} is resolved here too (one configuration per empty trip): it is
+     * what offers the early payment, and with a zero balance nothing is "covered by a credit".
+     */
+    private TripGroup emptyGroup(final Trip trip) {
+        return new TripGroup(trip.getId(), trip.getTitle(), trip.getStartDate(), trip.getEndDate(), true, List.of(),
+                0d, 0d, 0d, 0L, source.payableInApp(trip), false, false);
     }
 
     /** The statement of an organization the subject(s) have no visible rows with: its name and zeroes. */

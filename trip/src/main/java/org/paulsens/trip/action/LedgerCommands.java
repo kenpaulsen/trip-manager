@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
@@ -237,7 +238,8 @@ public class LedgerCommands {
      * {@code txType}, decides which is which: rows entered by hand before the type existed are all "Payment".
      * {@code assigned} is false for the one trailing group of rows that are on no trip. {@code payableInApp} says
      * whether the trip takes a payment in the app ({@code OrgCommands.effectivePaymentConfig(trip).payable});
-     * it is resolved only for a trip with an amount due, and is false for every other group.
+     * it is resolved only for a trip with an amount due and for an EMPTY trip group (a trip with no rows yet,
+     * shown so it can be paid early), and is false for every other group.
      *
      * <p>{@code coveredByCredit} (owner decision 2026-11-20) is true for a group with an amount due on a
      * statement whose ORGANIZATION balance is not owed (zero, or a credit): the traveler overpaid another trip
@@ -273,9 +275,10 @@ public class LedgerCommands {
         }
 
         /**
-         * Whether the card offers "Make a payment": the trip takes one in the app, has an amount due, and that
-         * amount is really owed (not {@code coveredByCredit}). Paying a trip whose shortfall a credit elsewhere
-         * already covers would only grow the credit. Who may pay is the page's own question.
+         * Whether the card offers "Make a payment": the trip takes one in the app, has an amount due (or no rows
+         * yet: an early payment), and that amount is really owed (not {@code coveredByCredit}). Paying a trip
+         * whose shortfall a credit elsewhere already covers would only grow the credit. Who may pay is the page's
+         * own question.
          */
         public boolean payOffered() {
             return payableInApp && !coveredByCredit;
@@ -559,7 +562,17 @@ public class LedgerCommands {
      * {@code ?org=}; one the viewer cannot reach here (or blank) falls back to {@link #defaultOrg}.
      */
     public Overview overview(final Collection<Person.Id> subjects, final String requestedOrgId) {
-        return overviewOf(snapshot(subjects), requestedOrgId, null);
+        return overview(subjects, requestedOrgId, null);
+    }
+
+    /**
+     * {@link #overview} for a page opened from one trip ({@code ?trip=}): that trip gets its card even when it has
+     * ended and has no rows, as long as a subject is on it and it is the chosen organization's
+     * ({@link #withOpenTrips}).
+     */
+    public Overview overview(final Collection<Person.Id> subjects, final String requestedOrgId,
+            final String pinnedTripId) {
+        return overviewOf(snapshot(subjects), requestedOrgId, null, pinnedTripId);
     }
 
     /**
@@ -572,16 +585,23 @@ public class LedgerCommands {
      */
     public Overview familyOverview(final Collection<Person.Id> subjects, final Collection<Person.Id> members,
             final String requestedOrgId) {
+        return familyOverview(subjects, members, requestedOrgId, null);
+    }
+
+    /** {@link #familyOverview} for a page opened from one trip: see {@link #overview(Collection, String, String)}. */
+    public Overview familyOverview(final Collection<Person.Id> subjects, final Collection<Person.Id> members,
+            final String requestedOrgId, final String pinnedTripId) {
         final Map<Person.Id, List<Transaction>> partitions = new HashMap<>();
         final Snapshot own = new Snapshot(subjects, partitions, false);
         final Snapshot family = new Snapshot(members, partitions, false);
-        return overviewOf(own, requestedOrgId, own.subjects.equals(family.subjects) ? null : family);
+        return overviewOf(own, requestedOrgId, own.subjects.equals(family.subjects) ? null : family, pinnedTripId);
     }
 
-    private Overview overviewOf(final Snapshot snap, final String requestedOrgId, final Snapshot family) {
+    private Overview overviewOf(final Snapshot snap, final String requestedOrgId, final Snapshot family,
+            final String pinnedTripId) {
         final List<OrgBalance> balances = balancesOf(snap);
         final String orgId = chosenOrg(snap, balances, requestedOrgId);
-        final Statement statement = statementOf(snap, orgId);
+        final Statement statement = withOpenTrips(snap, statementOf(snap, orgId), pinnedTripId);
         return new Overview(balances, orgId, statement, othersOf(balances, orgId),
                 family == null ? FamilyBalances.of(statement) : familyOf(family, orgId));
     }
@@ -936,6 +956,33 @@ public class LedgerCommands {
         }
         final String name = snap.viewer.nameOfReachable(snap.subjects, orgId);
         return name.isEmpty() ? Statement.none() : snap.ledger.emptyStatement(orgId, name);
+    }
+
+    /**
+     * The statement plus an empty card for each trip of its organization a subject is on (the roster, or an
+     * upcoming trip they filed a registration for: {@code tripsOn}, the viewer's reach applied) that has not
+     * ended, and for {@code pinnedTripId} even when it has (owner decision 2026-12-09). Trips with rows already
+     * have their card, ended or not, and keep it. Costs no read the page did not already make: {@code tripsOn}
+     * is what the organization list and the default organization are built from.
+     */
+    private Statement withOpenTrips(final Snapshot snap, final Statement statement, final String pinnedTripId) {
+        if (statement.orgId() == null || statement.unassigned()) {
+            return statement;
+        }
+        final LocalDate now = today.get();
+        // By organization, as balancesOf reads tripsOn: every one of them has an organization (hasOrg).
+        final Map<String, List<Trip>> byOrg = snap.tripsOn().values().stream()
+                .collect(Collectors.groupingBy(Trip::getOrgId));
+        final List<Trip> open = byOrg.getOrDefault(statement.orgId(), List.of()).stream()
+                .filter(trip -> trip.getId().equals(pinnedTripId) || !hasEnded(trip, now))
+                .toList();
+        return snap.ledger.withEmptyTrips(statement, open);
+    }
+
+    /** Ended: its last day (the end date, else the start date) is before today. An undated trip counts as ended. */
+    private static boolean hasEnded(final Trip trip, final LocalDate now) {
+        final LocalDateTime last = trip.getEndDate() != null ? trip.getEndDate() : trip.getStartDate();
+        return last == null || last.toLocalDate().isBefore(now);
     }
 
     // ------------------------------------------------------------------ one trip's figures
