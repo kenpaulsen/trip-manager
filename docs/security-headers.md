@@ -84,8 +84,8 @@ backstop for those, and a file already stored as `text/html` or `image/svg+xml` 
 
 ### `X-Frame-Options: SAMEORIGIN` and `frame-ancestors 'self'`
 
-SAMEORIGIN rather than DENY because two pages frame their own origin: `mainTemplate.xhtml` and the mission page
-frame `/pay/donate.jsf` (the PayPal button), and `trip/itinerary.xhtml` frames `/trip/transactions.jsf?print=true`.
+SAMEORIGIN rather than DENY because pages frame their own origin: `mainTemplate.xhtml` and the mission page
+frame `/pay/donate.jsf` (the PayPal button).
 The policy's `frame-ancestors 'self'` says the same thing for browsers that read the CSP first. Nothing frames the
 site from another origin: the apps load the trip-page EMBED (`trip/tripPage.xhtml`) as a top-level document in a
 web view, which neither header touches.
