@@ -386,6 +386,8 @@ Entered amounts are ALWAYS the amounts credited. All math in **long cents** (`pa
     "Thank you for your donation to {org}!") -- visible, balance-neutral.
   - Every description carries the processor **capture id** (searchable in the processor console); every row
     is trip-bound and org-stamped. "split with" names the payer first, then others alphabetically.
+  - A payment for SEVERAL trips applies these rules to each trip's credits on its own trip's books and splits the
+    one fee across them to the cent: "Per-trip amounts" below.
 
 ## Group transactions: membership IS the divisor (2026-09-17)
 
@@ -449,6 +451,65 @@ label for rows that predate it. `PaymentCommands.methodOf`, `paymentMethodOf`, `
 `paymentReceivedOn` and `paidWith` are the one spelling of "how was this paid" for every page and export (the
 processor's name in the reader's language; the ledger keeps the English `ProcessorType.getLabel()`), and
 `Completion` carries the payment id and receipt back to the REST caller.
+
+## Per-trip amounts on the payment page (2026-12-09; owner decisions)
+
+A payer often owes on several trips of one organization. The page used to show the payer's ORGANIZATION balance
+beside one amount box per person and recorded the whole payment on the page's trip, so paying everything from one
+trip's page left that trip overpaid and the others still due.
+
+- **One box per payer per trip** (`PaymentCommands.payForm`, read once per payer by `LedgerCommands.payTrips`).
+  The page's own trip always comes first, at whatever balance it has, so a deposit can be paid early. After it,
+  newest first, comes every other trip of the organization on which that person has an amount due. A trip whose
+  shortfall a credit elsewhere covers keeps its box, with the Balance page's "Covered by a credit" note. Rows on no
+  trip and store purchases never get a box. **Nothing is ever spread across trips** (owner, 2026-12-09: "The user
+  should be explicit about what they are paying for"); a box left blank pays nothing.
+- **One charge, one processor, one fee rule.** A due trip that is paid through another processor config, or under
+  another `feesPaidBy`, cannot ride the same charge: it gets no box, and the page says "Other trips with {Org} are
+  paid on their own payment page" (`PayForm.othersApart`).
+- **The start re-checks everything** (`startTripsPayment` / `parseTripAllocations`). Every trip other than the page's
+  must be one `payTrips` offers that person NOW, and must be paid together (`paidTogether`). The usual
+  `canAccessUserId` rule applies too. Anything else is refused (`tripNotPayableHere`; REST 400): nothing a client
+  sends widens what may be paid.
+- **`Payment.Allocation.tripId`.** Null means the payment's own trip. That is every allocation stored before this,
+  and every checkout allocation. The field is omitted from the JSON when null, so those rows read and write byte for
+  byte as before. `Payment.tripId` stays the page's trip: the return URL, the effective config, the mail's
+  `tripTitle`, the push, the reconciliation title and the registration-admin gate all read it, and it may itself
+  take $0.
+- **Recording** (`PaymentRecorder.tripParts`). The money rules above are applied to EACH trip's credits on their own:
+  two or more equal credits from distinct people form a Shared group, and one person paying two trips is two plain
+  rows. Each trip's rows are bound to that trip and take ITS organization. The payment's own trip keeps the
+  one-trip ids (`{paymentId}-pay`, `-pay-{personId}`); any other trip's ids carry it (`{paymentId}-t-{tripId}-pay`,
+  `...-pay-{personId}`). They stay deterministic, so the concurrency guarantees in "Idempotency" hold unchanged.
+  The donation stays one +D / -D pair on the payment's own trip.
+- **The fee.** It is still computed ONCE on the credit total (`feesFor`), so the charged total and the gross check
+  do not change. At record time the stored `creditFeeCents` (which already reflects a bank re-price) is split
+  across the trips in proportion to their credits by `MoneyMath.apportion`, a largest-remainder method whose parts
+  ALWAYS sum to the whole fee, with ties going to the earlier trip. Each trip's description names that trip's part
+  and share ("Payment of $10.31 (minus $0.31 Stripe fee) to CFPW, part of a $1,041.13 payment for 2 trips"). A
+  one-trip payment's wording is unchanged.
+- **Refunds** (`PaymentRecorder.refundLines`). The cumulative, credit-capped refund (owner rule 2026-11-12) is
+  split across the trips in proportion to their credits, by the same `apportion` (owner decision 2026-12-09). That
+  gives one row per trip on the payer: `{paymentId}-refund` on the payment's own trip and
+  `{paymentId}-t-{tripId}-refund` on each other. Every pass recomputes every row from the processor's cumulative
+  figure, a zero share included, so a second refund, a reversed one or a lost race's repair rewrites them all
+  consistently under the same optimistic lock.
+- **Mail and dry run.** The confirmation's `amountsBlock` lists each trip's title with its people's amounts under it.
+  The sandbox result panel prefixes each would-be row with its trip's title.
+- **REST.** `GET /api/payments/form?tripId=` returns the same boxes. `POST /api/payments` and `/quote` take
+  `tripAmounts` (trip id → person id → dollars) beside the flat `amounts`, which still means the body's own trip, so
+  the shipped apps keep working. A body carrying both shapes is a 400. The apps do not use the per-trip shape yet.
+- **Rollout.** During a blue/green deploy, an OLD task ignores the unknown `tripId`. If it records a multi-trip
+  payment (an admin's Finish, or a webhook), every credit goes on the page's trip. If it only rewrites the row (a
+  capture, a method re-price), it drops `tripId`, and a later record by the new task does the same. The window is
+  minutes and is accepted, not engineered around.
+- **Stripe's actual fee** (`actualFeeCents`) is on no ledger row. For a payment of several trips, the "Payment
+  recorded" audit line gives it split by trip, by the same `apportion` (`PaymentRecorder.feeSharesByTrip`).
+- Tests: `MoneyMathTest` (apportion: thirds, a cent across two or three trips, a single trip, a 5,000-run sum
+  property), `PaymentRecorderTest` (several trips, one person on two trips, apportioned refunds),
+  `PaymentCommandsTest` (the form, the refusals, the different-processor trip), `LedgerCommandsTest.payTrips...`,
+  `PaymentsResourceTest.tripAmounts...`, `PaymentMailerTest`, and the webtest
+  `PaymentPagePwIT.oneChargePaysTwoTripsEachOnItsOwnBooks`.
 
 ## Store orders ride this pipeline (2026-12; `docs/store.md`)
 

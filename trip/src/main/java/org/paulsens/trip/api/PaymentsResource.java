@@ -1,14 +1,17 @@
 package org.paulsens.trip.api;
 
 import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.GET;
 import jakarta.ws.rs.HeaderParam;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.action.ConfigCommands;
@@ -34,6 +37,51 @@ public class PaymentsResource extends BaseResource {
         return V1;
     }
 
+    /**
+     * The payment screen's boxes for {@code tripId} (2026-12, per-trip amounts): for the caller and each family
+     * member they manage, the trips of that trip's organization they may pay in the same charge, each with its
+     * balance ({@code PaymentCommands.payForm}, what the payment page shows). The trip asked for is always first
+     * for each person, at whatever balance; then every other trip with an amount due. {@code othersApart} says a
+     * due trip of the organization is paid on its own screen (another processor or fee rule). Amounts for these
+     * go back in {@code tripAmounts}.
+     */
+    @GET
+    @Path("form")
+    @Produces({V1, MediaType.APPLICATION_JSON})
+    public Response form(@QueryParam("tripId") final String tripId) {
+        final org.paulsens.trip.model.Trip trip = findTrip(tripId);
+        if (trip == null) {
+            return error(404, ApiErrors.NOT_FOUND, Text.get("feedback.shared.unknownTrip"));
+        }
+        final org.paulsens.trip.action.PaymentCommands commands = paymentCommands();
+        final List<String> memberIds = commands.getPayMemberIds();
+        final org.paulsens.trip.action.PaymentCommands.PayForm form = commands.payForm(trip, memberIds);
+        final List<Map<String, Object>> people = memberIds.stream().map(id -> personForm(id, form)).toList();
+        final Map<String, Object> result = new LinkedHashMap<>();
+        result.put("tripId", trip.getId());
+        result.put("people", people);
+        result.put("othersApart", form.othersApart());
+        return ok(result);
+    }
+
+    private static Map<String, Object> personForm(final String personId,
+            final org.paulsens.trip.action.PaymentCommands.PayForm form) {
+        final Map<String, Object> person = new LinkedHashMap<>();
+        person.put("personId", personId);
+        person.put("trips", form.linesOf(personId).stream().map(PaymentsResource::tripLine).toList());
+        return person;
+    }
+
+    private static Map<String, Object> tripLine(final org.paulsens.trip.action.PaymentCommands.PayLine line) {
+        final Map<String, Object> trip = new LinkedHashMap<>();
+        trip.put("tripId", line.tripId());
+        trip.put("title", line.title());
+        trip.put("balanceCents", line.balanceCents());
+        trip.put("coveredByCredit", line.coveredByCredit());
+        trip.put("pageTrip", line.pageTrip());
+        return trip;
+    }
+
     /** Live totals for a native client's payment screen: same math the page shows. POST: a map body. */
     @POST
     @Path("quote")
@@ -44,9 +92,12 @@ public class PaymentsResource extends BaseResource {
         if (trip == null) {
             return error(404, ApiErrors.NOT_FOUND, Text.get("feedback.shared.unknownTrip"));
         }
+        if (bothAmountShapes(body)) {
+            return error(400, ApiErrors.BAD_REQUEST, Text.get("api.payments.oneAmountShape"));
+        }
         final org.paulsens.trip.action.PaymentCommands commands = paymentCommands();
         final org.paulsens.trip.action.PaymentCommands.Quote quote =
-                commands.quote(trip, amountsOf(body), body.donation());
+                commands.quoteTrips(trip, tripAmountsOf(body, trip.getId()), body.donation());
         final Map<String, Object> result = new LinkedHashMap<>();
         result.put("creditCents", quote.getCreditCents());
         result.put("creditFeeCents", quote.getCreditFeeCents());
@@ -82,8 +133,12 @@ public class PaymentsResource extends BaseResource {
             return error(400, ApiErrors.BAD_REQUEST,
                     Text.get("api.shared.returnUrlNotAllowed"));
         }
-        final org.paulsens.trip.action.PaymentCommands.Start start = paymentCommands().startPayment(trip,
-                amountsOf(body), body.donation(), Boolean.TRUE.equals(body.sandbox()), body.returnUrl());
+        if (bothAmountShapes(body)) {
+            return error(400, ApiErrors.BAD_REQUEST, Text.get("api.payments.oneAmountShape"));
+        }
+        final org.paulsens.trip.action.PaymentCommands.Start start = paymentCommands().startTripsPayment(trip,
+                tripAmountsOf(body, trip.getId()), body.donation(), Boolean.TRUE.equals(body.sandbox()),
+                body.returnUrl());
         if (start == null) {
             return error(400, ApiErrors.BAD_REQUEST,
                     Text.get("api.payments.notStarted"));
@@ -199,13 +254,35 @@ public class PaymentsResource extends BaseResource {
         return SiteIndex.getInstance().resolve(host).isOrg();
     }
 
-    private static Map<String, Object> amountsOf(final PaymentStart body) {
-        return (body == null || body.amounts() == null) ? Map.of() : new LinkedHashMap<>(body.amounts());
+    /**
+     * The body's amounts as per-trip amounts: {@code tripAmounts} as sent, or the flat {@code amounts} (what the
+     * shipped apps send) as amounts for the body's own trip.
+     */
+    private static Map<String, Map<String, Object>> tripAmountsOf(final PaymentStart body, final String tripId) {
+        final Map<String, Map<String, Object>> tripAmounts = new LinkedHashMap<>();
+        if (body != null && body.tripAmounts() != null) {
+            body.tripAmounts().forEach((id, amounts) -> tripAmounts.put(id, amounts == null ? Map.of()
+                    : new LinkedHashMap<>(amounts)));
+        }
+        if (body != null && body.amounts() != null && !body.amounts().isEmpty()) {
+            tripAmounts.put(tripId, new LinkedHashMap<>(body.amounts()));
+        }
+        return tripAmounts;
     }
 
-    /** The v2 start/quote body: per-person dollar amounts keyed by person id, plus an optional donation. */
+    /** A body may say its amounts one way or the other, never both: which would win is not the client's guess. */
+    private static boolean bothAmountShapes(final PaymentStart body) {
+        return body != null && body.amounts() != null && !body.amounts().isEmpty()
+                && body.tripAmounts() != null && !body.tripAmounts().isEmpty();
+    }
+
+    /**
+     * The v2 start/quote body: per-person dollar amounts keyed by person id for the body's trip ({@code amounts}),
+     * or per trip ({@code tripAmounts}: trip id &rarr; person id &rarr; dollars, 2026-12; the trips
+     * {@code GET payments/form} offers), plus an optional donation.
+     */
     public record PaymentStart(String tripId, Map<String, Object> amounts, String donation,
-            Boolean sandbox, String returnUrl) {
+            Boolean sandbox, String returnUrl, Map<String, Map<String, Object>> tripAmounts) {
     }
 
     /** The method-pick body: the processor's payment method type ({@code card}, {@code us_bank_account}, ...). */

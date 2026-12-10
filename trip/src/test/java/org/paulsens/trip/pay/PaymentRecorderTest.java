@@ -272,8 +272,9 @@ public class PaymentRecorderTest {
         assertEquals(partial.description(),
                 "Stripe (id #123447384) Refund of $100.00 (partial, of the $984.87 payment) from CFPW");
 
-        final String txId = recorder.recordRefund(payment, 10000L, "CFPW", "Stripe");
-        assertEquals(txId, payment.getPaymentId() + "-refund");
+        final String txId = payment.getPaymentId() + "-refund";
+        assertEquals(recorder.recordRefund(payment, 10000L, "CFPW", "Stripe"), List.of(txId),
+                "a payment of one trip has one refund row");
         assertEquals(txCmds.getTransactions(joe).size(), joeRows + 1);
         final Transaction row = txCmds.getTransaction(joe, txId);
         assertEquals(row.getAmount(), -100.0f);
@@ -283,7 +284,7 @@ public class PaymentRecorderTest {
         // The rest comes back: same row, new cumulative amount, no second line. The charge was $984.87 but the
         // ledger was only ever credited $950.00 (the $34.87 fee the payer covered is never a row), so the row
         // takes back $950.00: a fully refunded payer owes exactly what they owed before paying.
-        assertEquals(recorder.recordRefund(payment, 98487L, "CFPW", "Stripe"), txId);
+        assertEquals(recorder.recordRefund(payment, 98487L, "CFPW", "Stripe"), List.of(txId));
         assertEquals(txCmds.getTransactions(joe).size(), joeRows + 1, "rewritten in place, never duplicated");
         assertEquals(txCmds.getTransaction(joe, txId).getAmount(), -950.0f);
         assertEquals(recorder.refundLine(payment, 98487L, "CFPW", "Stripe").description(),
@@ -299,7 +300,7 @@ public class PaymentRecorderTest {
                 "Stripe (id #123447384) Refund of $0.00 (the refund was reversed by the processor) from CFPW");
 
         payment.setSandbox(true);
-        assertEquals(recorder.recordRefund(payment, 500L, "CFPW", "Stripe"), null, "sandbox writes nothing");
+        assertEquals(recorder.recordRefund(payment, 500L, "CFPW", "Stripe"), List.of(), "sandbox writes nothing");
     }
 
     /**
@@ -340,6 +341,149 @@ public class PaymentRecorderTest {
         assertEquals(giftBack.amountCents(), 0L);
         assertTrue(giftBack.description().endsWith("($0.00 of it had been credited to this account; the donation "
                 + "never was)"), giftBack.description());
+    }
+
+    // ------------------------------------------------------------------ one payment, several trips (2026-12)
+
+    /**
+     * The payment page's per-trip amounts: one charge, each trip's credits recorded on that trip's own books by
+     * the one-trip rules, and the one processor fee split across the trips to the cent. The payment's own trip
+     * keeps the one-trip ids; another trip's carry it.
+     */
+    @Test
+    public void aPaymentForSeveralTripsRecordsEachTripOnItsOwnBooks() {
+        final Person.Id ken = person("Ken");
+        final Person.Id lucy = person("Lucy");
+        final String other = FakeData.FAKE2_TRIP_ID;
+        // $10 on this trip; $500 each for Ken and Lucy on the other: $1,010 of credits, a $31.13 fee on top.
+        final Payment payment = payment(ken, List.of(
+                new Payment.Allocation(ken, 1000L),
+                new Payment.Allocation(ken, 50000L, other),
+                new Payment.Allocation(lucy, 50000L, other)),
+                0L, FeesPaidBy.PAYER, 3113L, 0L, 104113L);
+
+        final List<PaymentRecorder.Line> lines = recorder().computeLines(payment, "CFPW", "Stripe");
+        assertEquals(lines.size(), 2, "one row for this trip, one Shared group on the other");
+        final PaymentRecorder.Line own = lines.get(0);
+        assertEquals(own.kind(), PaymentRecorder.Line.Kind.CREDIT);
+        assertEquals(own.txOrGroupId(), payment.getPaymentId() + "-pay", "the payment's own trip keeps its ids");
+        assertEquals(own.tripId(), FakeData.FAKE_TRIP_ID);
+        assertEquals(own.amountCents(), 1000L);
+        // The fee split $1,000 : $10 is 3082.2 : 30.8 cents; largest remainder gives the leftover cent to the
+        // larger remainder (0.8), so 31 and 3082, which add up to 3113.
+        assertEquals(own.description(), "Stripe (id #123447384) Payment of $10.31 (minus $0.31 Stripe fee) to CFPW, "
+                + "part of a $1,041.13 payment for 2 trips");
+        final PaymentRecorder.Line shared = lines.get(1);
+        assertEquals(shared.kind(), PaymentRecorder.Line.Kind.SHARED_CREDIT);
+        assertEquals(shared.txOrGroupId(), payment.getPaymentId() + "-t-" + other + "-pay");
+        assertEquals(shared.tripId(), other);
+        assertEquals(shared.amountCents(), 100000L);
+        assertEquals(shared.members(), List.of(ken, lucy));
+        assertEquals(shared.description(), "Stripe (id #123447384) Payment of $1,030.82 (minus $30.82 Stripe fee) "
+                + "to CFPW split with Ken and Lucy, part of a $1,041.13 payment for 2 trips");
+
+        final PaymentRecorder.Result result = recorder().record(payment, "CFPW", "Stripe");
+        assertEquals(result.txIds(), List.of(payment.getPaymentId() + "-pay",
+                payment.getPaymentId() + "-t-" + other + "-pay-" + ken.getValue(),
+                payment.getPaymentId() + "-t-" + other + "-pay-" + lucy.getValue()));
+        assertEquals(tripOf(ken, payment.getPaymentId() + "-pay"), List.of(FakeData.FAKE_TRIP_ID));
+        assertEquals(tripOf(lucy, payment.getPaymentId() + "-t-" + other + "-pay-" + lucy.getValue()),
+                List.of(other), "each row is bound to its own trip");
+        assertEquals(txCmds.getTransaction(lucy, payment.getPaymentId() + "-t-" + other + "-pay-"
+                + lucy.getValue()).getOrgId(), FakeData.CFPW_ORG_ID);
+
+        assertEquals(recorder().record(payment, "CFPW", "Stripe").txIds(), result.txIds(),
+                "re-recording writes the same rows: deterministic ids per trip");
+        assertEquals(txCmds.getTransactions(lucy).size(), 1);
+    }
+
+    /** One person paying two trips is two rows, never a Shared group of the same person twice. */
+    @Test
+    public void onePersonPayingTwoTripsIsOneRowPerTrip() {
+        final Person.Id ken = person("Ken");
+        final String other = FakeData.FAKE2_TRIP_ID;
+        final Payment payment = payment(ken, List.of(new Payment.Allocation(ken, 10000L),
+                new Payment.Allocation(ken, 10000L, other)), 2500L, FeesPaidBy.ORGANIZATION, 100L, 13L, 22500L);
+        final List<PaymentRecorder.Line> lines = recorder().computeLines(payment, "CFPW", "Stripe");
+        assertEquals(lines.stream().map(PaymentRecorder.Line::kind).toList(), List.of(
+                PaymentRecorder.Line.Kind.CREDIT, PaymentRecorder.Line.Kind.CREDIT,
+                PaymentRecorder.Line.Kind.DONATION, PaymentRecorder.Line.Kind.DONATION_OFFSET));
+        assertEquals(lines.get(0).description(), "Stripe (id #123447384) Payment of $100.00 (CFPW covered the $0.50 "
+                + "Stripe fee) to CFPW, part of a $200.00 payment for 2 trips", "an even fee split, $1.00 in halves");
+        assertEquals(lines.get(1).tripId(), other);
+        assertEquals(lines.get(1).txOrGroupId(), payment.getPaymentId() + "-t-" + other + "-pay");
+        assertEquals(lines.get(2).tripId(), FakeData.FAKE_TRIP_ID, "the donation stays on the payment's own trip");
+    }
+
+    /** A payment that pays only OTHER trips: the page's own trip gets no row, and no fee share. */
+    @Test
+    public void aPaymentForAnotherTripOnlyWritesNothingOnThePagesTrip() {
+        final Person.Id ken = person("Ken");
+        final String other = FakeData.FAKE2_TRIP_ID;
+        final Payment payment = payment(ken, List.of(new Payment.Allocation(ken, 0L),
+                new Payment.Allocation(ken, 10000L, other)), 0L, FeesPaidBy.PAYER, 330L, 0L, 10330L);
+        final List<PaymentRecorder.Line> lines = recorder().computeLines(payment, "CFPW", "Stripe");
+        assertEquals(lines.size(), 1);
+        assertEquals(lines.get(0).tripId(), other);
+        assertEquals(lines.get(0).description(), "Stripe (id #123447384) Payment of $103.30 (minus $3.30 Stripe "
+                + "fee) to CFPW", "one trip paid, so the one-trip wording");
+        payment.setCapturedGrossCents(10330L);
+        final PaymentRecorder.Line refund = recorder().refundLine(payment, 10330L, "CFPW", "Stripe");
+        assertEquals(refund.tripId(), other, "the refund comes back from the trip that was paid");
+        assertEquals(refund.txOrGroupId(), payment.getPaymentId() + "-t-" + other + "-refund");
+        assertEquals(refund.amountCents(), -10000L);
+        assertEquals(PaymentRecorder.feeSharesByTrip(payment, 330L), Map.of(other, 330L));
+    }
+
+    /**
+     * A refund of a payment for several trips comes back from each trip in proportion to its credit, to the cent,
+     * one row per trip on the payer; every pass recomputes every row from the cumulative figure.
+     */
+    @Test
+    public void aRefundOfSeveralTripsIsApportionedToTheCent() {
+        final Person.Id ken = person("Ken");
+        final String second = FakeData.FAKE2_TRIP_ID;
+        final String third = FakeData.PUB_EN_1_TRIP_ID;
+        final Payment payment = payment(ken, List.of(new Payment.Allocation(ken, 10000L),
+                new Payment.Allocation(ken, 10000L, second), new Payment.Allocation(ken, 10000L, third)),
+                0L, FeesPaidBy.ORGANIZATION, 117L, 0L, 30000L);
+        payment.setCapturedGrossCents(30000L);
+        payment.setStatus(Payment.Status.RECORDED);
+        final PaymentRecorder recorder = recorder();
+        recorder.record(payment, "CFPW", "Stripe");
+
+        final List<PaymentRecorder.Line> lines = recorder.refundLines(payment, 100L, "CFPW", "Stripe");
+        assertEquals(lines.stream().map(PaymentRecorder.Line::amountCents).toList(), List.of(-34L, -33L, -33L),
+                "a dollar in thirds: the leftover cent to the first trip, nothing lost or added");
+        assertEquals(lines.get(0).tripId(), FakeData.FAKE_TRIP_ID, "the payment's own trip first");
+        assertEquals(lines.subList(1, 3).stream().map(PaymentRecorder.Line::tripId).toList(),
+                List.of(second, third).stream().sorted().toList(), "then the other trips by id");
+        assertEquals(lines.get(0).txOrGroupId(), payment.getPaymentId() + "-refund");
+        assertEquals(lines.get(0).description(), "Stripe (id #123447384) Refund of $1.00 (partial, of the $300.00 "
+                + "payment) from CFPW; this trip's share $0.34");
+
+        final List<String> txIds = recorder.recordRefund(payment, 100L, "CFPW", "Stripe");
+        assertEquals(txIds.size(), 3);
+        assertEquals(tripOf(ken, payment.getPaymentId() + "-t-" + second + "-refund"), List.of(second));
+        assertEquals(PaymentRecorder.feeSharesByTrip(payment, 101L).values().stream().toList(), List.of(34L, 34L, 33L),
+                "the processor's actual fee splits the same way, for the audit line");
+        assertEquals(recorder.refundLines(payment, 1L, "CFPW", "Stripe").stream()
+                .mapToLong(PaymentRecorder.Line::amountCents).sum(), -1L, "a cent across three trips");
+
+        // The whole payment back: each trip's row is rewritten in place to its full credit, never a second row.
+        assertEquals(recorder.recordRefund(payment, 30000L, "CFPW", "Stripe"), txIds);
+        assertEquals(txCmds.getTransactions(ken).stream().mapToDouble(Transaction::getAmount).sum(), 0d, 0.001,
+                "every trip's credit came back");
+        // Reversed by the processor: every row back to zero.
+        recorder.recordRefund(payment, 0L, "CFPW", "Stripe");
+        for (final String txId : txIds) {
+            assertEquals(txCmds.getTransaction(ken, txId).getAmount(), 0f);
+        }
+    }
+
+    private List<String> tripOf(final Person.Id person, final String txId) {
+        return txCmds.getBind().getBindings(txCmds.getBind().key(person.getValue(), txId),
+                org.paulsens.trip.model.BindingType.TRANSACTION, org.paulsens.trip.model.BindingType.TRIP);
     }
 
     // ------------------------------------------------------------------ helpers

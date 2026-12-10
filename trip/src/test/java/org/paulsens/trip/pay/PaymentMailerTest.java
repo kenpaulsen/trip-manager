@@ -238,6 +238,33 @@ public class PaymentMailerTest {
         assertEquals(orgValues.get("donationNote"), "");
     }
 
+    /** A payment for several trips lists each trip's title with its amounts, the payment's own trip first. */
+    @Test
+    public void aPaymentForSeveralTripsListsTheAmountsByTrip() {
+        FakeData.initFakeData();
+        FakeData.addFakeData();
+        final Person joe = person("Joe", "joe@example.com");
+        final PaymentMailer mailer = new PaymentMailer(Mockito.mock(MailCommands.class), id -> joe);
+        final Payment payment = payment(joe);
+        payment.setTripId(FakeData.FAKE_TRIP_ID);
+        payment.setAllocations(List.of(new Payment.Allocation(joe.getId(), 1000L),
+                new Payment.Allocation(joe.getId(), 5000L, FakeData.FAKE2_TRIP_ID)));
+        final String ownTitle = org.paulsens.trip.dynamo.DAO.getInstance()
+                .getTrip(FakeData.FAKE_TRIP_ID, org.paulsens.trip.cache.Cached.YES).orElseThrow().getTitle();
+        final MailTemplates.Raw block = (MailTemplates.Raw) mailer
+                .values(payment, trip(), TripPaymentConfig.builder().build(), joe, "CFPW", "Stripe")
+                .get("amountsBlock");
+        assertEquals(block.html(), "<ul><li>" + MailTemplates.escape(ownTitle) + "<ul><li>Joe Tester: $10.00</li>"
+                + "</ul></li><li>Summer Demo Trip<ul><li>Joe Tester: $50.00</li></ul></li></ul>");
+
+        // Another trip alone is still named: the payer must not read it as a payment for the page's trip.
+        payment.setAllocations(List.of(new Payment.Allocation(joe.getId(), 5000L, FakeData.FAKE2_TRIP_ID)));
+        final MailTemplates.Raw other = (MailTemplates.Raw) mailer
+                .values(payment, trip(), TripPaymentConfig.builder().build(), joe, "CFPW", "Stripe")
+                .get("amountsBlock");
+        assertEquals(other.html(), "<ul><li>Summer Demo Trip<ul><li>Joe Tester: $50.00</li></ul></li></ul>");
+    }
+
     @Test
     public void bccCombinationsAndNameFallbacksHold() {
         final MailCommands mail = TestMail.accepting();

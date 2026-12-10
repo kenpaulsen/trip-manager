@@ -755,7 +755,16 @@ links a missing file. `GET
 (`MUTED`, `FORBIDDEN`, `CHANNEL_ARCHIVED`), 400 `BAD_ATTACHMENT` (photos off, bad crop, empty body), 413
 `ATTACHMENT_TOO_LARGE` (the channel's `maxAttachmentBytes`), 422 `BAD_ATTACHMENT` (not an image). URL bases: `GET
 /api/media/bases` → `{chatPhotos, profilePhotos, remote}` (absolute, end in `/`; a stored `s3Key` resolves as
-`chatPhotos + key`). Payments: `POST /api/payments/quote` (answers `sandboxAllowed` and `processorLabel`, the
+`chatPhotos + key`). Payments: the start and quote body is `{tripId, amounts, donation, sandbox, returnUrl}`,
+`amounts` being person id → dollars for `tripId`. Since 2026-12 it may instead carry `tripAmounts`
+(trip id → person id → dollars) to pay several trips of `tripId`'s organization in one charge, each amount on its own
+trip's books. A body with both shapes is a 400. Every trip other than `tripId` must be one
+`GET /api/payments/form?tripId=` offers that person, or the start is a 400. That GET answers `{tripId,
+people:[{personId, trips:[{tripId, title, balanceCents, coveredByCredit, pageTrip}]}], othersApart}`: for the caller
+and each family member they manage, `tripId` first at any balance, then each other trip of the organization with an
+amount due. `othersApart` means some due trip is paid on its own screen (another processor or fee rule).
+`docs/payments.md`, "Per-trip amounts", has the rules. The shipped apps send `amounts` only. `POST
+/api/payments/quote` (answers `sandboxAllowed` and `processorLabel`, the
 processor's display name for the screen's footer), `POST /api/payments` → `{paymentId, approvalUrl?, publishableKey?,
 clientSecret?, merchantName}` -- `approvalUrl` set = a redirect processor (PayPal): open it and come back through the
 return URL; `clientSecret` + `publishableKey` set = a Stripe PaymentIntent: present the native PaymentSheet with them

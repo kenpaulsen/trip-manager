@@ -1,13 +1,21 @@
 package org.paulsens.trip.api;
 
 import jakarta.ws.rs.core.Response;
+import java.io.IOException;
+import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.mockito.Mockito;
 import org.paulsens.trip.action.ConfigCommands;
+import org.paulsens.trip.action.TransactionsCommands;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
+import org.paulsens.trip.model.BindingType;
 import org.paulsens.trip.model.Person;
+import org.paulsens.trip.model.Transaction;
+import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.util.RandomData;
 import org.testng.Assert;
 import org.testng.annotations.BeforeMethod;
@@ -90,11 +98,73 @@ public class PaymentsResourceTest extends ResourceTestSupport {
                 new PaymentsResource.MethodRequest("card")), 404, ApiErrors.NOT_FOUND);
     }
 
+    /**
+     * Per-trip amounts (2026-12): {@code GET payments/form} lists the trips a payer is asked about, and
+     * {@code tripAmounts} pays them in one charge. A body may not carry both amount shapes.
+     */
+    @Test
+    public void tripAmountsPayTheTripsTheFormOffers() throws IOException {
+        final Person payer = savedPerson();
+        signedInAs(payer.getId());
+        final String due = dueTrip(payer);
+
+        final Response formResponse = resource.form(FakeData.FAKE_TRIP_ID);
+        assertOk(formResponse);
+        @SuppressWarnings("unchecked")
+        final Map<String, Object> form = (Map<String, Object>) formResponse.getEntity();
+        @SuppressWarnings("unchecked")
+        final List<Map<String, Object>> people = (List<Map<String, Object>>) form.get("people");
+        Assert.assertEquals(people.get(0).get("personId"), payer.getId().getValue());
+        @SuppressWarnings("unchecked")
+        final List<Map<String, Object>> trips = (List<Map<String, Object>>) people.get(0)
+                .get("trips");
+        Assert.assertEquals(trips.stream().map(trip -> trip.get("tripId")).toList(),
+                List.of(FakeData.FAKE_TRIP_ID, due), "the asked-for trip first, then each due trip");
+        Assert.assertEquals(trips.get(1).get("balanceCents"), -5000L);
+        Assert.assertEquals(trips.get(0).get("pageTrip"), true);
+        assertError(resource.form("no-such-trip"), 404, ApiErrors.NOT_FOUND);
+
+        final Map<String, Map<String, Object>> tripAmounts = Map.of(FakeData.FAKE_TRIP_ID,
+                Map.of(payer.getId().getValue(), "10"), due, Map.of(payer.getId().getValue(), "50"));
+        @SuppressWarnings("unchecked")
+        final Map<String, Object> quote = (Map<String, Object>) resource.quote(new PaymentsResource.PaymentStart(
+                FakeData.FAKE_TRIP_ID, null, null, null, null, tripAmounts)).getEntity();
+        Assert.assertEquals(quote.get("creditCents"), 6000L, "both trips' amounts, one fee");
+        assertOk(resource.start(CSRF_OK, new PaymentsResource.PaymentStart(FakeData.FAKE_TRIP_ID, null, null, null,
+                RETURN_URL, tripAmounts)));
+
+        final PaymentsResource.PaymentStart both = new PaymentsResource.PaymentStart(FakeData.FAKE_TRIP_ID,
+                Map.of(payer.getId().getValue(), "10"), null, null, RETURN_URL, tripAmounts);
+        assertError(resource.quote(both), 400, ApiErrors.BAD_REQUEST);
+        assertError(resource.start(CSRF_OK, both), 400, ApiErrors.BAD_REQUEST);
+        assertError(resource.start(CSRF_OK, new PaymentsResource.PaymentStart(FakeData.FAKE_TRIP_ID, null, null,
+                null, RETURN_URL, Map.of(FakeData.ACME_TRIP_ID, Map.of(payer.getId().getValue(), "10")))), 400,
+                ApiErrors.BAD_REQUEST);
+    }
+
+    /** A new CFPW trip on which {@code person} owes $50, bound as the transaction page binds a row. */
+    private static String dueTrip(final Person person) throws IOException {
+        final Trip trip = Trip.builder()
+                .id(UUID.randomUUID().toString()).title("Due " + RandomData.genAlpha(5))
+                .orgId(FakeData.CFPW_ORG_ID).build();
+        Assert.assertTrue(DAO.getInstance().saveTrip(trip));
+        final TransactionsCommands txCmds = new TransactionsCommands();
+        final Transaction tx = new Transaction(
+                UUID.randomUUID().toString(), person.getId(), null, Transaction.Type.Tx,
+                Transaction.TransactionType.Payment, LocalDateTime.now(), -50f,
+                "Trip", "price");
+        Assert.assertTrue(txCmds.saveTransaction(tx, trip.getId()));
+        txCmds.getBind().setBindings(txCmds.getBind().key(person.getId().getValue(), tx.getTxId()),
+                BindingType.TRANSACTION, BindingType.TRIP,
+                List.of(trip.getId()), true);
+        return trip.getId();
+    }
+
     @Test
     public void unknownTripsAnswer404() {
         signedInAs(savedPerson().getId());
         assertError(resource.quote(new PaymentsResource.PaymentStart("no-such-trip", Map.of(), null,
-                null, null)), 404, ApiErrors.NOT_FOUND);
+                null, null, null)), 404, ApiErrors.NOT_FOUND);
         assertError(resource.start(CSRF_OK, body("no-such-trip", "10", RETURN_URL)), 404,
                 ApiErrors.NOT_FOUND);
     }
@@ -106,15 +176,15 @@ public class PaymentsResourceTest extends ResourceTestSupport {
         assertError(resource.start(CSRF_OK, body(FakeData.FAKE_TRIP_ID, "10", "https://evil.example/return")), 400,
                 ApiErrors.BAD_REQUEST);
         assertError(resource.start(CSRF_OK,
-                new PaymentsResource.PaymentStart(FakeData.FAKE_TRIP_ID, Map.of(), null, null, null)), 400,
-                ApiErrors.BAD_REQUEST);
+                new PaymentsResource.PaymentStart(FakeData.FAKE_TRIP_ID, Map.of(), null, null, null, null)),
+                400, ApiErrors.BAD_REQUEST);
     }
 
     @Test
     public void quoteAnswersTheSameMathAsThePage() {
         signedInAs(savedPerson().getId());
         final Response response = resource.quote(new PaymentsResource.PaymentStart(FakeData.FAKE_TRIP_ID,
-                Map.of("anyone", "475"), "1000", null, null));
+                Map.of("anyone", "475"), "1000", null, null, null));
         assertOk(response);
         @SuppressWarnings("unchecked")
         final Map<String, Object> quote = (Map<String, Object>) response.getEntity();
@@ -204,7 +274,7 @@ public class PaymentsResourceTest extends ResourceTestSupport {
      * (other tests edit the seeded orgs), and the index is refreshed because its snapshot predates it.
      */
     @Test
-    public void anOrgSitesOwnAddressIsAnAllowedReturnWithoutBeingConfigured() throws java.io.IOException {
+    public void anOrgSitesOwnAddressIsAnAllowedReturnWithoutBeingConfigured() throws IOException {
         final org.paulsens.trip.model.Organization owner = new org.paulsens.trip.model.Organization();
         owner.setName("Pay org " + RandomData.genAlpha(6));
         final String slug = "pay" + RandomData.genAlpha(8).toLowerCase(java.util.Locale.ROOT);
@@ -238,7 +308,7 @@ public class PaymentsResourceTest extends ResourceTestSupport {
         final Person.Id self = sessionPersonId();
         final Map<String, Object> amounts = (self == null)
                 ? Map.of() : Map.of(self.getValue(), amount);
-        return new PaymentsResource.PaymentStart(tripId, amounts, null, null, returnUrl);
+        return new PaymentsResource.PaymentStart(tripId, amounts, null, null, returnUrl, null);
     }
 
     /** The signed-in id this test set last (mirrors what signedInAs stored). */
@@ -274,7 +344,7 @@ public class PaymentsResourceTest extends ResourceTestSupport {
         signedInAs(payer.getId());
         @SuppressWarnings("unchecked")
         final Map<String, Object> asPayer = (Map<String, Object>) resource.quote(
-                new PaymentsResource.PaymentStart(FakeData.FAKE_TRIP_ID, Map.of("anyone", "1"), null, null, null))
+                new PaymentsResource.PaymentStart(FakeData.FAKE_TRIP_ID, Map.of("anyone", "1"), null, null, null, null))
                 .getEntity();
         Assert.assertEquals(asPayer.get("sandboxAllowed"), false);
 
@@ -282,7 +352,7 @@ public class PaymentsResourceTest extends ResourceTestSupport {
         final PaymentsResource asAdmin = resource(new PaymentsResource());
         @SuppressWarnings("unchecked")
         final Map<String, Object> adminQuote = (Map<String, Object>) asAdmin.quote(
-                new PaymentsResource.PaymentStart(FakeData.FAKE_TRIP_ID, Map.of("anyone", "1"), null, null, null))
+                new PaymentsResource.PaymentStart(FakeData.FAKE_TRIP_ID, Map.of("anyone", "1"), null, null, null, null))
                 .getEntity();
         Assert.assertEquals(adminQuote.get("sandboxAllowed"), true);
     }

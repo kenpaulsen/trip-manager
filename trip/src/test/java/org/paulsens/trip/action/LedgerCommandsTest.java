@@ -1401,6 +1401,44 @@ public class LedgerCommandsTest {
     }
 
     /**
+     * The payment page's boxes (2026-12): the page's own trip first, at any balance, then each other trip with an
+     * amount due, newest first. A trip covered by a credit elsewhere keeps its box (owner decision 2026-12-09); a
+     * trip in credit, rows on no trip and store purchases get none.
+     */
+    @Test
+    public void payTripsAsksForThePagesTripAndEachTripWithAnAmountDue() {
+        final String orgId = FakeData.CFPW_ORG_ID;
+        final Person payer = TenancyFixtures.savedPerson("Payer");
+        final Trip page = trip(orgId, 90, payer);
+        final Trip later = trip(orgId, 60, payer);
+        final Trip sooner = trip(orgId, 30, payer);
+        final Trip inCredit = trip(orgId, -30, payer);
+        row(payer.getId(), later, -100f, 5);
+        row(payer.getId(), sooner, -50f, 5);
+        row(payer.getId(), inCredit, 40f, 40);
+        loose(payer.getId(), orgId, -5f, 3);
+        storeRow(payer.getId(), orgId, -7f, 1);
+
+        final List<LedgerCommands.PayTrip> trips = onSite(SHARED, () -> as(payer)
+                .payTrips(List.of(payer.getId().getValue()), orgId, page)).get(payer.getId().getValue());
+        Assert.assertEquals(trips.stream().map(LedgerCommands.PayTrip::tripId).toList(),
+                List.of(page.getId(), later.getId(), sooner.getId()));
+        Assert.assertTrue(trips.get(0).pageTrip());
+        Assert.assertEquals(trips.get(0).balanceCents(), 0L, "no rows yet: an early payment");
+        Assert.assertEquals(trips.get(1).balanceCents(), -10000L);
+        Assert.assertFalse(trips.get(1).coveredByCredit(), "the organization is owed");
+
+        // A credit elsewhere now covers both: their boxes stay, marked covered.
+        final Trip overpaid = trip(orgId, -60, payer);
+        row(payer.getId(), overpaid, 500f, 70);
+        final List<LedgerCommands.PayTrip> covered = onSite(SHARED, () -> as(payer)
+                .payTrips(List.of(payer.getId().getValue()), orgId, page)).get(payer.getId().getValue());
+        Assert.assertEquals(covered.size(), 3);
+        Assert.assertTrue(covered.get(1).coveredByCredit() && covered.get(2).coveredByCredit());
+        Assert.assertEquals(covered.get(2).magnitude(), 50d);
+    }
+
+    /**
      * One person's balance with one organization, read the way the payment page reads it ({@code payBalances}): the
      * entry {@code orgBalances} lists, or a zero NO_ACTIVITY one.
      */

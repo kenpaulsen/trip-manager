@@ -134,4 +134,57 @@ public final class MoneyMath {
         }
         return shares;
     }
+    /**
+     * Splits {@code totalCents} across parts in proportion to {@code weights}, to the cent, by the largest-remainder
+     * method: each part takes the floor of its exact share, and the cents left over go one each to the largest
+     * fractional remainders, a tie going to the EARLIER position. The parts always sum to the total exactly -- a
+     * payment's one processor fee or one refund spread over the trips it paid for must never lose or add a penny
+     * (owner's requirement, 2026-12-09) -- and the result depends only on the inputs and their order, so two
+     * recorders writing the same payment at once compute the same rows. A zero weight takes nothing.
+     *
+     * @throws IllegalArgumentException for a negative total or weight, or a positive total with no positive weight
+     */
+    public static long[] apportion(final long totalCents, final long[] weights) {
+        if (totalCents < 0L) {
+            throw new IllegalArgumentException("Cannot apportion a negative amount: " + totalCents);
+        }
+        long weightSum = 0L;
+        for (final long weight : weights) {
+            if (weight < 0L) {
+                throw new IllegalArgumentException("Weights cannot be negative: " + weight);
+            }
+            weightSum = Math.addExact(weightSum, weight);
+        }
+        final long[] parts = new long[weights.length];
+        if (totalCents == 0L) {
+            return parts;
+        }
+        if (weightSum == 0L) {
+            throw new IllegalArgumentException("Cannot apportion " + totalCents + " cents across no weight");
+        }
+        final long[] remainders = new long[weights.length];
+        long assigned = 0L;
+        for (int i = 0; i < weights.length; i++) {
+            final long exact = Math.multiplyExact(totalCents, weights[i]);
+            parts[i] = exact / weightSum;
+            remainders[i] = exact % weightSum;
+            assigned += parts[i];
+        }
+        for (long left = totalCents - assigned; left > 0L; left--) {
+            parts[largestRemainder(remainders)]++;
+        }
+        return parts;
+    }
+
+    /** The position of the largest remainder, the earliest on a tie; it is spent (set below any real one). */
+    private static int largestRemainder(final long[] remainders) {
+        int best = 0;
+        for (int i = 1; i < remainders.length; i++) {
+            if (remainders[i] > remainders[best]) {
+                best = i;
+            }
+        }
+        remainders[best] = -1L;
+        return best;
+    }
 }

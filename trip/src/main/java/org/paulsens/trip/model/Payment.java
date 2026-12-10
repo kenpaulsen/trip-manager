@@ -2,6 +2,7 @@ package org.paulsens.trip.model;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.io.Serial;
 import java.io.Serializable;
@@ -265,7 +266,15 @@ public final class Payment implements Serializable {
         }
     }
 
-    /** One person's credited share of this payment (long cents). Order is the page's member order. */
+    /**
+     * One person's credited share of this payment (long cents) on one trip. Order is the page's row order.
+     *
+     * <p>{@code tripId} names the trip the credit is for when it is NOT the payment's own trip (2026-12, per-trip
+     * amounts on the payment page: one charge may pay several trips of the payment's organization, each credit
+     * recorded on its own trip's books). Null means the payment's own trip, which is every allocation of a
+     * payment stored before then, of a priced checkout and of a store order; it is left out of the stored JSON
+     * so those rows read and write exactly as before. Read it through {@link #tripOr}.
+     */
     @Value
     public static class Allocation implements Serializable {
         @Serial
@@ -275,12 +284,27 @@ public final class Payment implements Serializable {
         Person.Id personId;
         @JsonProperty("amountCents")
         long amountCents;
+        @JsonProperty("tripId")
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        String tripId;
+
+        /** A credit on the payment's own trip. */
+        public Allocation(final Person.Id personId, final long amountCents) {
+            this(personId, amountCents, null);
+        }
 
         @JsonCreator
         public Allocation(@JsonProperty("personId") final Person.Id personId,
-                @JsonProperty("amountCents") final long amountCents) {
+                @JsonProperty("amountCents") final long amountCents,
+                @JsonProperty("tripId") final String tripId) {
             this.personId = personId;
             this.amountCents = amountCents;
+            this.tripId = (tripId == null || tripId.isBlank()) ? null : tripId;
+        }
+
+        /** The trip this credit is for: its own, or the payment's ({@code paymentTripId}) when it names none. */
+        public String tripOr(final String paymentTripId) {
+            return tripId == null ? paymentTripId : tripId;
         }
     }
 }

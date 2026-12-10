@@ -1,6 +1,8 @@
 package org.paulsens.trip.pay;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -12,8 +14,10 @@ import org.paulsens.trip.action.ConfigCommands;
 import org.paulsens.trip.action.MailCommands;
 import org.paulsens.trip.action.OrgCommands;
 import org.paulsens.trip.audit.AuditActor;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.chat.MailTemplates;
 import org.paulsens.trip.content.StarterTemplates;
+import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.Formats;
 import org.paulsens.trip.i18n.ReaderLanguage;
 import org.paulsens.trip.i18n.Text;
@@ -263,7 +267,11 @@ public class PaymentMailer {
                 : "";
     }
 
-    /** The per-person credited amounts as a pre-escaped HTML list (a Raw token). */
+    /**
+     * The per-person credited amounts as a pre-escaped HTML list (a Raw token). A payment for several trips
+     * (2026-12) lists each trip's title with its people's amounts under it, the payment's own trip first, so the
+     * payer sees what each amount went to; a payment for one trip is the flat list it always was.
+     */
     private MailTemplates.Raw amountsBlock(final Payment payment) {
         final List<Payment.Allocation> selected = payment.getAllocations().stream()
                 .filter(allocation -> allocation.getAmountCents() > 0)
@@ -271,11 +279,35 @@ public class PaymentMailer {
         if (selected.isEmpty()) {
             return new MailTemplates.Raw("");
         }
-        final String items = selected.stream()
+        // The payment's own trip first: its allocations name no trip (Payment.Allocation#tripOr).
+        final Map<String, List<Payment.Allocation>> byTrip = new LinkedHashMap<>();
+        byTrip.put(payment.getTripId(), new ArrayList<>());
+        for (final Payment.Allocation allocation : selected) {
+            byTrip.computeIfAbsent(allocation.tripOr(payment.getTripId()), id -> new ArrayList<>()).add(allocation);
+        }
+        byTrip.values().removeIf(List::isEmpty);
+        // Flat for a payment of its own trip alone, as always; any other trip, even alone, is named.
+        if (byTrip.size() == 1 && byTrip.containsKey(payment.getTripId())) {
+            return new MailTemplates.Raw("<ul>" + itemsOf(selected) + "</ul>");
+        }
+        final String trips = byTrip.entrySet().stream()
+                .map(entry -> "<li>" + MailTemplates.escape(tripTitleOf(entry.getKey())) + "<ul>"
+                        + itemsOf(entry.getValue()) + "</ul></li>")
+                .collect(Collectors.joining());
+        return new MailTemplates.Raw("<ul>" + trips + "</ul>");
+    }
+
+    private String itemsOf(final List<Payment.Allocation> allocations) {
+        return allocations.stream()
                 .map(allocation -> "<li>" + MailTemplates.escape(nameOf(allocation.getPersonId())) + ": "
                         + MoneyMath.formatCents(allocation.getAmountCents()) + "</li>")
                 .collect(Collectors.joining());
-        return new MailTemplates.Raw("<ul>" + items + "</ul>");
+    }
+
+    /** A trip's title for the amounts list; its id when the trip is gone (never blank: the line must say something). */
+    private static String tripTitleOf(final String tripId) {
+        return DAO.getInstance().getTrip(tripId, Cached.YES).map(Trip::getTitle)
+                .filter(title -> !title.isBlank()).orElse(tripId);
     }
 
     private String nameOf(final Person.Id personId) {

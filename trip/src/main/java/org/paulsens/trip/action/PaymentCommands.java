@@ -9,11 +9,16 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.OptionalLong;
 import java.util.function.BiFunction;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.audit.AuditActor;
@@ -189,7 +194,136 @@ public class PaymentCommands {
         return new java.util.HashMap<>();
     }
 
-    /** The live totals under the inputs -- recomputed server-side on every change (money math stays here). */
+    /**
+     * One amount box on the payment page (2026-12, per-trip amounts): whose ({@code personId}), for which trip,
+     * and that trip's balance as the page opened ({@link LedgerCommands.PayTrip}). {@code key} is what the page's
+     * amounts map binds the box into. Frozen in the view on first render; the start re-checks every box against a
+     * fresh read ({@link #startPayment(Trip, PayForm, Map, Object, boolean, String)}).
+     */
+    public record PayLine(String key, String personId, String tripId, String title, long balanceCents,
+            boolean coveredByCredit, boolean pageTrip) implements Serializable {
+        @Serial
+        private static final long serialVersionUID = 1L; // Pinned: SerializationCompatibilityTest says when to bump.
+
+        /** The balance without its sign, for "$X due" / "$X credit" wording. */
+        public double magnitude() {
+            return Math.abs(balanceCents) / 100d;
+        }
+
+        /** Whether the trip's balance is an amount due (a credit or zero is not). */
+        public boolean due() {
+            return balanceCents < 0L;
+        }
+    }
+
+    /**
+     * The payment page's boxes: one per payer per trip, in page order ({@link #payForm}). {@code othersApart} says
+     * that some payer has an amount due on a trip of this organization that this payment cannot include (paid
+     * through another processor, or under another fee rule), which the page names in a line of its own.
+     */
+    public record PayForm(List<PayLine> lines, boolean othersApart) implements Serializable {
+        @Serial
+        private static final long serialVersionUID = 1L; // Pinned: SerializationCompatibilityTest says when to bump.
+
+        /** One payer's boxes, in page order. */
+        public List<PayLine> linesOf(final String personId) {
+            return lines.stream().filter(line -> line.personId().equals(personId)).toList();
+        }
+    }
+
+    /**
+     * The boxes the payment page asks for, for {@code memberIds} (the page's frozen payer list): every trip of
+     * {@code trip}'s organization on which that person has an amount due, and {@code trip} itself always, each its
+     * own box (owner decision 2026-12-09: a payer says exactly what each amount is for; nothing is ever spread
+     * across trips). A due trip is left out when one charge cannot pay it together with {@code trip}
+     * ({@link #paidTogether}); {@code othersApart} then says so.
+     */
+    public PayForm payForm(final Trip trip, final List<String> memberIds) {
+        if (trip == null || memberIds == null) {
+            return new PayForm(List.of(), false);
+        }
+        final TripPaymentConfig effective = orgs.effectivePaymentConfig(trip);
+        final PaymentProcessorConfig config = resolveConfig(trip, effective);
+        final Map<String, List<LedgerCommands.PayTrip>> byPerson = ledger().payTrips(memberIds, trip.getOrgId(),
+                trip);
+        final Map<String, Boolean> together = new HashMap<>();
+        final List<PayLine> lines = new ArrayList<>();
+        boolean othersApart = false;
+        for (final Map.Entry<String, List<LedgerCommands.PayTrip>> entry : byPerson.entrySet()) {
+            for (final LedgerCommands.PayTrip payTrip : entry.getValue()) {
+                if (!payTrip.pageTrip() && !together.computeIfAbsent(payTrip.tripId(),
+                        tripId -> paidTogether(trip, config, effective, tripId))) {
+                    othersApart = true;
+                    continue;
+                }
+                lines.add(new PayLine("L" + lines.size(), entry.getKey(), payTrip.tripId(), payTrip.title(),
+                        payTrip.balanceCents(), payTrip.coveredByCredit(), payTrip.pageTrip()));
+            }
+        }
+        return new PayForm(List.copyOf(lines), othersApart);
+    }
+
+    /**
+     * Whether one charge for {@code trip} may also pay {@code otherTripId}: the same organization, a trip that takes
+     * payments in the app through the SAME processor config, under the same fee rule. One processor order charges
+     * one account under one fee rule, so a trip whose own Payment Settings choose otherwise is paid on its own page.
+     */
+    private boolean paidTogether(final Trip trip, final PaymentProcessorConfig config,
+            final TripPaymentConfig effective, final String otherTripId) {
+        final Trip other = (otherTripId == null || otherTripId.isBlank()) ? null
+                : DAO.getInstance().getTrip(otherTripId, Cached.YES).orElse(null);
+        if (other == null || config == null || trip.getOrgId() == null || !trip.getOrgId().equals(other.getOrgId())) {
+            return false;
+        }
+        final TripPaymentConfig otherEffective = orgs.effectivePaymentConfig(other);
+        final PaymentProcessorConfig otherConfig = resolveConfig(other, otherEffective);
+        return otherConfig != null && otherConfig.getId().equals(config.getId())
+                && otherEffective.getFeesPaidBy() == effective.getFeesPaidBy();
+    }
+
+    /** The page's boxes as the per-trip amounts {@link #startTripsPayment} takes: trip &rarr; person &rarr; text. */
+    private static Map<String, Map<String, Object>> byTrip(final PayForm form, final Map<String, Object> amounts) {
+        final Map<String, Map<String, Object>> byTrip = new LinkedHashMap<>();
+        if (form == null || amounts == null) {
+            return byTrip;
+        }
+        for (final PayLine line : form.lines()) {
+            final Object amount = amounts.get(line.key());
+            if (amount != null) {
+                byTrip.computeIfAbsent(line.tripId(), tripId -> new LinkedHashMap<>()).put(line.personId(), amount);
+            }
+        }
+        return byTrip;
+    }
+
+    private LedgerCommands ledger() {
+        return new LedgerCommands(callerSource);
+    }
+
+    /**
+     * {@link #quote} for per-trip amounts (trip id &rarr; person id &rarr; text; the payments API's
+     * {@code tripAmounts}): the fee is on the credits of all of them together, as one charge's is.
+     */
+    public Quote quoteTrips(final Trip trip, final Map<String, Map<String, Object>> tripAmounts,
+            final Object rawDonation) {
+        final Map<String, Object> flat = new LinkedHashMap<>();
+        if (tripAmounts != null) {
+            tripAmounts.forEach((tripId, amounts) -> flattenInto(flat, tripId, amounts));
+        }
+        return quote(trip, flat, rawDonation);
+    }
+
+    private static void flattenInto(final Map<String, Object> flat, final String tripId,
+            final Map<String, Object> amounts) {
+        if (amounts != null) {
+            amounts.forEach((personId, amount) -> flat.put(tripId + "/" + personId, amount));
+        }
+    }
+
+    /**
+     * The live totals under the inputs -- recomputed server-side on every change (money math stays here). Only
+     * the amounts' values are read, so the page's per-trip box keys ({@link PayLine#key}) quote as person ids did.
+     */
     public Quote quote(final Trip trip, final Map<String, Object> rawAmounts, final Object rawDonation) {
         final TripPaymentConfig effective = orgs.effectivePaymentConfig(trip);
         final PaymentProcessorConfig config = resolveConfig(trip, effective);
@@ -217,6 +351,28 @@ public class PaymentCommands {
      */
     public Start startPayment(final Trip trip, final Map<String, Object> rawAmounts,
             final Object rawDonation, final boolean sandbox, final String pageUrl) {
+        final Map<String, Map<String, Object>> tripAmounts = new LinkedHashMap<>();
+        if (trip != null && rawAmounts != null) {
+            tripAmounts.put(trip.getId(), rawAmounts);
+        }
+        return startTripsPayment(trip, tripAmounts, rawDonation, sandbox, pageUrl);
+    }
+
+    /** {@link #startPayment} from the payment page's per-trip boxes ({@link #payForm}) and their amounts. */
+    public Start startPayment(final Trip trip, final PayForm form, final Map<String, Object> amounts,
+            final Object rawDonation, final boolean sandbox, final String pageUrl) {
+        return startTripsPayment(trip, byTrip(form, amounts), rawDonation, sandbox, pageUrl);
+    }
+
+    /**
+     * {@link #startPayment} for per-trip amounts (trip id &rarr; person id &rarr; dollar text): ONE charge, its
+     * credits recorded on each trip's own books ({@code Payment.Allocation#tripId}; docs/payments.md, "Per-trip
+     * amounts"). {@code trip} is the trip the payment is started from (its return page, config, mail and push);
+     * every OTHER trip must be one {@link #payForm} offers that person now (an amount due, the same organization,
+     * paid together) or the start is refused: nothing a client sends widens what may be paid.
+     */
+    public Start startTripsPayment(final Trip trip, final Map<String, Map<String, Object>> tripAmounts,
+            final Object rawDonation, final boolean sandbox, final String pageUrl) {
         final Person payer = currentPerson();
         if (payer == null || trip == null) {
             return failNull(Text.get("feedback.shared.notSignedIn"),
@@ -232,9 +388,10 @@ public class PaymentCommands {
             return failNull(Text.get("feedback.shared.notAllowed"),
                     Text.get("feedback.paymentCommands.sandboxNeedsPrivilege"));
         }
-        final List<Payment.Allocation> allocations = parseAllocations(payer, rawAmounts);
+        final List<Payment.Allocation> allocations = parseTripAllocations(payer, trip, config, effective,
+                tripAmounts);
         if (allocations == null) {
-            return null;    // parseAllocations already growled
+            return null;    // parseTripAllocations already growled
         }
         final long donation = effective.isDonationOn() ? parseStrict(rawDonation) : 0L;
         if (donation < 0) {
@@ -735,11 +892,29 @@ public class PaymentCommands {
                 + MoneyMath.formatCents(payment.getCapturedGrossCents()) + " (capture id "
                 + payment.getCaptureId() + "), " + result.txIds().size() + " ledger row(s)"
                 + (payment.getHeldReason() == null ? ""
-                        : "; it was held (" + payment.getHeldReason() + ") and an administrator finished it"),
+                        : "; it was held (" + payment.getHeldReason() + ") and an administrator finished it")
+                + actualFeeNote(payment),
                 current.auditActor());
         return recordedOutcome(payment, sandboxTag(payment).isEmpty()
                 ? Text.get("feedback.paymentCommands.received")
                 : Text.get("feedback.paymentCommands.sandboxCompleted"));
+    }
+
+    /**
+     * For a payment that paid several trips, the processor's ACTUAL fee as each trip's share (2026-12): no ledger row
+     * carries it (no fee rows, ever), so the audit trail is where the split is kept. Empty otherwise.
+     */
+    private static String actualFeeNote(final Payment payment) {
+        if (payment.getActualFeeCents() == null) {
+            return "";
+        }
+        final Map<String, Long> shares = PaymentRecorder.feeSharesByTrip(payment, payment.getActualFeeCents());
+        if (shares.size() < 2) {
+            return "";
+        }
+        return "; the processor's fee " + MoneyMath.formatCents(payment.getActualFeeCents()) + " by trip: "
+                + shares.entrySet().stream().map(share -> "trip " + share.getKey() + " "
+                        + MoneyMath.formatCents(share.getValue())).collect(Collectors.joining(", "));
     }
 
     /**
@@ -1067,10 +1242,11 @@ public class PaymentCommands {
     private Completion applyRefund(final PaymentDAO.Stored stored, final long refunded, final String processorName,
             final String source, final Caller current) {
         final Payment payment = stored.payment();
-        final String txId;
+        final List<String> txIds;
         try {
-            // Always, even when the total is unchanged: this is what repairs a stale row a lost race left.
-            txId = recorder.recordRefund(payment, refunded, orgNameOf(payment), processorName);
+            // Always, even when the total is unchanged: this is what repairs a stale row a lost race left. A payment
+            // for several trips has a refund row per trip (PaymentRecorder.refundLines), all rewritten together.
+            txIds = recorder.recordRefund(payment, refunded, orgNameOf(payment), processorName);
             if (payment.hasOrder()) {
                 storeSource.get().refundedAs(payment, refunded, current.auditActor());
             }
@@ -1081,12 +1257,10 @@ public class PaymentCommands {
             return Completion.of("pending", Text.get("feedback.paymentCommands.refundNotRecorded"));
         }
         final boolean alreadyNoted = refunded == payment.getRefundedCents()
-                && (txId == null || payment.getTxIds().contains(txId));
+                && payment.getTxIds().containsAll(txIds);
         if (!alreadyNoted) {
             payment.setRefundedCents(refunded);
-            if (txId != null && !payment.getTxIds().contains(txId)) {
-                payment.getTxIds().add(txId);
-            }
+            txIds.stream().filter(txId -> !payment.getTxIds().contains(txId)).forEach(payment.getTxIds()::add);
             try {
                 DAO.getInstance().replacePaymentIfUnchanged(payment, stored.content());
             } catch (final ConditionalCheckFailedException ex) {
@@ -1099,7 +1273,9 @@ public class PaymentCommands {
             audit.payment(payment, true, sandboxTag(payment) + "Refund of " + MoneyMath.formatCents(refunded)
                     + (refunded > 0L && refunded < payment.getCapturedGrossCents() ? " (partial)" : "")
                     + (refunded == 0L ? " (reversed)" : "") + source
-                    + (txId == null ? "; sandbox, nothing written" : "; ledger row " + txId), current.auditActor());
+                    + (txIds.isEmpty() ? "; sandbox, nothing written"
+                            : (txIds.size() == 1 ? "; ledger row " : "; ledger rows ") + String.join(", ", txIds)),
+                    current.auditActor());
         }
         return Completion.of(payment.isSandbox() ? "sandbox" : "refunded",
                 Text.get("feedback.paymentCommands.refundRecorded", MoneyMath.formatCents(refunded)));
@@ -1408,10 +1584,15 @@ public class PaymentCommands {
         final Completion completion = Completion.of(payment.isSandbox() ? "sandbox" : "recorded", message);
         if (payment.isSandbox()) {
             final PaymentProcessorConfig config = configOf(payment);
-            completion.dryRunLines = recorder
-                    .computeLines(payment, orgNameOf(payment), displayNameOf(config)).stream()
-                    .map(line -> MoneyMath.formatCents(line.amountCents()) + " ("
-                            + line.txType() + ") " + line.description())
+            final List<PaymentRecorder.Line> lines = recorder.computeLines(payment, orgNameOf(payment),
+                    displayNameOf(config));
+            // A row on any trip but the payment's own names its trip, so the dry run shows which books it lands on.
+            final boolean severalTrips = lines.stream()
+                    .anyMatch(line -> !Objects.equals(line.tripId(), payment.getTripId()));
+            completion.dryRunLines = lines.stream()
+                    .map(line -> (severalTrips ? tripTitleOf(line.tripId()) + ": " : "")
+                            + MoneyMath.formatCents(line.amountCents()) + " (" + line.txType() + ") "
+                            + line.description())
                     .toList();
         }
         return completion;
@@ -1446,6 +1627,12 @@ public class PaymentCommands {
             return null;
         }
         return DAO.getInstance().getTrip(tripId, Cached.NO).orElse(null);
+    }
+
+    /** A trip's title for a dry-run line; its id when the trip is gone. */
+    private static String tripTitleOf(final String tripId) {
+        return (tripId == null || tripId.isBlank()) ? "" : DAO.getInstance().getTrip(tripId, Cached.YES)
+                .map(Trip::getTitle).orElse(tripId);
     }
 
     /**
@@ -1591,6 +1778,67 @@ public class PaymentCommands {
         }
         return DAO.getInstance().getOrganization(Organization.Id.from(orgId), Cached.YES)
                 .map(owner -> owner.settingOverride(KnownSettings.PAYMENT_NOTIFY_EMAIL.getName())).orElse("");
+    }
+
+    /**
+     * Allocations from per-trip amounts; null (with a growl) when anything is invalid. The start's trip keeps the
+     * allocation's trip null (the payment's own, exactly as a one-trip payment stores it); another trip must be one
+     * the payer's form offers that person now ({@link #payForm}, read fresh: an amount due on the same
+     * organization's books, paid together). Sorted by trip (the own trip first), then person: deterministic.
+     */
+    private List<Payment.Allocation> parseTripAllocations(final Person payer, final Trip trip,
+            final PaymentProcessorConfig config, final TripPaymentConfig effective,
+            final Map<String, Map<String, Object>> tripAmounts) {
+        final Map<String, List<Payment.Allocation>> parsed = new LinkedHashMap<>();
+        for (final Map.Entry<String, Map<String, Object>> entry
+                : (tripAmounts == null ? Map.<String, Map<String, Object>>of() : tripAmounts).entrySet()) {
+            final List<Payment.Allocation> allocations = parseAllocations(payer, entry.getValue());
+            if (allocations == null) {
+                return null;    // parseAllocations already growled
+            }
+            parsed.put(entry.getKey(), allocations);
+        }
+        final List<String> otherPayers = parsed.entrySet().stream()
+                .filter(entry -> !trip.getId().equals(entry.getKey()))
+                .flatMap(entry -> entry.getValue().stream())
+                .map(allocation -> allocation.getPersonId().getValue())
+                .distinct().toList();
+        final Map<String, List<LedgerCommands.PayTrip>> offered = otherPayers.isEmpty() ? Map.of()
+                : ledger().payTrips(otherPayers, trip.getOrgId(), trip);
+        final List<Payment.Allocation> allocations = new ArrayList<>();
+        for (final Map.Entry<String, List<Payment.Allocation>> entry : parsed.entrySet()) {
+            final String tripId = entry.getKey();
+            if (trip.getId().equals(tripId)) {
+                allocations.addAll(entry.getValue());
+                continue;
+            }
+            if (entry.getValue().isEmpty()) {
+                continue;
+            }
+            if (!paidTogether(trip, config, effective, tripId)
+                    || !entry.getValue().stream().allMatch(offeredIn(offered, tripId))) {
+                fail(Text.get("feedback.paymentCommands.tripNotPayableHere"),
+                        Text.get("feedback.paymentCommands.tripNotPayableHereDetail"));
+                return null;
+            }
+            entry.getValue().stream().map(allocation -> new Payment.Allocation(allocation.getPersonId(),
+                    allocation.getAmountCents(), tripId)).forEach(allocations::add);
+        }
+        allocations.sort(Comparator.comparing(PaymentCommands::tripSortKey)
+                .thenComparing(allocation -> allocation.getPersonId().getValue()));
+        return allocations;
+    }
+
+    /** The start's own trip (a null trip id) sorts first, then the others by id. */
+    private static String tripSortKey(final Payment.Allocation allocation) {
+        return allocation.getTripId() == null ? "" : allocation.getTripId();
+    }
+
+    /** Whether an allocation's person is offered {@code tripId} on the payment page ({@link #payForm}). */
+    private static Predicate<Payment.Allocation> offeredIn(final Map<String, List<LedgerCommands.PayTrip>> offered,
+            final String tripId) {
+        return allocation -> offered.getOrDefault(allocation.getPersonId().getValue(), List.of()).stream()
+                .anyMatch(payTrip -> payTrip.tripId().equals(tripId));
     }
 
     /** Allocations from the page's id->text map; null (with a growl) when anything is invalid. */

@@ -457,7 +457,7 @@ public class StoreOrdersTest {
         final AtomicBoolean interleaved = new AtomicBoolean();
         final StoreFlow loser = winner.door(ken, PaymentProcessors::forConfig, new PaymentRecorder() {
             @Override
-            public String recordRefund(final Payment payment, final long refundedCents, final String orgName,
+            public List<String> recordRefund(final Payment payment, final long refundedCents, final String orgName,
                     final String processorName) {
                 if (interleaved.compareAndSet(false, true)) {
                     // The other submit runs to completion while this one holds its read of "nothing refunded".
@@ -516,7 +516,7 @@ public class StoreOrdersTest {
         final StoreFlow a = sale.door(() -> Caller.forActor(AuditActor.system()), (config, sandbox) -> staleThenFresh,
                 new PaymentRecorder() {
                     @Override
-                    public String recordRefund(final Payment payment, final long refundedCents,
+                    public List<String> recordRefund(final Payment payment, final long refundedCents,
                             final String orgName, final String processorName) {
                         if (interleaved.compareAndSet(false, true)) {
                             // B runs to completion while A holds its stale $25.00 read; A's rows land after B's.

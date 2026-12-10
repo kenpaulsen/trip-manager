@@ -1,6 +1,8 @@
 package org.paulsens.trip.pay;
 
 import java.math.BigDecimal;
+import java.util.Arrays;
+import java.util.Random;
 import org.testng.annotations.Test;
 
 import static org.testng.Assert.assertEquals;
@@ -100,5 +102,48 @@ public class MoneyMathTest {
         assertEquals(MoneyMath.bankDonationFeeCents(100000L, 80, 500), 500L, "$8.00 share clamped to $5.00");
         assertEquals(MoneyMath.bankDonationFeeCents(2000L, 80, 500), 16L);
         assertEquals(MoneyMath.bankDonationFeeCents(0L, 80, 500), 0L);
+    }
+    /** A fee or refund spread over the trips one payment paid for: never a penny lost or added. */
+    @Test
+    public void apportionSplitsThirdsAndKeepsEveryPenny() {
+        assertEquals(MoneyMath.apportion(100L, new long[]{1L, 1L, 1L}), new long[]{34L, 33L, 33L},
+                "the leftover cent goes to the earliest of three equal remainders");
+        assertEquals(MoneyMath.apportion(200L, new long[]{1L, 1L, 1L}), new long[]{67L, 67L, 66L});
+        assertEquals(MoneyMath.apportion(1L, new long[]{500L, 500L}), new long[]{1L, 0L}, "a cent across two");
+        assertEquals(MoneyMath.apportion(1L, new long[]{100L, 300L, 200L}), new long[]{0L, 1L, 0L},
+                "a cent goes to the largest share");
+        assertEquals(MoneyMath.apportion(6572L, new long[]{1000L}), new long[]{6572L}, "a single trip takes it all");
+        assertEquals(MoneyMath.apportion(6572L, new long[]{1000L, 168000L, 50000L}),
+                new long[]{30L, 5042L, 1500L}, "the plan's worked example");
+        assertEquals(MoneyMath.apportion(50000L, new long[]{1000L, 168000L, 50000L}),
+                new long[]{228L, 38356L, 11416L});
+        assertEquals(MoneyMath.apportion(10L, new long[]{0L, 5L}), new long[]{0L, 10L}, "a zero weight takes nothing");
+        assertEquals(MoneyMath.apportion(0L, new long[]{0L, 0L}), new long[]{0L, 0L});
+        assertEquals(MoneyMath.apportion(0L, new long[]{}), new long[]{});
+        assertThrows(IllegalArgumentException.class, () -> MoneyMath.apportion(1L, new long[]{0L, 0L}));
+        assertThrows(IllegalArgumentException.class, () -> MoneyMath.apportion(-1L, new long[]{1L}));
+        assertThrows(IllegalArgumentException.class, () -> MoneyMath.apportion(1L, new long[]{-1L, 2L}));
+    }
+
+    @Test
+    public void apportionAlwaysSumsToTheTotal() {
+        final java.util.Random random = new Random(20261209L);
+        for (int run = 0; run < 5000; run++) {
+            final long[] weights = new long[1 + random.nextInt(6)];
+            for (int i = 0; i < weights.length; i++) {
+                weights[i] = random.nextInt(4) == 0 ? 0L : 1L + random.nextInt(500_000);
+            }
+            weights[random.nextInt(weights.length)] += 1L;
+            final long total = random.nextInt(100_000);
+            final long[] parts = MoneyMath.apportion(total, weights);
+            long sum = 0L;
+            final long weightSum = Arrays.stream(weights).sum();
+            for (int i = 0; i < parts.length; i++) {
+                sum += parts[i];
+                final double exact = (double) total * weights[i] / weightSum;
+                assertTrue(Math.abs(parts[i] - exact) < 1.0, "each part is within a cent of its exact share");
+            }
+            assertEquals(sum, total, "run " + run);
+        }
     }
 }

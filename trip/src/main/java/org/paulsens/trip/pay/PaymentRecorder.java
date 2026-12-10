@@ -2,7 +2,11 @@ package org.paulsens.trip.pay;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.TreeMap;
 import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.action.TransactionsCommands;
@@ -30,6 +34,12 @@ import org.paulsens.trip.util.Util;
  *       own console) and is stamped with the payment's org.</li>
  *   <li>A store order's payment (docs/store.md) has no trip: its rows take the payment's own organization, are
  *       bound to nothing and carry the order's id ({@code Transaction.storeOrderId}).</li>
+ *   <li>A payment for SEVERAL trips (2026-12, per-trip amounts on the payment page; {@code Payment.Allocation#tripId})
+ *       applies the rules above to each trip's credits on their own, each trip's rows bound to that trip and
+ *       stamped with its organization. The ONE processor fee is split across the trips by the credit each took
+ *       ({@link MoneyMath#apportion}, never a penny lost or added), and each trip's rows name that trip's share.
+ *       The payment's own trip keeps the ids a one-trip payment has; another trip's ids carry it:
+ *       {@code {paymentId}-t-{tripId}-pay}. The donation stays on the payment's own trip.</li>
  * </ul>
  *
  * <p>Transaction/group ids derive from the paymentId, so re-recording after a crash UPDATES the same rows --
@@ -51,12 +61,26 @@ public class PaymentRecorder {
         this.names = names;
     }
 
-    /** One ledger row this payment produces (or would produce, in sandbox). */
+    /**
+     * One ledger row this payment produces (or would produce, in sandbox). {@code tripId} is the trip the row is
+     * bound to (null for a store order's); {@code members} are the people of a SHARED_CREDIT group, else empty.
+     */
     public record Line(Kind kind, Person.Id userId, String txOrGroupId, long amountCents,
-            Transaction.TransactionType txType, String description) {
+            Transaction.TransactionType txType, String description, String tripId, List<Person.Id> members) {
         public enum Kind {
             SHARED_CREDIT, CREDIT, DONATION, DONATION_OFFSET, REFUND
         }
+
+        /** A row bound to {@code tripId} that is not a SHARED group. */
+        public Line(final Kind kind, final Person.Id userId, final String txOrGroupId, final long amountCents,
+                final Transaction.TransactionType txType, final String description, final String tripId) {
+            this(kind, userId, txOrGroupId, amountCents, txType, description, tripId, List.of());
+        }
+    }
+
+    /** One trip's part of a payment: its credits, and its share of the processor fee. */
+    private record TripPart(String tripId, String idPrefix, List<Payment.Allocation> credits, long creditCents,
+            long feeCents) {
     }
 
     /** The applied outcome: the computed lines, and the row ids actually written (empty for sandbox). */
@@ -68,12 +92,10 @@ public class PaymentRecorder {
      * payment must already carry its capture id.
      */
     public List<Line> computeLines(final Payment payment, final String orgName, final String processorName) {
-        final List<Payment.Allocation> selected = payment.getAllocations().stream()
-                .filter(allocation -> allocation.getAmountCents() > 0)
-                .toList();
+        final List<TripPart> parts = tripParts(payment);
         final List<Line> lines = new ArrayList<>();
-        if (!selected.isEmpty()) {
-            creditLines(lines, payment, selected, orgName, processorName);
+        for (final TripPart part : parts) {
+            creditLines(lines, payment, part, parts.size(), orgName, processorName);
         }
         if (payment.getDonationCents() > 0) {
             donationLines(lines, payment, orgName, processorName);
@@ -120,6 +142,19 @@ public class PaymentRecorder {
      */
     public Line refundLine(final Payment payment, final long refundedCents, final String orgName,
             final String processorName) {
+        return refundLines(payment, refundedCents, orgName, processorName).get(0);
+    }
+
+    /**
+     * The refund rows: {@link #refundLine}'s one row for a payment of one trip. A payment for several trips
+     * (2026-12) takes its refund back from each trip in proportion to the credit that trip took
+     * ({@link MoneyMath#apportion}: the parts always add up to the whole), one row per trip, on the payer, bound to
+     * that trip: {@code {paymentId}-refund} on the payment's own trip and {@code {paymentId}-t-{tripId}-refund} on
+     * each other. Every row is recomputed from the cumulative figure on every pass, a trip whose share is zero
+     * included, so a second refund, a reversed one or a lost race's repair rewrites all of them consistently.
+     */
+    public List<Line> refundLines(final Payment payment, final long refundedCents, final String orgName,
+            final String processorName) {
         final StringBuilder description = new StringBuilder(processorName)
                 .append(" (id #").append(payment.getCaptureId()).append(") Refund of ")
                 .append(MoneyMath.formatCents(refundedCents));
@@ -138,8 +173,24 @@ public class PaymentRecorder {
                     .append(" of it had been credited to this account; ").append(neverCredited(payment))
                     .append(" never ").append(neverCreditedIsPlural(payment) ? "were" : "was").append(')');
         }
-        return new Line(Line.Kind.REFUND, payment.getPayerId(), payment.getPaymentId() + "-refund",
-                -takenBack, Transaction.TransactionType.Payment, description.toString());
+        final List<TripPart> parts = tripParts(payment);
+        if (parts.size() <= 1) {
+            // One trip paid: the refund comes back from THAT trip, which is not the payment's own when the page's
+            // trip took nothing (its ids then carry the trip, as its credit's do). No credit at all: the own trip.
+            final String tripId = parts.isEmpty() ? payment.getTripId() : parts.get(0).tripId();
+            final String prefix = parts.isEmpty() ? payment.getPaymentId() : parts.get(0).idPrefix();
+            return List.of(new Line(Line.Kind.REFUND, payment.getPayerId(), prefix + "-refund", -takenBack,
+                    Transaction.TransactionType.Payment, description.toString(), tripId));
+        }
+        final long[] shares = MoneyMath.apportion(takenBack,
+                parts.stream().mapToLong(TripPart::creditCents).toArray());
+        final List<Line> lines = new ArrayList<>();
+        for (int i = 0; i < parts.size(); i++) {
+            lines.add(new Line(Line.Kind.REFUND, payment.getPayerId(), parts.get(i).idPrefix() + "-refund",
+                    -shares[i], Transaction.TransactionType.Payment, description + "; this trip's share "
+                            + MoneyMath.formatCents(shares[i]), parts.get(i).tripId()));
+        }
+        return lines;
     }
 
     /** The parts of a charge that are never a credit on anyone's account, as this payment had them. */
@@ -160,42 +211,119 @@ public class PaymentRecorder {
     }
 
     /**
-     * Writes (or rewrites) the refund row; answers its transaction id, or null for a sandbox payment, which
-     * computes the line and writes nothing. Throws {@link IllegalStateException} when the write fails.
+     * Writes (or rewrites) the refund row(s) ({@link #refundLines}); answers their transaction ids, or an empty list
+     * for a sandbox payment, which computes the lines and writes nothing. Throws {@link IllegalStateException}
+     * when a write fails.
      */
-    public String recordRefund(final Payment payment, final long refundedCents, final String orgName,
+    public List<String> recordRefund(final Payment payment, final long refundedCents, final String orgName,
             final String processorName) {
-        final Line line = refundLine(payment, refundedCents, orgName, processorName);
+        final List<Line> lines = refundLines(payment, refundedCents, orgName, processorName);
         if (payment.isSandbox()) {
-            return null;
+            return List.of();
         }
-        return applyPlainLine(payment, line);
+        final List<String> txIds = new ArrayList<>();
+        for (final Line line : lines) {
+            txIds.add(applyPlainLine(payment, line));
+        }
+        return txIds;
     }
 
     // ------------------------------------------------------------------ line computation
 
-    private void creditLines(final List<Line> lines, final Payment payment,
-            final List<Payment.Allocation> selected, final String orgName, final String processorName) {
-        final long creditTotal = selected.stream().mapToLong(Payment.Allocation::getAmountCents).sum();
+    /**
+     * The payment's credits grouped by the trip each is for: the payment's own trip first, then the others by
+     * trip id (a total order, so two recorders of one payment compute the same rows), each with its share of the
+     * one processor fee. Only positive credits count; a payment with none has no parts.
+     */
+    private static List<TripPart> tripParts(final Payment payment) {
+        final Map<String, List<Payment.Allocation>> byTrip = new TreeMap<>();
+        final String ownTrip = payment.getTripId();
+        final List<Payment.Allocation> own = new ArrayList<>();
+        for (final Payment.Allocation allocation : payment.getAllocations()) {
+            if (allocation.getAmountCents() <= 0) {
+                continue;
+            }
+            final String tripId = allocation.tripOr(ownTrip);
+            if (Objects.equals(tripId, ownTrip)) {
+                own.add(allocation);
+            } else {
+                byTrip.computeIfAbsent(tripId, key -> new ArrayList<>()).add(allocation);
+            }
+        }
+        final List<String> tripIds = new ArrayList<>();
+        final List<List<Payment.Allocation>> groups = new ArrayList<>();
+        if (!own.isEmpty()) {
+            tripIds.add(ownTrip);
+            groups.add(own);
+        }
+        byTrip.forEach((tripId, credits) -> addGroup(tripIds, groups, tripId, credits));
+        final long[] credits = groups.stream().mapToLong(PaymentRecorder::sumOf).toArray();
+        // No credits (a donation alone) means no parts, and no credit fee to split among them.
+        final long[] fees = credits.length == 0 ? credits
+                : MoneyMath.apportion(Math.max(0L, payment.getCreditFeeCents()), credits);
+        final List<TripPart> parts = new ArrayList<>();
+        for (int i = 0; i < groups.size(); i++) {
+            final String tripId = tripIds.get(i);
+            final String prefix = Objects.equals(tripId, ownTrip) ? payment.getPaymentId()
+                    : payment.getPaymentId() + "-t-" + tripId;
+            parts.add(new TripPart(tripId, prefix, groups.get(i), credits[i], fees[i]));
+        }
+        return parts;
+    }
+
+    /**
+     * {@code feeCents} split across the trips this payment paid, as the credit rows split its quoted fee: trip id
+     * &rarr; cents, the payment's own trip first, the parts summing to {@code feeCents} exactly. For the audit
+     * trail's line about the processor's ACTUAL fee, which no ledger row carries.
+     */
+    public static Map<String, Long> feeSharesByTrip(final Payment payment, final long feeCents) {
+        final List<TripPart> parts = tripParts(payment);
+        final Map<String, Long> shares = new LinkedHashMap<>();
+        if (parts.isEmpty()) {
+            return shares;
+        }
+        final long[] split = MoneyMath.apportion(Math.max(0L, feeCents),
+                parts.stream().mapToLong(TripPart::creditCents).toArray());
+        for (int i = 0; i < parts.size(); i++) {
+            shares.put(parts.get(i).tripId(), split[i]);
+        }
+        return shares;
+    }
+
+    private static void addGroup(final List<String> tripIds, final List<List<Payment.Allocation>> groups,
+            final String tripId, final List<Payment.Allocation> credits) {
+        tripIds.add(tripId);
+        groups.add(credits);
+    }
+
+    private static long sumOf(final List<Payment.Allocation> credits) {
+        return credits.stream().mapToLong(Payment.Allocation::getAmountCents).sum();
+    }
+
+    private void creditLines(final List<Line> lines, final Payment payment, final TripPart part, final int tripCount,
+            final String orgName, final String processorName) {
+        final List<Payment.Allocation> selected = part.credits();
+        final long creditTotal = part.creditCents();
+        final String description = creditDescription(payment, part, tripCount, orgName, processorName,
+                selected.size() >= 2 ? memberNames(payment, selected) : null);
         final boolean equal = selected.stream()
                 .allMatch(allocation -> allocation.getAmountCents() == selected.get(0).getAmountCents());
-        if (selected.size() >= 2 && equal) {
-            lines.add(new Line(Line.Kind.SHARED_CREDIT, payment.getPayerId(),
-                    payment.getPaymentId() + "-pay", creditTotal, Transaction.TransactionType.Payment,
-                    creditDescription(payment, creditTotal, orgName, processorName,
-                            memberNames(payment, selected))));
+        final boolean distinct = selected.stream().map(Payment.Allocation::getPersonId).distinct().count()
+                == selected.size();
+        if (selected.size() >= 2 && equal && distinct) {
+            lines.add(new Line(Line.Kind.SHARED_CREDIT, payment.getPayerId(), part.idPrefix() + "-pay",
+                    creditTotal, Transaction.TransactionType.Payment, description, part.tripId(),
+                    selected.stream().map(Payment.Allocation::getPersonId).toList()));
         } else if (selected.size() == 1) {
-            lines.add(new Line(Line.Kind.CREDIT, selected.get(0).getPersonId(),
-                    payment.getPaymentId() + "-pay", selected.get(0).getAmountCents(),
-                    Transaction.TransactionType.Payment,
-                    creditDescription(payment, creditTotal, orgName, processorName, null)));
+            lines.add(new Line(Line.Kind.CREDIT, selected.get(0).getPersonId(), part.idPrefix() + "-pay",
+                    selected.get(0).getAmountCents(), Transaction.TransactionType.Payment, description,
+                    part.tripId()));
         } else {
             for (final Payment.Allocation allocation : selected) {
                 lines.add(new Line(Line.Kind.CREDIT, allocation.getPersonId(),
-                        payment.getPaymentId() + "-pay-" + allocation.getPersonId().getValue(),
-                        allocation.getAmountCents(), Transaction.TransactionType.Payment,
-                        creditDescription(payment, creditTotal, orgName, processorName,
-                                memberNames(payment, selected))));
+                        part.idPrefix() + "-pay-" + allocation.getPersonId().getValue(),
+                        allocation.getAmountCents(), Transaction.TransactionType.Payment, description,
+                        part.tripId()));
             }
         }
     }
@@ -205,25 +333,34 @@ public class PaymentRecorder {
      * fee deducted from nobody's credit ("Payment of $1,500 (minus $75 PayPal fee)"); org-pays names the
      * credit total with the fee commented ("before" wording), never deducted.
      */
-    private String creditDescription(final Payment payment, final long creditTotal, final String orgName,
-            final String processorName, final String splitWith) {
+    private String creditDescription(final Payment payment, final TripPart part, final int tripCount,
+            final String orgName, final String processorName, final String splitWith) {
+        final long creditTotal = part.creditCents();
+        final long fee = part.feeCents();
         final StringBuilder description = new StringBuilder(processorName)
                 .append(" (id #").append(payment.getCaptureId()).append(") Payment of ");
-        if (payment.isPayerPaysFee() && payment.getCreditFeeCents() > 0) {
-            description.append(MoneyMath.formatCents(creditTotal + payment.getCreditFeeCents()))
-                    .append(" (minus ").append(MoneyMath.formatCents(payment.getCreditFeeCents()))
+        if (payment.isPayerPaysFee() && fee > 0) {
+            description.append(MoneyMath.formatCents(creditTotal + fee))
+                    .append(" (minus ").append(MoneyMath.formatCents(fee))
                     .append(' ').append(processorName).append(" fee)");
         } else {
             description.append(MoneyMath.formatCents(creditTotal));
-            if (payment.getCreditFeeCents() > 0) {
+            if (fee > 0) {
                 description.append(" (").append(orgName).append(" covered the ")
-                        .append(MoneyMath.formatCents(payment.getCreditFeeCents()))
+                        .append(MoneyMath.formatCents(fee))
                         .append(' ').append(processorName).append(" fee)");
             }
         }
         description.append(" to ").append(orgName);
         if (splitWith != null) {
             description.append(" split with ").append(splitWith);
+        }
+        if (tripCount > 1) {
+            // A payment for several trips: each trip's rows name that trip's part; this ties them to the one charge.
+            final long whole = payment.getCreditTotalCents()
+                    + (payment.isPayerPaysFee() ? payment.getCreditFeeCents() : 0L);
+            description.append(", part of a ").append(MoneyMath.formatCents(whole)).append(" payment for ")
+                    .append(tripCount).append(" trips");
         }
         return description.toString();
     }
@@ -237,10 +374,11 @@ public class PaymentRecorder {
                     .append(' ').append(processorName).append(" fee)");
         }
         lines.add(new Line(Line.Kind.DONATION, payment.getPayerId(), payment.getPaymentId() + "-don",
-                payment.getDonationCents(), Transaction.TransactionType.Payment, plus.toString()));
+                payment.getDonationCents(), Transaction.TransactionType.Payment, plus.toString(), payment.getTripId()));
         lines.add(new Line(Line.Kind.DONATION_OFFSET, payment.getPayerId(),
                 payment.getPaymentId() + "-donx", -payment.getDonationCents(),
-                Transaction.TransactionType.Donation, "Thank you for your donation to " + orgName + "!"));
+                Transaction.TransactionType.Donation, "Thank you for your donation to " + orgName + "!",
+                payment.getTripId()));
     }
 
     /**
@@ -279,12 +417,9 @@ public class PaymentRecorder {
      * is still honored: an existing row for the group keeps its id.
      */
     private List<String> applySharedLine(final Payment payment, final Line line) {
-        final List<Person.Id> members = payment.getAllocations().stream()
-                .filter(allocation -> allocation.getAmountCents() > 0)
-                .map(Payment.Allocation::getPersonId)
-                .toList();
+        final List<Person.Id> members = line.members();
         final List<String> txIds = new ArrayList<>();
-        final String orgId = rowOrgOf(payment);
+        final String orgId = rowOrgOf(payment, line.tripId());
         for (final Person.Id member : members) {
             final String txId = txCmds.getGroupTransactionForUser(member, line.txOrGroupId())
                     .map(Transaction::getTxId)
@@ -294,11 +429,11 @@ public class PaymentRecorder {
                     line.description(), members);
             tx.setOrgId(orgId);
             stampStoreOrder(payment, tx);
-            if (!txCmds.saveTransaction(tx, payment.getTripId())) {
+            if (!txCmds.saveTransaction(tx, line.tripId())) {
                 throw new IllegalStateException("Ledger write failed for payment " + payment.getPaymentId()
                         + " (shared group " + line.txOrGroupId() + ", member " + member.getValue() + ")");
             }
-            bindToTrip(payment, tx);
+            bindToTrip(line.tripId(), tx);
             txIds.add(tx.getTxId());
         }
         return txIds;
@@ -312,8 +447,8 @@ public class PaymentRecorder {
      * on the moved trip's books, where neither organization's statement was right. The payment's stamp remains
      * the answer only when there is no such trip to ask.
      */
-    private static String rowOrgOf(final Payment payment) {
-        final Trip trip = TransactionsCommands.ledgerTrip(payment.getTripId());
+    private static String rowOrgOf(final Payment payment, final String tripId) {
+        final Trip trip = TransactionsCommands.ledgerTrip(tripId);
         return trip == null ? payment.getOrgId() : trip.getOrgId();
     }
 
@@ -329,11 +464,11 @@ public class PaymentRecorder {
         }
     }
 
-    private void bindToTrip(final Payment payment, final Transaction tx) {
-        if (payment.getTripId() != null && !payment.getTripId().isBlank()) {
+    private void bindToTrip(final String tripId, final Transaction tx) {
+        if (tripId != null && !tripId.isBlank()) {
             txCmds.getBind().setBindings(
                     txCmds.getBind().key(tx.getUserId().getValue(), tx.getTxId()),
-                    BindingType.TRANSACTION, BindingType.TRIP, List.of(payment.getTripId()), true);
+                    BindingType.TRANSACTION, BindingType.TRIP, List.of(tripId), true);
         }
     }
 
@@ -342,13 +477,13 @@ public class PaymentRecorder {
                 Transaction.Type.Tx, line.txType(), LocalDateTime.now(),
                 MoneyMath.toFloatDollars(line.amountCents()),
                 categoryOf(line), line.description());
-        tx.setOrgId(rowOrgOf(payment));
+        tx.setOrgId(rowOrgOf(payment, line.tripId()));
         stampStoreOrder(payment, tx);
-        if (!txCmds.saveTransaction(tx, payment.getTripId())) {
+        if (!txCmds.saveTransaction(tx, line.tripId())) {
             throw new IllegalStateException("Ledger write failed for payment " + payment.getPaymentId()
                     + " (tx " + line.txOrGroupId() + ")");
         }
-        bindToTrip(payment, tx);
+        bindToTrip(line.tripId(), tx);
         return tx.getTxId();
     }
 

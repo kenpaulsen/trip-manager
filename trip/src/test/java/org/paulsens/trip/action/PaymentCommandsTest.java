@@ -2,6 +2,7 @@ package org.paulsens.trip.action;
 
 import java.io.IOException;
 import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
@@ -1041,7 +1042,7 @@ public class PaymentCommandsTest {
                 new OrgCommands(() -> Caller.forActor(AuditActor.system())), new AuditCommands(),
                 new PaymentRecorder() {
                     @Override
-                    public String recordRefund(final Payment payment, final long refundedCents,
+                    public List<String> recordRefund(final Payment payment, final long refundedCents,
                             final String orgName, final String processorName) {
                         if (interleaved.compareAndSet(false, true)) {
                             // B runs to completion while A holds its stale $25 read; A's row lands after B's.
@@ -1066,7 +1067,7 @@ public class PaymentCommandsTest {
                 new OrgCommands(() -> Caller.forActor(AuditActor.system())), new AuditCommands(),
                 new PaymentRecorder() {
                     @Override
-                    public String recordRefund(final Payment payment, final long refundedCents,
+                    public List<String> recordRefund(final Payment payment, final long refundedCents,
                             final String orgName, final String processorName) {
                         // Somebody else always moves the row between our read and our replace.
                         final Payment current = DAO.getInstance().getPayment(paymentId).orElseThrow();
@@ -1558,6 +1559,146 @@ public class PaymentCommandsTest {
 
     private Trip inlineTrip() {
         return DAO.getInstance().getTrip(FakeData.FAKE2_TRIP_ID, Cached.NO).orElseThrow();
+    }
+
+    // ------------------------------------------------------------------ per-trip amounts (2026-12)
+
+    /**
+     * The owner's rule: the page asks one amount per trip with a balance due, and one charge records each amount on
+     * its own trip's books. The page's own trip is always first, at whatever balance; a due trip that one charge
+     * cannot also pay (the Summer Demo uses another processor) is left out and said to be paid apart.
+     */
+    @Test
+    public void aPaymentForSeveralTripsRecordsEachOnItsOwnBooks() throws IOException {
+        final Person payer = savedPerson();
+        final String second = cfpwTrip("Per-trip second");
+        owe(payer, second, -50f);
+        owe(payer, FakeData.FAKE2_TRIP_ID, -20f);   // the inline processor: not in the same charge
+        final PaymentCommands commands = commandsFor(payer, false);
+
+        final PaymentCommands.PayForm form = commands.payForm(trip(), List.of(payer.getId().getValue()));
+        assertEquals(form.lines().stream().map(PaymentCommands.PayLine::tripId).toList(),
+                List.of(FakeData.FAKE_TRIP_ID, second), "the page's trip first, then each due trip paid together");
+        assertTrue(form.lines().get(0).pageTrip());
+        assertEquals(form.lines().get(0).balanceCents(), 0L, "nothing billed yet: a deposit may be paid early");
+        assertEquals(form.lines().get(1).balanceCents(), -5000L);
+        assertTrue(form.lines().get(1).due());
+        assertEquals(form.lines().get(1).magnitude(), 50d, "the page shows the amount due unsigned");
+        assertFalse(form.lines().get(0).due(), "nothing due on the page's own trip");
+        assertTrue(form.othersApart(), "the Summer Demo is due but paid on its own page");
+
+        final Map<String, Object> amounts = Map.of("L0", "10", "L1", "50");
+        assertEquals(commands.quote(trip(), amounts, null).getCreditCents(), 6000L, "one fee on both trips' credits");
+        final PaymentCommands.Start started = commands.startPayment(trip(), form, amounts, null,
+                false, "http://localhost/trip/payment.jsf");
+        assertNotNull(started);
+        final Payment created = DAO.getInstance().getPayment(started.getPaymentId()).orElseThrow();
+        assertEquals(created.getAllocations(), List.of(new Payment.Allocation(payer.getId(), 1000L),
+                new Payment.Allocation(payer.getId(), 5000L, second)), "the page's own trip names no trip");
+
+        assertEquals(commands.completePayment(started.getPaymentId(), null).getStatus(), "recorded");
+        final String paymentId = started.getPaymentId();
+        assertEquals(tripOf(payer, paymentId + "-pay"), List.of(FakeData.FAKE_TRIP_ID));
+        assertEquals(tripOf(payer, paymentId + "-t-" + second + "-pay"), List.of(second));
+        assertEquals(txCmds.getTransaction(payer.getId(), paymentId + "-t-" + second + "-pay").getAmount(), 50f,
+                "the second trip's amount, on the second trip's books");
+        final PaymentCommands.PayForm after = commands.payForm(trip(), List.of(payer.getId().getValue()));
+        assertEquals(after.lines().stream().map(PaymentCommands.PayLine::tripId).toList(),
+                List.of(FakeData.FAKE_TRIP_ID), "the second trip is paid up, so no longer asked for");
+    }
+
+    /**
+     * A recorded payment for two trips through every later door: a second return visit writes nothing new, a
+     * refund (and its redelivery) comes back from each trip in proportion, and a sandbox run names each row's trip.
+     */
+    @Test
+    public void aPaymentForSeveralTripsCompletesOnceAndRefundsByTrip() throws IOException {
+        final Person payer = savedPerson();
+        final String second = cfpwTrip("Per-trip refund");
+        owe(payer, second, -300f);
+        final PaymentCommands commands = commandsFor(payer, true);
+        final Map<String, Map<String, Object>> tripAmounts = new LinkedHashMap<>();
+        tripAmounts.put(FakeData.FAKE_TRIP_ID, Map.of(payer.getId().getValue(), "100"));
+        tripAmounts.put(second, Map.of(payer.getId().getValue(), "300"));
+        final String paymentId = commands.startTripsPayment(trip(), tripAmounts, null, false,
+                "http://localhost/trip/payment.jsf").getPaymentId();
+        assertEquals(commands.completePayment(paymentId, null).getStatus(), "recorded");
+        final int rows = txCmds.getTransactions(payer.getId()).size();
+        assertEquals(commands.completePayment(paymentId, null).getStatus(), "recorded", "the return page again");
+        assertEquals(txCmds.getTransactions(payer.getId()).size(), rows, "no second set of rows");
+
+        final String orderRef = DAO.getInstance().getPayment(paymentId).orElseThrow().getOrderRef();
+        assertEquals(commands.fakeRefund(orderRef, 10000L).getStatus(), "refunded");
+        assertEquals(txCmds.getTransaction(payer.getId(), paymentId + "-refund").getAmount(), -25f,
+                "a quarter of the credit was on the page's trip");
+        assertEquals(txCmds.getTransaction(payer.getId(), paymentId + "-t-" + second + "-refund").getAmount(), -75f);
+        assertEquals(tripOf(payer, paymentId + "-t-" + second + "-refund"), List.of(second));
+        assertEquals(commands.refundFromWebhook(paymentId).getStatus(), "refunded", "a redelivery");
+        assertEquals(txCmds.getTransactions(payer.getId()).size(), rows + 2, "two refund rows, rewritten in place");
+        assertTrue(DAO.getInstance().getPayment(paymentId).orElseThrow().getTxIds()
+                .containsAll(List.of(paymentId + "-refund", paymentId + "-t-" + second + "-refund")));
+
+        final String dryRun = commands.startTripsPayment(trip(), tripAmounts, null, true,
+                "http://localhost/trip/payment.jsf").getPaymentId();
+        final PaymentCommands.Completion sandbox = commands.completePayment(dryRun, null);
+        assertEquals(sandbox.getStatus(), "sandbox");
+        final String secondTitle = DAO.getInstance().getTrip(second, Cached.NO).orElseThrow().getTitle();
+        assertTrue(sandbox.getDryRunLines().stream().anyMatch(line -> line.startsWith(secondTitle + ": $300.00")),
+                "each would-be row names its trip: " + sandbox.getDryRunLines());
+    }
+
+    /** Nothing a client sends widens what may be paid: every other trip is checked against a fresh offer. */
+    @Test
+    public void aTripThePayerIsNotOfferedIsRefused() throws IOException {
+        final Person payer = savedPerson();
+        final Person stranger = savedPerson();
+        final String due = cfpwTrip("Per-trip due");
+        final String clear = cfpwTrip("Per-trip nothing due");
+        owe(payer, due, -50f);
+        owe(stranger, due, -50f);
+        owe(payer, FakeData.FAKE2_TRIP_ID, -20f);
+        final PaymentCommands commands = commandsFor(payer, false);
+        final String url = "http://localhost/trip/payment.jsf";
+
+        assertNull(start(commands, Map.of(clear, Map.of(payer.getId().getValue(), "10"))), "no amount due there");
+        assertNull(start(commands, Map.of(FakeData.ACME_TRIP_ID, Map.of(payer.getId().getValue(), "10"))),
+                "another organization's trip");
+        assertNull(start(commands, Map.of(FakeData.FAKE2_TRIP_ID, Map.of(payer.getId().getValue(), "10"))),
+                "due, but through another processor");
+        assertNull(start(commands, Map.of(due, Map.of(stranger.getId().getValue(), "10"))),
+                "someone the payer does not act for");
+        assertNotNull(start(commands, Map.of(due, Map.of(payer.getId().getValue(), "10"))),
+                "the payer's own due trip, alone, is fine");
+        assertNotNull(commands.startTripsPayment(trip(),
+                Map.of(FakeData.FAKE_TRIP_ID, Map.of(payer.getId().getValue(), "5")), null, false, url),
+                "and the page's own trip needs nothing due");
+    }
+
+    private Object start(final PaymentCommands commands, final Map<String, Map<String, Object>> tripAmounts) {
+        return commands.startTripsPayment(trip(), tripAmounts, null, false, "http://localhost/trip/payment.jsf");
+    }
+
+    /** A new CFPW trip on the organization's default processor (the redirect fake), like FAKE_TRIP_ID's. */
+    private static String cfpwTrip(final String title) throws IOException {
+        final Trip trip = Trip.builder().id(UUID.randomUUID().toString()).title(title + " " + RandomData.genAlpha(5))
+                .orgId(FakeData.CFPW_ORG_ID).build();
+        assertTrue(DAO.getInstance().saveTrip(trip));
+        return trip.getId();
+    }
+
+    /** A charge on the person's books for the trip, bound to it as the transaction page binds one. */
+    private void owe(final Person person, final String tripId, final float amount) {
+        final Transaction tx = new Transaction(UUID.randomUUID().toString(), person.getId(), null,
+                Transaction.Type.Tx, Transaction.TransactionType.Payment, LocalDateTime.now(), amount, "Trip",
+                "price");
+        assertTrue(txCmds.saveTransaction(tx, tripId));
+        txCmds.getBind().setBindings(txCmds.getBind().key(person.getId().getValue(), tx.getTxId()),
+                BindingType.TRANSACTION, BindingType.TRIP, List.of(tripId), true);
+    }
+
+    private List<String> tripOf(final Person person, final String txId) {
+        return txCmds.getBind().getBindings(txCmds.getBind().key(person.getId().getValue(), txId),
+                BindingType.TRANSACTION, BindingType.TRIP);
     }
 
     private Trip trip() {

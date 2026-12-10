@@ -535,6 +535,63 @@ public class LedgerCommands {
     }
 
     /**
+     * One trip the payment page asks an amount for (2026-12, per-trip amounts): the person's balance on that trip's
+     * books ({@link TripGroup#balanceCents}, zero for a trip with no rows yet) and whether a credit on another trip
+     * with the same organization covers its shortfall ({@link TripGroup#coveredByCredit}: the row stays, with a
+     * note, by owner decision 2026-12-09). {@code pageTrip} marks the trip the page was opened for.
+     */
+    public record PayTrip(String tripId, String title, long balanceCents, boolean coveredByCredit, boolean pageTrip) {
+        /** The balance without its sign, for "$X due" / "$X credit" wording. */
+        public double magnitude() {
+            return Math.abs(balanceCents) / 100d;
+        }
+    }
+
+    /**
+     * For each person, the trips of {@code orgId} the payment page asks an amount for, in page order: the trip the
+     * page was opened for ({@code pageTrip}) first, whatever its balance (a deposit may be paid early), then every
+     * other trip on which that person has an amount due, newest first, whether or not a credit elsewhere covers it.
+     * The owner's rule (2026-12-09): each trip with a balance due is asked for separately and nothing is ever
+     * spread across trips, so a payer says exactly what they are paying for. Rows on no trip and store purchases
+     * are never a row. Each person is judged by their OWN statement with the organization, the same figures their
+     * Balance page shows; partitions are read once per person. Whether a trip may be paid in the same charge (same
+     * processor, same fee rule) is {@code PaymentCommands}' question, not the ledger's.
+     */
+    public Map<String, List<PayTrip>> payTrips(final Collection<String> personIds, final String orgId,
+            final Trip pageTrip) {
+        final Map<Person.Id, List<Transaction>> partitions = new HashMap<>();
+        final Map<String, List<PayTrip>> byPerson = new LinkedHashMap<>();
+        for (final String id : personIds == null ? List.<String>of() : personIds) {
+            final Statement statement = statementOf(new Snapshot(List.of(Person.Id.from(id)), partitions, false),
+                    orgId);
+            byPerson.put(id, payTripsOf(statement, pageTrip));
+        }
+        return byPerson;
+    }
+
+    private static List<PayTrip> payTripsOf(final Statement statement, final Trip pageTrip) {
+        final String pageTripId = pageTrip == null ? null : pageTrip.getId();
+        final List<PayTrip> trips = new ArrayList<>();
+        PayTrip page = pageTrip == null ? null
+                : new PayTrip(pageTripId, pageTrip.getTitle(), 0L, false, true);
+        for (final TripGroup group : statement.trips()) {
+            if (!group.assigned() || group.store()) {
+                continue;
+            }
+            if (group.tripId().equals(pageTripId)) {
+                page = new PayTrip(pageTripId, group.title(), group.balanceCents(), group.coveredByCredit(), true);
+            } else if (group.balanceCents() < 0L) {
+                trips.add(new PayTrip(group.tripId(), group.title(), group.balanceCents(), group.coveredByCredit(),
+                        false));
+            }
+        }
+        if (page != null) {
+            trips.add(0, page);
+        }
+        return trips;
+    }
+
+    /**
      * The organization the Balance page opens on when none is asked for, among the REACHABLE ones only: the
      * organization of the next upcoming trip a subject is on (roster, or a registration that is not Not
      * Registered), else of their most recent past trip, else of their most recent row; null when there is none
