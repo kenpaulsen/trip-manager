@@ -275,7 +275,7 @@ tenancy check; a foreign config id simply misses). Types: PAYPAL, STRIPE (stagea
 **Secrets never touch DynamoDB.** ONE Secrets Manager secret (`trip/payment-processors`, env
 `TRIP_PAYMENT_SECRET`, both task definitions) holds a JSON object keyed by config id --
 `security/ProcessorSecrets` (Pepper-style resolution; in-memory in local mode; the task role has Get+Put
-because org admins paste credentials through the UI, write-only fields with set/unset badges). A write replaces the
+because org admins paste credentials through the UI, write-only fields; the page's setup checklist shows which are stored). A write replaces the
 WHOLE secret, so `put` merges into a fresh read of the store and is REFUSED when that read fails or the body is not
 the expected JSON (2026-11: merging into a cache that never loaded erased every other organization's credentials); the
 cache is one immutable map swapped whole. Reads are cached 60 s: a stale map is served while one background read
@@ -637,7 +637,10 @@ Zeffy: a future record-only kind.
   `amount_received` is the ONLY success; `processing` = the settling PENDING; `canceled` = FAILED; a transport
   failure = plain PENDING, never FAILED, because FAILED is terminal and would strand paid money). The fee comes
   from the expanded balance transaction when present.
-- **Keys**: per org, pasted on `admin/orgProcessors.jsf`. `publicConfig.clientId` /
+- **Keys**: per org, pasted on `admin/orgProcessors.jsf`, a setup checklist per config (`pay/ProcessorSetup`, the
+  rule of which step is done, next, waiting on Stripe or later; through `#{procSetup}`). Under Mode LIVE a Stripe
+  config's live steps wait on Stripe verifying the account; under Mode SANDBOX the primary set takes test keys, so
+  nothing waits. `publicConfig.clientId` /
   `sandboxPublicConfig.clientId` = the live / test publishable key; a STRIPE config needs at least one (a new org
   rehearses on the test set before Stripe verifies it), and a set without its key fails "not configured" at
   checkout and in Test until it is pasted. Secret-store `clientSecret`/`clientSecretSandbox` = secret key,

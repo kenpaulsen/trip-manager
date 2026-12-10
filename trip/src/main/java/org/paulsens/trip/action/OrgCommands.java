@@ -2462,7 +2462,7 @@ public class OrgCommands {
                 .get(sandbox ? "clientSecretSandbox" : "clientSecret");
         final String failure = new ProcessorPing().ping(config, sandbox, secret);
         if (failure != null) {
-            return fail(Text.get("feedback.orgCommands.connectionFailed"), failure);
+            return fail(Text.get("feedback.orgCommands.connectionFailed", failure), failure);
         }
         PageFeedback.info(sandbox ? Text.get("feedback.orgCommands.connectionOkSandbox", config.getLabel())
                 : Text.get("feedback.orgCommands.connectionOk", config.getLabel()));
