@@ -1,0 +1,21 @@
+# Made-up Stripe test keys in tests (key validation, masking, the key-set migration), allowed by the owner 2026-12-10.
+# Pinned to the commit that added them, so a real key pasted onto one of these lines later is still caught.
+4bff9e343ba1e6c04615db36481df0f0d0173e4d:trip/src/test/java/org/paulsens/trip/action/ProcessorSetupCommandsTest.java:stripe-access-token:113
+4bff9e343ba1e6c04615db36481df0f0d0173e4d:trip/src/test/java/org/paulsens/trip/action/ProcessorSetupCommandsTest.java:stripe-access-token:157
+4bff9e343ba1e6c04615db36481df0f0d0173e4d:trip/src/test/java/org/paulsens/trip/action/ProcessorSetupCommandsTest.java:stripe-access-token:161
+4bff9e343ba1e6c04615db36481df0f0d0173e4d:trip/src/test/java/org/paulsens/trip/action/ProcessorSetupCommandsTest.java:stripe-access-token:48
+4bff9e343ba1e6c04615db36481df0f0d0173e4d:trip/src/test/java/org/paulsens/trip/action/ProcessorSetupCommandsTest.java:stripe-access-token:62
+4bff9e343ba1e6c04615db36481df0f0d0173e4d:trip/src/test/java/org/paulsens/trip/action/ProcessorSetupCommandsTest.java:stripe-access-token:84
+4bff9e343ba1e6c04615db36481df0f0d0173e4d:trip/src/test/java/org/paulsens/trip/migrate/ProcessorKeySetsCliTest.java:stripe-access-token:33
+4bff9e343ba1e6c04615db36481df0f0d0173e4d:trip/src/test/java/org/paulsens/trip/migrate/ProcessorKeySetsMigrationTest.java:stripe-access-token:104
+4bff9e343ba1e6c04615db36481df0f0d0173e4d:trip/src/test/java/org/paulsens/trip/migrate/ProcessorKeySetsMigrationTest.java:stripe-access-token:110
+4bff9e343ba1e6c04615db36481df0f0d0173e4d:trip/src/test/java/org/paulsens/trip/migrate/ProcessorKeySetsMigrationTest.java:stripe-access-token:116
+4bff9e343ba1e6c04615db36481df0f0d0173e4d:trip/src/test/java/org/paulsens/trip/migrate/ProcessorKeySetsMigrationTest.java:stripe-access-token:35
+4bff9e343ba1e6c04615db36481df0f0d0173e4d:trip/src/test/java/org/paulsens/trip/migrate/ProcessorKeySetsMigrationTest.java:stripe-access-token:38
+4bff9e343ba1e6c04615db36481df0f0d0173e4d:trip/src/test/java/org/paulsens/trip/migrate/ProcessorKeySetsMigrationTest.java:stripe-access-token:49
+4bff9e343ba1e6c04615db36481df0f0d0173e4d:trip/src/test/java/org/paulsens/trip/migrate/ProcessorKeySetsMigrationTest.java:stripe-access-token:67
+4bff9e343ba1e6c04615db36481df0f0d0173e4d:trip/src/test/java/org/paulsens/trip/migrate/ProcessorKeySetsMigrationTest.java:stripe-access-token:68
+4bff9e343ba1e6c04615db36481df0f0d0173e4d:trip/src/test/java/org/paulsens/trip/migrate/ProcessorKeySetsMigrationTest.java:stripe-access-token:82
+4bff9e343ba1e6c04615db36481df0f0d0173e4d:trip/src/test/java/org/paulsens/trip/migrate/ProcessorKeySetsMigrationTest.java:stripe-access-token:85
+4bff9e343ba1e6c04615db36481df0f0d0173e4d:trip/src/test/java/org/paulsens/trip/security/SecretHintsTest.java:stripe-access-token:12
+4bff9e343ba1e6c04615db36481df0f0d0173e4d:trip/src/test/java/org/paulsens/trip/security/SecretHintsTest.java:stripe-access-token:13
