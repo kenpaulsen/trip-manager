@@ -25,8 +25,8 @@ import org.paulsens.trip.security.ProcessorSecrets;
  * the payment secret's name.
  *
  * <pre>
- * plan    --out PLAN.json                               reads only: the snapshot (masks and fingerprints, never a
- *                                                       secret) and what apply would do, printed
+ * plan    --out PLAN.json                               reads only: the snapshot (fingerprints and the public ids,
+ *                                                       never a secret) and what apply would do, printed
  * apply   [--prefer ID=live|test,...] [--dry-run]       BEFORE the deploy: copies into the test sets (adds only)
  * cleanup --snapshot PLAN.json [--prefer ...] [--dry-run]  AFTER the deploy: clears the primary fields apply settled
  * verify  --snapshot PLAN.json                          only the migration's own changes since the plan

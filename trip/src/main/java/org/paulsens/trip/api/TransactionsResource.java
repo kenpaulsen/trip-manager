@@ -23,9 +23,11 @@ import org.paulsens.trip.action.AuditCommands;
 import org.paulsens.trip.action.BindingCommands;
 import org.paulsens.trip.action.LedgerCommands;
 import org.paulsens.trip.action.LedgerStatements;
+import org.paulsens.trip.action.PaymentCommands;
 import org.paulsens.trip.action.TransactionsCommands;
 import org.paulsens.trip.action.TripFinanceGate;
 import org.paulsens.trip.api.dto.OrgBalanceDto;
+import org.paulsens.trip.api.dto.StatementDto;
 import org.paulsens.trip.api.dto.TransactionDto;
 import org.paulsens.trip.api.mapper.TransactionMapper;
 import org.paulsens.trip.cache.Cached;
@@ -83,11 +85,42 @@ public class TransactionsResource extends BaseResource {
         if (!own && !staff) {
             return error(403, ApiErrors.FORBIDDEN, Text.get("api.transactions.readNotPermitted"));
         }
-        return ok(Beans.get(TransactionsCommands.class).getTransactions(subject).stream()
+        final List<Transaction> rows = Beans.get(TransactionsCommands.class).getTransactions(subject).stream()
                 .filter(tx -> own || gate().listsRow(tripId, tx))
                 .filter(tx -> isWithOrg(tx, orgId))
-                .map(tx -> dto(tx, staff && (!own || gate().listsRow(tripId, tx))))
+                .toList();
+        // The rows' payments, read ONCE for the whole ledger: only the caller's own payments link (the payer's).
+        final Map<String, PaymentCommands.PaymentRef> refs = paymentCommands()
+                .paymentRefsOf(rows.stream().map(Transaction::getTxId).toList());
+        return ok(rows.stream()
+                .map(tx -> dto(tx, staff && (!own || gate().listsRow(tripId, tx)), refs.get(tx.getTxId())))
                 .toList());
+    }
+
+    /**
+     * One organization's statement, as the website's Balance page draws it ({@code LedgerCommands.balanceCards}):
+     * the balance, its state, and a card per trip (then the store purchases, then the rows on no trip) with the
+     * card's balance and whether it offers "Make a payment" ({@code payOffered}). Like the page, a trip a subject
+     * is on that has not ended has its card before it has rows, and {@code ?trip=} (the trip the app shows) keeps
+     * its card after it ends. Each {@code personId} is checked as {@link #balances} checks its one
+     * ({@code LedgerCommands.mayView}); several are a family's statement. With none, it is the caller's own.
+     */
+    @GET
+    @Path("statement")
+    @Produces({V1, MediaType.APPLICATION_JSON})
+    public Response statement(@QueryParam("org") final String orgId,
+            @QueryParam("personId") final List<String> personIds, @QueryParam("trip") final String tripId) {
+        if (orgId == null || orgId.isBlank()) {
+            return error(400, ApiErrors.BAD_REQUEST, Text.get("api.store.orgRequired"));
+        }
+        final LedgerCommands ledger = new LedgerCommands(this::caller);
+        final List<Person.Id> subjects = personIds == null || personIds.isEmpty()
+                ? (personId() == null ? List.of() : List.of(personId()))
+                : personIds.stream().map(Person.Id::from).distinct().toList();
+        if (subjects.isEmpty() || !subjects.stream().allMatch(ledger::mayView)) {
+            return error(403, ApiErrors.FORBIDDEN, Text.get("api.transactions.readNotPermitted"));
+        }
+        return ok(StatementDto.of(ledger.balanceCards(subjects, orgId.trim(), tripId)));
     }
 
     /**
@@ -140,7 +173,7 @@ public class TransactionsResource extends BaseResource {
         if (tx == null || !(own || onBooks)) {
             return error(404, ApiErrors.NOT_FOUND, Text.get("api.transactions.noSuchTransaction"));
         }
-        return ok(dto(tx, onBooks));
+        return ok(dto(tx, onBooks, null));
     }
 
     /**
@@ -157,7 +190,7 @@ public class TransactionsResource extends BaseResource {
         }
         return ok(Beans.get(TransactionsCommands.class).getTripTransactions(tripId).stream()
                 .filter(tx -> gate().listsRow(tripId, tx))
-                .map(tx -> dto(tx, true))
+                .map(tx -> dto(tx, true, null))
                 .toList());
     }
 
@@ -217,7 +250,7 @@ public class TransactionsResource extends BaseResource {
             return error(500, ApiErrors.STORE_FAILED, Text.get("api.transactions.notSaved"));
         }
         Beans.get(AuditCommands.class).transaction(findPerson(subject), tx, actor());
-        return ok(dto(tx, true));
+        return ok(dto(tx, true, null));
     }
 
     @PUT
@@ -270,7 +303,7 @@ public class TransactionsResource extends BaseResource {
             return error(500, ApiErrors.STORE_FAILED, Text.get("api.transactions.notSaved"));
         }
         Beans.get(AuditCommands.class).transaction(findPerson(subject), tx, actor());
-        return ok(dto(tx, true));
+        return ok(dto(tx, true, null));
     }
 
     /**
@@ -411,7 +444,7 @@ public class TransactionsResource extends BaseResource {
      * <p>{@code getUserAmount} divides a shared amount across the group; a client that rendered {@code amount}
      * on a traveller's ledger would tell them they owe the whole bill.
      */
-    private TransactionDto dto(final Transaction tx, final boolean staff) {
+    private TransactionDto dto(final Transaction tx, final boolean staff, final PaymentCommands.PaymentRef payment) {
         final TransactionDto mapped = TransactionMapper.INSTANCE.toDto(tx);
         final Float share = Beans.get(TransactionsCommands.class).getUserAmount(tx);
         final List<String> tripIds = boundTrips(tx);
@@ -426,7 +459,8 @@ public class TransactionsResource extends BaseResource {
                 mapped.note(), mapped.deleted(), mapped.groupPeople(), tripIds, mapped.orgId(),
                 orgName(mapped.orgId()), title,
                 shown.map(Trip::getStartDate).orElse(null), shown.map(Trip::getEndDate).orElse(null),
-                mapped.storeOrderId());
+                mapped.storeOrderId(), payment == null ? null : payment.paymentId(),
+                payment == null ? null : payment.checkout());
         return staff ? withShare : withShare.withoutGroupPeople();
     }
 
@@ -512,6 +546,11 @@ public class TransactionsResource extends BaseResource {
                 .map(member -> transactions.getGroupTransactionForUser(member, body.groupId()))
                 .flatMap(Optional::stream)
                 .allMatch(row -> gate().mayWriteRow(tripId, row));
+    }
+
+    /** Seam: the payments bean bound to THIS caller (whose payments a ledger row links to). */
+    protected PaymentCommands paymentCommands() {
+        return new PaymentCommands(this::caller);
     }
 
     /** The ledger gate for this request's caller; one per request, like {@link #privileges()}. */

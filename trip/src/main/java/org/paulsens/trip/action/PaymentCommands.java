@@ -555,7 +555,18 @@ public class PaymentCommands {
         if (stored == null) {
             return PaymentResults.describe(outcome, null, null);
         }
-        return PaymentResults.describe(outcome, stored, factsOf(stored));
+        return PaymentResults.describe(outcome, stored, factsOf(stored)).contactAt(orgContactEmailOf(stored));
+    }
+
+    /**
+     * Where the payer asks about this payment or a refund: its organization's own contact address, or null when
+     * it has none (the apps then name the organization only; Apple and Google do not handle these refunds).
+     */
+    private static String orgContactEmailOf(final Payment payment) {
+        final String orgId = payment.getOrgId();
+        return orgId == null || orgId.isBlank() ? null
+                : DAO.getInstance().getOrganization(Organization.Id.from(orgId), Cached.YES)
+                        .map(Organization::getContactEmail).filter(email -> !email.isBlank()).orElse(null);
     }
 
     private PaymentResults.Facts factsOf(final Payment payment) {
@@ -573,21 +584,34 @@ public class PaymentCommands {
                 }
             }
         }
-        return new PaymentResults.Facts(orgNameOf(payment), processorDisplayNameOf(payment),
-                String.join(", ", titles), mailExpected(payment, trip), ReminderClock.zone(new ConfigCommands()));
+        return new PaymentResults.Facts(orgNameOf(payment), processorDisplayNameOf(payment), titles,
+                mailExpected(payment, trip), ReminderClock.zone(new ConfigCommands()));
     }
 
     /**
      * Whether the payment's own mail (the confirmation when it is recorded, the failure notice when the bank
      * returns it) will really go out, so a page never promises an email nobody sends: never for a sandbox payment,
-     * and otherwise exactly when {@link PaymentMailer#willSend} says so, the test the mailer's own send uses (a
-     * second copy of its conditions drifted: it once asked for a sendable From where the mailer asks for a From).
+     * and otherwise exactly when {@link PaymentMailer#willSend} says so for the send that runs ({@link #mailOf}),
+     * the test the mailer's own send uses (a second copy of its conditions drifted: it once asked for a sendable
+     * From where the mailer asks for a From).
      */
     boolean mailExpected(final Payment payment, final Trip trip) {
         if (payment.isSandbox() || payment.hasOrder() || trip == null) {
             return false;
         }
-        return mailerSource.get().willSend(payment, orgs.effectivePaymentConfig(trip));
+        return mailerSource.get().willSend(payment, orgs.effectivePaymentConfig(trip), mailOf(payment));
+    }
+
+    /**
+     * The mail a payment's result speaks of: the failure notice once it failed (the webhook's
+     * {@link #failFromWebhook} sends it), else the confirmation its recording sends, which for a registration
+     * checkout is the checkout confirmation (no confirmation template needed, unlike the plain one).
+     */
+    static PaymentMailer.Mail mailOf(final Payment payment) {
+        if (payment.getStatus() == Payment.Status.FAILED) {
+            return PaymentMailer.Mail.PAYMENT_FAILED;
+        }
+        return payment.hasCheckout() ? PaymentMailer.Mail.CHECKOUT_CONFIRMATION : PaymentMailer.Mail.CONFIRMATION;
     }
 
     /**
@@ -1698,7 +1722,8 @@ public class PaymentCommands {
      * re-prices back to the card estimate. Whoever may act on the payment ({@link #mayComplete}) may do this,
      * only while the payment is CREATED, and only for a processor with bank pricing and a re-priceable order;
      * everything else answers the CURRENT total unchanged, so the page never shows a figure the processor will
-     * not charge. The apps' native sheet has no method callback, so they keep the card estimate.
+     * not charge. Since 2026-12 the apps call it on every pick in PaymentSheet's FlowController (a wallet or Link
+     * is priced as a card); an older app build has no method callback and keeps the card estimate.
      *
      * <p>The page's word about the method is not proof of what pays, and the processor still offers every
      * method at the new total, so the payment remembers what its total is priced for
@@ -1759,22 +1784,30 @@ public class PaymentCommands {
      * A payment of the caller's that is still in progress, for the Balance page's "Payments in progress" and the
      * payment page's notice: a request-scoped record (never a view's). {@code waitingOn} is the stored
      * {@link Payment.WaitingOn} name, or {@code HELD} for a captured payment an administrator must finish.
+     * {@code titles} are the trips one title each (the apps list them; {@code tripTitles} is the page's line), and
+     * {@code checkout} marks a registration checkout's payment.
      */
     public record OpenPayment(String paymentId, String tripId, String tripTitles, String amountFormatted,
-            String startedAt, String startedText, String waitingOn, boolean sandbox, String url) {
+            String startedAt, String startedText, String waitingOn, boolean sandbox, String url,
+            List<String> titles, boolean checkout) {
         /** Whether the payer owes the next step (a bank account to verify): the row's action is then primary. */
         public boolean actionNeeded() {
             return "VERIFY_BANK".equals(waitingOn);
         }
 
-        /** The chip's word, as a page message key (the result panel's chip words, one per waiting state). */
-        public String chipKey() {
-            return "pay.result.chip." + switch (waitingOn) {
+        /** The result kind this waiting state is ({@link PaymentResults}), one per waiting state. */
+        public String kind() {
+            return switch (waitingOn) {
                 case "VERIFY_BANK" -> PaymentResults.VERIFY_BANK;
                 case "SETTLING" -> PaymentResults.SETTLING;
                 case "HELD" -> PaymentResults.HELD;
                 default -> PaymentResults.CHECKING;
             };
+        }
+
+        /** The chip's word, as a page message key (the result panel's chip words, one per waiting state). */
+        public String chipKey() {
+            return "pay.result.chip." + kind();
         }
 
         /** The chip's PrimeFaces severity. */
@@ -1794,8 +1827,11 @@ public class PaymentCommands {
      * else the payment page.
      */
     static String resultUrlOf(final Payment payment) {
-        return (payment.hasCheckout() ? "/trip/joinTrip.jsf?trip=" : "/trip/payment.jsf?trip=")
-                + payment.getTripId() + "&payment=" + payment.getPaymentId();
+        return resultUrlOf(payment.hasCheckout(), payment.getTripId(), payment.getPaymentId());
+    }
+
+    private static String resultUrlOf(final boolean checkout, final String tripId, final String paymentId) {
+        return (checkout ? "/trip/joinTrip.jsf?trip=" : "/trip/payment.jsf?trip=") + tripId + "&payment=" + paymentId;
     }
 
     /**
@@ -1839,44 +1875,69 @@ public class PaymentCommands {
                 started == null ? "" : PaymentResults.inWords(started, facts.zone(),
                         RequestContext.currentLocale()),
                 payment.getStatus() == Payment.Status.CAPTURED ? "HELD" : payment.getWaitingOn().name(),
-                payment.isSandbox(), resultUrlOf(payment));
+                payment.isSandbox(), resultUrlOf(payment), facts.titles(), payment.hasCheckout());
     }
 
     /**
+     * The payment a ledger row was written by, as its payer may open it: the payment, its page trip, and whether it
+     * is a registration checkout's (its result is then the registration page's).
+     */
+    public record PaymentRef(String paymentId, String tripId, boolean checkout) {
+        /** The page that shows this payment's result, live ({@link #resultUrlOf(Payment)}). */
+        public String url() {
+            return resultUrlOf(checkout, tripId, paymentId);
+        }
+    }
+
+    /** No payment to link: a {@code computeIfAbsent} value must be non-null. */
+    private static final PaymentRef NO_REF = new PaymentRef("", "", false);
+
+    /**
      * The "View payment" links of a whole page of ledger rows, by row id, read ONCE per request (the Balance page's
-     * beforeEncode): only rows written by one of the CALLER's own payments get one. The caller's payment ids come
-     * from the by-payer index (one query), so another person's rows and hand-entered ones cost no read at all, and
-     * each of the caller's payments is read once however many rows it wrote (a payment writes a row per person,
-     * a donation pair, refunds). A site admin reading someone else's statement gets none: the link is the payer's.
+     * beforeEncode): {@link #paymentRefsOf} as the result page of each.
      */
     public Map<String, String> paymentLinksOf(final Collection<String> txIds) {
+        final Map<String, String> links = new HashMap<>();
+        paymentRefsOf(txIds).forEach((txId, ref) -> links.put(txId, ref.url()));
+        return links;
+    }
+
+    /**
+     * The payment behind each of a whole page of ledger rows, by row id, read ONCE per request (the Balance page's
+     * links, the apps' "View payment"): only rows written by one of the CALLER's own payments get one. The caller's
+     * payment ids come from the by-payer index (one query), so another person's rows and hand-entered ones cost no
+     * read at all, and each of the caller's payments is read once however many rows it wrote (a payment writes a
+     * row per person, a donation pair, refunds). A site admin reading someone else's statement gets none: the
+     * payment is the payer's. A family manager who paid for a member gets the member's rows of that payment.
+     */
+    public Map<String, PaymentRef> paymentRefsOf(final Collection<String> txIds) {
         final Caller current = caller();
         if (!current.isAuthenticated() || txIds == null || txIds.isEmpty()) {
             return Map.of();
         }
         final Set<String> mine = new HashSet<>(DAO.getInstance().paymentIdsOf(current.personId()));
-        final Map<String, String> urlByPayment = new HashMap<>();
-        final Map<String, String> links = new HashMap<>();
+        final Map<String, PaymentRef> byPayment = new HashMap<>();
+        final Map<String, PaymentRef> refs = new HashMap<>();
         for (final String txId : txIds) {
             final String paymentId = PaymentRecorder.paymentIdOfRow(txId);
             if (paymentId != null && mine.contains(paymentId)) {
-                final String url = urlByPayment.computeIfAbsent(paymentId, id -> linkOf(id, current));
-                if (!url.isEmpty()) {
-                    links.put(txId, url);
+                final PaymentRef ref = byPayment.computeIfAbsent(paymentId, id -> refOf(id, current));
+                if (ref != NO_REF) {
+                    refs.put(txId, ref);
                 }
             }
         }
-        return links;
+        return refs;
     }
 
-    /** One payment's result page for {@link #paymentLinksOf}, or "" for none (a computeIfAbsent value is non-null). */
-    private String linkOf(final String paymentId, final Caller current) {
+    /** One payment for {@link #paymentRefsOf}, or {@link #NO_REF} when its payer may not open it here. */
+    private PaymentRef refOf(final String paymentId, final Caller current) {
         final Payment payment = DAO.getInstance().getPayment(paymentId).orElse(null);
         if (payment == null || payment.hasOrder() || payment.getTripId() == null
                 || !current.personId().equals(payment.getPayerId())) {
-            return "";
+            return NO_REF;
         }
-        return resultUrlOf(payment);
+        return new PaymentRef(payment.getPaymentId(), payment.getTripId(), payment.hasCheckout());
     }
 
     // ------------------------------------------------------------------ local-mode fake processor hooks
@@ -1916,6 +1977,11 @@ public class PaymentCommands {
     /** LOCAL ONLY: the fake checkout's "capture short" -- the fake order's capture comes back one cent short (HELD). */
     public boolean fakeCaptureShort(final String orderRef) {
         return LocalMode.isLocal() && FakeProcessor.captureShort(orderRef);
+    }
+
+    /** LOCAL ONLY: the fake checkout's "refuse cancel" -- every cancel of the fake order answers UNKNOWN. */
+    public boolean fakeRefuseCancel(final String orderRef) {
+        return LocalMode.isLocal() && FakeProcessor.refuseCancel(orderRef);
     }
 
     /** LOCAL ONLY: a dashboard refund's stand-in -- the fake order's refunded total, then the webhook path. */
@@ -2046,6 +2112,15 @@ public class PaymentCommands {
      */
     public boolean processorLive(final Trip trip) {
         return isLive(processorConfigFor(trip));
+    }
+
+    /**
+     * The processor a payment for this trip would use, as people read it (the quote's {@code processorLabel}, a
+     * payment screen's footer), or "" when the trip takes no payments.
+     */
+    public String processorLabel(final Trip trip) {
+        final PaymentProcessorConfig config = processorConfigFor(trip);
+        return config == null ? "" : displayNameOf(config);
     }
 
     /** The one rule for "a payment through this config moves real money": a config in LIVE mode. Null: none. */
@@ -2525,6 +2600,13 @@ public class PaymentCommands {
         private String orgName;
         private String tripId;
         private String tripTitles;
+        /**
+         * The same trips one title each (2026-12, the apps' receipt): a title may hold a comma, so the joined line
+         * cannot be split back. Null in a stream written before the field existed; read it through the getter.
+         */
+        private List<String> tripTitleList = List.of();
+        /** A registration checkout's payment (docs/checkout.md): its result also says who it registered. */
+        private boolean checkout;
         private String processorName;
         /** Whether the payment's mail (the confirmation, or the failure notice) will really be sent. */
         private boolean mailExpected;
@@ -2533,6 +2615,8 @@ public class PaymentCommands {
         private boolean recordedBefore;
         /** Why a cancel the payer asked for did not happen, said on the result itself; null otherwise. */
         private String cancelRefused;
+        /** The organization's contact address for payment and refund questions; null when it has none. */
+        private String orgContactEmail;
 
         static Completion of(final String status, final String message) {
             final Completion completion = new Completion();
@@ -2565,6 +2649,12 @@ public class PaymentCommands {
             return this;
         }
 
+        /** Names where payment and refund questions go. */
+        Completion contactAt(final String email) {
+            this.orgContactEmail = email;
+            return this;
+        }
+
         /** Says why the cancel the payer asked for did not happen. */
         Completion cancelRefused(final String reason) {
             this.cancelRefused = reason;
@@ -2589,13 +2679,20 @@ public class PaymentCommands {
         Completion withOffline(final Payment payment) {
             this.paymentId = payment.getPaymentId();
             this.offline = payment.getOfflineReceipt();
+            this.checkout = payment.hasCheckout();
             return this;
+        }
+
+        /** {@link #tripTitleList}, never null (a session may hold an outcome written before it existed). */
+        public List<String> getTripTitleList() {
+            return tripTitleList == null ? List.of() : tripTitleList;
         }
 
         void describe(final Payment payment, final String newHeadline, final String newBody, final String newNext,
                 final List<Step> newSteps) {
             this.paymentId = payment.getPaymentId();
             this.tripId = payment.getTripId();
+            this.checkout = payment.hasCheckout();
             this.headline = newHeadline;
             this.body = newBody;
             this.next = newNext;
@@ -2608,13 +2705,14 @@ public class PaymentCommands {
         }
 
         void facts(final String newStartedAt, final String newStartedText, final String newAmount,
-                final String newOrgName, final String newTripTitles, final String newProcessorName,
+                final String newOrgName, final List<String> newTripTitles, final String newProcessorName,
                 final boolean newMailExpected) {
             this.startedAt = newStartedAt;
             this.startedText = newStartedText;
             this.amountFormatted = newAmount;
             this.orgName = newOrgName;
-            this.tripTitles = newTripTitles;
+            this.tripTitleList = List.copyOf(newTripTitles);
+            this.tripTitles = String.join(", ", newTripTitles);
             this.processorName = newProcessorName;
             this.mailExpected = newMailExpected;
         }

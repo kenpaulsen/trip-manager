@@ -131,6 +131,16 @@ public class CheckoutCommandsTest {
                 ArgumentMatchers.any(), ArgumentMatchers.any());
         assertEquals(flow.checkout.breakdownFor(DAO.getInstance().getRegistrations(trip.getId(), Cached.NO),
                 child.getId().getValue()).getTotalCents(), 5000L);
+
+        // Whom the result says it registered (the apps' list): the party, with each one's status code.
+        final PaymentCommands.Completion received = flow.payments.completePayment(paymentId, null);
+        assertTrue(received.isCheckout());
+        final List<CheckoutCommands.ResultRow> registered = flow.checkout.registeredBy(trip, received);
+        assertEquals(registered.stream().map(CheckoutCommands.ResultRow::personId).toList(),
+                List.of(parent.getId().getValue(), child.getId().getValue()));
+        assertTrue(registered.stream().allMatch(row -> "CONFIRMED".equals(row.statusCode())), registered.toString());
+        assertTrue(flow.checkout.registeredBy(null, received).isEmpty());
+        assertTrue(flow.checkout.registeredBy(trip, null).isEmpty());
     }
 
     @Test
@@ -250,6 +260,11 @@ public class CheckoutCommandsTest {
                 "FREE is a method too, received the day it was entered");
         assertEquals(started.completion().getPaymentId(), free.getPaymentId(), "the completion names the payment");
         assertEquals(started.completion().getOffline(), free.getOffline(), "and echoes its receipt");
+        // The apps' result body for it (2026-12): a checkout's, received, listing whom it registered.
+        assertTrue(started.completion().isCheckout());
+        assertEquals(started.completion().getKind(), PaymentResults.RECEIVED);
+        assertEquals(flow.checkout.registeredBy(trip, started.completion()).stream()
+                .map(CheckoutCommands.ResultRow::personId).toList(), List.of(infant.getId().getValue()));
         assertEquals(flow.payments.methodOf(free), "Free");
         assertEquals(txCmds.getBalance(infant.getId()), 0.0, "no bill for a free registration");
     }

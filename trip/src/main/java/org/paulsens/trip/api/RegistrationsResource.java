@@ -491,6 +491,11 @@ public class RegistrationsResource extends BaseResource {
         result.put("totalCents", quote.totalCents());
         result.put("payable", quote.payable());
         result.put("ready", quote.isReady());
+        // Additive (2026-12): what POST /payments/quote tells the payments screen, for the checkout's own screen.
+        final PaymentCommands payments = callerBoundPayments();
+        result.put("sandboxAllowed", payments.isSandboxAllowed(trip));
+        result.put("processorLabel", payments.processorLabel(trip));
+        result.put("processorLive", payments.processorLive(trip));
         return ok(result);
     }
 
@@ -529,7 +534,7 @@ public class RegistrationsResource extends BaseResource {
                     Text.get("api.registrations.checkoutNotStarted"));
         }
         if (started.completion() != null) {
-            return ok(completionOf(started.completion()));
+            return ok(completionOf(started.completion(), checkout, trip));
         }
         return ok(PaymentsResource.startBody(started.start()));
     }
@@ -573,7 +578,7 @@ public class RegistrationsResource extends BaseResource {
                     Text.get("api.registrations.offlineNotRecorded",
                             String.join(", ", CheckoutCommands.OFFLINE_METHODS)));
         }
-        return ok(completionOf(completion));
+        return ok(completionOf(completion, checkout, trip));
     }
 
     /** A request's party as the page's draft holds it, and the people it names. */
@@ -670,15 +675,16 @@ public class RegistrationsResource extends BaseResource {
         return body.payerId() == null || body.payerId().isBlank() ? null : Person.Id.from(body.payerId().trim());
     }
 
-    private static Map<String, Object> completionOf(final PaymentCommands.Completion completion) {
-        final Map<String, Object> result = new LinkedHashMap<>();
-        result.put("status", completion.getStatus());
-        result.put("message", completion.getMessage());
-        result.put("dryRunLines", completion.getDryRunLines());
+    /**
+     * An at-once completion (a free party, an offline record) as the payments API's result body
+     * ({@code PaymentsResource.resultBody}, with {@code kind}, {@code checkout} and whom it {@code registered}),
+     * plus the offline receipt it echoes.
+     */
+    private static Map<String, Object> completionOf(final PaymentCommands.Completion completion,
+            final CheckoutCommands checkout, final Trip trip) {
         // An offline (or free) party echoes the payment and its receipt; absent otherwise, so older shapes stand.
-        if (completion.getPaymentId() != null) {
-            result.put("paymentId", completion.getPaymentId());
-        }
+        final Map<String, Object> result = PaymentsResource.resultBody(completion,
+                checkout.registeredBy(trip, completion));
         final Payment.OfflineReceipt receipt = completion.getOffline();
         if (receipt != null) {
             final Map<String, Object> offline = new LinkedHashMap<>();
@@ -693,6 +699,11 @@ public class RegistrationsResource extends BaseResource {
     /** Seam: the checkout bean bound to THIS caller; tests substitute. */
     protected CheckoutCommands callerBoundCheckout() {
         return new CheckoutCommands(this::caller);
+    }
+
+    /** Seam: the payments bean bound to THIS caller; tests substitute. */
+    protected PaymentCommands callerBoundPayments() {
+        return new PaymentCommands(this::caller);
     }
 
     /** Seam: the documents bean bound to THIS caller; tests substitute. */

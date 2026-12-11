@@ -281,7 +281,8 @@ duplicate `personId`.
 
 - `POST .../registrations/party/quote` → `{persons:[{personId, name, breakdown{inputs, lines[{label, kind, deltaCents}],
   totalCents, registrationType}, problems[]}], problems[], priceCents, creditCents, balanceCents, depositCents,
-  balanceDueOn, feeCents, totalCents, payable, ready}`. Writes nothing; call it on every change. `priceCents` is the
+  balanceDueOn, feeCents, totalCents, payable, ready, sandboxAllowed, processorLabel, processorLive}` (the last three
+  since 2026-12, as `POST /payments/quote` answers them). Writes nothing; call it on every change. `priceCents` is the
   party's prices (what the Bills will say); `creditCents` is what is charged now (the prices, or under a deposit policy
   each price capped at `depositCents`, with `balanceCents` left on the travelers' balances and `balanceDueOn` the
   policy's display-only due date, both null without a deposit); `feeCents` is non-zero only when the payer pays the
@@ -301,7 +302,9 @@ duplicate `personId`.
   echoes the receipt: `{status, message, dryRunLines, paymentId, offline: {method, reference, receivedOn}}`
   (`method` upper-case, `reference` null when none, `receivedOn` an ISO date: the day given, else the day it was
   entered). A party that owes nothing (the checkout POST's at-once completion) carries the same two fields with
-  `method: "FREE"`; both are absent from every other completion, so older response shapes are unchanged.
+  `method: "FREE"`; both are absent from every other completion, so older response shapes are unchanged. Since
+  2026-12 both at-once completions are the payments API's result body ("In-app checkout" below): `kind`,
+  `chipSeverity`, `checkout: true` and `registered` beside these.
 
 ### Tickets and check-in (2026-11; backend `docs/checkin.md`)
 
@@ -804,7 +807,8 @@ A transport failure of the PayPal capture answers `pending`, never `failed` (202
 later `complete` converges. `POST /api/payments/{paymentId}/method {type}` (2026-11; `type` is the processor's payment
 method type, `us_bank_account` or `card`) → `{paymentId, creditFeeCents, totalCents, totalFormatted, changed,
 pricedFor}`: re-prices a payer-pays Stripe payment for the picked method (the website's Payment Element calls it on
-its `change` event; PaymentSheet has no equivalent, so the apps need not call it) and answers the current total either
+its `change` event; since 2026-12 the apps call it on every pick in Stripe's FlowController, see "In-app checkout"
+below) and answers the current total either
 way; `pricedFor` = the one method the total is priced for (`us_bank_account`), null for the card estimate (a refused
 re-price answers `changed` false and the old `pricedFor`). A card that pays a bank-priced total is held at capture and
 `complete` answers `mismatch`, so the page keeps Pay off while `pricedFor` is a bank debit and another method is picked
@@ -816,6 +820,89 @@ becomes a ledger row). Audit: `GET /api/audit?org&before=<ISO instant>&actor&act
 searchedBackTo, complete, degraded, nextCursor}`. A `body` may carry the formatting markup (`**bold**`, `*italic*`,
 `__underline__`, `~~strike~~`, `- `/`1. ` list lines; the grammar is `trip/docs/chat-formatting.md`) beside
 `@{personId}` tokens; it is text, never HTML, and the app renders it with `ChatMarkup.swift`.
+
+### In-app checkout (2026-12; both apps; `docs/payments.md`, "After a payment attempt")
+
+All additive: an older app ignores every field below, and every existing key keeps its meaning.
+
+**Picking a method (Stripe FlowController).** Since 2026-12 the apps present a started Stripe payment through
+PaymentSheet's FlowController: the app's own screen shows "Pay with", the payer picks a method in Stripe's options
+sheet, and the app calls `POST /api/payments/{paymentId}/method {type}` with the picked method's type on EVERY pick
+(`us_bank_account`, `card`, `apple_pay`, `google_pay`, `link`, ...; every type but `us_bank_account` is priced as a
+card). Pay stays disabled while the call is in flight, and while the answer's `pricedFor` disagrees with the pick
+(`us_bank_account` with another method picked; or null with a bank account picked, but only when the payer pays the
+fee: an organization that absorbs fees, or a processor without bank pricing, answers unchanged with no `pricedFor`, and
+the card total stands for every method). The registration party quote has no fee flag: `feeCents > 0` means the payer
+pays it. A non-200 keeps Pay disabled with a retry. The button shows `totalFormatted`. The same applies to a payment
+started by `party/checkout`.
+
+**One result body.** `POST /api/payments/{paymentId}/complete`, the describing cancel below, and the at-once
+completion of `party/checkout` (a free party) and `party/offline` all answer the same object
+(`PaymentsResource.resultBody`). As everywhere in the API, a null field is ABSENT from the JSON. Beside `status`,
+`message`, `dryRunLines` and `kind` it carries:
+
+- `chipSeverity`: `success`, `warning`, `info`, `danger`, or `""` (quiet); the color of the status chip
+- `paymentId`
+- for a DESCRIBED outcome (every `complete` and describing cancel; NOT the at-once completion of a free or offline
+  party, which carries none of these and no `mailExpected`): `headline`, `body`, `next`, `startedAt`, `paidAt`,
+  `mailExpected`, `action` as above, and
+  - `tripId` (the payment's page trip)
+  - receipt facts: `amountFormatted`, `orgName`, `tripTitles` (array, one title per trip), `processorName`,
+    `reference` (the processor's reference to an in-flight payment; absent otherwise)
+  - `orgContactEmail`: where payment and refund questions go (the organization's contact address; absent when it has
+    none). Apple and Google do not handle these refunds.
+  - `recordedBefore` (boolean: this payment was already on the balance before this call), `cancelRefused` (a
+    sentence, or absent: a cancel the processor refused, shown ON the result)
+  - `steps`: `[{label, detail, state, at}]`, the timeline, `state` one of `done`, `current`, `todo`, `failed`; `at`
+    an ISO instant or absent. Times are shown in the device's clock: format `startedAt`, `paidAt` and `at` locally.
+    A step without `at` shows its `detail` as written; the first step ("Payment started") is the moment
+    `startedAt` names, and its `detail` is that moment in the organization's zone, so show `startedAt` there.
+- for a registration checkout: `checkout: true` and `registered: [{personId, name, registrationType, price,
+  statusCode, status, ticketCode}]` (`statusCode` the enum name, `status` its label, `price` formatted; `ticketCode`
+  null until minted). `registered` is filled for `kind` `received` and `refunded` only, from the stored
+  registrations, read fresh; for every other kind it is `[]`: for a waiting kind (`settling`, `checking`, `held`,
+  `verifyBank`) nobody is registered yet, for a failure kind nobody was registered. Not a checkout: neither key.
+
+**Payments in progress.** `GET /api/payments/open?org={orgId}` → `[{paymentId, tripId, tripTitles, amountFormatted,
+startedAt, kind, severity, actionNeeded, sandbox, checkout}]`: the CALLER's own unfinished payments with that
+organization, as payer (a family manager's payment for a member is the manager's), newest first; `kind` is
+`verifyBank`, `settling`, `held` or `checking`; `tripTitles` an array as in the result body; `severity` `warning`
+when `actionNeeded` (a bank account to verify), else `info`. A payment started and walked away from is never listed.
+No `personId`: the strip shows whenever the viewer acts for the statement's person, but the list is always the
+caller's. 400 without `org`. A row opens its result through `complete`.
+
+**A ledger row's payment.** `TransactionDto.paymentId` and `paymentCheckout` (boolean): the payment that wrote the row,
+present only when the caller is that payment's payer; the row then offers "View payment" (`complete` again).
+
+**Where a trip is paid.**
+- `GET /api/payments/destination?tripId=` → `{tripId, inApp, howToUrl}`: `inApp` true when the trip's payments are
+  taken in the app (the website's payment page; `howToUrl` then absent); otherwise `howToUrl` is the absolute "How to
+  pay {Organization}" page on the trip's owning organization's site. An unknown trip is a 404. For a trip's own
+  screens (overview, its Balance tab).
+- `GET /api/transactions/statement?org={orgId}&personId={id}[&personId={id}...][&trip={tripId}]` → `{orgId,
+  orgName, state, balanceCents, trips:[{tripId, title, assigned, store, balanceCents, payableInApp, coveredByCredit,
+  payOffered}]}`: the organization statement the website's Balance page draws (each `personId` checked like `GET
+  people/{id}/balances`, 403 if any fails; several = the family's; none = the caller's own; 400 without `org`).
+  `state` is `OWES`, `CREDIT`, `PAID_UP` or `NO_ACTIVITY`; balances are cents, NEGATIVE when owed. The trips come
+  newest first, then the store purchases (`store` true), then the rows on no trip (`assigned` false); those two have
+  no `tripId`. As on the page, every trip of that organization a subject is on that has not ended has its card even
+  with no rows yet (balance 0, so an early payment can be offered); `trip` (the trip the app shows) keeps its card
+  after it ends. Unlike the page, `org` is never swapped for the subjects' default organization: one they have
+  nothing with answers its own empty statement, and one they cannot reach answers none (`orgId` absent, `trips:
+  []`). `payOffered` (paid in the app, an amount due or no rows yet, and not covered by a credit elsewhere) is when a
+  trip card offers "Make a payment".
+
+**Describing cancel.** `POST /api/payments/{paymentId}/cancel` with the body `{describe: true}` answers the result
+body above plus `cancelled` and `state` (the website's cancel-return: a cancel the processor refused, or a bank debit
+that is settling, comes back as that payment's real result, with `cancelRefused`). Without the body the answer is
+unchanged (only a JSON object whose `describe` is the boolean `true` opts in; the endpoint still declares no
+request type, so the shipped apps' bodiless post is untouched). `cancelled` is true when this call (or an earlier one)
+canceled it and nothing was refused. A replayed describing cancel reads `cancelled: true`. An unknown payment, or one
+that is not the caller's, is a 404, as for `complete`. "Try again" in the apps is a describing cancel, then a fresh
+start; never `complete` after a refused cancel of a redirect processor (a PayPal capture is a write).
+
+**Quotes.** `POST /api/payments/quote` adds `processorLive` (the processor uses live keys: the dry-run-off wording);
+`party/quote` adds `sandboxAllowed`, `processorLabel` and `processorLive`.
 
 ## Store (Accept `application/vnd.trip.store.v1+json`; 2026-12; backend `docs/store.md`)
 

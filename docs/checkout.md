@@ -180,6 +180,15 @@ checked at the edge. Two edge-only steps: the document answers are recorded firs
 `problemsBeforeStart` answers every refusal as coded problems, since a growl reaches no native client. The return
 URL is `PaymentsResource.isAllowed`, the payments API's rule.
 
+Since 2026-12 (the apps' in-app checkout; `docs/api-contract.md`, "In-app checkout") the party quote also answers
+the payments quote's `sandboxAllowed`, `processorLabel` and `processorLive`. A started checkout is paid like any
+payment: the apps re-price each method pick through `POST /api/payments/{id}/method` (a deposit's payment too:
+`mayComplete` is the rule) and finish with `complete`, whose result body says `checkout: true` and lists
+`registered`, the party's stored registrations once the payment is received (`CheckoutCommands.registeredBy`, the
+rows the registration page shows; `[]` while it waits). A free party's and an offline record's at-once completion
+answer the same body (`kind`, `checkout`, `registered`), without the payer's words, which only a described outcome
+carries.
+
 ## Pay-first guards on the classic paths
 
 A checkout trip must not be reachable for free through the older doors:

@@ -665,9 +665,16 @@ under "Payment processing", with no way off the page. Every outcome now has word
   `refunded`, `sandbox`, `canceled`, `failed`, `bankReturned`, `verifyFailed`, `declined`, `settling`, `verifyBank`,
   `unfinished`, `checking`, `held`, `notFound`), `headline`, `body`, `next`, `steps` (the timeline: label, detail,
   `done` / `current` / `todo` / `failed`), the receipt facts (`startedAt` as an ISO instant, `startedText`, amount,
-  organization, trips, processor). Filled only for the payer's own door (`completePayment`, `returnFromCancel`); the
-  payment page, the registration page and the REST `complete` (additive fields, `docs/api-contract.md`) read the
-  same. `status` keeps its wire values: a new status would render nothing on a page or app that does not know it.
+  organization, trips, processor, the organization's contact address). Filled only for the payer's own door
+  (`completePayment`, `returnFromCancel`); the payment page and the registration page read them, and so does REST
+  through ONE builder, `PaymentsResource.resultBody` (`docs/api-contract.md`, "In-app checkout"), which `complete`,
+  the describing cancel (`returnFromCancel`) and the checkout's at-once completion all answer: `status`, `message`,
+  `dryRunLines`, `kind`, `chipSeverity`, `paymentId`; for a described outcome `headline`, `body`, `next`,
+  `startedAt`, `paidAt`, `mailExpected`, `action`, `tripId`, `amountFormatted`, `orgName`, `tripTitles` (a list),
+  `processorName`, `reference`, `orgContactEmail`, `recordedBefore`, `cancelRefused`, `steps`; for a checkout
+  `checkout` and `registered` (`CheckoutCommands.registeredBy`). No words-in-a-zone time field goes out: the apps
+  print the instants in the device's clock. `status` keeps its wire values: a new status would render nothing on a
+  page or app that does not know it.
 - **`StripeProcessor.verified`** branches on `next_action.type`, never on `requires_action` alone (Stripe's
   lifecycle guide): `verify_with_microdeposits` is `NextStep.verifyBank(hosted_verification_url, arrival_date,
   microdeposit_type)`; any other action and `requires_confirmation` are unfinished; `requires_payment_method` with a
@@ -695,7 +702,10 @@ under "Payment processing", with no way off the page. Every outcome now has word
   through `paymentLinksOf(txIds)` (the recorder's deterministic ids, `PaymentRecorder.paymentIdOfRow`, matched
   against the caller's own payment ids from the same index, each payment read once per page), for the payer only.
   A registration checkout's links open the registration page (`PaymentCommands.resultUrlOf`), the rest the payment
-  page. A recorded payment refunded later reads `refunded`, never "a receipt is on its way"; and that promise is
+  page. The apps read both through REST: `GET /api/payments/open?org=` is `openPaymentsOf` (the caller's own, never
+  another person's), and a ledger row's `paymentId` / `paymentCheckout` are `paymentRefsOf(txIds)`, the payment
+  behind each row for its payer, on which `paymentLinksOf` is built (`TransactionsResource.forPerson` reads it once
+  per ledger). A recorded payment refunded later reads `refunded`, never "a receipt is on its way"; and that promise is
   made only on the visit that recorded the payment (`Completion.recordedBefore` says "was emailed" after that).
 - **The cancel return** (`returnFromCancel`) answers where the payment really stands when the cancel was refused (a
   debit settling, the processor unreachable, the money already in), with the reason on the result itself
@@ -704,13 +714,17 @@ under "Payment processing", with no way off the page. Every outcome now has word
   **"Try again"** (`startOver`) gives an open payment up first, quietly, so an intent left waiting cannot be
   confirmed later and charge twice.
 - **Mail is promised only when it goes out** (`mailExpected`): never for sandbox, and otherwise exactly when
-  `PaymentMailer.willSend` says so (a payer address, a confirmation template and a From: the test the confirmation
-  send itself makes). Nothing is mailed when a payment
-  starts settling or needs verification; the confirmation goes when it is recorded, the failure notice from
-  `failFromWebhook`.
+  `PaymentMailer.willSend` says so for the send that runs (`PaymentCommands.mailOf`): a payer address, plus a
+  confirmation template and a From for the plain confirmation, a From alone for a registration checkout's
+  confirmation and for the failure notice of a FAILED payment (each the test its send itself makes). Nothing is
+  mailed when a payment starts settling or needs verification; the confirmation goes when it is recorded, the
+  failure notice from `failFromWebhook`.
 - Tests: `PaymentResultsTest`, `PaymentCommandsTest` (verify, listing, the processing event, the failure codes, the
-  cancel return, try again, row links), `StripeProcessorTest`, `FakeProcessorTest` (`markVerify`, `verifyBank`),
-  `PaymentDAOTest` (the index through every put), `StripeWebhookResourceTest`; the webtests in `PaymentPagePwIT`.
+  cancel return, a refused cancel of a verification, try again, row links), `StripeProcessorTest`,
+  `FakeProcessorTest` (`markVerify`, `verifyBank`, `refuseCancel`), `PaymentDAOTest` (the index through every put),
+  `StripeWebhookResourceTest`; the REST shapes in `PaymentsResourceTest` (result body, open list, describing cancel,
+  destination), `TransactionsResourceTest` (row links, the statement) and `RegistrationsResourceTest`; the webtests
+  in `PaymentPagePwIT`.
 
 ## Idempotency (reviewed 2026-11-02; holds across concurrent ECS tasks)
 
@@ -770,7 +784,9 @@ API's `paymentConfig` (2026-11). The fake checkout page doubles as the inline fa
 pay as bank, `?verify=1` = pay as a bank account that needs micro-deposit verification, whose `?verifyBank=1` page
 stands in for Stripe's hosted one, `?settle=1` = the webhook stand-in, `?captureShort=1` = a capture one cent short of
 the order, which
-takes the real HELD path for the reconciliation page, `PaymentReconciliationPwIT`); `FakeProcessor.refund` /
+takes the real HELD path for the reconciliation page, `PaymentReconciliationPwIT`, `?refuseCancel=1` = every cancel
+of the order answers UNKNOWN, so a payment waiting on verification keeps "Cancel and pay another way" and its refused
+path can be walked); `FakeProcessor.refund` /
 `PaymentCommands.fakeRefund` stand in for a dashboard refund, and the fake carries Stripe's bank pricing so
 re-pricing is exercised locally.
 Zeffy: a future record-only kind.
@@ -783,8 +799,9 @@ Zeffy: a future record-only kind.
 - **Shape**: `StripeProcessor` creates a PaymentIntent (`automatic_payment_methods`, so the org's Stripe
   dashboard decides which methods the form offers: cards, Link, US bank account, Apple Pay, Google Pay) and
   answers its client secret; the website mounts Stripe's **Payment Element** in `trip/payment.xhtml`, the
-  apps present the native **PaymentSheet** with the same secret (`POST /api/payments` → `clientSecret`,
-  `publishableKey`, `merchantName`, `paymentId`). Card data is Stripe's iframes / native sheet, never ours:
+  apps present the native PaymentSheet's **FlowController** with the same secret (`POST /api/payments` →
+  `clientSecret`, `publishableKey`, `merchantName`, `paymentId`; since 2026-12, so a pick can be re-priced before
+  Pay, below). Card data is Stripe's iframes / native sheet, never ours:
   the org's PCI scope is SAQ A. Hosted Checkout was considered and rejected (the owner wants an on-page form).
 - **Ids**: `orderRef` = `captureId` = the PaymentIntent id (`pi_...`), what Stripe's dashboard, refunds and
   disputes key on; `capture` is a verification READ of the intent (`succeeded` + a positive USD
@@ -833,9 +850,10 @@ Zeffy: a future record-only kind.
   anything else is audited and answered `unchanged`. An unreadable Stripe answers 503 so Stripe redelivers.
   Sandbox computes and writes nothing. No mail: Stripe's own refund receipt covers it, and the org knows.
   PayPal refunds stay a hand entry (no refund read; the SPI default is "unknown").
-- **Method-aware re-pricing (2026-11, web only)**: when the payer covers fees, the Payment Element's
-  `change` event names the picked method and `trip-js/payElement.js` posts it to
-  `POST /api/payments/{id}/method`; `PaymentCommands.selectMethod` recomputes the gross-up for a
+- **Method-aware re-pricing (2026-11 on the web, 2026-12 in the apps)**: when the payer covers fees, the Payment
+  Element's `change` event names the picked method and `trip-js/payElement.js` posts it to
+  `POST /api/payments/{id}/method`, and the apps post every pick in FlowController's options sheet the same way
+  (Apple Pay, Google Pay and Link are priced as a card); `PaymentCommands.selectMethod` recomputes the gross-up for a
   `us_bank_account` at `ProcessorType.STRIPE`'s bank pricing (80 bps, $5.00 cap:
   `MoneyMath.bankCreditFeeCents`), re-prices the PaymentIntent (`PaymentProcessor.reprice`, the amount only)
   and only then the `Payment` row, and the page rewrites every `[data-pay-total]` and calls
@@ -843,8 +861,9 @@ Zeffy: a future record-only kind.
   card (or Link, or anything else) prices it back to the card estimate. Whoever may act on the payment
   (`PaymentCommands.mayComplete`: its payer, a site admin, a checkout's registration admins), CREATED
   only, payer-pays only, processors with bank pricing only; a processor refusal keeps the quoted total (the
-  page must never show a figure the processor will not charge). The apps' PaymentSheet has no method
-  callback and keeps the card estimate (the org keeps the difference; `actualFeeCents` records the truth).
+  page must never show a figure the processor will not charge). Before 2026-12 the apps' PaymentSheet had no
+  method callback and kept the card estimate (the org kept the difference); an older app build still does, and
+  `actualFeeCents` records the truth either way.
 - **A card at the bank price is held at capture (owner's decision 2026-12-09).** The page's word about the
   picked method is not proof of what pays: a payer could take the bank total and pay by card, leaving the
   organization to absorb the card fee. `Payment.pricedForMethod` records what the stored total is priced for,
@@ -873,8 +892,8 @@ Zeffy: a future record-only kind.
   `apple-developer-merchantid-domain-association` on every host. The iOS app's Apple Pay certificate is per
   org account and user-run (setup-instructions.txt, "Stripe").
 - **Fees**: `ProcessorType.STRIPE(290, 30, 80, 500)`: the card rate is the quote, the bank rate applies once
-  the payer picks a US bank account on the website (above); in the apps the card estimate stands and the org
-  keeps the difference. `actualFeeCents` records the truth either way.
+  the payer picks a US bank account, on the website or in an app of 2026-12 or later (above); in an older app the
+  card estimate stands and the org keeps the difference. `actualFeeCents` records the truth either way.
 - **No new AWS cost**: same Secrets Manager secret, same ALB (no path rules touch `/api/*`), same tables.
 
 ## Local mode seeds

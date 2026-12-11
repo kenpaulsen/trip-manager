@@ -819,9 +819,12 @@ public class CheckoutCommands {
                 .collect(Collectors.toCollection(ArrayList::new));
     }
 
-    /** One registered person on a checkout's result panel. */
+    /**
+     * One registered person on a checkout's result panel: {@code status} is the status's label, {@code statusCode}
+     * its enum name (the apps' wire value).
+     */
     public record ResultRow(String personId, String name, String registrationType, String price, String status,
-            String ticketCode) implements Serializable {
+            String ticketCode, String statusCode) implements Serializable {
         @Serial
         private static final long serialVersionUID = 1L;
     }
@@ -846,17 +849,32 @@ public class CheckoutCommands {
         return rows;
     }
 
+    /**
+     * Whom a checkout payment's result says it registered (the apps' {@code registered}, the rows the registration
+     * page shows under a received payment): the party's stored registrations once the payment is on the balance
+     * (received, or received and refunded since), read fresh. Empty for any other outcome, since nobody is
+     * registered before the payment is recorded, and for a payment that is not a checkout or not the caller's to
+     * finish ({@link #partyIdsOf}).
+     */
+    public List<ResultRow> registeredBy(final Trip trip, final PaymentCommands.Completion outcome) {
+        if (trip == null || outcome == null || !outcome.isCheckout() || !(PaymentResults.RECEIVED.equals(
+                outcome.getKind()) || PaymentResults.REFUNDED.equals(outcome.getKind()))) {
+            return new ArrayList<>();
+        }
+        return resultRows(trip, partyIdsOf(outcome.getPaymentId()));
+    }
+
     private static ResultRow resultRow(final Trip trip, final Person person) {
         final Registration reg = DAO.getInstance().getRegistration(trip.getId(), person.getId(), Cached.NO)
                 .orElse(null);
         final String name = PersonNames.display(person);
         if (reg == null) {
             return new ResultRow(person.getId().getValue(), name, "", "",
-                    Registration.Status.NOT_REGISTERED.getLabel(), "");
+                    Registration.Status.NOT_REGISTERED.getLabel(), "", Registration.Status.NOT_REGISTERED.name());
         }
         return new ResultRow(person.getId().getValue(), name, blank(reg.getRegistrationType()),
                 reg.getPriceBreakdown() == null ? "" : MoneyMath.formatCents(reg.getPriceBreakdown().getTotalCents()),
-                reg.getStatus().getLabel(), blank(reg.getTicketCode()));
+                reg.getStatus().getLabel(), blank(reg.getTicketCode()), reg.getStatus().name());
     }
 
     private static String blank(final String text) {

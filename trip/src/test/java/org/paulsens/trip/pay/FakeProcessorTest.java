@@ -6,6 +6,7 @@ import org.paulsens.trip.model.ProcessorType;
 import org.testng.annotations.Test;
 
 import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertTrue;
 
 public class FakeProcessorTest {
@@ -165,5 +166,22 @@ public class FakeProcessorTest {
         assertEquals(fake.cancel(other), PaymentProcessor.OrderState.OPEN);
         assertEquals(fake.capture(other).status(), PaymentProcessor.CaptureResult.Status.FAILED, "released");
         assertEquals(fake.cancel(null), PaymentProcessor.OrderState.OPEN);
+    }
+
+    /** A cancel the processor cannot be asked: every one answers UNKNOWN and the order waits as it was. */
+    @Test
+    public void anOrderWhoseCancelIsRefusedKeepsWaiting() {
+        final FakeProcessor fake = new FakeProcessor(true);
+        final Payment payment = Payment.builder()
+                .payerId(Person.Id.newInstance()).totalChargedCents(4200L).build();
+        final String ref = fake.createOrder(payment, "desc", "http://r", "http://c").orderRef();
+        assertTrue(FakeProcessor.markVerify(ref));
+        assertTrue(FakeProcessor.refuseCancel(ref));
+        assertEquals(fake.cancel(ref), PaymentProcessor.OrderState.UNKNOWN);
+        assertEquals(fake.cancel(ref), PaymentProcessor.OrderState.UNKNOWN, "every cancel, not only the first");
+        assertEquals(fake.capture(ref).next().kind(), PaymentProcessor.NextStep.Kind.VERIFY_BANK,
+                "still waiting on verification");
+        assertFalse(FakeProcessor.refuseCancel("FAKE-nope"), "an unknown order");
+        assertFalse(FakeProcessor.refuseCancel(null));
     }
 }

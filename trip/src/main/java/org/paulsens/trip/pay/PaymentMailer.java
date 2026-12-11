@@ -1,5 +1,6 @@
 package org.paulsens.trip.pay;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -48,21 +49,33 @@ public class PaymentMailer {
         this.orgs = new OrgCommands(Caller::current, () -> mail);
     }
 
+    /** Which of the payer's payment mails a promise is about: each send has its own conditions. */
+    public enum Mail {
+        /** {@link #sendConfirmation}: needs a confirmation template and a From. */
+        CONFIRMATION,
+        /** {@link #sendCheckoutConfirmation}: needs a From only (its template is the managed starter). */
+        CHECKOUT_CONFIRMATION,
+        /** {@link #sendPaymentFailed}: needs a From only (its template is the managed starter). */
+        PAYMENT_FAILED
+    }
+
     /**
-     * Whether {@link #sendConfirmation} would send for this payment under this effective config: the payer has an
-     * address, and a confirmation template and a From are set. The payment pages ask it before they promise a
-     * receipt (the same two tests the send makes, so the promise cannot drift from the mail).
+     * Whether that send would go out for this payment under this effective config: the payer has an address, and
+     * what the send needs is set. The payment pages ask it before they promise a mail (the same tests the send
+     * makes, so the promise cannot drift from the mail).
      */
-    public boolean willSend(final Payment payment, final TripPaymentConfig effective) {
-        return payment.getPayerId() != null && configured(effective) && mailable(people.apply(payment.getPayerId()));
+    public boolean willSend(final Payment payment, final TripPaymentConfig effective, final Mail which) {
+        return payment.getPayerId() != null && configured(effective, which)
+                && mailable(people.apply(payment.getPayerId()));
     }
 
     private static boolean mailable(final Person payer) {
         return payer != null && payer.getEmail() != null && !payer.getEmail().isBlank();
     }
 
-    private static boolean configured(final TripPaymentConfig effective) {
-        return effective != null && effective.getConfirmationTemplateId() != null && effective.getMailFrom() != null;
+    private static boolean configured(final TripPaymentConfig effective, final Mail which) {
+        return effective != null && effective.getMailFrom() != null
+                && (which != Mail.CONFIRMATION || effective.getConfirmationTemplateId() != null);
     }
 
     /** Sends per the EFFECTIVE config; false when unconfigured/unsendable (logged, never thrown). */
@@ -74,7 +87,7 @@ public class PaymentMailer {
             log.warn("Payment {}: payer has no address; confirmation not sent", payment.getPaymentId());
             return false;
         }
-        if (!configured(effective)) {
+        if (!configured(effective, Mail.CONFIRMATION)) {
             log.warn("Payment {}: confirmation mail unconfigured (template {}, from {})",
                     payment.getPaymentId(), effective.getConfirmationTemplateId(), effective.getMailFrom());
             return false;
@@ -104,7 +117,7 @@ public class PaymentMailer {
             log.warn("Payment {}: payer has no address; failure notice not sent", payment.getPaymentId());
             return false;
         }
-        if (effective.getMailFrom() == null) {
+        if (!configured(effective, Mail.PAYMENT_FAILED)) {
             log.warn("Payment {}: failure notice unconfigured (no From)", payment.getPaymentId());
             return false;
         }
@@ -128,7 +141,7 @@ public class PaymentMailer {
             log.warn("Payment {}: payer has no address; registration confirmation not sent", payment.getPaymentId());
             return false;
         }
-        if (effective.getMailFrom() == null) {
+        if (!configured(effective, Mail.CHECKOUT_CONFIRMATION)) {
             log.warn("Payment {}: registration confirmation unconfigured (no From)", payment.getPaymentId());
             return false;
         }
@@ -322,16 +335,21 @@ public class PaymentMailer {
 
     /**
      * The receipt's {{paymentDate}}: a processor's capture is a moment, printed in UTC and labeled so (a mail cannot
-     * know its reader's clock); an offline payment (check, cash, comp, free) was received on a DATE with no time,
-     * so it stays that date: its stored capture is that date's midnight, and printing it as "12:00 AM UTC" reads a
-     * day early in the Americas. Blank before a capture.
+     * know its reader's clock); an offline payment (check, cash, comp) someone dated was received on a DATE with no
+     * time, so it stays that date: its stored capture is that date's midnight, and printing it as "12:00 AM UTC"
+     * reads a day early in the Americas. A free order or registration, and an offline payment recorded with no
+     * date, were captured at the real moment and carry only that moment's UTC calendar date, which nobody chose
+     * and which reads a day late in the Americas in the evening: those print the labeled moment. Blank before a
+     * capture.
      */
     public static String paymentDate(final Payment payment, final Locale locale) {
+        final LocalDateTime captured = payment.getCapturedAt();
         final Payment.OfflineReceipt offline = payment.getOfflineReceipt();
-        if (offline != null && offline.receivedOn() != null) {
+        if (offline != null && offline.receivedOn() != null
+                && (captured == null || captured.equals(offline.receivedOn().atStartOfDay()))) {
             return Formats.longDate(offline.receivedOn(), locale);
         }
-        return payment.getCapturedAt() == null ? "" : Formats.utcDateTime(payment.getCapturedAt(), locale);
+        return captured == null ? "" : Formats.utcDateTime(captured, locale);
     }
 
     /**

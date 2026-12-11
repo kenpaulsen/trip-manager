@@ -2,9 +2,12 @@ package org.paulsens.trip.migrate;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
 import org.paulsens.trip.model.PaymentProcessorConfig;
 import org.paulsens.trip.model.PaymentProcessorConfig.ProcessorMode;
 import org.paulsens.trip.model.ProcessorType;
@@ -141,6 +144,81 @@ public class ProcessorKeySetsMigrationTest {
         assertEquals(stagedLive.getPublicConfig().get("clientId"), "pk_live_staged");
     }
 
+    /**
+     * The plan keeps each config's public ids themselves (not secrets): cleanup empties the primary one in the row,
+     * and rolling back to a build that still reads it needs it put back from the snapshot.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    public void thePlanKeepsThePublicIdsARollbackRestores() {
+        final PaymentProcessorConfig cfg = stripe(ProcessorMode.SANDBOX, "pk_test_restore", "");
+        secrets(cfg, "clientSecret", "sk_test_restore1");
+        final Map<String, Object> entry = ((Map<String, Map<String, Object>>) migration(new ArrayList<>(), cfg).plan()
+                .snapshot().get("configs")).get(id(cfg));
+        final Map<String, String> publicIds = (Map<String, String>) entry.get("publicIds");
+        assertEquals(publicIds.get("live.clientId"), "pk_test_restore");
+        assertNull(publicIds.get("test.clientId"), "an empty slot is recorded as none");
+        assertFalse(entry.toString().contains("sk_test_restore1"), "never a secret");
+    }
+
+    /**
+     * A config named {@code =test} whose test webhook slot was empty: apply's secret write fails (status 3), so the
+     * primary still holds the ONLY copy. Cleanup must leave it, or the config would have no signing secret at all;
+     * the fields whose test slot holds a value of its own are still cleared.
+     */
+    @Test
+    public void aFailedSecretWriteLeavesCleanupNothingToTakeFromAnEmptyTestSlot() {
+        final PaymentProcessorConfig cfg = stripe(ProcessorMode.SANDBOX, "pk_test_same1", "pk_test_same1");
+        secrets(cfg, "clientSecret", "sk_test_travelr1", "clientSecretSandbox", "sk_test_admins1",
+                "webhookSecret", "whsec_only_copy_here");
+        final Rows rows = new Rows(cfg);
+        final Map<String, ProcessorKeySetsMigration.Prefer> test = Map.of(id(cfg),
+                ProcessorKeySetsMigration.Prefer.TEST);
+        final ProcessorKeySetsMigration.Plan plan = new ProcessorKeySetsMigration(rows::read, SECRETS, rows::save)
+                .plan();
+        final ProcessorSecrets refusing = Mockito.mock(ProcessorSecrets.class);
+        Mockito.when(refusing.get(ArgumentMatchers.anyString())).thenAnswer(call -> SECRETS.get(call.getArgument(0)));
+        Mockito.when(refusing.put(ArgumentMatchers.anyString(), ArgumentMatchers.anyMap())).thenReturn(false);
+
+        final ProcessorKeySetsMigration.Outcome failed = new ProcessorKeySetsMigration(rows::read, refusing,
+                rows::save).apply(test, false);
+        assertEquals(failed.status(), 3, String.join("\n", failed.lines()));
+        assertNull(SECRETS.get(id(cfg)).get("webhookSecretSandbox"), "the write failed");
+
+        assertEquals(new ProcessorKeySetsMigration(rows::read, SECRETS, rows::save).cleanup(plan.snapshot(), test,
+                false).status(), 0);
+        assertEquals(SECRETS.get(id(cfg)).get("webhookSecret"), "whsec_only_copy_here", "the only copy stays");
+        assertNull(SECRETS.get(id(cfg)).get("clientSecret"), "=test: the test slot has its own secret");
+        assertEquals(rows.row(cfg).getPublicConfig().get("clientId"), "", "equal in both: cleared");
+    }
+
+    /**
+     * A config named {@code =test} whose test publishable key was empty: apply's row save fails (status 3) and its
+     * secrets are not touched. The row read fresh still has an empty test slot, so cleanup leaves the primary's
+     * publishable key and secret: they are the only copies.
+     */
+    @Test
+    public void aFailedRowSaveLeavesCleanupNothingToTakeFromAnEmptyTestSlot() {
+        final PaymentProcessorConfig cfg = stripe(ProcessorMode.SANDBOX, "pk_test_onlyone", "");
+        secrets(cfg, "clientSecret", "sk_test_onlyone1");
+        final Rows rows = new Rows(cfg);
+        final Map<String, ProcessorKeySetsMigration.Prefer> test = Map.of(id(cfg),
+                ProcessorKeySetsMigration.Prefer.TEST);
+        final ProcessorKeySetsMigration.Plan plan = new ProcessorKeySetsMigration(rows::read, SECRETS, rows::save)
+                .plan();
+
+        final ProcessorKeySetsMigration.Outcome failed = new ProcessorKeySetsMigration(rows::read, SECRETS,
+                config -> false).apply(test, false);
+        assertEquals(failed.status(), 3, String.join("\n", failed.lines()));
+        assertTrue(String.join("\n", failed.lines()).contains("its secrets were not touched"));
+        assertNull(SECRETS.get(id(cfg)).get("clientSecretSandbox"), "no secret write after a failed save");
+
+        assertEquals(new ProcessorKeySetsMigration(rows::read, SECRETS, rows::save).cleanup(plan.snapshot(), test,
+                false).status(), 0);
+        assertEquals(rows.row(cfg).getPublicConfig().get("clientId"), "pk_test_onlyone", "the only copy stays");
+        assertEquals(SECRETS.get(id(cfg)).get("clientSecret"), "sk_test_onlyone1", "the only copy stays");
+    }
+
     @Test
     public void theCommandLineReadsItsChoices() {
         assertEquals(ProcessorKeySetsCli.prefer("a=live, b=TEST"), Map.of("a", ProcessorKeySetsMigration.Prefer.LIVE,
@@ -191,5 +269,39 @@ public class ProcessorKeySetsMigrationTest {
 
     private static String id(final PaymentProcessorConfig config) {
         return config.getId().getValue();
+    }
+
+    /**
+     * Config rows as the CLI meets them: every read is a fresh copy, and only a save changes what is stored. A
+     * failed save then leaves the stored row as it was, as the DAO's versioned save does.
+     */
+    private static final class Rows {
+        private final Map<String, PaymentProcessorConfig> stored = new LinkedHashMap<>();
+
+        Rows(final PaymentProcessorConfig... configs) {
+            for (final PaymentProcessorConfig config : configs) {
+                save(config);
+            }
+        }
+
+        List<PaymentProcessorConfig> read() {
+            return stored.values().stream().map(Rows::copy).toList();
+        }
+
+        boolean save(final PaymentProcessorConfig config) {
+            stored.put(id(config), copy(config));
+            return true;
+        }
+
+        PaymentProcessorConfig row(final PaymentProcessorConfig config) {
+            return stored.get(id(config));
+        }
+
+        private static PaymentProcessorConfig copy(final PaymentProcessorConfig config) {
+            return PaymentProcessorConfig.builder().id(config.getId()).label(config.getLabel())
+                    .type(config.getType()).mode(config.getMode())
+                    .publicConfig(new HashMap<>(config.getPublicConfig()))
+                    .sandboxPublicConfig(new HashMap<>(config.getSandboxPublicConfig())).build();
+        }
     }
 }

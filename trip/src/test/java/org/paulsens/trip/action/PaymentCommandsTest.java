@@ -803,6 +803,29 @@ public class PaymentCommandsTest {
         assertFalse(commands.startOver("nope"));
     }
 
+    /**
+     * "Cancel and pay another way" on a verification the processor will not cancel: the give-up answers false
+     * (the page then opens the cancel return), and the cancel return says why beside the stored verify state.
+     */
+    @Test
+    public void aVerificationWhoseCancelIsRefusedStaysAndSaysWhy() {
+        final Person payer = savedPerson();
+        final PaymentCommands commands = commandsFor(payer, false);
+        final PaymentCommands.Start started = commands.startPayment(inlineTrip(),
+                Map.of(payer.getId().getValue(), "37"), null, false, "http://localhost/trip/payment.jsf");
+        final String paymentId = started.getPaymentId();
+        assertTrue(commands.fakeMarkVerify(started.getClientSecret()));
+        assertEquals(commands.completePayment(paymentId, null).getKind(), PaymentResults.VERIFY_BANK);
+        assertTrue(commands.fakeRefuseCancel(started.getClientSecret()));
+        assertFalse(commands.fakeRefuseCancel("FAKE-nope"));
+
+        assertFalse(commands.startOver(paymentId), "the processor could not be asked");
+        final PaymentCommands.Completion refused = commands.returnFromCancel(paymentId);
+        assertEquals(refused.getKind(), PaymentResults.VERIFY_BANK, "the payment's real state");
+        assertEquals(refused.getCancelRefused(), Text.get("feedback.paymentCommands.cancelUnreachable"));
+        assertEquals(DAO.getInstance().getPayment(paymentId).orElseThrow().getStatus(), Payment.Status.CREATED);
+    }
+
     @Test
     public void aRowAPaymentWroteLinksBackToItForThePayerOnly() {
         final Person payer = savedPerson();
@@ -824,6 +847,37 @@ public class PaymentCommandsTest {
         assertEquals(commands.paymentLinksOf(List.of(perPerson, tripRefund, paymentId + "-bill")),
                 Map.of(perPerson, expected, tripRefund, expected),
                 "every row shape the recorder writes; a store row is not the recorder's");
+    }
+
+    /**
+     * {@code paymentRefsOf}: the payment behind each row, for its payer only. A payer who paid for someone else (a
+     * family manager for a member) gets that person's row too; the person paid for gets none.
+     */
+    @Test
+    public void paymentRefsNameThePaymentBehindEachRowForItsPayerOnly() throws IOException {
+        final Person payer = savedPerson();
+        final Person member = savedPerson();
+        // A family manager paying for a member (a payer may pay only for whom they act for).
+        payer.getManagedUsers().add(member.getId());
+        assertTrue(DAO.getInstance().savePerson(payer));
+        final PaymentCommands commands = commandsFor(payer, false);
+        final String paymentId = commands.startPayment(inlineTrip(), Map.of(payer.getId().getValue(), "20",
+                member.getId().getValue(), "30"), null, false, "http://localhost/trip/payment.jsf").getPaymentId();
+        assertEquals(commands.completePayment(paymentId, null).getStatus(), "recorded");
+        final String payerRow = paymentId + "-pay-" + payer.getId().getValue();
+        final String memberRow = paymentId + "-pay-" + member.getId().getValue();
+        final Map<String, PaymentCommands.PaymentRef> refs = commands.paymentRefsOf(List.of(payerRow, memberRow,
+                "rent-pay"));
+        final PaymentCommands.PaymentRef ref = new PaymentCommands.PaymentRef(paymentId, FakeData.FAKE2_TRIP_ID,
+                false);
+        assertEquals(refs, Map.of(payerRow, ref, memberRow, ref), "both rows of the payer's payment");
+        assertEquals(ref.url(), "/trip/payment.jsf?trip=" + FakeData.FAKE2_TRIP_ID + "&payment=" + paymentId);
+        assertEquals(new PaymentCommands.PaymentRef("p", "t", true).url(), "/trip/joinTrip.jsf?trip=t&payment=p",
+                "a checkout's result is the registration page");
+        assertTrue(commandsFor(member, false).paymentRefsOf(List.of(memberRow)).isEmpty(),
+                "the person paid for is not the payer");
+        assertTrue(commands.paymentRefsOf(null).isEmpty());
+        assertEquals(commands.completePayment(paymentId, null).getTripTitleList(), List.of(inlineTrip().getTitle()));
     }
 
     /**
@@ -1046,7 +1100,9 @@ public class PaymentCommandsTest {
 
     /**
      * Mail is promised exactly when the mailer will send it: never for a sandbox payment, and otherwise only with a
-     * payer address, a confirmation template and a From (the mailer's own test, {@link PaymentMailer#willSend}).
+     * payer address and what THAT send needs (the mailer's own test, {@link PaymentMailer#willSend}): a confirmation
+     * template and a From for the plain confirmation; a From alone for a checkout's confirmation and for the
+     * failure notice a returned debit sends.
      */
     @Test
     public void mailIsPromisedOnlyWhenTheMailerWillSendIt() throws IOException {
@@ -1079,6 +1135,19 @@ public class PaymentCommandsTest {
         mailing.setMailFrom("office@example.org");
         mailing.setConfirmationTemplateId(null);
         assertFalse(commands.mailExpected(live, trip), "no template");
+
+        // A registration checkout is confirmed by its own mail, which needs no confirmation template.
+        final Payment checkout = Payment.builder().payerId(payer.getId()).tripId(trip.getId()).build();
+        checkout.setCheckout(new org.paulsens.trip.model.PendingParty("party", payer.getId(), List.of(), null,
+                null));
+        assertTrue(commands.mailExpected(checkout, trip), "a checkout: a From is enough");
+        // A returned debit's failure notice needs only a From too.
+        final Payment returned = Payment.builder().payerId(payer.getId()).tripId(trip.getId())
+                .status(Payment.Status.FAILED).build();
+        assertTrue(commands.mailExpected(returned, trip), "the failure notice: a From is enough");
+        mailing.setMailFrom(null);
+        assertFalse(commands.mailExpected(checkout, trip), "no From: no checkout confirmation");
+        assertFalse(commands.mailExpected(returned, trip), "no From: no failure notice");
     }
 
     /** Each waiting state names its own chip word and severity, and only a bank to verify asks for the action. */
@@ -1087,7 +1156,8 @@ public class PaymentCommandsTest {
         for (final String[] state : new String[][] {{"VERIFY_BANK", "verifyBank", "warning"},
                 {"SETTLING", "settling", "info"}, {"CHECKING", "checking", "info"}, {"HELD", "held", "info"}}) {
             final PaymentCommands.OpenPayment open = new PaymentCommands.OpenPayment("p", "t", "Trip", "$1.00",
-                    null, "", state[0], false, "/trip/payment.jsf?trip=t&payment=p");
+                    null, "", state[0], false, "/trip/payment.jsf?trip=t&payment=p", List.of("Trip"), false);
+            assertEquals(open.kind(), state[1], "the apps' kind is the result's kind");
             assertEquals(open.chipKey(), "pay.result.chip." + state[1]);
             assertEquals(open.severity(), state[2]);
             assertEquals(open.actionNeeded(), "VERIFY_BANK".equals(state[0]));

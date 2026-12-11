@@ -232,7 +232,17 @@ public class PaymentMailerTest {
         check.setCapturedAt(LocalDateTime.of(2026, 12, 5, 0, 0));
         check.setOffline(new Payment.OfflineReceipt("CHECK", "1234", java.time.LocalDate.of(2026, 12, 5)));
         assertEquals(PaymentMailer.paymentDate(check, Locale.ENGLISH), "December 5, 2026");
+        // A free order placed at 7:30 PM in California on Dec 4 is captured at 03:30 UTC on Dec 5: nobody chose
+        // that UTC date, so the receipt prints the labeled moment, never a bare "December 5, 2026".
+        final Payment free = payment(joe);
+        free.setProcessorType(ProcessorType.OFFLINE);
+        free.setCapturedAt(LocalDateTime.of(2026, 12, 5, 3, 30));
+        free.setOffline(new Payment.OfflineReceipt(Payment.OfflineReceipt.FREE, null,
+                java.time.LocalDate.of(2026, 12, 5)));
+        assertEquals(PaymentMailer.paymentDate(free, Locale.ENGLISH), "December 5, 2026, 3:30 AM UTC");
         check.setCapturedAt(null);
+        assertEquals(PaymentMailer.paymentDate(check, Locale.ENGLISH), "December 5, 2026",
+                "a dated receipt with no capture yet still has its date");
         check.setProcessorType(null);
         check.setOffline(null);
         assertEquals(PaymentMailer.paymentDate(check, Locale.ENGLISH), "", "not captured yet");

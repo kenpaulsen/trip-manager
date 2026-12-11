@@ -275,7 +275,7 @@ public class TransactionsResourceTest extends ResourceTestSupport {
         Mockito.when(transactions.getUserAmount(created)).thenReturn(75f);
 
         final TransactionDto body = new TransactionDto(null, null, null, null, "Bill", null, 75f, null,
-                "lodging", "deposit", false, null, null, null, null, null, null, null, null);
+                "lodging", "deposit", false, null, null, null, null, null, null, null, null, null, null);
         assertOk(resource.create(OTHER.getValue(), CSRF_OK, TRIP_ID, body));
         // Bound to the trip the way the page's Save binds it: the ledger's trip filter sees the new row.
         Mockito.verify(transactions).saveOnTrip(ArgumentMatchers.same(created), tripWithId(TRIP_ID),
@@ -329,7 +329,7 @@ public class TransactionsResourceTest extends ResourceTestSupport {
         Mockito.when(transactions.getUserAmount(existing)).thenReturn(80f);
 
         final TransactionDto body = new TransactionDto(null, null, null, null, null, null, 80f, null,
-                null, "amended", false, null, null, null, null, null, null, null, null);
+                null, "amended", false, null, null, null, null, null, null, null, null, null, null);
         assertOk(resource.update(ME.getValue(), existing.getTxId(), CSRF_OK, TRIP_ID, body));
 
         Assert.assertEquals(existing.getAmount(), 80f);
@@ -513,7 +513,7 @@ public class TransactionsResourceTest extends ResourceTestSupport {
         Mockito.when(transactions.getTransactions(traveler)).thenReturn(List.of(row));
         final TransactionsResource admin = as(holderOf(PrivilegeCommands.TRIP_FIN_ADMIN, mine));
         final TransactionDto zero = new TransactionDto(null, null, null, null, null, null, 0f, null,
-                null, "zeroed", false, null, null, null, null, null, null, null, null);
+                null, "zeroed", false, null, null, null, null, null, null, null, null, null, null);
 
         assertError(admin.update(traveler.getValue(), row.getTxId(), CSRF_OK, mine.getId(), zero),
                 404, ApiErrors.NOT_FOUND);
@@ -555,7 +555,7 @@ public class TransactionsResourceTest extends ResourceTestSupport {
         assertOk(read);
         Assert.assertEquals(((TransactionDto) read.getEntity()).tripIds(), List.of(mine.getId()));
         final TransactionDto amended = new TransactionDto(null, null, null, null, null, null, -150f, null,
-                null, "amended", false, null, null, null, null, null, null, null, null);
+                null, "amended", false, null, null, null, null, null, null, null, null, null, null);
         assertOk(admin.update(traveler.getValue(), row.getTxId(), CSRF_OK, mine.getId(), amended));
         Assert.assertEquals(row.getAmount(), -150f);
         Assert.assertEquals(tripsOf(row), List.of(mine.getId()), "still on the same books");
@@ -861,7 +861,7 @@ public class TransactionsResourceTest extends ResourceTestSupport {
         signedInAsSiteAdmin(ME);
         final TransactionsResource admin = resource(new TransactionsResource());
         final TransactionDto zero = new TransactionDto(null, null, null, null, null, null, 0f, null,
-                null, "zeroed", false, null, null, null, null, null, null, null, null);
+                null, "zeroed", false, null, null, null, null, null, null, null, null, null, null);
         for (final Transaction row : stored) {
             for (final String trip : new String[] {TRIP_ID, null}) {
                 assertConflict(admin.update(buyer.getId().getValue(), row.getTxId(), CSRF_OK, trip, zero), sentence);
@@ -923,6 +923,148 @@ public class TransactionsResourceTest extends ResourceTestSupport {
         }
         Mockito.verify(transactions, Mockito.never()).createTransaction(ArgumentMatchers.any());
         Mockito.verify(transactions, Mockito.never()).saveTransaction(ArgumentMatchers.any());
+    }
+
+    // ------------------------------------------------------------------ in-app checkout (2026-12)
+
+    /**
+     * A ledger row names the payment that wrote it, for that payment's payer only: a family manager who paid for a
+     * member sees it on the member's rows and their own; the member and a site admin see none.
+     */
+    @Test
+    public void aRowNamesItsPaymentForThePayerOnly() throws IOException {
+        FakeData.addFakeData();
+        final org.paulsens.trip.action.MailCommands mail = bindMock(org.paulsens.trip.action.MailCommands.class);
+        Mockito.when(mail.sendManagedTemplateForOrg(Mockito.anyString(), Mockito.any(), Mockito.anyMap(),
+                Mockito.anyString(), Mockito.anyString(), Mockito.any(), Mockito.any(), Mockito.any()))
+                .thenReturn(true);
+        final org.paulsens.trip.model.Person manager = TestPeople.savedPerson();
+        final org.paulsens.trip.model.Person member = TestPeople.savedPerson();
+        manager.setManagedUsers(new java.util.ArrayList<>(List.of(member.getId())));
+        Assert.assertTrue(DAO.getInstance().savePerson(manager));
+        final org.paulsens.trip.action.PaymentCommands pay = new org.paulsens.trip.action.PaymentCommands(
+                () -> new org.paulsens.trip.action.Caller(manager.getId(), false,
+                        new org.paulsens.trip.audit.AuditActor(manager.getEmail(), manager.getId().getValue()),
+                        new PrivilegeCommands()));
+        final Trip trip = DAO.getInstance().getTrip(FakeData.FAKE2_TRIP_ID,
+                org.paulsens.trip.cache.Cached.NO).orElseThrow();
+        final String paymentId = pay.startPayment(trip, Map.of(manager.getId().getValue(), "20",
+                member.getId().getValue(), "30"), null, false, "http://localhost/trip/payment.jsf").getPaymentId();
+        Assert.assertEquals(pay.completePayment(paymentId, null).getStatus(), "recorded");
+        final TransactionsCommands real = new TransactionsCommands();
+        Mockito.when(transactions.getTransactions(member.getId())).thenReturn(real.getTransactions(member.getId()));
+        Mockito.when(transactions.getTransactions(manager.getId()))
+                .thenReturn(real.getTransactions(manager.getId()));
+
+        // The website's family rule, as the people bean answers it (mocked in this class).
+        final PersonCommands people = bean(PersonCommands.class);
+        Mockito.when(people.getPerson(manager.getId())).thenReturn(manager);
+        Mockito.when(people.canAccessUserId(manager, member.getId())).thenReturn(true);
+
+        final List<TransactionDto> memberRows = rows(as(manager.getId()).forPerson(member.getId().getValue(), null,
+                null));
+        final TransactionDto paid = memberRows.stream().filter(row -> row.txId().startsWith(paymentId))
+                .findFirst().orElseThrow();
+        Assert.assertEquals(paid.paymentId(), paymentId, "the manager paid for the member");
+        Assert.assertEquals(paid.paymentCheckout(), Boolean.FALSE);
+        Assert.assertTrue(rows(as(manager.getId()).forPerson(manager.getId().getValue(), null, null)).stream()
+                .anyMatch(row -> paymentId.equals(row.paymentId())), "and on their own row");
+
+        Assert.assertTrue(rows(as(member.getId()).forPerson(member.getId().getValue(), null, null)).stream()
+                .allMatch(row -> row.paymentId() == null && row.paymentCheckout() == null),
+                "the member did not pay it: no link, and both fields absent");
+        signedInAsSiteAdmin(ME);
+        Assert.assertTrue(rows(resource(new TransactionsResource()).forPerson(member.getId().getValue(), null, null))
+                .stream().allMatch(row -> row.paymentId() == null), "a site admin is not the payer");
+        Assert.assertNull(paid.withoutGroupPeople().groupPeople());
+        Assert.assertEquals(paid.withoutGroupPeople().paymentId(), paymentId, "kept without the roster");
+    }
+
+    /**
+     * The organization statement: the balance and a card per trip, with whether the card offers a payment; each
+     * subject is checked as the balances read checks one.
+     */
+    @Test
+    public void theStatementIsTheBalancePagesCards() throws IOException {
+        FakeData.addFakeData();
+        final Person.Id traveler = Person.Id.newInstance();
+        final Trip due = ledgerTrip(traveler);
+        final Transaction bill = storedRow(traveler, FakeData.CFPW_ORG_ID, -300f);
+        final BindingCommands real = new BindingCommands();
+        real.setBindings(real.key(traveler.getValue(), bill.getTxId()), BindingType.TRANSACTION, BindingType.TRIP,
+                List.of(due.getId()), true);
+        storedRow(traveler, FakeData.CFPW_ORG_ID, 100f);
+
+        final Response response = as(traveler).statement(FakeData.CFPW_ORG_ID, List.of(traveler.getValue()), null);
+        assertOk(response);
+        final org.paulsens.trip.api.dto.StatementDto statement =
+                (org.paulsens.trip.api.dto.StatementDto) response.getEntity();
+        Assert.assertEquals(statement.orgId(), FakeData.CFPW_ORG_ID);
+        Assert.assertEquals(statement.orgName(), "CFPW");
+        Assert.assertEquals(statement.state(), "OWES");
+        Assert.assertEquals(statement.balanceCents(), -20000L, "negative: owed");
+        final org.paulsens.trip.api.dto.StatementDto.Trip card = statement.trips().stream()
+                .filter(trip -> due.getId().equals(trip.tripId())).findFirst().orElseThrow();
+        Assert.assertEquals(card.title(), due.getTitle());
+        Assert.assertTrue(card.assigned());
+        Assert.assertFalse(card.store());
+        Assert.assertEquals(card.balanceCents(), -30000L);
+        Assert.assertTrue(card.payableInApp(), "CFPW takes payments in the app");
+        Assert.assertFalse(card.coveredByCredit(), "the credit on no trip covers only part of it");
+        Assert.assertTrue(card.payOffered());
+        Assert.assertTrue(statement.trips().stream().anyMatch(trip -> !trip.assigned() && trip.tripId() == null),
+                "the row on no trip has its own card");
+
+        final org.paulsens.trip.api.dto.StatementDto own =
+                (org.paulsens.trip.api.dto.StatementDto) as(traveler).statement(FakeData.CFPW_ORG_ID, null, null)
+                        .getEntity();
+        Assert.assertEquals(own.balanceCents(), -20000L, "no personId: the caller's own");
+        assertError(as(Person.Id.newInstance()).statement(FakeData.CFPW_ORG_ID, List.of(traveler.getValue()), null),
+                403, ApiErrors.FORBIDDEN);
+        assertError(as(traveler).statement(FakeData.CFPW_ORG_ID, List.of(traveler.getValue(),
+                Person.Id.newInstance().getValue()), null), 403, ApiErrors.FORBIDDEN);
+        assertError(as(traveler).statement(null, List.of(traveler.getValue()), null), 400, ApiErrors.BAD_REQUEST);
+        assertError(as(traveler).statement(" ", null, null), 400, ApiErrors.BAD_REQUEST);
+    }
+
+    /**
+     * Like the Balance page, an upcoming trip the traveler is on has its card before anything is billed, so the app
+     * can offer an early payment; an ended one with no rows has a card only when the app pins it with {@code ?trip=}.
+     */
+    @Test
+    public void theStatementHasACardForAnUpcomingTripWithNoRows() throws IOException {
+        FakeData.addFakeData();
+        // A saved person: their own trip list is read from their organizations, which a bare id has none of.
+        final Person.Id traveler = TenancyFixtures.savedPerson("Statement").getId();
+        final Trip upcoming = ledgerTrip(traveler);
+        final Trip ended = TenancyFixtures.tenanted(Trip.builder().id(java.util.UUID.randomUUID().toString())
+                .title("Ended " + TenancyFixtures.unique()).startDate(LocalDateTime.now().minusDays(40))
+                .endDate(LocalDateTime.now().minusDays(38))
+                .people(new java.util.ArrayList<>(List.of(traveler))).build());
+        Assert.assertTrue(DAO.getInstance().saveTrip(ended));
+
+        final Response response = as(traveler).statement(FakeData.CFPW_ORG_ID, null, null);
+        assertOk(response);
+        final org.paulsens.trip.api.dto.StatementDto statement =
+                (org.paulsens.trip.api.dto.StatementDto) response.getEntity();
+        Assert.assertEquals(statement.state(), "NO_ACTIVITY");
+        Assert.assertEquals(statement.trips().stream().map(org.paulsens.trip.api.dto.StatementDto.Trip::tripId)
+                .toList(), List.of(upcoming.getId()), "the ended trip with no rows has no card");
+        final org.paulsens.trip.api.dto.StatementDto.Trip card = statement.trips().getFirst();
+        Assert.assertEquals(card.balanceCents(), 0L);
+        Assert.assertTrue(card.assigned());
+        Assert.assertTrue(card.payableInApp(), "CFPW takes payments in the app");
+        Assert.assertTrue(card.payOffered(), "so the empty card offers an early payment");
+
+        final org.paulsens.trip.api.dto.StatementDto pinned = (org.paulsens.trip.api.dto.StatementDto)
+                as(traveler).statement(FakeData.CFPW_ORG_ID, null, ended.getId()).getEntity();
+        Assert.assertTrue(pinned.trips().stream().anyMatch(trip -> ended.getId().equals(trip.tripId())),
+                "the trip the app shows keeps its card after it ends");
+        final org.paulsens.trip.api.dto.StatementDto elsewhere = (org.paulsens.trip.api.dto.StatementDto)
+                as(traveler).statement(FakeData.ACME_ORG_ID, null, null).getEntity();
+        Assert.assertEquals(elsewhere.orgId(), FakeData.ACME_ORG_ID,
+                "the organization asked for, never the traveler's default one (CFPW, the upcoming trip's)");
+        Assert.assertEquals(elsewhere.trips(), List.of(), "no CFPW card under another organization");
     }
 
     @Test

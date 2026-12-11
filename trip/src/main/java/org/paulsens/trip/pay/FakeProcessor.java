@@ -28,6 +28,8 @@ public final class FakeProcessor implements PaymentProcessor {
     private static final Map<String, Order> ORDERS = new ConcurrentHashMap<>();
     /** The orders whose capture reports one cent less than the order was for (see {@link #captureShort}). */
     private static final Set<String> SHORT_CAPTURES = ConcurrentHashMap.newKeySet();
+    /** The orders whose every cancel answers UNKNOWN (see {@link #refuseCancel}). */
+    private static final Set<String> REFUSED_CANCELS = ConcurrentHashMap.newKeySet();
 
     /**
      * {@code bank} = the payer paid "as bank" (the fake checkout's async door) at any point; {@code verify} = the
@@ -111,9 +113,15 @@ public final class FakeProcessor implements PaymentProcessor {
                 gross, OptionalLong.of(fee), order.methodType());
     }
 
-    /** Like Stripe: a debit in flight cannot be canceled; anything else is released. */
+    /**
+     * Like Stripe: a debit in flight cannot be canceled; anything else is released. An order marked by
+     * {@link #refuseCancel} answers UNKNOWN and stays as it was.
+     */
     @Override
     public OrderState cancel(final String orderRef) {
+        if (orderRef != null && REFUSED_CANCELS.contains(orderRef)) {
+            return OrderState.UNKNOWN;
+        }
         final Order order = (orderRef == null) ? null : ORDERS.get(orderRef);
         if (order != null && order.async()) {
             return OrderState.SETTLING;
@@ -173,6 +181,20 @@ public final class FakeProcessor implements PaymentProcessor {
             return false;
         }
         SHORT_CAPTURES.add(orderRef);
+        return true;
+    }
+
+    /**
+     * A processor that cannot be reached to cancel: from now on every cancel of this order answers UNKNOWN and
+     * leaves it as it was, so a payment still waiting on verification keeps its "Cancel and pay another way"
+     * button and the refused path behind it can be walked. Every cancel, not the next one: the button's give-up
+     * and the cancel return it then opens each ask. Answers false for an unknown order.
+     */
+    public static boolean refuseCancel(final String orderRef) {
+        if (orderRef == null || !ORDERS.containsKey(orderRef)) {
+            return false;
+        }
+        REFUSED_CANCELS.add(orderRef);
         return true;
     }
 

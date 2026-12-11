@@ -102,7 +102,17 @@ public final class SiteUrls {
      */
     public static String tripPageUrl(final Trip trip, final boolean local, final UnaryOperator<String> onRequestHost,
             final ConfigCommands config) {
-        final String path = TRIP_PAGE_PATH + trip.getId();
+        return pageUrlForTrip(trip, TRIP_PAGE_PATH + trip.getId(), local, onRequestHost, config);
+    }
+
+    /**
+     * Any page about {@code trip} (a context-relative {@code path}) as an absolute URL a native client can open: on
+     * the trip's owning organization's site ({@link #baseUrlForTrip} with the registration-mail base), or on the
+     * request's own host in local mode, where that setting names the production site. {@link #tripPageUrl}'s rule
+     * for every other page the API hands out (the How to pay page).
+     */
+    public static String pageUrlForTrip(final Trip trip, final String path, final boolean local,
+            final UnaryOperator<String> onRequestHost, final ConfigCommands config) {
         return local ? onRequestHost.apply(path)
                 : baseUrlForTrip(trip, KnownSettings.REG_MAIL_BASE_URL, config) + path;
     }

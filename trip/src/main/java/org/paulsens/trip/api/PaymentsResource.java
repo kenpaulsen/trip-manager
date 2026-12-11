@@ -1,5 +1,6 @@
 package org.paulsens.trip.api;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.HeaderParam;
@@ -10,14 +11,23 @@ import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
+import org.paulsens.trip.action.CheckoutCommands;
 import org.paulsens.trip.action.ConfigCommands;
+import org.paulsens.trip.action.LedgerCommands;
+import org.paulsens.trip.action.PayPageCommands;
+import org.paulsens.trip.action.PaymentCommands;
 import org.paulsens.trip.config.KnownSettings;
+import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.dynamo.LocalMode;
 import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.site.SiteIndex;
+import org.paulsens.trip.site.SiteUrls;
 
 /**
  * Starting and completing a payment from a client that is not a browser -- a thin edge over
@@ -49,13 +59,13 @@ public class PaymentsResource extends BaseResource {
     @Path("form")
     @Produces({V1, MediaType.APPLICATION_JSON})
     public Response form(@QueryParam("tripId") final String tripId) {
-        final org.paulsens.trip.model.Trip trip = findTrip(tripId);
+        final Trip trip = findTrip(tripId);
         if (trip == null) {
             return error(404, ApiErrors.NOT_FOUND, Text.get("feedback.shared.unknownTrip"));
         }
-        final org.paulsens.trip.action.PaymentCommands commands = paymentCommands();
+        final PaymentCommands commands = paymentCommands();
         final List<String> memberIds = commands.getPayMemberIds();
-        final org.paulsens.trip.action.PaymentCommands.PayForm form = commands.payForm(trip, memberIds);
+        final PaymentCommands.PayForm form = commands.payForm(trip, memberIds);
         final List<Map<String, Object>> people = memberIds.stream().map(id -> personForm(id, form)).toList();
         final Map<String, Object> result = new LinkedHashMap<>();
         result.put("tripId", trip.getId());
@@ -65,15 +75,15 @@ public class PaymentsResource extends BaseResource {
     }
 
     private static Map<String, Object> personForm(final String personId,
-            final org.paulsens.trip.action.PaymentCommands.PayForm form) {
+            final PaymentCommands.PayForm form) {
         final Map<String, Object> person = new LinkedHashMap<>();
         person.put("personId", personId);
         person.put("trips", form.linesOf(personId).stream().map(PaymentsResource::tripLine).toList());
         return person;
     }
 
-    private static Map<String, Object> tripLine(final org.paulsens.trip.action.PaymentCommands.PayLine line) {
-        final org.paulsens.trip.action.LedgerCommands.PayTrip payTrip = line.trip();
+    private static Map<String, Object> tripLine(final PaymentCommands.PayLine line) {
+        final LedgerCommands.PayTrip payTrip = line.trip();
         final Map<String, Object> trip = new LinkedHashMap<>();
         trip.put("tripId", payTrip.tripId());
         trip.put("title", payTrip.title());
@@ -89,15 +99,15 @@ public class PaymentsResource extends BaseResource {
     @Consumes({V1, MediaType.APPLICATION_JSON})
     @Produces({V1, MediaType.APPLICATION_JSON})
     public Response quote(final PaymentStart body) {
-        final org.paulsens.trip.model.Trip trip = findTrip(body == null ? null : body.tripId());
+        final Trip trip = findTrip(body == null ? null : body.tripId());
         if (trip == null) {
             return error(404, ApiErrors.NOT_FOUND, Text.get("feedback.shared.unknownTrip"));
         }
         if (bothAmountShapes(body)) {
             return error(400, ApiErrors.BAD_REQUEST, Text.get("api.payments.oneAmountShape"));
         }
-        final org.paulsens.trip.action.PaymentCommands commands = paymentCommands();
-        final org.paulsens.trip.action.PaymentCommands.Quote quote =
+        final PaymentCommands commands = paymentCommands();
+        final PaymentCommands.Quote quote =
                 commands.quoteTrips(trip, tripAmountsOf(body, trip.getId()), body.donation());
         final Map<String, Object> result = new LinkedHashMap<>();
         result.put("creditCents", quote.getCreditCents());
@@ -110,6 +120,65 @@ public class PaymentsResource extends BaseResource {
         result.put("processorLabel", quote.getProcessorLabel());
         // The page's sandbox toggle is gated by paymentsAdmin@org; a client has no other way to learn it.
         result.put("sandboxAllowed", commands.isSandboxAllowed(trip));
+        // Additive (2026-12): whether a payment moves real money, which words the dry-run switch.
+        result.put("processorLive", commands.processorLive(trip));
+        return ok(result);
+    }
+
+    /**
+     * The caller's OWN payments with organization {@code org} that are still in progress
+     * ({@code PaymentCommands.openPaymentsOf}, the Balance page's "Payments in progress"): a bank account to
+     * verify, a debit settling, a processor to hear from, or a payment held for an administrator. Deliberately no
+     * {@code personId}: a payment is its payer's, and a family manager's payment for a member is the manager's.
+     * A row opens its result through {@code complete}, so no page URL goes out.
+     */
+    @GET
+    @Path("open")
+    @Produces({V1, MediaType.APPLICATION_JSON})
+    public Response open(@QueryParam("org") final String orgId) {
+        if (orgId == null || orgId.isBlank()) {
+            return error(400, ApiErrors.BAD_REQUEST, Text.get("api.store.orgRequired"));
+        }
+        return ok(paymentCommands().openPaymentsOf(orgId.trim()).stream().map(PaymentsResource::openRow).toList());
+    }
+
+    private static Map<String, Object> openRow(final PaymentCommands.OpenPayment open) {
+        final Map<String, Object> row = new LinkedHashMap<>();
+        row.put("paymentId", open.paymentId());
+        row.put("tripId", open.tripId());
+        row.put("tripTitles", open.titles());
+        row.put("amountFormatted", open.amountFormatted());
+        row.put("startedAt", open.startedAt());
+        row.put("kind", open.kind());
+        row.put("severity", open.severity());
+        row.put("actionNeeded", open.actionNeeded());
+        row.put("sandbox", open.sandbox());
+        row.put("checkout", open.checkout());
+        return row;
+    }
+
+    /**
+     * Where a trip is paid ({@code PayPageCommands.destination}, the one decision both payment pages ask):
+     * {@code inApp} when the app's payment screen takes it, else {@code howToUrl}, the absolute "How to pay" page
+     * on the trip's owning organization's site (null while {@code inApp}).
+     */
+    @GET
+    @Path("destination")
+    @Produces({V1, MediaType.APPLICATION_JSON})
+    public Response destination(@QueryParam("tripId") final String tripId) {
+        final Trip trip = findTrip(tripId);
+        if (trip == null) {
+            return error(404, ApiErrors.NOT_FOUND, Text.get("feedback.shared.unknownTrip"));
+        }
+        final PayPageCommands payPage = new PayPageCommands(this::caller);
+        final boolean inApp = payPage.inApp(trip.getId());
+        final Map<String, Object> result = new LinkedHashMap<>();
+        result.put("tripId", trip.getId());
+        result.put("inApp", inApp);
+        // On the trip's owning organization's site, as every page URL the API hands out is: the apps call the API
+        // on the product host, where an organization's page is not served (docs/api-contract.md).
+        result.put("howToUrl", inApp ? null : SiteUrls.pageUrlForTrip(trip, payPage.howToUrl(trip.getId()),
+                LocalMode.isLocal(), this::absoluteUrl, new ConfigCommands()));
         return ok(result);
     }
 
@@ -126,7 +195,7 @@ public class PaymentsResource extends BaseResource {
         if (csrfMissing(csrf)) {
             return error(403, ApiErrors.CSRF, Text.get("api.shared.csrfMissing", CSRF_HEADER));
         }
-        final org.paulsens.trip.model.Trip trip = findTrip(body == null ? null : body.tripId());
+        final Trip trip = findTrip(body == null ? null : body.tripId());
         if (trip == null) {
             return error(404, ApiErrors.NOT_FOUND, Text.get("feedback.shared.unknownTrip"));
         }
@@ -137,7 +206,7 @@ public class PaymentsResource extends BaseResource {
         if (bothAmountShapes(body)) {
             return error(400, ApiErrors.BAD_REQUEST, Text.get("api.payments.oneAmountShape"));
         }
-        final org.paulsens.trip.action.PaymentCommands.Start start = paymentCommands().startTripsPayment(trip,
+        final PaymentCommands.Start start = paymentCommands().startTripsPayment(trip,
                 tripAmountsOf(body, trip.getId()), body.donation(), Boolean.TRUE.equals(body.sandbox()),
                 body.returnUrl());
         if (start == null) {
@@ -152,7 +221,7 @@ public class PaymentsResource extends BaseResource {
      * checkout): {@code approvalUrl} for a redirect processor, or {@code publishableKey} + {@code clientSecret}
      * for an inline one. The keys and their order are the wire contract the apps decode.
      */
-    static Map<String, Object> startBody(final org.paulsens.trip.action.PaymentCommands.Start start) {
+    static Map<String, Object> startBody(final PaymentCommands.Start start) {
         final Map<String, Object> result = new LinkedHashMap<>();
         result.put("paymentId", start.getPaymentId());
         result.put("approvalUrl", start.getApprovalUrl());
@@ -172,11 +241,31 @@ public class PaymentsResource extends BaseResource {
         if (csrfMissing(csrf)) {
             return error(403, ApiErrors.CSRF, Text.get("api.shared.csrfMissing", CSRF_HEADER));
         }
-        final org.paulsens.trip.action.PaymentCommands.Completion outcome =
+        final PaymentCommands.Completion outcome =
                 paymentCommands().completePayment(paymentId, body == null ? null : body.token());
         if ("notfound".equals(outcome.getStatus())) {
             return error(404, ApiErrors.NOT_FOUND, outcome.getMessage());
         }
+        return ok(resultBody(outcome, registeredBy(outcome)));
+    }
+
+    /** Whom a checkout payment's outcome registered, read fresh; empty for every other payment. */
+    private List<CheckoutCommands.ResultRow> registeredBy(final PaymentCommands.Completion outcome) {
+        return outcome.isCheckout()
+                ? new CheckoutCommands(this::caller).registeredBy(findTrip(outcome.getTripId()), outcome)
+                : List.of();
+    }
+
+    /**
+     * THE result body (docs/api-contract.md, "In-app checkout"): what {@code complete}, the describing cancel and
+     * the registration checkout's at-once completion (a free party, an offline record) all answer, so the apps
+     * read one shape. Every value is the {@code Completion}'s, the Java the payment and registration pages show.
+     * The payer's words, receipt and timeline go out only for an outcome that was described (the payer's own door):
+     * an offline record has none, and claiming {@code mailExpected: false} or an empty timeline there would be
+     * wrong. {@code registered} comes with a checkout's outcome only.
+     */
+    static Map<String, Object> resultBody(final PaymentCommands.Completion outcome,
+            final List<CheckoutCommands.ResultRow> registered) {
         final Map<String, Object> result = new LinkedHashMap<>();
         result.put("status", outcome.getStatus());
         result.put("message", outcome.getMessage());
@@ -184,6 +273,22 @@ public class PaymentsResource extends BaseResource {
         // Additive (2026-12-10): the payer's own words and what to do next, so an app can show what the web shows
         // without a new status (docs/api-contract.md).
         result.put("kind", outcome.getKind());
+        result.put("chipSeverity", outcome.getChipSeverity());
+        if (outcome.getPaymentId() != null) {
+            result.put("paymentId", outcome.getPaymentId());
+        }
+        if (outcome.getHeadline() != null) {
+            described(result, outcome);
+        }
+        if (outcome.isCheckout()) {
+            result.put("checkout", true);
+            result.put("registered", registered.stream().map(PaymentsResource::registeredRow).toList());
+        }
+        return result;
+    }
+
+    /** The described outcome's words, receipt and timeline ({@code PaymentResults.describe}). */
+    private static void described(final Map<String, Object> result, final PaymentCommands.Completion outcome) {
         result.put("headline", outcome.getHeadline());
         result.put("body", outcome.getBody());
         result.put("next", outcome.getNext());
@@ -199,7 +304,41 @@ public class PaymentsResource extends BaseResource {
             action.put("microdepositType", outcome.getMicrodepositType());
             result.put("action", action);
         }
-        return ok(result);
+        // Additive (2026-12): the receipt and the timeline the result page shows. Times are instants; the apps
+        // print them in the device's clock, so no words-in-a-zone field goes out.
+        result.put("tripId", outcome.getTripId());
+        result.put("amountFormatted", outcome.getAmountFormatted());
+        result.put("orgName", outcome.getOrgName());
+        result.put("tripTitles", outcome.getTripTitleList());
+        result.put("processorName", outcome.getProcessorName());
+        result.put("reference", outcome.getReference());
+        result.put("orgContactEmail", outcome.getOrgContactEmail());
+        result.put("recordedBefore", outcome.isRecordedBefore());
+        result.put("cancelRefused", outcome.getCancelRefused());
+        result.put("steps", outcome.getSteps().stream().map(PaymentsResource::stepRow).toList());
+    }
+
+    private static Map<String, Object> stepRow(final PaymentCommands.Step step) {
+        final Map<String, Object> row = new LinkedHashMap<>();
+        row.put("label", step.label());
+        row.put("detail", step.detail());
+        row.put("state", step.state());
+        row.put("at", step.at());
+        return row;
+    }
+
+    private static Map<String, Object> registeredRow(final CheckoutCommands.ResultRow person) {
+        final Map<String, Object> row = new LinkedHashMap<>();
+        row.put("personId", person.personId());
+        row.put("name", person.name());
+        row.put("registrationType", person.registrationType());
+        row.put("price", person.price());
+        row.put("statusCode", person.statusCode());
+        row.put("status", person.status());
+        // The page shows a blank cell; on the wire a ticket not minted yet is null.
+        row.put("ticketCode", person.ticketCode() == null || person.ticketCode().isBlank() ? null
+                : person.ticketCode());
+        return row;
     }
 
     /**
@@ -217,7 +356,7 @@ public class PaymentsResource extends BaseResource {
         if (csrfMissing(csrf)) {
             return error(403, ApiErrors.CSRF, Text.get("api.shared.csrfMissing", CSRF_HEADER));
         }
-        final org.paulsens.trip.action.PaymentCommands.Reprice outcome =
+        final PaymentCommands.Reprice outcome =
                 paymentCommands().selectMethod(paymentId, body == null ? null : body.type());
         if (outcome == null) {
             return error(404, ApiErrors.NOT_FOUND, Text.get("api.payments.unknownPayment"));
@@ -232,14 +371,28 @@ public class PaymentsResource extends BaseResource {
         return ok(result);
     }
 
-    /** Cancels a not-yet-captured payment. */
+    /**
+     * Cancels a not-yet-captured payment. With the opt-in body {@code {"describe": true}} (2026-12) it is the
+     * website's cancel return instead ({@code PaymentCommands.returnFromCancel}): the result body of
+     * {@code complete} plus {@code cancelled} and {@code state}, so a cancel the processor refused (a debit
+     * settling, the money already in) comes back as that payment's real result. Without that body the answer is
+     * exactly what it always was.
+     *
+     * <p>The body is read as raw text, with no {@code @Consumes}: the shipped apps post NO body (and the Android
+     * client may send an empty one under any content type), and a typed JSON entity could answer them 415 where
+     * this endpoint has always answered. Anything that is not a JSON object saying {@code describe: true} is the
+     * plain cancel.
+     */
     @POST
     @Path("{paymentId}/cancel")
     @Produces({V1, MediaType.APPLICATION_JSON})
     public Response cancel(@PathParam("paymentId") final String paymentId,
-            @HeaderParam(CSRF_HEADER) final String csrf) {
+            @HeaderParam(CSRF_HEADER) final String csrf, final String body) {
         if (csrfMissing(csrf)) {
             return error(403, ApiErrors.CSRF, Text.get("api.shared.csrfMissing", CSRF_HEADER));
+        }
+        if (wantsDescription(body)) {
+            return describedCancel(paymentId);
         }
         final boolean canceled = paymentCommands().cancelPayment(paymentId);
         final Map<String, Object> result = new LinkedHashMap<>();
@@ -249,8 +402,35 @@ public class PaymentsResource extends BaseResource {
         return ok(result);
     }
 
-    private org.paulsens.trip.action.PaymentCommands paymentCommands() {
-        return new org.paulsens.trip.action.PaymentCommands(this::caller);
+    /** The describing cancel: the cancel return's outcome as the result body, plus the cancel's two answers. */
+    private Response describedCancel(final String paymentId) {
+        final PaymentCommands commands = paymentCommands();
+        final PaymentCommands.Completion outcome = commands.returnFromCancel(paymentId);
+        if ("notfound".equals(outcome.getStatus())) {
+            // As complete answers it: nothing of the caller's is open under that id.
+            return error(404, ApiErrors.NOT_FOUND, Text.get("api.payments.unknownPayment"));
+        }
+        final Map<String, Object> result = resultBody(outcome, registeredBy(outcome));
+        result.put("cancelled", "cancelled".equals(outcome.getStatus()) && outcome.getCancelRefused() == null);
+        result.put("state", commands.stateOf(paymentId));
+        return ok(result);
+    }
+
+    /** Whether a cancel's raw body is the JSON object {@code {"describe": true}} (any other body: the plain cancel). */
+    static boolean wantsDescription(final String body) {
+        if (body == null || body.isBlank()) {
+            return false;
+        }
+        try {
+            final JsonNode describe = DAO.getInstance().getMapper().readTree(body).path("describe");
+            return describe.isBoolean() && describe.booleanValue();
+        } catch (final IOException ex) {
+            return false;
+        }
+    }
+
+    private PaymentCommands paymentCommands() {
+        return new PaymentCommands(this::caller);
     }
 
     /**

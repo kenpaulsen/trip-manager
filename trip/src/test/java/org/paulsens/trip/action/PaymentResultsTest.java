@@ -29,7 +29,8 @@ public class PaymentResultsTest {
     }
 
     private static PaymentResults.Facts facts(final boolean mail) {
-        return new PaymentResults.Facts("Center for Peace West", "Stripe", "2027 Jan: Guadalupe", mail, PACIFIC);
+        return new PaymentResults.Facts("Center for Peace West", "Stripe", List.of("2027 Jan: Guadalupe"), mail,
+                PACIFIC);
     }
 
     private static Completion describe(final Completion outcome, final Payment payment, final boolean mail) {
@@ -187,8 +188,10 @@ public class PaymentResultsTest {
         final Payment part = payment();
         part.setStatus(Payment.Status.RECORDED);
         part.setRefundedCents(4_113L);
+        part.setRecordedAt(LocalDateTime.of(2026, 12, 11, 5, 35));
         final Completion partly = describe(Completion.of("recorded", null), part, true);
         assertEquals(partly.getKind(), PaymentResults.REFUNDED);
+        assertEquals(partly.getPaidAt(), "2026-12-11T05:35:00Z", "a refund does not undo when it was paid");
         assertEquals(partly.getHeadline(), "Payment received, partly refunded");
         assertEquals(partly.getBody(), "$41.13 of the $1,041.13 you paid was refunded to you.");
         assertNull(partly.getNext());

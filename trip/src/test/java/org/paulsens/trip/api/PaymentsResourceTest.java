@@ -34,6 +34,7 @@ public class PaymentsResourceTest extends ResourceTestSupport {
 
     private static final String CSRF_OK = "1";
     private static final String RETURN_URL = "https://trip.example.org/pay/return";
+    private static final String DESCRIBE = "{\"describe\": true}";
 
     private PaymentsResource resource;
 
@@ -62,7 +63,8 @@ public class PaymentsResourceTest extends ResourceTestSupport {
     public void everyMutationRequiresTheCsrfHeader() {
         assertError(resource.start(null, body(FakeData.FAKE_TRIP_ID, "10", RETURN_URL)), 403, ApiErrors.CSRF);
         assertError(resource.complete("x", null, null), 403, ApiErrors.CSRF);
-        assertError(resource.cancel("x", null), 403, ApiErrors.CSRF);
+        assertError(resource.cancel("x", null, null), 403, ApiErrors.CSRF);
+        assertError(resource.cancel("x", null, DESCRIBE), 403, ApiErrors.CSRF);
         assertError(resource.method("x", null, new PaymentsResource.MethodRequest("card")), 403, ApiErrors.CSRF);
     }
 
@@ -228,7 +230,7 @@ public class PaymentsResourceTest extends ResourceTestSupport {
 
         // Canceling a RECORDED payment is a no-op false, and the answer says where the payment stands, so a
         // phone that asked to cancel learns it went through instead of waiting on it forever.
-        final Response notCanceled = resource.cancel(paymentId, CSRF_OK);
+        final Response notCanceled = resource.cancel(paymentId, CSRF_OK, null);
         assertOk(notCanceled);
         @SuppressWarnings("unchecked")
         final Map<String, Object> cancelBody = (Map<String, Object>) notCanceled.getEntity();
@@ -239,7 +241,8 @@ public class PaymentsResourceTest extends ResourceTestSupport {
         // The caller is memoized per request/resource; a new identity means a new resource instance.
         final PaymentsResource stranger = resource(new PaymentsResource());
         @SuppressWarnings("unchecked")
-        final Map<String, Object> strangerBody = (Map<String, Object>) stranger.cancel(paymentId, CSRF_OK).getEntity();
+        final Map<String, Object> strangerBody = (Map<String, Object>) stranger.cancel(paymentId, CSRF_OK, null)
+                .getEntity();
         Assert.assertEquals(strangerBody.get("cancelled"), Boolean.FALSE);
         Assert.assertNull(strangerBody.get("state"));
         assertError(stranger.complete(paymentId, CSRF_OK, null), 404, ApiErrors.NOT_FOUND);
@@ -272,6 +275,7 @@ public class PaymentsResourceTest extends ResourceTestSupport {
         @SuppressWarnings("unchecked")
         final Map<String, Object> quote = (Map<String, Object>) quoted.getEntity();
         Assert.assertEquals(quote.get("processorLabel"), "Test Processor", "the apps' footer names the processor");
+        Assert.assertEquals(quote.get("processorLive"), false, "the seeded fake is in SANDBOX mode");
     }
 
     /**
@@ -361,5 +365,353 @@ public class PaymentsResourceTest extends ResourceTestSupport {
                 new PaymentsResource.PaymentStart(FakeData.FAKE_TRIP_ID, Map.of("anyone", "1"), null, null, null, null))
                 .getEntity();
         Assert.assertEquals(adminQuote.get("sandboxAllowed"), true);
+    }
+
+    // ------------------------------------------------------------------ in-app checkout (2026-12)
+
+    /** The result body: the receipt, the chip, the timeline and where questions go, from the Completion. */
+    @Test
+    public void completeAnswersTheReceiptAndTheTimeline() throws IOException {
+        final org.paulsens.trip.model.Organization cfpw = DAO.getInstance().getOrganization(
+                org.paulsens.trip.model.Organization.Id.from(FakeData.CFPW_ORG_ID),
+                org.paulsens.trip.cache.Cached.NO).orElseThrow();
+        final String before = cfpw.getContactEmail();
+        cfpw.setContactEmail("office@cfpw.example.org");
+        Assert.assertTrue(DAO.getInstance().saveOrganization(cfpw));
+        try {
+            final Person payer = savedPerson();
+            signedInAs(payer.getId());
+            final String paymentId = startedInline("40");
+            final Map<String, Object> outcome = entity(resource.complete(paymentId, CSRF_OK,
+                    new PaymentsResource.CompleteRequest(null)));
+            Assert.assertEquals(outcome.get("status"), "recorded");
+            Assert.assertEquals(outcome.get("kind"), "received");
+            Assert.assertEquals(outcome.get("chipSeverity"), "success");
+            Assert.assertTrue(outcome.get("headline") instanceof String headline && !headline.isBlank(),
+                    "the recorded case is described: " + outcome);
+            Assert.assertNull(outcome.get("action"), "only a bank account to verify has an action");
+            Assert.assertEquals(outcome.get("paymentId"), paymentId);
+            Assert.assertEquals(outcome.get("tripId"), FakeData.FAKE2_TRIP_ID);
+            Assert.assertTrue(String.valueOf(outcome.get("amountFormatted")).startsWith("$"), outcome.toString());
+            Assert.assertEquals(outcome.get("orgName"), "CFPW");
+            Assert.assertEquals(outcome.get("tripTitles"), List.of(DAO.getInstance().getTrip(FakeData.FAKE2_TRIP_ID,
+                    org.paulsens.trip.cache.Cached.NO).orElseThrow().getTitle()), "one entry per trip");
+            Assert.assertEquals(outcome.get("processorName"), "Test Processor");
+            Assert.assertEquals(outcome.get("orgContactEmail"), "office@cfpw.example.org");
+            Assert.assertEquals(outcome.get("recordedBefore"), false, "this call recorded it");
+            Assert.assertNull(outcome.get("cancelRefused"));
+            Assert.assertNull(outcome.get("checkout"), "not a registration checkout");
+            Assert.assertNull(outcome.get("registered"));
+            Assert.assertFalse(outcome.containsKey("startedText"), "the apps format times themselves");
+            @SuppressWarnings("unchecked")
+            final List<Map<String, Object>> steps = (List<Map<String, Object>>) outcome.get("steps");
+            Assert.assertFalse(steps.isEmpty());
+            Assert.assertTrue(steps.stream().allMatch(step -> "done".equals(step.get("state"))), steps.toString());
+            Assert.assertTrue(steps.stream().allMatch(step -> step.get("label") != null), steps.toString());
+            Assert.assertTrue(steps.stream().anyMatch(step -> String.valueOf(step.get("at")).endsWith("Z")),
+                    "a step that names a moment carries it as an instant: " + steps);
+            Assert.assertEquals(steps.get(0).keySet(), java.util.Set.of("label", "detail", "state", "at"));
+
+            Assert.assertEquals(entity(resource.complete(paymentId, CSRF_OK, null)).get("recordedBefore"), true,
+                    "a second visit: the receipt went out the first time");
+        } finally {
+            cfpw.setContactEmail(before);
+            Assert.assertTrue(DAO.getInstance().saveOrganization(cfpw));
+        }
+        // An organization with no contact address answers null, never a blank.
+        final Person other = savedPerson();
+        signedInAs(other.getId());
+        final PaymentsResource fresh = resource(new PaymentsResource());
+        resource = fresh;
+        final String paymentId = startedInline("41");
+        Assert.assertNull(entity(fresh.complete(paymentId, CSRF_OK, null)).get("orgContactEmail"));
+    }
+
+    /**
+     * A registration checkout's payment says so and lists whom it registered, with each one's status code and
+     * ticket; before it is paid nobody is registered yet.
+     */
+    @Test
+    public void aCheckoutsResultListsWhomItRegistered() throws IOException {
+        final Person payer = checkoutMember();
+        signedInAs(payer.getId());
+        final Trip trip = pricedTrip();
+        final String paymentId = startedCheckout(trip, payer);
+
+        // Before it is paid: the result is the checkout's, and nobody is registered yet.
+        final org.paulsens.trip.action.PaymentCommands waiting = new org.paulsens.trip.action.PaymentCommands(
+                () -> callerOf(payer));
+        Assert.assertTrue(waiting.fakeMarkAsync(DAO.getInstance().getPayment(paymentId).orElseThrow().getOrderRef()));
+        final Map<String, Object> settling = entity(resource.complete(paymentId, CSRF_OK, null));
+        Assert.assertEquals(settling.get("kind"), "settling");
+        Assert.assertEquals(settling.get("chipSeverity"), "info");
+        Assert.assertEquals(settling.get("checkout"), true);
+        Assert.assertEquals(settling.get("registered"), List.of(), "nobody is registered until it is recorded");
+
+        Assert.assertEquals(waiting.fakeSettle(DAO.getInstance().getPayment(paymentId).orElseThrow().getOrderRef())
+                .getStatus(), "recorded");
+        final Map<String, Object> received = entity(resource(new PaymentsResource()).complete(paymentId, CSRF_OK,
+                null));
+        Assert.assertEquals(received.get("kind"), "received");
+        Assert.assertEquals(received.get("checkout"), true);
+        @SuppressWarnings("unchecked")
+        final List<Map<String, Object>> registered = (List<Map<String, Object>>) received.get("registered");
+        Assert.assertEquals(registered.size(), 1, received.toString());
+        final Map<String, Object> row = registered.get(0);
+        Assert.assertEquals(row.get("personId"), payer.getId().getValue());
+        Assert.assertEquals(row.get("registrationType"), "Full weekend");
+        Assert.assertEquals(row.get("price"), "$150.00");
+        Assert.assertEquals(row.get("statusCode"), "CONFIRMED");
+        Assert.assertEquals(row.get("status"), org.paulsens.trip.model.Registration.Status.CONFIRMED.getLabel());
+        Assert.assertNotNull(row.get("ticketCode"), "a confirmed registration has its ticket");
+        Assert.assertEquals(row.keySet(), java.util.Set.of("personId", "name", "registrationType", "price",
+                "statusCode", "status", "ticketCode"));
+    }
+
+    /**
+     * {@code /method} on a checkout's payment (a deposit included) and for every wallet type: everything but a
+     * bank debit is priced as a card. Priced for a bank first each time, so "back to the card total" is proven.
+     */
+    @Test
+    public void pickingAMethodOnACheckoutPricesEveryWalletAsACard() throws IOException {
+        final Person payer = checkoutMember();
+        signedInAs(payer.getId());
+        for (final Long deposit : java.util.Arrays.asList(null, 4000L)) {
+            final String paymentId = startedCheckout(pricedTrip(deposit), payer);
+            final long cardTotal = DAO.getInstance().getPayment(paymentId).orElseThrow().getTotalChargedCents();
+            for (final String type : java.util.Arrays.asList("apple_pay", "google_pay", "link", "unknown", null)) {
+                final Map<String, Object> bank = entity(resource.method(paymentId, CSRF_OK,
+                        new PaymentsResource.MethodRequest("us_bank_account")));
+                Assert.assertEquals(bank.get("pricedFor"), "us_bank_account", "deposit " + deposit);
+                Assert.assertTrue((Long) bank.get("totalCents") < cardTotal, "a bank debit costs less: " + bank);
+                final Map<String, Object> card = entity(resource.method(paymentId, CSRF_OK,
+                        new PaymentsResource.MethodRequest(type)));
+                Assert.assertEquals(card.get("changed"), true, type + " re-prices back");
+                Assert.assertEquals(card.get("totalCents"), cardTotal, type + " is priced as a card");
+                Assert.assertNull(card.get("pricedFor"), type);
+            }
+        }
+    }
+
+    /**
+     * The payments in progress: the caller's own, with this organization, never a form walked away from;
+     * a sandbox one is marked. No organization is a 400.
+     */
+    @Test
+    public void theOpenListIsTheCallersOwnPaymentsInProgress() {
+        final Person payer = savedPerson();
+        signedInAsSiteAdmin(payer.getId());
+        resource = resource(new PaymentsResource());
+        final org.paulsens.trip.action.PaymentCommands fake = new org.paulsens.trip.action.PaymentCommands(
+                () -> callerOf(payer));
+        final String walkedAway = startedInline("50");
+        final String verifying = startedInline("51");
+        Assert.assertTrue(fake.fakeMarkVerify(orderRefOf(verifying)));
+        final Map<String, Object> toVerify = entity(resource.complete(verifying, CSRF_OK, null));
+        Assert.assertEquals(toVerify.get("status"), "pending", toVerify.toString());
+        Assert.assertEquals(toVerify.get("kind"), "verifyBank");
+        Assert.assertNotNull(toVerify.get("headline"), "a described outcome");
+        @SuppressWarnings("unchecked")
+        final Map<String, Object> action = (Map<String, Object>) toVerify.get("action");
+        Assert.assertEquals(action.get("type"), "verify_bank_account", "the apps' verify flow keys on it");
+        Assert.assertTrue(String.valueOf(action.get("url")).endsWith(orderRefOf(verifying)), action.toString());
+        Assert.assertEquals(action.get("depositsBy"),
+                java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(2).toString(), "an ISO date, not an object");
+        Assert.assertEquals(action.get("microdepositType"), "descriptor_code");
+        final Map<String, Object> sandboxStart = entity(resource.start(CSRF_OK, new PaymentsResource.PaymentStart(
+                FakeData.FAKE2_TRIP_ID, Map.of(payer.getId().getValue(), "52"), null, true, RETURN_URL, null)));
+        final String sandbox = (String) sandboxStart.get("paymentId");
+        Assert.assertTrue(fake.fakeMarkAsync(orderRefOf(sandbox)));
+        assertOk(resource.complete(sandbox, CSRF_OK, null));
+
+        final Response listed = resource.open(FakeData.CFPW_ORG_ID);
+        assertOk(listed);
+        @SuppressWarnings("unchecked")
+        final List<Map<String, Object>> rows = (List<Map<String, Object>>) listed.getEntity();
+        Assert.assertEquals(rows.stream().map(row -> row.get("paymentId")).toList(), List.of(sandbox, verifying),
+                "newest first; the form walked away from is not listed");
+        Assert.assertFalse(rows.stream().anyMatch(row -> walkedAway.equals(row.get("paymentId"))));
+        final Map<String, Object> verify = rows.get(1);
+        Assert.assertEquals(verify.get("kind"), "verifyBank");
+        Assert.assertEquals(verify.get("severity"), "warning");
+        Assert.assertEquals(verify.get("actionNeeded"), true);
+        Assert.assertEquals(verify.get("sandbox"), false);
+        Assert.assertEquals(verify.get("checkout"), false);
+        Assert.assertEquals(verify.get("tripId"), FakeData.FAKE2_TRIP_ID);
+        Assert.assertEquals(((List<?>) verify.get("tripTitles")).size(), 1);
+        Assert.assertTrue(String.valueOf(verify.get("startedAt")).endsWith("Z"));
+        Assert.assertTrue(String.valueOf(verify.get("amountFormatted")).startsWith("$"));
+        Assert.assertFalse(verify.containsKey("url"), "a row opens through complete; no page URL goes out");
+        Assert.assertEquals(rows.get(0).get("kind"), "settling");
+        Assert.assertEquals(rows.get(0).get("sandbox"), true, "a payments admin's rehearsal is marked");
+        Assert.assertEquals(rows.get(0).get("actionNeeded"), false);
+
+        @SuppressWarnings("unchecked")
+        final List<Object> otherOrg = (List<Object>) resource.open(FakeData.ACME_ORG_ID).getEntity();
+        Assert.assertTrue(otherOrg.isEmpty(), "another organization's list");
+        assertError(resource.open(null), 400, ApiErrors.BAD_REQUEST);
+        assertError(resource.open(" "), 400, ApiErrors.BAD_REQUEST);
+
+        signedInAs(savedPerson().getId());
+        @SuppressWarnings("unchecked")
+        final List<Object> stranger = (List<Object>) resource(new PaymentsResource()).open(FakeData.CFPW_ORG_ID)
+                .getEntity();
+        Assert.assertTrue(stranger.isEmpty(), "only the caller's own payments");
+    }
+
+    /**
+     * The describing cancel: a settling debit cannot be canceled, and the answer is its real result with the
+     * reason, then the payment shows in progress. Without the body the answer is the old two keys.
+     */
+    @Test
+    public void aDescribingCancelAnswersTheRealResult() {
+        final Person payer = savedPerson();
+        signedInAs(payer.getId());
+        final String settling = startedInline("60");
+        Assert.assertTrue(new org.paulsens.trip.action.PaymentCommands(() -> callerOf(payer))
+                .fakeMarkAsync(orderRefOf(settling)));
+
+        final Map<String, Object> refused = entity(resource.cancel(settling, CSRF_OK, DESCRIBE));
+        Assert.assertEquals(refused.get("cancelled"), false);
+        Assert.assertEquals(refused.get("state"), "CREATED");
+        Assert.assertEquals(refused.get("kind"), "settling");
+        Assert.assertEquals(refused.get("status"), "pending");
+        Assert.assertNotNull(refused.get("cancelRefused"), "the reason is on the result itself");
+        Assert.assertNotNull(refused.get("headline"));
+        Assert.assertEquals(refused.get("paymentId"), settling);
+        @SuppressWarnings("unchecked")
+        final List<Map<String, Object>> open = (List<Map<String, Object>>) resource.open(FakeData.CFPW_ORG_ID)
+                .getEntity();
+        Assert.assertTrue(open.stream().anyMatch(row -> settling.equals(row.get("paymentId"))
+                && "settling".equals(row.get("kind"))), open.toString());
+
+        final String walkAway = startedInline("61");
+        final Map<String, Object> canceled = entity(resource.cancel(walkAway, CSRF_OK, DESCRIBE));
+        Assert.assertEquals(canceled.get("cancelled"), true);
+        Assert.assertEquals(canceled.get("state"), "CANCELLED");
+        Assert.assertEquals(canceled.get("kind"), "canceled");
+        Assert.assertEquals(canceled.get("chipSeverity"), "");
+        Assert.assertNull(canceled.get("cancelRefused"));
+        Assert.assertEquals(entity(resource.cancel(walkAway, CSRF_OK, DESCRIBE)).get("cancelled"), true,
+                "a replayed describing cancel reads canceled");
+        assertError(resource.cancel("no-such-payment", CSRF_OK, DESCRIBE), 404, ApiErrors.NOT_FOUND);
+
+        // Without the opt-in body (none, blank, false, not JSON, not an object): the plain cancel, unchanged.
+        for (final String plain : java.util.Arrays.asList(null, "", "  ", "{}", "{\"describe\": false}",
+                "{\"describe\": \"true\"}", "not json", "[true]")) {
+            final String paymentId = startedInline("62");
+            final Map<String, Object> answer = entity(resource.cancel(paymentId, CSRF_OK, plain));
+            Assert.assertEquals(answer.keySet(), java.util.Set.of("cancelled", "state"), String.valueOf(plain));
+            Assert.assertEquals(answer.get("cancelled"), true);
+        }
+    }
+
+    /** Where a trip is paid: in the app, or the How to pay page as an absolute address; unknown trips 404. */
+    @Test
+    public void theDestinationSaysWhereATripIsPaid() throws IOException {
+        signedInAs(savedPerson().getId());
+        Mockito.when(request.getScheme()).thenReturn("https");
+        Mockito.when(request.getServerName()).thenReturn("api.example.org");
+        Mockito.when(request.getServerPort()).thenReturn(443);
+        final Map<String, Object> inApp = entity(resource.destination(FakeData.FAKE_TRIP_ID));
+        Assert.assertEquals(inApp.get("tripId"), FakeData.FAKE_TRIP_ID);
+        Assert.assertEquals(inApp.get("inApp"), true);
+        Assert.assertNull(inApp.get("howToUrl"));
+
+        final org.paulsens.trip.model.Organization unpaid = new org.paulsens.trip.model.Organization();
+        unpaid.setName("No processor " + RandomData.genAlpha(6));
+        Assert.assertTrue(DAO.getInstance().saveOrganization(unpaid));
+        final Trip trip = Trip.builder().id(UUID.randomUUID().toString()).title("How to " + RandomData.genAlpha(5))
+                .orgId(unpaid.getId().getValue()).build();
+        Assert.assertTrue(DAO.getInstance().saveTrip(trip));
+        final Map<String, Object> howTo = entity(resource.destination(trip.getId()));
+        Assert.assertEquals(howTo.get("inApp"), false);
+        Assert.assertEquals(howTo.get("howToUrl"), "https://api.example.org/trip/pay.jsf?trip=" + trip.getId(),
+                "absolute; in local mode on the request's host");
+        assertError(resource.destination("no-such-trip"), 404, ApiErrors.NOT_FOUND);
+        assertError(resource.destination(null), 404, ApiErrors.NOT_FOUND);
+
+        // Deployed: on the trip's owning organization's own site, never the API's host.
+        final String slug = "howto" + RandomData.genAlpha(8).toLowerCase(java.util.Locale.ROOT);
+        unpaid.setSlug(slug);
+        Assert.assertTrue(DAO.getInstance().saveOrganization(unpaid));
+        Assert.assertEquals(org.paulsens.trip.site.SiteUrls.pageUrlForTrip(trip, "/trip/pay.jsf?trip=" + trip.getId(),
+                false, path -> "https://api.example.org" + path, new ConfigCommands()),
+                "https://" + slug + ".unitetrip.com/trip/pay.jsf?trip=" + trip.getId());
+    }
+
+    /** The body as a map. */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> entity(final Response response) {
+        Assert.assertEquals(response.getStatus(), 200, String.valueOf(response.getEntity()));
+        return (Map<String, Object>) response.getEntity();
+    }
+
+    /** A payment of the signed-in caller's on the inline (Stripe-shaped) Summer Demo trip. */
+    private String startedInline(final String amount) {
+        final Map<String, Object> started = entity(resource.start(CSRF_OK,
+                body(FakeData.FAKE2_TRIP_ID, amount, RETURN_URL)));
+        return (String) started.get("paymentId");
+    }
+
+    private static String orderRefOf(final String paymentId) {
+        return DAO.getInstance().getPayment(paymentId).orElseThrow().getOrderRef();
+    }
+
+    /** A plain (not site admin) caller for {@code person}, for the fake processor's hooks and a checkout start. */
+    private static org.paulsens.trip.action.Caller callerOf(final Person person) {
+        return new org.paulsens.trip.action.Caller(person.getId(), false,
+                new org.paulsens.trip.audit.AuditActor(person.getEmail(), person.getId().getValue()),
+                new org.paulsens.trip.action.PrivilegeCommands());
+    }
+
+    /** A CFPW member with a birthdate (a checkout prices by age). */
+    private static Person checkoutMember() throws IOException {
+        final Person person = Person.builder().first("Co" + RandomData.genAlpha(5)).last(RandomData.genAlpha(7))
+                .email("co." + RandomData.genAlpha(10) + "@example.com")
+                .birthdate(java.time.LocalDate.of(1980, 1, 1)).build();
+        Assert.assertTrue(DAO.getInstance().savePerson(person));
+        new org.paulsens.trip.action.OrgCommands(() -> new org.paulsens.trip.action.Caller(person.getId(), true,
+                org.paulsens.trip.audit.AuditActor.system(), new org.paulsens.trip.action.PrivilegeCommands()))
+                .addMember(FakeData.CFPW_ORG_ID, person.getId());
+        return person;
+    }
+
+    private static Trip pricedTrip() throws IOException {
+        return pricedTrip(null);
+    }
+
+    /** A priced-checkout trip paid through the inline fake: one admission question, auto-confirmed. */
+    private static Trip pricedTrip(final Long depositCents) throws IOException {
+        final org.paulsens.trip.model.RegistrationOption admission = new org.paulsens.trip.model.RegistrationOption(
+                1, "Admission", "", true, org.paulsens.trip.model.RegistrationOption.QuestionType.CHOICE, true,
+                List.of(new org.paulsens.trip.model.OptionChoice("full", "Full weekend", 15000L, null, null, null,
+                        null)));
+        final org.paulsens.trip.model.CheckoutConfig policy = new org.paulsens.trip.model.CheckoutConfig(Boolean.TRUE,
+                Boolean.TRUE, null, null, List.of(), List.of(), depositCents, null);
+        final Trip trip = Trip.builder().title("Checkout " + RandomData.genAlpha(6))
+                .kind(org.paulsens.trip.model.TripKind.CONFERENCE).orgId(FakeData.CFPW_ORG_ID)
+                .startDate(LocalDateTime.now().plusDays(40)).endDate(LocalDateTime.now().plusDays(42))
+                .regOptions(List.of(admission)).checkout(policy).build();
+        trip.setChatEnabled(false);
+        trip.getPaymentConfig().setProcessorConfigId(FakeData.CFPW_INLINE_PROCESSOR_ID);
+        Assert.assertTrue(DAO.getInstance().saveTrip(trip));
+        return trip;
+    }
+
+    /** Starts {@code person}'s own checkout on {@code trip} (Full weekend), as the registration page does. */
+    private static String startedCheckout(final Trip trip, final Person person) {
+        final org.paulsens.trip.model.RegistrationDraft draft = new org.paulsens.trip.model.RegistrationDraft();
+        final String pid = person.getId().getValue();
+        draft.getSel().put(pid, Boolean.TRUE);
+        final org.paulsens.trip.model.Registration reg = new org.paulsens.trip.model.Registration("draft",
+                person.getId());
+        reg.getOptions().put("1", "full");
+        draft.getRegs().put(pid, reg);
+        final org.paulsens.trip.action.CheckoutCommands.Started started =
+                new org.paulsens.trip.action.CheckoutCommands(() -> callerOf(person)).start(trip, draft,
+                        List.of(person), null, false, "http://localhost/trip/joinTrip.jsf");
+        Assert.assertNotNull(started, "the checkout starts");
+        return started.start().getPaymentId();
     }
 }

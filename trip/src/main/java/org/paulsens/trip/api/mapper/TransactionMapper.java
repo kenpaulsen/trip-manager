@@ -29,5 +29,7 @@ public interface TransactionMapper {
     @Mapping(target = "tripTitle", ignore = true)
     @Mapping(target = "tripStartDate", ignore = true)
     @Mapping(target = "tripEndDate", ignore = true)
+    @Mapping(target = "paymentId", ignore = true)
+    @Mapping(target = "paymentCheckout", ignore = true)
     TransactionDto toDto(Transaction tx);
 }

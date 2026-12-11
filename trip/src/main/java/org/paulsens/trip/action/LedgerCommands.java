@@ -631,6 +631,18 @@ public class LedgerCommands {
     }
 
     /**
+     * The cards the Balance page draws for one organization: {@link #statement} plus the empty card of each trip of
+     * it a subject is on that has not ended, and of {@code pinnedTripId} even when it has ({@link #withOpenTrips}).
+     * Unlike {@link #overview}, the organization asked for is never replaced by the subjects' default one: the apps
+     * ask for the organization whose trip they show, so a substitute would draw another organization's cards.
+     */
+    public Statement balanceCards(final Collection<Person.Id> subjects, final String orgId,
+            final String pinnedTripId) {
+        final Snapshot snap = snapshot(subjects);
+        return withOpenTrips(snap, statementOf(snap, orgId), pinnedTripId);
+    }
+
+    /**
      * The whole Balance page in one call: see {@link Overview}. {@code requestedOrgId} is the page's
      * {@code ?org=}; one the viewer cannot reach here (or blank) falls back to {@link #defaultOrg}.
      */

@@ -72,8 +72,16 @@ public final class PaymentResults {
      * What a payment page needs to know beyond the payment: the organization paid, the processor as people read it,
      * the trip or trips paid for, whether the payment's mail really goes out, and the zone for the time in words.
      */
-    public record Facts(String orgName, String processorName, String tripTitles, boolean mailExpected,
+    public record Facts(String orgName, String processorName, List<String> titles, boolean mailExpected,
             ZoneId zone) {
+        public Facts {
+            titles = titles == null ? List.of() : List.copyOf(titles);
+        }
+
+        /** The trips as the page and the receipt print them, in one line. */
+        public String tripTitles() {
+            return String.join(", ", titles);
+        }
     }
 
     /**
@@ -131,7 +139,7 @@ public final class PaymentResults {
         final ZonedDateTime paid = paidAt(outcome, payment);
         final String paidText = paid == null ? "" : inWords(paid, facts.zone(), locale);
         outcome.facts(started == null ? null : started.toInstant().toString(), startedText,
-                MoneyMath.formatCents(payment.getTotalChargedCents()), facts.orgName(), facts.tripTitles(),
+                MoneyMath.formatCents(payment.getTotalChargedCents()), facts.orgName(), facts.titles(),
                 facts.processorName(), facts.mailExpected());
         outcome.paid(paid == null ? null : paid.toInstant().toString(), paidText);
         final Words words = words(outcome, payment, facts, locale);

@@ -659,6 +659,10 @@ public class RegistrationsResourceTest extends ResourceTestSupport {
         Assert.assertEquals(body.get("balanceCents"), 0L, "no deposit: nothing left to pay");
         Assert.assertNull(body.get("depositCents"));
         Assert.assertEquals(body.get("ready"), Boolean.TRUE);
+        // What POST /payments/quote tells the payment screen (2026-12): an org-less trip takes no payments.
+        Assert.assertEquals(body.get("sandboxAllowed"), Boolean.FALSE);
+        Assert.assertEquals(body.get("processorLabel"), "");
+        Assert.assertEquals(body.get("processorLive"), Boolean.FALSE);
 
         final ArgumentCaptor<org.paulsens.trip.model.RegistrationDraft> draft =
                 ArgumentCaptor.forClass(org.paulsens.trip.model.RegistrationDraft.class);
@@ -674,6 +678,38 @@ public class RegistrationsResourceTest extends ResourceTestSupport {
                 org.paulsens.trip.model.RegistrationDraft.attestKey(me, "hotel")), Boolean.TRUE);
         Assert.assertEquals(draft.getValue().getDigest().get(me), Boolean.FALSE);
         Assert.assertEquals(people.getValue().get(0).getId(), ME);
+    }
+
+    /**
+     * On a trip that takes payments (CFPW's seeded fake, in SANDBOX mode) the quote names the processor for the
+     * checkout screen's footer, says no real money moves, and offers the sandbox switch to a payments admin only.
+     */
+    @Test
+    public void aQuoteOnATripThatTakesPaymentsNamesItsProcessor() {
+        org.paulsens.trip.dynamo.FakeData.addFakeData();
+        final String tripId = org.paulsens.trip.dynamo.FakeData.FAKE2_TRIP_ID;
+        final Trip paid = org.paulsens.trip.dynamo.DAO.getInstance()
+                .getTrip(tripId, org.paulsens.trip.cache.Cached.YES).orElseThrow();
+        Mockito.when(trips.getTrip(tripId)).thenReturn(paid);
+        signedInAs(ME);
+        final RegistrationsResource party = checkoutResource();
+        Mockito.when(checkout.quote(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any()))
+                .thenReturn(quoteOf(15000L));
+
+        final Map<?, ?> traveler = (Map<?, ?>) party.quoteCheckout(tripId,
+                checkoutOf(null, null, buyer(ME, null, null, null, null))).getEntity();
+        Assert.assertEquals(traveler.get("processorLabel"), "Test Processor", "the footer names the processor");
+        Assert.assertEquals(traveler.get("processorLive"), Boolean.FALSE, "the seeded fake is in SANDBOX mode");
+        Assert.assertEquals(traveler.get("sandboxAllowed"), Boolean.FALSE, "a traveler is no payments admin");
+
+        signedInAsSiteAdmin(ME);
+        final RegistrationsResource asAdmin = checkoutResource();
+        Mockito.when(checkout.quote(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any()))
+                .thenReturn(quoteOf(15000L));
+        final Map<?, ?> admin = (Map<?, ?>) asAdmin.quoteCheckout(tripId,
+                checkoutOf(null, null, buyer(ME, null, null, null, null))).getEntity();
+        Assert.assertEquals(admin.get("sandboxAllowed"), Boolean.TRUE, "a site admin is a payments admin");
+        Assert.assertEquals(admin.get("processorLabel"), "Test Processor");
     }
 
     @Test
@@ -724,11 +760,34 @@ public class RegistrationsResourceTest extends ResourceTestSupport {
         final org.paulsens.trip.action.PaymentCommands.Completion done =
                 Mockito.mock(org.paulsens.trip.action.PaymentCommands.Completion.class);
         Mockito.when(done.getStatus()).thenReturn("recorded");
+        Mockito.when(done.getKind()).thenReturn("received");
+        Mockito.when(done.getChipSeverity()).thenReturn("success");
+        Mockito.when(done.getPaymentId()).thenReturn("pay-free");
+        Mockito.when(done.isCheckout()).thenReturn(true);
+        Mockito.when(checkout.registeredBy(ArgumentMatchers.any(), ArgumentMatchers.same(done))).thenReturn(List.of(
+                new org.paulsens.trip.action.CheckoutCommands.ResultRow(ME.getValue(), "Ann", "Full weekend",
+                        "$0.00", "Confirmed", "", "CONFIRMED")));
         Mockito.when(checkout.start(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
                 ArgumentMatchers.any(), ArgumentMatchers.anyBoolean(), ArgumentMatchers.any()))
                 .thenReturn(new org.paulsens.trip.action.CheckoutCommands.Started(null, done));
-        Assert.assertEquals(((Map<?, ?>) party.startCheckout(TRIP_ID, CSRF_OK, body).getEntity()).get("status"),
-                "recorded", "a free party is registered at once");
+        final Map<?, ?> free = (Map<?, ?>) party.startCheckout(TRIP_ID, CSRF_OK, body).getEntity();
+        Assert.assertEquals(free.get("status"), "recorded", "a free party is registered at once");
+        Assert.assertEquals(free.get("kind"), "received", "the payments API's result body (2026-12)");
+        Assert.assertEquals(free.get("chipSeverity"), "success");
+        Assert.assertEquals(free.get("paymentId"), "pay-free");
+        Assert.assertEquals(free.get("checkout"), true);
+        final Map<?, ?> row = (Map<?, ?>) ((List<?>) free.get("registered")).get(0);
+        Assert.assertEquals(row.get("personId"), ME.getValue());
+        Assert.assertEquals(row.get("name"), "Ann");
+        Assert.assertEquals(row.get("registrationType"), "Full weekend");
+        Assert.assertEquals(row.get("price"), "$0.00");
+        Assert.assertEquals(row.get("statusCode"), "CONFIRMED");
+        Assert.assertEquals(row.get("status"), "Confirmed");
+        Assert.assertTrue(row.containsKey("ticketCode"));
+        Assert.assertNull(row.get("ticketCode"), "a ticket not minted yet is null on the wire");
+        Assert.assertFalse(free.containsKey("headline"), "an at-once completion has no payer's words");
+        Assert.assertFalse(free.containsKey("steps"));
+        Assert.assertFalse(free.containsKey("mailExpected"), "never claims mail will not go out");
 
         Mockito.when(checkout.start(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
                 ArgumentMatchers.any(), ArgumentMatchers.anyBoolean(), ArgumentMatchers.any())).thenReturn(null);

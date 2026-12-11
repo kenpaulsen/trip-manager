@@ -30,8 +30,9 @@ import org.paulsens.trip.util.Util;
  *       {@code --prefer <id>=live} (the primary's value wins, the keys travelers pay with today) or
  *       {@code =test} (the test set is kept).</li>
  *   <li>{@code cleanup}, AFTER the deploy, clears the primary fields it settled: a field is cleared only when its
- *       value is still the one the plan fingerprinted, and the test set holds the same value or the config was
- *       named {@code =test}. A live Stripe key is never touched (an admin may have pasted one since).</li>
+ *       value is still the one the plan fingerprinted, and the test set holds the same value or (the config
+ *       named {@code =test}) a value of its own. A live Stripe key is never touched (an admin may have pasted one
+ *       since).</li>
  * </ol>
  *
  * <p>LIVE-mode configs are never touched, and neither is a Stripe config whose primary set already holds live keys.
@@ -119,6 +120,12 @@ public final class ProcessorKeySetsMigration {
         final Map<String, String> prints = new LinkedHashMap<>();
         FIELDS.forEach(field -> prints.put(field, fingerprint(values.get(field))));
         entry.put("fingerprints", prints);
+        // The public ids themselves (not secrets): cleanup empties the primary one in the config row, and a rollback
+        // to a build that still reads it for Sandbox-mode travelers needs it put back from here.
+        final Map<String, String> publicIds = new LinkedHashMap<>();
+        publicIds.put("live.clientId", values.get("live.clientId"));
+        publicIds.put("test.clientId", values.get("test.clientId"));
+        entry.put("publicIds", publicIds);
         return entry;
     }
 
@@ -237,7 +244,8 @@ public final class ProcessorKeySetsMigration {
 
     /**
      * Clears the primary fields apply settled, on SANDBOX-mode configs: each field only when its value is still the
-     * one the plan fingerprinted and the test set holds the same value, or the config is named {@code =test}.
+     * one the plan fingerprinted and the test set holds the same value, or any value when the config is named
+     * {@code =test}. A field whose test slot is empty is never cleared.
      */
     public Outcome cleanup(final Map<String, Object> snapshot, final Map<String, Prefer> prefer,
             final boolean dryRun) {
@@ -272,7 +280,10 @@ public final class ProcessorKeySetsMigration {
         for (final KeySetPair pair : KeySetPair.ALL) {
             final String live = values.get(pair.live());
             final boolean unchanged = !blank(live) && fingerprint(live).equals(before.get(pair.live()));
-            final boolean settled = live != null && (live.equals(values.get(pair.test())) || prefer == Prefer.TEST);
+            final String test = values.get(pair.test());
+            // Even under =test, a field is settled only when the test slot holds something: after a failed apply
+            // write the primary is the ONLY copy, and clearing it would leave the config with neither.
+            final boolean settled = live != null && !blank(test) && (live.equals(test) || prefer == Prefer.TEST);
             if (unchanged && settled && !isLiveStripeKey(config, live)) {
                 clear.add(pair.live());
             }

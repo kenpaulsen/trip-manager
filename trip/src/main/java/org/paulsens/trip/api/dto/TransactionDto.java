@@ -44,11 +44,17 @@ public record TransactionDto(
         LocalDateTime tripEndDate,
         // The store order this row belongs to (docs/store.md): its payment, its Bill or a refund of it. Absent on
         // every other row. Such a row is on no trip and cannot be changed or deleted through this API (409).
-        String storeOrderId) {
+        String storeOrderId,
+        // The payment that wrote this row (2026-12), and whether it is a registration checkout's: present only when
+        // the CALLER is that payment's payer (PaymentCommands.paymentRefsOf, the website's "View payment" rule). The
+        // app opens its result through POST payments/{paymentId}/complete. Boxed, so an unlinked row omits both.
+        String paymentId,
+        Boolean paymentCheckout) {
 
     /** This transaction without the list of who else shares it. */
     public TransactionDto withoutGroupPeople() {
         return new TransactionDto(txId, userId, groupId, type, txType, txDate, amount, userAmount, category,
-                note, deleted, null, tripIds, orgId, orgName, tripTitle, tripStartDate, tripEndDate, storeOrderId);
+                note, deleted, null, tripIds, orgId, orgName, tripTitle, tripStartDate, tripEndDate, storeOrderId,
+                paymentId, paymentCheckout);
     }
 }

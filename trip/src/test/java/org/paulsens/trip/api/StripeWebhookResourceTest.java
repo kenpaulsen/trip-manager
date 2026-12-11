@@ -316,6 +316,39 @@ public class StripeWebhookResourceTest extends ResourceTestSupport {
                 .contains("livemode"), "a live event can never finish a test-key payment");
     }
 
+    /**
+     * Between the key-set migration's apply and its cleanup a SANDBOX-mode config holds the test endpoint's signing
+     * secret in BOTH slots, so both verify every event: the event's own livemode then says which endpoint sent it.
+     * Without that, every event for a test-key payment would read as live and be dropped with a 200.
+     */
+    @Test
+    public void whileBothSlotsHoldOneSecretTheEventsLivemodeNamesTheEndpoint() throws IOException {
+        config.setMode(PaymentProcessorConfig.ProcessorMode.SANDBOX);
+        Assert.assertTrue(DAO.getInstance().savePaymentProcessorConfig(config));
+        Assert.assertTrue(ProcessorSecrets.getInstance().put(configId(), Map.of(
+                KeySet.LIVE.webhookField(), TEST_SECRET, KeySet.TEST.webhookField(), TEST_SECRET)));
+        final Payment payment = created("pi_both", false);
+        payment.setTestKeys(true);
+        DAO.getInstance().transitionPayment(payment, Payment.Status.CREATED);
+        Mockito.when(stripe.capture("pi_both")).thenReturn(new PaymentProcessor.CaptureResult(
+                PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_both", payment.getTotalChargedCents(),
+                OptionalLong.empty()));
+
+        final String liveMode = event(StripeWebhookResource.SUCCEEDED,
+                intent("pi_both", "succeeded", payment.getPaymentId(), null, null), true);
+        Assert.assertTrue(((String) entity(post(configId(), sign(liveMode, TEST_SECRET), liveMode)).get("ignored"))
+                .contains("live-endpoint event for a payment made with the test keys"), "livemode:true is live");
+        Assert.assertEquals(DAO.getInstance().getPayment(payment.getPaymentId()).orElseThrow().getStatus(),
+                Payment.Status.CREATED, "the refused event moved nothing");
+
+        final String testMode = event(StripeWebhookResource.SUCCEEDED,
+                intent("pi_both", "succeeded", payment.getPaymentId(), null, null), false);
+        Assert.assertEquals(entity(post(configId(), sign(testMode, TEST_SECRET), testMode)).get("status"),
+                "recorded", "livemode:false is the test endpoint's");
+        Assert.assertEquals(DAO.getInstance().getPayment(payment.getPaymentId()).orElseThrow().getStatus(),
+                Payment.Status.RECORDED);
+    }
+
     @Test
     public void anUnhandledIntentEventIsIgnored() throws IOException {
         final Payment payment = created("pi_u", false);

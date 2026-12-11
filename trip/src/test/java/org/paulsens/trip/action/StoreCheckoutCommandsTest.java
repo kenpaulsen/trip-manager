@@ -529,6 +529,17 @@ public class StoreCheckoutCommandsTest {
                 .ofPattern("M/d/yyyy").format(java.time.LocalDate.now()));
     }
 
+    /** A store paid through an enabled LIVE-mode processor moves real money: the checkout must not say otherwise. */
+    @Test
+    public void aLiveStoreProcessorMovesRealMoney() {
+        final StoreAccess access = Mockito.spy(new StoreAccess(TestCallers::siteAdmin));
+        Mockito.doReturn(PaymentProcessorConfig.builder().mode(PaymentProcessorConfig.ProcessorMode.LIVE)
+                .enabled(true).build()).when(access).processorConfig(CFPW);
+        final StoreCheckoutCommands checkout = new StoreCheckoutCommands(TestCallers::siteAdmin, access,
+                () -> null, () -> null, () -> null, java.time.Instant::now);
+        assertTrue(checkout.processorLive(CFPW));
+    }
+
     @Test
     public void aSandboxCheckoutIsADryRunThatKeepsTheCart() {
         final Person ken = StoreFlow.ken();
