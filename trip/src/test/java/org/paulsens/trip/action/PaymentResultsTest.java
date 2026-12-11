@@ -82,12 +82,15 @@ public class PaymentResultsTest {
         final Completion done = describe(Completion.of("recorded", null), payment, true);
         assertEquals(done.getPaidAt(), "2026-12-11T05:35:00Z");
         assertEquals(done.getPaidText(), "Dec 10, 2026 9:35 PM PST", "in the organization's zone, named");
-        assertEquals(done.getSteps().getLast().detail(), "Dec 10, 2026 9:35 PM PST, receipt emailed");
-        assertEquals(describe(Completion.of("recorded", null), payment, false).getSteps().getLast().detail(),
-                "Dec 10, 2026 9:35 PM PST", "no mail, no receipt line");
+        assertEquals(done.getSteps().getLast().detail(), "Dec 10, 2026 9:35 PM PST",
+                "the moment alone: the next line already promises the receipt");
+        assertEquals(done.getSteps().getLast().at(), "2026-12-11T05:35:00Z", "for the reader's clock");
+        assertNull(done.getSteps().getFirst().at(), "the start is the receipt's own fact, not a rewritten step");
         assertNull(describe(Completion.of("pending", null).as(PaymentResults.SETTLING), payment, true).getPaidAt(),
                 "not finished: the receipt keeps when it started");
         payment.setRecordedAt(null);
+        assertEquals(describe(Completion.of("recorded", null), payment, true).getSteps().getLast().detail(),
+                "receipt emailed", "no paid time at all: the step says the receipt went out");
         payment.setCapturedAt(LocalDateTime.of(2026, 12, 11, 5, 34));
         assertEquals(describe(Completion.of("recorded", null), payment, true).getPaidAt(), "2026-12-11T05:34:00Z",
                 "the capture when the record time is missing");

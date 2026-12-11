@@ -188,6 +188,8 @@ public class PaymentsResource extends BaseResource {
         result.put("body", outcome.getBody());
         result.put("next", outcome.getNext());
         result.put("startedAt", outcome.getStartedAt());
+        // Additive (2026-12-11): when a FINISHED payment went on the balance; null while it is on its way.
+        result.put("paidAt", outcome.getPaidAt());
         result.put("mailExpected", outcome.isMailExpected());
         if (outcome.isVerifyBank()) {
             final Map<String, Object> action = new LinkedHashMap<>();

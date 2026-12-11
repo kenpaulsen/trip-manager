@@ -10,8 +10,10 @@ import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.PaymentProcessorConfig;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.ProcessorType;
+import org.paulsens.trip.pay.KeySet;
 import org.paulsens.trip.pay.ProcessorPing;
 import org.paulsens.trip.pay.ProcessorSetup;
+import org.paulsens.trip.security.ProcessorSecrets;
 import org.testng.annotations.Test;
 
 import static org.paulsens.trip.action.TenancyFixtures.orgWithAdmin;
@@ -47,7 +49,8 @@ public class ProcessorSetupCommandsTest {
         final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "pk_test_1",
                 0, 0, null, "sk_test_1234567890abcd", null, null);
         assertNotNull(cfgId);
-        assertTrue(orgs.hasProcessorSecret(cfgId, true), "the NEW config's secret went in with the same Save");
+        assertTrue(ProcessorSecrets.getInstance().hasSecret(cfgId, KeySet.TEST.secretField()),
+                "the NEW config's secret went in with the same Save");
         final PaymentProcessorConfig stored = orgs.findProcessorConfig(orgId, cfgId);
         assertEquals(stored.getMode(), PaymentProcessorConfig.ProcessorMode.SANDBOX, "a new config starts in Sandbox");
         final ProcessorSetup listed = cmds.of(stored);

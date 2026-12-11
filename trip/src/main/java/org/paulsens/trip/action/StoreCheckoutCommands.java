@@ -154,8 +154,7 @@ public class StoreCheckoutCommands {
         if (orgId == null || orgId.isBlank()) {
             return false;
         }
-        final PaymentProcessorConfig config = access.processorConfig(orgId);
-        return config != null && config.getMode() == PaymentProcessorConfig.ProcessorMode.LIVE;
+        return PaymentCommands.isLive(access.processorConfig(orgId));
     }
 
     /**

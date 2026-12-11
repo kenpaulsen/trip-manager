@@ -221,6 +221,10 @@ public class PaymentsResourceTest extends ResourceTestSupport {
         @SuppressWarnings("unchecked")
         final Map<String, Object> outcome = (Map<String, Object>) completed.getEntity();
         Assert.assertEquals(outcome.get("status"), "recorded");
+        Assert.assertEquals(outcome.get("kind"), "received");
+        Assert.assertTrue(String.valueOf(outcome.get("startedAt")).endsWith("Z"), "an ISO instant");
+        Assert.assertTrue(String.valueOf(outcome.get("paidAt")).endsWith("Z"),
+                "a finished payment says when it went on the balance: " + outcome.get("paidAt"));
 
         // Canceling a RECORDED payment is a no-op false, and the answer says where the payment stands, so a
         // phone that asked to cancel learns it went through instead of waiting on it forever.

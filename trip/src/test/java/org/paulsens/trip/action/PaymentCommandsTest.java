@@ -811,7 +811,6 @@ public class PaymentCommandsTest {
                 false, "http://localhost/trip/payment.jsf").getPaymentId();
         assertEquals(commands.completePayment(paymentId, null).getStatus(), "recorded");
         final String expected = "/trip/payment.jsf?trip=" + FakeData.FAKE2_TRIP_ID + "&payment=" + paymentId;
-        assertEquals(commands.paymentOfRow(paymentId + "-pay"), expected);
         final Map<String, String> links = commands.paymentLinksOf(List.of(paymentId + "-pay", paymentId + "-don",
                 "rent-pay", java.util.UUID.randomUUID() + "-pay"));
         assertEquals(links, Map.of(paymentId + "-pay", expected, paymentId + "-don", expected),
@@ -820,13 +819,11 @@ public class PaymentCommandsTest {
                 "another person gets no link to it");
         assertTrue(commands.paymentLinksOf(List.of()).isEmpty());
         assertTrue(commands.paymentLinksOf(null).isEmpty());
-        assertEquals(commands.paymentOfRow(paymentId + "-pay-" + payer.getId().getValue()), expected);
-        assertEquals(commands.paymentOfRow(paymentId + "-t-" + FakeData.FAKE_TRIP_ID + "-refund"), expected);
-        assertNull(commandsFor(savedPerson(), false).paymentOfRow(paymentId + "-pay"), "not the payer");
-        assertNull(commands.paymentOfRow("rent-pay"), "a hand-entered id that only ends like one");
-        assertNull(commands.paymentOfRow(java.util.UUID.randomUUID() + "-pay"), "no such payment");
-        assertNull(commands.paymentOfRow(null));
-        assertNull(commands.paymentOfRow(paymentId + "-bill"), "a store row is not the recorder's");
+        final String perPerson = paymentId + "-pay-" + payer.getId().getValue();
+        final String tripRefund = paymentId + "-t-" + FakeData.FAKE_TRIP_ID + "-refund";
+        assertEquals(commands.paymentLinksOf(List.of(perPerson, tripRefund, paymentId + "-bill")),
+                Map.of(perPerson, expected, tripRefund, expected),
+                "every row shape the recorder writes; a store row is not the recorder's");
     }
 
     /**
@@ -1043,7 +1040,7 @@ public class PaymentCommandsTest {
         assertTrue(part.getBody().startsWith("$10.00 of the "), part.getBody());
         assertNull(part.getNext(), "no receipt promised");
         assertEquals(part.getSteps().get(2).label(), "Refunded");
-        assertEquals(commands.paymentOfRow(paymentId + "-refund"),
+        assertEquals(commands.paymentLinksOf(List.of(paymentId + "-refund")).get(paymentId + "-refund"),
                 "/trip/payment.jsf?trip=" + FakeData.FAKE2_TRIP_ID + "&payment=" + paymentId);
     }
 

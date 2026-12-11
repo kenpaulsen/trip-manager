@@ -567,7 +567,7 @@ public class StoreCheckoutCommandsTest {
         final StoreCheckoutCommands.StartOutcome refused = plain.checkout().startOutcome(CFPW, StoreFlow.GOLDEN_CART,
                 null, StoreFlow.GOLDEN_TOTAL, plain.accepted(CFPW), true, StoreFlow.PAGE_URL);
         assertEquals(refused.refusal(), StoreCheckoutCommands.Refusal.SANDBOX_NOT_ALLOWED);
-        assertEquals(refused.message(), "Only the staff of this store can run a sandbox checkout.");
+        assertEquals(refused.message(), "Only the staff of this store can run a dry-run checkout.");
         assertFalse(plain.checkout().isSandboxAllowed(null));
         assertFalse(plain.checkout().isSandboxAllowed(" "));
         assertFalse(StoreFlow.as(visitor, TenancyFixtures::siteAdminCaller).checkout()

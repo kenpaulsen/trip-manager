@@ -7,6 +7,7 @@ import com.ibm.icu.util.DateInterval;
 import com.ibm.icu.util.TimeZone;
 import com.ibm.icu.util.ULocale;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.TemporalAccessor;
@@ -100,7 +101,7 @@ public final class Formats {
      * mail, which cannot know its reader's clock: a trip crosses zones and its travelers live in several, so the
      * honest answer is the one fixed zone, named (owner, 2026-12-10). A date alone read a day early or late.
      */
-    public static String utcDateTime(final java.time.LocalDateTime utc, final Locale locale) {
+    public static String utcDateTime(final LocalDateTime utc, final Locale locale) {
         return format(utc, "yMMMMdjm", "MMMM d, yyyy, h:mm a", locale) + " UTC";
     }
 

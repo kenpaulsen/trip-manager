@@ -776,8 +776,10 @@ the caller's, is a 404), or `POST /api/payments/{id}/cancel` when the sheet is d
 also carries, additively, what the website's result page shows (`docs/payments.md`, "After a payment attempt"):
 `kind` (`received`, `refunded`, `sandbox`, `canceled`, `failed`, `bankReturned`, `verifyFailed`, `declined`, `settling`,
 `verifyBank`, `unfinished`, `checking`, `held`; finer than `status`, which keeps its values), `headline`, `body`,
-`next` (nullable) in the caller's language, `startedAt` (ISO instant), `mailExpected` (whether the server will really
-mail the payer when it clears or fails), and for `verifyBank` an `action` object `{type: "verify_bank_account", url,
+`next` (nullable) in the caller's language, `startedAt` (ISO instant), `paidAt` (ISO instant, 2026-12-11: when a
+`received` or `refunded` payment went on the balance; null otherwise, and absent from an older server; the web result
+shows it as "Paid" in place of the start), `mailExpected` (whether the server will really mail the payer when it
+clears or fails), and for `verifyBank` an `action` object `{type: "verify_bank_account", url,
 depositsBy, microdepositType}`: open `url` (Stripe's hosted micro-deposit verification page, read fresh from Stripe on
 every call and never stored, so call `complete` again rather than keeping it) in a browser; `depositsBy` is an ISO
 date or null; `microdepositType` is `descriptor_code` (one $0.01 deposit with an SM code) or `amounts`. A manually

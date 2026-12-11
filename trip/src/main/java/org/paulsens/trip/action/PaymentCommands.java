@@ -1843,27 +1843,6 @@ public class PaymentCommands {
     }
 
     /**
-     * The payment a ledger row was written by, for the Balance page's "View payment": the id is the row id less
-     * the recorder's deterministic suffix ({@code -pay}, {@code -pay-{person}}, {@code -t-{trip}-pay[-{person}]},
-     * {@code -don}, {@code -donx}, {@code -refund}, {@code -t-{trip}-refund}). Answered only when that payment
-     * exists, is a trip payment (a store row links to its order instead) and the caller is its payer (or a site
-     * admin): a family member whose row a manager paid gets no link, since the page would refuse them. Null for a
-     * hand-entered row, including one whose id merely ends like a recorder's.
-     */
-    public String paymentOfRow(final String txId) {
-        final String paymentId = PaymentRecorder.paymentIdOfRow(txId);
-        if (paymentId == null) {
-            return null;
-        }
-        final Payment payment = DAO.getInstance().getPayment(paymentId).orElse(null);
-        if (payment == null || payment.hasOrder() || payment.getTripId() == null
-                || !mayComplete(caller(), payment)) {
-            return null;
-        }
-        return resultUrlOf(payment);
-    }
-
-    /**
      * The "View payment" links of a whole page of ledger rows, by row id, read ONCE per request (the Balance page's
      * beforeEncode): only rows written by one of the CALLER's own payments get one. The caller's payment ids come
      * from the by-payer index (one query), so another person's rows and hand-entered ones cost no read at all, and
@@ -1924,10 +1903,9 @@ public class PaymentCommands {
         if (verified) {
             settlingFromWebhook(paymentId);
         } else {
-            failFromWebhook(paymentId, "The bank account was not verified in time.",
-                    "payment_method_microdeposit_verification_timeout");
+            failFromWebhook(paymentId, "The bank account was not verified in time.", PaymentResults.TIMEOUT);
         }
-        return "/trip/payment.jsf?trip=" + payment.getTripId() + "&payment=" + paymentId;
+        return resultUrlOf(payment);
     }
 
     /** LOCAL ONLY: the fake checkout's "pay as bank" -- the fake order becomes a settling PENDING. */
@@ -2067,7 +2045,11 @@ public class PaymentCommands {
      * recorded for real yet paid with the test keys ({@code KeySet}).
      */
     public boolean processorLive(final Trip trip) {
-        final PaymentProcessorConfig config = processorConfigFor(trip);
+        return isLive(processorConfigFor(trip));
+    }
+
+    /** The one rule for "a payment through this config moves real money": a config in LIVE mode. Null: none. */
+    static boolean isLive(final PaymentProcessorConfig config) {
         return config != null && config.getMode() == PaymentProcessorConfig.ProcessorMode.LIVE;
     }
 
@@ -2639,11 +2621,18 @@ public class PaymentCommands {
     }
 
     /**
-     * One step of the payer's timeline: its words, an optional detail (a date, "up to 4 business days"), and where
-     * it stands: {@code done}, {@code current}, {@code todo} or {@code failed}.
+     * One step of the payer's timeline: its words, an optional detail (a date, "up to 4 business days"), where it
+     * stands: {@code done}, {@code current}, {@code todo} or {@code failed}, and for a step that names a moment,
+     * that moment as an ISO instant ({@code at}): the page then prints the detail as a {@code time} that
+     * localTime.js rewrites in the reader's clock, as it does the receipt's own time.
      */
-    public record Step(String label, String detail, String state) implements Serializable {
+    public record Step(String label, String detail, String state, String at) implements Serializable {
         @Serial
         private static final long serialVersionUID = 1L; // Pinned: SerializationCompatibilityTest says when to bump.
+
+        /** A step with no moment of its own. */
+        public Step(final String label, final String detail, final String state) {
+            this(label, detail, state, null);
+        }
     }
 }

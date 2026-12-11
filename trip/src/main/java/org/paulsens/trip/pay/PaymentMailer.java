@@ -266,8 +266,7 @@ public class PaymentMailer {
                 "mail.payment.donationThanks", MoneyMath.formatCents(payment.getDonationCents()), orgName) : "");
         values.put("captureId", payment.getCaptureId() == null ? "" : payment.getCaptureId());
         values.put("processorName", processorName);
-        values.put("paymentDate", payment.getCapturedAt() == null ? ""
-                : Formats.utcDateTime(payment.getCapturedAt(), locale));
+        values.put("paymentDate", paymentDate(payment, locale));
         values.put("orgName", orgName);
         values.put("amountsBlock", amountsBlock(payment));
         return values;
@@ -319,6 +318,20 @@ public class PaymentMailer {
                 .map(allocation -> "<li>" + MailTemplates.escape(nameOf(allocation.getPersonId())) + ": "
                         + MoneyMath.formatCents(allocation.getAmountCents()) + "</li>")
                 .collect(Collectors.joining());
+    }
+
+    /**
+     * The receipt's {{paymentDate}}: a processor's capture is a moment, printed in UTC and labeled so (a mail cannot
+     * know its reader's clock); an offline payment (check, cash, comp, free) was received on a DATE with no time,
+     * so it stays that date: its stored capture is that date's midnight, and printing it as "12:00 AM UTC" reads a
+     * day early in the Americas. Blank before a capture.
+     */
+    public static String paymentDate(final Payment payment, final Locale locale) {
+        final Payment.OfflineReceipt offline = payment.getOfflineReceipt();
+        if (offline != null && offline.receivedOn() != null) {
+            return Formats.longDate(offline.receivedOn(), locale);
+        }
+        return payment.getCapturedAt() == null ? "" : Formats.utcDateTime(payment.getCapturedAt(), locale);
     }
 
     /**

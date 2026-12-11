@@ -27,6 +27,7 @@ import org.paulsens.trip.content.StarterTemplates;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.PersonMatch;
 import org.paulsens.trip.dynamo.TripWindow;
+import org.paulsens.trip.i18n.Formats;
 import org.paulsens.trip.i18n.ReaderLanguage;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.AuditAction;
@@ -2217,10 +2218,6 @@ public class OrgCommands {
 
     // ------------------------------------------------------------------ payment processor configs
 
-    /** Secret-store field names for a Stripe config's webhook signing secrets (live endpoint / test endpoint). */
-    public static final String WEBHOOK_SECRET = KeySet.LIVE.webhookField();
-    public static final String WEBHOOK_SECRET_SANDBOX = KeySet.TEST.webhookField();
-
     /** Processor type names for the settings page's picker. */
     public List<String> getProcessorTypes() {
         return ProcessorType.configurableTypes().stream().map(Enum::name).toList();
@@ -2352,8 +2349,8 @@ public class OrgCommands {
         final Map<String, String> fields = new java.util.HashMap<>();
         putIfGiven(fields, KeySet.LIVE.secretField(), liveSecret);
         putIfGiven(fields, KeySet.TEST.secretField(), sandboxSecret);
-        putIfGiven(fields, WEBHOOK_SECRET, liveWebhookSecret);
-        putIfGiven(fields, WEBHOOK_SECRET_SANDBOX, sandboxWebhookSecret);
+        putIfGiven(fields, KeySet.LIVE.webhookField(), liveWebhookSecret);
+        putIfGiven(fields, KeySet.TEST.webhookField(), sandboxWebhookSecret);
         if (fields.isEmpty()) {
             return true;
         }
@@ -2370,18 +2367,6 @@ public class OrgCommands {
         if (value != null && !value.isBlank()) {
             fields.put(key, value.trim());
         }
-    }
-
-    /** Whether a (live/sandbox) secret is stored, for the settings page's badges. */
-    public boolean hasProcessorSecret(final String configId, final boolean sandbox) {
-        return configId != null && ProcessorSecrets.getInstance()
-                .hasSecret(configId.trim(), KeySet.of(sandbox).secretField());
-    }
-
-    /** Whether a (live/sandbox) Stripe webhook signing secret is stored, for the settings page's badges. */
-    public boolean hasWebhookSecret(final String configId, final boolean sandbox) {
-        return configId != null && ProcessorSecrets.getInstance()
-                .hasSecret(configId.trim(), KeySet.of(sandbox).webhookField());
     }
 
     /**
@@ -2487,7 +2472,7 @@ public class OrgCommands {
             return fail(Text.get("feedback.orgCommands.deleteFailed"), Text.get("feedback.orgCommands.notDeleted"));
         }
         ProcessorSecrets.getInstance().put(configId.trim(), Map.of(KeySet.LIVE.secretField(), "",
-                KeySet.TEST.secretField(), "", WEBHOOK_SECRET, "", WEBHOOK_SECRET_SANDBOX, ""));
+                KeySet.TEST.secretField(), "", KeySet.LIVE.webhookField(), "", KeySet.TEST.webhookField(), ""));
         audit(current, findOrganization(orgId), "Processor config '" + config.getLabel() + "' DELETED");
         return true;
     }
@@ -2706,8 +2691,8 @@ public class OrgCommands {
         values.put("donationNote", "Thank you for your donation of $1,000.00! (sample)");
         values.put("captureId", "TEST-000000");
         values.put("processorName", "Test Processor");
-        values.put("paymentDate", org.paulsens.trip.i18n.Formats.utcDateTime(
-                java.time.LocalDateTime.now(java.time.ZoneOffset.UTC), ReaderLanguage.of(me, trip)));
+        values.put("paymentDate", Formats.utcDateTime(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC),
+                ReaderLanguage.of(me, trip)));
         values.put("orgName", (owner == null) ? "the organization" : owner.getName());
         values.put("amountsBlock", new org.paulsens.trip.chat.MailTemplates.Raw(
                 "<ul><li>" + org.paulsens.trip.chat.MailTemplates.escape(PersonNames.display(me))

@@ -28,6 +28,7 @@ import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.PaymentProcessorConfig;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.ProcessorType;
+import org.paulsens.trip.pay.KeySet;
 import org.paulsens.trip.pay.PaymentMailer;
 import org.paulsens.trip.pay.PaymentProcessor;
 import org.paulsens.trip.pay.PaymentRecorder;
@@ -70,7 +71,7 @@ public class StripeWebhookResourceTest extends ResourceTestSupport {
                 .build();
         Assert.assertTrue(DAO.getInstance().savePaymentProcessorConfig(config));
         Assert.assertTrue(ProcessorSecrets.getInstance().put(config.getId().getValue(), Map.of(
-                OrgCommands.WEBHOOK_SECRET, LIVE_SECRET, OrgCommands.WEBHOOK_SECRET_SANDBOX, TEST_SECRET)));
+                KeySet.LIVE.webhookField(), LIVE_SECRET, KeySet.TEST.webhookField(), TEST_SECRET)));
 
         stripe = Mockito.mock(PaymentProcessor.class);
         mailer = Mockito.mock(PaymentMailer.class);
@@ -160,7 +161,7 @@ public class StripeWebhookResourceTest extends ResourceTestSupport {
                 .mode(PaymentProcessorConfig.ProcessorMode.LIVE).enabled(true)
                 .publicConfig(Map.of("clientId", "pk_live_2")).build();
         Assert.assertTrue(DAO.getInstance().savePaymentProcessorConfig(second));
-        ProcessorSecrets.getInstance().put(second.getId().getValue(), Map.of(OrgCommands.WEBHOOK_SECRET, "whsec_2"));
+        ProcessorSecrets.getInstance().put(second.getId().getValue(), Map.of(KeySet.LIVE.webhookField(), "whsec_2"));
         final String body = succeeded(payment, "pi_other");
         Assert.assertTrue(((String) entity(post(second.getId().getValue(), sign(body, "whsec_2"), body))
                 .get("ignored")).contains("is not the payment's"));

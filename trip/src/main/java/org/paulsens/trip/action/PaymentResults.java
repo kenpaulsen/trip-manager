@@ -62,7 +62,7 @@ public final class PaymentResults {
     private static final String PAID = "common.paid";
     private static final String REFUNDED_WORD = "labels.enum.OrderStatus.REFUNDED";
     private static final String MICRODEPOSIT_CODE = "payment_method_microdeposit_";
-    private static final String TIMEOUT = "payment_method_microdeposit_verification_timeout";
+    static final String TIMEOUT = "payment_method_microdeposit_verification_timeout";
     private static final String ATTEMPTS = "payment_method_microdeposit_verification_attempts_exceeded";
 
     private PaymentResults() {
@@ -136,7 +136,7 @@ public final class PaymentResults {
         outcome.paid(paid == null ? null : paid.toInstant().toString(), paidText);
         final Words words = words(outcome, payment, facts, locale);
         outcome.describe(payment, words.headline(), words.body(), words.next(),
-                steps(outcome, facts, startedText, paidText, locale));
+                steps(outcome, facts, startedText, paid, paidText, locale));
         return outcome;
     }
 
@@ -232,7 +232,7 @@ public final class PaymentResults {
     }
 
     private static List<Step> steps(final Completion outcome, final Facts facts, final String startedText,
-            final String paidText, final Locale locale) {
+            final ZonedDateTime paid, final String paidText, final Locale locale) {
         final List<Step> steps = new ArrayList<>();
         steps.add(step("started", startedText, DONE));
         final String notCharged = text("detail.notCharged");
@@ -240,7 +240,7 @@ public final class PaymentResults {
         switch (outcome.getKind()) {
             case RECEIVED -> {
                 steps.add(new Step(Text.get(PAID), null, DONE));
-                steps.add(step("onBalance", onBalanceDone(paidText, facts.mailExpected()), DONE));
+                steps.add(onBalanceDone(paid, paidText, facts.mailExpected()));
             }
             case REFUNDED -> {
                 steps.add(new Step(Text.get(PAID), null, DONE));
@@ -284,12 +284,16 @@ public final class PaymentResults {
         return steps;
     }
 
-    /** A recorded payment's last step: when it went on the balance, and that the receipt went out. */
-    private static String onBalanceDone(final String paidText, final boolean mail) {
-        if (blank(paidText)) {
-            return mail ? text("detail.receiptEmailed") : null;
+    /**
+     * A recorded payment's last step: when it went on the balance, as a moment the page shows in the reader's clock
+     * (the receipt MAIL prints UTC instead, labeled, since a mail cannot know its reader: Formats.utcDateTime). The
+     * receipt is promised by the result's next line; without a paid time the step says it went out instead.
+     */
+    private static Step onBalanceDone(final ZonedDateTime paid, final String paidText, final boolean mail) {
+        if (paid == null) {
+            return step("onBalance", mail ? text("detail.receiptEmailed") : null, DONE);
         }
-        return mail ? text("detail.atReceiptEmailed", paidText) : paidText;
+        return new Step(text("step.onBalance"), paidText, DONE, paid.toInstant().toString());
     }
 
     private static Step step(final String name, final String detail, final String state) {

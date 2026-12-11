@@ -19,6 +19,7 @@ import org.paulsens.trip.model.FeesPaidBy;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.Person;
+import org.paulsens.trip.model.ProcessorType;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripPaymentConfig;
 import org.testng.annotations.Test;
@@ -225,6 +226,16 @@ public class PaymentMailerTest {
         assertEquals(values.get("captureId"), "123447384");
         assertEquals(values.get("paymentDate"), "June 9, 2026, 10:00 AM UTC",
                 "a time, in the one zone a mail can name for every reader");
+        // A check received on a day has no time: its stored capture is that day's midnight, never "12:00 AM UTC".
+        final Payment check = payment(joe);
+        check.setProcessorType(ProcessorType.OFFLINE);
+        check.setCapturedAt(LocalDateTime.of(2026, 12, 5, 0, 0));
+        check.setOffline(new Payment.OfflineReceipt("CHECK", "1234", java.time.LocalDate.of(2026, 12, 5)));
+        assertEquals(PaymentMailer.paymentDate(check, Locale.ENGLISH), "December 5, 2026");
+        check.setCapturedAt(null);
+        check.setProcessorType(null);
+        check.setOffline(null);
+        assertEquals(PaymentMailer.paymentDate(check, Locale.ENGLISH), "", "not captured yet");
         assertEquals(values.get("officePhone"), "555-1212", "Extra tokens merge in");
         final MailTemplates.Raw block = (MailTemplates.Raw) values.get("amountsBlock");
         assertTrue(block.html().contains("Joe Tester: $475.00"), block.html());

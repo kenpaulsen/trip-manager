@@ -14,6 +14,7 @@ import org.paulsens.trip.model.Config;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.SettingDef;
+import org.paulsens.trip.pay.KeySet;
 import org.paulsens.trip.site.DomainProbe;
 import org.paulsens.trip.site.SiteContext;
 import org.paulsens.trip.util.RandomData;
@@ -572,13 +573,13 @@ public class OrgCommandsTest {
                 "SANDBOX", true, null, null, 0, 0));
         final String cfgId = cmds.getProcessorConfigs(acme.getId().getValue()).get(0).getId().getValue();
 
-        assertFalse(cmds.hasProcessorSecret(cfgId, false));
+        assertFalse(secretSaved(cfgId, false));
         assertTrue(cmds.setProcessorSecret(acme.getId().getValue(), cfgId, "live-secret", null));
-        assertTrue(cmds.hasProcessorSecret(cfgId, false));
-        assertFalse(cmds.hasProcessorSecret(cfgId, true), "Blank sandbox secret left unchanged");
+        assertTrue(secretSaved(cfgId, false));
+        assertFalse(secretSaved(cfgId, true), "Blank sandbox secret left unchanged");
         assertTrue(cmds.setProcessorSecret(acme.getId().getValue(), cfgId, "", "sb-secret"));
-        assertTrue(cmds.hasProcessorSecret(cfgId, true));
-        assertTrue(cmds.hasProcessorSecret(cfgId, false), "Blank live secret left unchanged");
+        assertTrue(secretSaved(cfgId, true));
+        assertTrue(secretSaved(cfgId, false), "Blank live secret left unchanged");
 
         assertFalse(commandsFor(savedPerson()).setProcessorSecret(acme.getId().getValue(), cfgId,
                 "stolen", null), "Outsiders cannot write secrets");
@@ -606,17 +607,16 @@ public class OrgCommandsTest {
         assertNull(cmds.saveProcessorConfigId(acme.getId().getValue(), null, " ", "STRIPE", "SANDBOX", true,
                 "pk_live_1", null, 0, 0), "a refusal answers null");
 
-        assertFalse(cmds.hasWebhookSecret(cfgId, false));
+        assertFalse(hookSaved(cfgId, false));
         assertTrue(cmds.setProcessorSecrets(acme.getId().getValue(), cfgId, "sk_live_1", null,
                 " whsec_live ", null));
-        assertTrue(cmds.hasProcessorSecret(cfgId, false));
-        assertTrue(cmds.hasWebhookSecret(cfgId, false));
-        assertFalse(cmds.hasWebhookSecret(cfgId, true), "blank leaves the sandbox webhook secret unset");
+        assertTrue(secretSaved(cfgId, false));
+        assertTrue(hookSaved(cfgId, false));
+        assertFalse(hookSaved(cfgId, true), "blank leaves the sandbox webhook secret unset");
         assertEquals(org.paulsens.trip.security.ProcessorSecrets.getInstance().get(cfgId)
-                .get(OrgCommands.WEBHOOK_SECRET), "whsec_live", "pasted values are trimmed");
+                .get(KeySet.LIVE.webhookField()), "whsec_live", "pasted values are trimmed");
         assertTrue(cmds.setProcessorSecrets(acme.getId().getValue(), cfgId, null, null, null, "whsec_test"));
-        assertTrue(cmds.hasWebhookSecret(cfgId, true));
-        assertFalse(cmds.hasWebhookSecret(null, true));
+        assertTrue(hookSaved(cfgId, true));
 
         assertEquals(OrgCommands.webhookUrl("https://acme.unitetrip.com", cfgId),
                 "https://acme.unitetrip.com/api/webhooks/stripe/" + cfgId);
@@ -629,9 +629,9 @@ public class OrgCommandsTest {
                 "no request host in a unit test");
 
         assertTrue(admin().deleteProcessorConfig(acme.getId().getValue(), cfgId));
-        assertFalse(cmds.hasWebhookSecret(cfgId, false), "delete wipes the webhook secrets too");
-        assertFalse(cmds.hasWebhookSecret(cfgId, true));
-        assertFalse(cmds.hasProcessorSecret(cfgId, false));
+        assertFalse(hookSaved(cfgId, false), "delete wipes the webhook secrets too");
+        assertFalse(hookSaved(cfgId, true));
+        assertFalse(secretSaved(cfgId, false));
     }
 
     @Test
@@ -2396,5 +2396,17 @@ public class OrgCommandsTest {
         assertFalse(dao.getOrganization(other.getId(), Cached.NO).orElseThrow().isPlatform());
         assertTrue(dao.getOrganization(platform.getId(), Cached.NO).orElseThrow().isPlatform(),
                 "and the platform org keeps it");
+    }
+
+    /** Whether a key set's processor secret is stored for the config (the page's badges read SecretHints). */
+    private static boolean secretSaved(final String configId, final boolean test) {
+        return org.paulsens.trip.security.ProcessorSecrets.getInstance().hasSecret(configId,
+                KeySet.of(test).secretField());
+    }
+
+    /** Whether a key set's Stripe webhook signing secret is stored for the config. */
+    private static boolean hookSaved(final String configId, final boolean test) {
+        return org.paulsens.trip.security.ProcessorSecrets.getInstance().hasSecret(configId,
+                KeySet.of(test).webhookField());
     }
 }

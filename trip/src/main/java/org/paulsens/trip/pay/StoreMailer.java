@@ -18,7 +18,6 @@ import org.paulsens.trip.chat.MailTemplates;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.content.StarterTemplates;
 import org.paulsens.trip.dynamo.DAO;
-import org.paulsens.trip.i18n.Formats;
 import org.paulsens.trip.i18n.ReaderLanguage;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.Organization;
@@ -118,8 +117,7 @@ public class StoreMailer {
         values.put("orderUrl", base + StorePaths.order(order.getOrgId(), order.getOrderId()));
         values.put("policyUrl", base + StorePaths.policy(order.getOrgId()));
         values.put("captureId", payment == null || payment.getCaptureId() == null ? "" : payment.getCaptureId());
-        values.put("paymentDate", payment == null || payment.getCapturedAt() == null ? ""
-                : Formats.utcDateTime(payment.getCapturedAt(), locale));
+        values.put("paymentDate", payment == null ? "" : PaymentMailer.paymentDate(payment, locale));
         return values;
     }
 
