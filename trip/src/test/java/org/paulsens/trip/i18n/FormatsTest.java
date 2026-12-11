@@ -26,6 +26,14 @@ public class FormatsTest {
         Assert.assertEquals(Formats.longDate(WHEN, ES), "3 de septiembre de 2026");
     }
 
+    /** A receipt's moment: the full date and time in UTC, labeled, since a mail cannot know its reader's clock. */
+    @Test
+    public void aUtcMomentIsNamedAsUtc() {
+        Assert.assertEquals(Formats.utcDateTime(WHEN, Locale.ENGLISH), "September 3, 2026, 3:05 PM UTC");
+        Assert.assertTrue(Formats.utcDateTime(WHEN, ES).endsWith("15:05 UTC"), Formats.utcDateTime(WHEN, ES));
+        Assert.assertTrue(Formats.utcDateTime(WHEN, HR).endsWith("15:05 UTC"), Formats.utcDateTime(WHEN, HR));
+    }
+
     @Test
     public void aTimeIsTwelveOrTwentyFourHourByLanguage() {
         Assert.assertTrue(Formats.time(WHEN, Locale.ENGLISH).startsWith("3:05"), Formats.time(WHEN, Locale.ENGLISH));

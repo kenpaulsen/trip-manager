@@ -2061,6 +2061,16 @@ public class PaymentCommands {
         return completion;
     }
 
+    /**
+     * Whether a traveler's payment for this trip would move real money: its processor is enabled and in LIVE mode.
+     * The pages word their dry-run switch by it, since under a SANDBOX-mode processor a traveler's payment is
+     * recorded for real yet paid with the test keys ({@code KeySet}).
+     */
+    public boolean processorLive(final Trip trip) {
+        final PaymentProcessorConfig config = processorConfigFor(trip);
+        return config != null && config.getMode() == PaymentProcessorConfig.ProcessorMode.LIVE;
+    }
+
     /** The processor config a payment for this trip would use, or null when it takes no payments. */
     PaymentProcessorConfig processorConfigFor(final Trip trip) {
         return resolveConfig(trip, orgs.effectivePaymentConfig(trip));
@@ -2525,6 +2535,10 @@ public class PaymentCommands {
         private String startedAt;
         /** The same moment in words, in the site's zone, for a reader without the script. */
         private String startedText;
+        /** When a finished payment went on the balance, as an ISO instant; null while it is on its way. */
+        private String paidAt;
+        /** The same moment in words, like {@link #startedText}. */
+        private String paidText;
         private String amountFormatted;
         private String orgName;
         private String tripId;
@@ -2604,6 +2618,11 @@ public class PaymentCommands {
             this.body = newBody;
             this.next = newNext;
             this.steps = List.copyOf(newSteps);
+        }
+
+        void paid(final String newPaidAt, final String newPaidText) {
+            this.paidAt = newPaidAt;
+            this.paidText = newPaidText;
         }
 
         void facts(final String newStartedAt, final String newStartedText, final String newAmount,

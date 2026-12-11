@@ -71,6 +71,28 @@ public class PaymentResultsTest {
         assertEquals(PaymentResults.kindOf(null), PaymentResults.CHECKING);
     }
 
+    /**
+     * A finished payment's receipt says when it went on the balance, not when it started, and the timeline's last
+     * step carries that moment (owner, 2026-12-10); one still on its way has no paid time.
+     */
+    @Test
+    public void aFinishedPaymentSaysWhenItWasPaid() {
+        final Payment payment = payment();
+        payment.setRecordedAt(LocalDateTime.of(2026, 12, 11, 5, 35));
+        final Completion done = describe(Completion.of("recorded", null), payment, true);
+        assertEquals(done.getPaidAt(), "2026-12-11T05:35:00Z");
+        assertEquals(done.getPaidText(), "Dec 10, 2026 9:35 PM PST", "in the organization's zone, named");
+        assertEquals(done.getSteps().getLast().detail(), "Dec 10, 2026 9:35 PM PST, receipt emailed");
+        assertEquals(describe(Completion.of("recorded", null), payment, false).getSteps().getLast().detail(),
+                "Dec 10, 2026 9:35 PM PST", "no mail, no receipt line");
+        assertNull(describe(Completion.of("pending", null).as(PaymentResults.SETTLING), payment, true).getPaidAt(),
+                "not finished: the receipt keeps when it started");
+        payment.setRecordedAt(null);
+        payment.setCapturedAt(LocalDateTime.of(2026, 12, 11, 5, 34));
+        assertEquals(describe(Completion.of("recorded", null), payment, true).getPaidAt(), "2026-12-11T05:34:00Z",
+                "the capture when the record time is missing");
+    }
+
     @Test
     public void anEmailIsPromisedOnlyWhenOneGoesOut() {
         assertEquals(describe(Completion.of("recorded", null), payment(), true).getNext(),

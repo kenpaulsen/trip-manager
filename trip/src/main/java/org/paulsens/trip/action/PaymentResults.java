@@ -1,5 +1,6 @@
 package org.paulsens.trip.action;
 
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
@@ -127,13 +128,30 @@ public final class PaymentResults {
         final ZonedDateTime started = payment.getCreatedAt() == null ? null
                 : payment.getCreatedAt().atZone(ZoneOffset.UTC);
         final String startedText = started == null ? "" : inWords(started, facts.zone(), locale);
+        final ZonedDateTime paid = paidAt(outcome, payment);
+        final String paidText = paid == null ? "" : inWords(paid, facts.zone(), locale);
         outcome.facts(started == null ? null : started.toInstant().toString(), startedText,
                 MoneyMath.formatCents(payment.getTotalChargedCents()), facts.orgName(), facts.tripTitles(),
                 facts.processorName(), facts.mailExpected());
+        outcome.paid(paid == null ? null : paid.toInstant().toString(), paidText);
         final Words words = words(outcome, payment, facts, locale);
         outcome.describe(payment, words.headline(), words.body(), words.next(),
-                steps(outcome, facts, startedText, locale));
+                steps(outcome, facts, startedText, paidText, locale));
         return outcome;
+    }
+
+    /**
+     * When a FINISHED payment went on the payer's balance (recorded, else captured), in UTC; null while it is
+     * still on its way, and for every outcome that did not end on the balance. The receipt then shows this instead
+     * of when it started, and the timeline's last step carries it.
+     */
+    private static ZonedDateTime paidAt(final Completion outcome, final Payment payment) {
+        if (!RECEIVED.equals(outcome.getKind()) && !REFUNDED.equals(outcome.getKind())) {
+            return null;
+        }
+        final LocalDateTime when = payment.getRecordedAt() != null ? payment.getRecordedAt()
+                : payment.getCapturedAt();
+        return when == null ? null : when.atZone(ZoneOffset.UTC);
     }
 
     private static void refineFailure(final Completion outcome, final Payment payment) {
@@ -214,7 +232,7 @@ public final class PaymentResults {
     }
 
     private static List<Step> steps(final Completion outcome, final Facts facts, final String startedText,
-            final Locale locale) {
+            final String paidText, final Locale locale) {
         final List<Step> steps = new ArrayList<>();
         steps.add(step("started", startedText, DONE));
         final String notCharged = text("detail.notCharged");
@@ -222,7 +240,7 @@ public final class PaymentResults {
         switch (outcome.getKind()) {
             case RECEIVED -> {
                 steps.add(new Step(Text.get(PAID), null, DONE));
-                steps.add(step("onBalance", facts.mailExpected() ? text("detail.receiptEmailed") : null, DONE));
+                steps.add(step("onBalance", onBalanceDone(paidText, facts.mailExpected()), DONE));
             }
             case REFUNDED -> {
                 steps.add(new Step(Text.get(PAID), null, DONE));
@@ -264,6 +282,14 @@ public final class PaymentResults {
             }
         }
         return steps;
+    }
+
+    /** A recorded payment's last step: when it went on the balance, and that the receipt went out. */
+    private static String onBalanceDone(final String paidText, final boolean mail) {
+        if (blank(paidText)) {
+            return mail ? text("detail.receiptEmailed") : null;
+        }
+        return mail ? text("detail.atReceiptEmailed", paidText) : paidText;
     }
 
     private static Step step(final String name, final String detail, final String state) {

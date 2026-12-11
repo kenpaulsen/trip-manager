@@ -223,7 +223,8 @@ public class PaymentMailerTest {
         assertEquals(values.get("donationNote"), "Thank you for your donation of $1,000.00 to CFPW!");
         assertEquals(values.get("feeNote"), "Includes a $75.00 PayPal fee on the trip portion.");
         assertEquals(values.get("captureId"), "123447384");
-        assertEquals(values.get("paymentDate"), "June 9, 2026");
+        assertEquals(values.get("paymentDate"), "June 9, 2026, 10:00 AM UTC",
+                "a time, in the one zone a mail can name for every reader");
         assertEquals(values.get("officePhone"), "555-1212", "Extra tokens merge in");
         final MailTemplates.Raw block = (MailTemplates.Raw) values.get("amountsBlock");
         assertTrue(block.html().contains("Joe Tester: $475.00"), block.html());
@@ -384,7 +385,7 @@ public class PaymentMailerTest {
         final Map<String, Object> values = mailer.values(payment(payer), trip, effective, payer, "CFPW", "PayPal");
         assertEquals(values.get("donationNote"), "¡Gracias por tu donativo de $1,000.00 a CFPW!");
         assertEquals(values.get("feeNote"), "Incluye una comisión de PayPal de $75.00 sobre la parte del viaje.");
-        assertEquals(values.get("paymentDate"), "9 de junio de 2026");
+        assertEquals(values.get("paymentDate"), "9 de junio de 2026 a las 10:00 UTC");
 
         final Payment payment = payment(payer);
         payment.setCheckout(new org.paulsens.trip.model.PendingParty("party", payer.getId(), List.of(

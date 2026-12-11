@@ -95,6 +95,15 @@ public final class Formats {
         return format(when, "yMMMdjm", "MMM d, yyyy h:mm a", locale);
     }
 
+    /**
+     * A UTC moment in full, labeled as UTC: "June 9, 2026, 3:15 PM UTC" / "9 de junio de 2026, 15:15 UTC". For
+     * mail, which cannot know its reader's clock: a trip crosses zones and its travelers live in several, so the
+     * honest answer is the one fixed zone, named (owner, 2026-12-10). A date alone read a day early or late.
+     */
+    public static String utcDateTime(final java.time.LocalDateTime utc, final Locale locale) {
+        return format(utc, "yMMMMdjm", "MMMM d, yyyy, h:mm a", locale) + " UTC";
+    }
+
     /** A whole number with the language's grouping: 1,234 / 1.234. */
     public static String number(final long value, final Locale locale) {
         return NumberFormat.getIntegerInstance(locale).format(value);

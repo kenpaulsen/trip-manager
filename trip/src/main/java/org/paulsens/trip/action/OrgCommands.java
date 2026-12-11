@@ -2706,7 +2706,8 @@ public class OrgCommands {
         values.put("donationNote", "Thank you for your donation of $1,000.00! (sample)");
         values.put("captureId", "TEST-000000");
         values.put("processorName", "Test Processor");
-        values.put("paymentDate", java.time.LocalDate.now().toString());
+        values.put("paymentDate", org.paulsens.trip.i18n.Formats.utcDateTime(
+                java.time.LocalDateTime.now(java.time.ZoneOffset.UTC), ReaderLanguage.of(me, trip)));
         values.put("orgName", (owner == null) ? "the organization" : owner.getName());
         values.put("amountsBlock", new org.paulsens.trip.chat.MailTemplates.Raw(
                 "<ul><li>" + org.paulsens.trip.chat.MailTemplates.escape(PersonNames.display(me))

@@ -534,6 +534,8 @@ public class StoreCheckoutCommandsTest {
         final Person ken = StoreFlow.ken();
         final StoreFlow flow = StoreFlow.of(ken);
         assertTrue(flow.checkout().isSandboxAllowed(CFPW), "the store's admin");
+        assertFalse(flow.checkout().processorLive(CFPW), "CFPW's seeded processor is in Sandbox: test keys");
+        assertFalse(flow.checkout().processorLive(" "));
         final int ordersBefore = DAO.getInstance().getStoreOrdersOfBuyer(ken.getId()).size();
 
         final PaymentCommands.Start started;

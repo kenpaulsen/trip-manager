@@ -224,6 +224,22 @@ public class PaymentCommandsTest {
                 Map.of(payer.getId().getValue(), "10"), null, false, "http://localhost/pay"));
     }
 
+    /**
+     * The payment page words its dry-run switch by the processor's mode (owner, 2026-12-10): under Sandbox a
+     * traveler's payment is recorded for real yet paid with test keys, under Live it is a real payment.
+     */
+    @Test
+    public void theDryRunSwitchIsWordedByTheProcessorsMode() {
+        final PaymentCommands commands = commandsFor(savedPerson(), false);
+        assertFalse(commands.processorLive(trip()), "the seeded processor is in Sandbox: test keys");
+        assertFalse(commands.processorLive(Trip.builder().id("orgless-" + RandomData.genAlpha(8)).build()),
+                "no processor, nothing live");
+        final PaymentCommands spied = Mockito.spy(commands);
+        Mockito.doReturn(PaymentProcessorConfig.builder().mode(PaymentProcessorConfig.ProcessorMode.LIVE).build())
+                .when(spied).processorConfigFor(ArgumentMatchers.any());
+        assertTrue(spied.processorLive(trip()));
+    }
+
     // ------------------------------------------------------------------ cancel / failure / mismatch
 
     @Test

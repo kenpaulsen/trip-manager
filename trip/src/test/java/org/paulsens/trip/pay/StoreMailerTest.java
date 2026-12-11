@@ -91,7 +91,7 @@ public class StoreMailerTest {
         assertEquals(values.get("totalPaid"), "$126.60");
         assertEquals(values.get("paymentMethod"), "Stripe");
         assertEquals(values.get("captureId"), "pi_3StoreMail");
-        assertEquals(values.get("paymentDate"), "December 9, 2026");
+        assertEquals(values.get("paymentDate"), "December 9, 2026, 10:00 AM UTC");
         assertEquals(values.get("orderNumber"), "1209-7K3Q");
         final String base = "https://visitqueenofpeace.com";
         assertEquals(values.get("orderUrl"), base + "/store/order.jsf?org=" + order.getOrgId()

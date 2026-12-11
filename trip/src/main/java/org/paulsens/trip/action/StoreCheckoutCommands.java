@@ -146,6 +146,19 @@ public class StoreCheckoutCommands {
     }
 
     /**
+     * Whether a store order of this organization would move real money: its processor is enabled and in LIVE
+     * mode. The checkout words its dry-run switch by it, as the trip payment page does
+     * ({@link PaymentCommands#processorLive}).
+     */
+    public boolean processorLive(final String orgId) {
+        if (orgId == null || orgId.isBlank()) {
+            return false;
+        }
+        final PaymentProcessorConfig config = access.processorConfig(orgId);
+        return config != null && config.getMode() == PaymentProcessorConfig.ProcessorMode.LIVE;
+    }
+
+    /**
      * The order a payment of the caller's wrote, once it is recorded; null before that, for a sandbox payment
      * (which writes none), and for a payment that is not this organization's or not the caller's own.
      */

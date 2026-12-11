@@ -267,7 +267,7 @@ public class PaymentMailer {
         values.put("captureId", payment.getCaptureId() == null ? "" : payment.getCaptureId());
         values.put("processorName", processorName);
         values.put("paymentDate", payment.getCapturedAt() == null ? ""
-                : Formats.longDate(payment.getCapturedAt(), locale));
+                : Formats.utcDateTime(payment.getCapturedAt(), locale));
         values.put("orgName", orgName);
         values.put("amountsBlock", amountsBlock(payment));
         return values;

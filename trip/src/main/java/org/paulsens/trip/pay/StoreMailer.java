@@ -119,7 +119,7 @@ public class StoreMailer {
         values.put("policyUrl", base + StorePaths.policy(order.getOrgId()));
         values.put("captureId", payment == null || payment.getCaptureId() == null ? "" : payment.getCaptureId());
         values.put("paymentDate", payment == null || payment.getCapturedAt() == null ? ""
-                : Formats.longDate(payment.getCapturedAt(), locale));
+                : Formats.utcDateTime(payment.getCapturedAt(), locale));
         return values;
     }
 
