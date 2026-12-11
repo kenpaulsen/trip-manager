@@ -139,7 +139,7 @@ public class StripeWebhookResourceTest extends ResourceTestSupport {
         // A live payment reported through the TEST endpoint's secret.
         final String testSigned = succeeded(payment, "pi_m");
         Assert.assertTrue(((String) entity(post(configId(), sign(testSigned, TEST_SECRET), testSigned))
-                .get("ignored")).contains("test-endpoint event for a live payment"));
+                .get("ignored")).contains("test-endpoint event for a payment made with the live keys"));
 
         // livemode=false on a live config.
         final String notLive = event(StripeWebhookResource.SUCCEEDED,
@@ -205,14 +205,30 @@ public class StripeWebhookResourceTest extends ResourceTestSupport {
     }
 
     @Test
-    public void processingIsAcknowledgedWithoutChangingTheRow() throws IOException {
+    public void processingMarksTheRowSettlingWithoutAskingStripe() throws IOException {
         final Payment payment = created("pi_proc", false);
         final String body = event(StripeWebhookResource.PROCESSING,
                 intent("pi_proc", "processing", payment.getPaymentId(), null, null), true);
         Assert.assertEquals(entity(post(configId(), sign(body, LIVE_SECRET), body)).get("status"), "processing");
-        Assert.assertEquals(DAO.getInstance().getPayment(payment.getPaymentId()).orElseThrow().getStatus(),
-                Payment.Status.CREATED);
+        final Payment stored = DAO.getInstance().getPayment(payment.getPaymentId()).orElseThrow();
+        Assert.assertEquals(stored.getStatus(), Payment.Status.CREATED);
+        // The payer verified on Stripe's own page, which never returns to ours: this moves their list along.
+        Assert.assertEquals(stored.getWaitingOn(), Payment.WaitingOn.SETTLING);
         Mockito.verifyNoInteractions(stripe);
+    }
+
+    @Test
+    public void aBankAccountNeverVerifiedFailsWithStripesCode() throws IOException {
+        final Payment bank = created("pi_md_fail", false);
+        final String failed = event(StripeWebhookResource.FAILED, "{\"id\":\"pi_md_fail\",\"object\":"
+                + "\"payment_intent\",\"status\":\"requires_payment_method\",\"amount\":5000,\"currency\":"
+                + "\"usd\",\"metadata\":{\"paymentId\":\"" + bank.getPaymentId() + "\"},\"last_payment_error\":"
+                + "{\"code\":\"payment_method_microdeposit_verification_timeout\",\"message\":\"Not verified."
+                + "\",\"payment_method\":{\"id\":\"pm_1\",\"type\":\"us_bank_account\"}}}", true);
+        Assert.assertEquals(entity(post(configId(), sign(failed, LIVE_SECRET), failed)).get("status"), "failed");
+        final Payment stored = DAO.getInstance().getPayment(bank.getPaymentId()).orElseThrow();
+        Assert.assertEquals(stored.getStatus(), Payment.Status.FAILED);
+        Assert.assertEquals(stored.getFailureCode(), "payment_method_microdeposit_verification_timeout");
     }
 
     @Test
@@ -273,6 +289,30 @@ public class StripeWebhookResourceTest extends ResourceTestSupport {
                 intent("pi_sb", "succeeded", payment.getPaymentId(), null, null), false);
         Assert.assertEquals(entity(post(configId(), sign(body, TEST_SECRET), body)).get("status"), "sandbox");
         Mockito.verifyNoInteractions(mailer);
+    }
+
+    /**
+     * A traveler's payment made with the TEST keys (started while the config was in Sandbox, which this one has
+     * since left) is not a sandbox payment, yet its events come from the test endpoint: they are accepted from there,
+     * and refused from the live one. Before payments recorded their key set, such events were dropped.
+     */
+    @Test
+    public void aTravelersTestKeyPaymentIsFinishedByTheTestEndpointOnly() throws IOException {
+        final Payment payment = created("pi_tk", false);
+        payment.setTestKeys(true);
+        DAO.getInstance().transitionPayment(payment, Payment.Status.CREATED);
+        Mockito.when(stripe.capture("pi_tk")).thenReturn(new PaymentProcessor.CaptureResult(
+                PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_tk", payment.getTotalChargedCents(),
+                OptionalLong.empty()));
+        final String body = event(StripeWebhookResource.SUCCEEDED,
+                intent("pi_tk", "succeeded", payment.getPaymentId(), null, null), false);
+        Assert.assertTrue(((String) entity(post(configId(), sign(body, LIVE_SECRET), body)).get("ignored"))
+                .contains("live-endpoint event for a payment made with the test keys"));
+        Assert.assertEquals(entity(post(configId(), sign(body, TEST_SECRET), body)).get("status"), "recorded");
+        final String liveMode = event(StripeWebhookResource.SUCCEEDED,
+                intent("pi_tk", "succeeded", payment.getPaymentId(), null, null), true);
+        Assert.assertTrue(((String) entity(post(configId(), sign(liveMode, TEST_SECRET), liveMode)).get("ignored"))
+                .contains("livemode"), "a live event can never finish a test-key payment");
     }
 
     @Test

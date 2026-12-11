@@ -9,8 +9,10 @@ import java.time.Duration;
 import java.util.Base64;
 import java.util.concurrent.Executors;
 import lombok.extern.slf4j.Slf4j;
+import org.paulsens.trip.dynamo.LocalMode;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.PaymentProcessorConfig;
+import org.paulsens.trip.model.ProcessorType;
 
 /**
  * The "Test connection" button behind a processor config: proves the stored credentials actually
@@ -46,8 +48,11 @@ public class ProcessorPing {
         this(http, null);
     }
 
-    /** Test seam: {@code stripeBaseUrl} points the Stripe SDK at a local fake (null = api.stripe.com). */
-    ProcessorPing(final HttpClient http, final String stripeBaseUrl) {
+    /**
+     * Test seam: {@code stripeBaseUrl} points the Stripe SDK at a local fake (null = api.stripe.com). Public for the
+     * page bean's tests in another package, which must never reach the real Stripe.
+     */
+    public ProcessorPing(final HttpClient http, final String stripeBaseUrl) {
         this.http = http;
         this.stripeBaseUrl = stripeBaseUrl;
     }
@@ -55,57 +60,95 @@ public class ProcessorPing {
     /**
      * Null on success, otherwise a short human-readable failure (rendered in a growl SUMMARY).
      *
-     * @param sandbox test the sandbox credential set rather than the config's own mode.
+     * @param testSet test the config's TEST key set (the processor's test endpoints), else its LIVE set. The config's
+     *                mode plays no part: each set always talks to its own endpoints ({@link KeySet}).
      */
-    public String ping(final PaymentProcessorConfig config, final boolean sandbox, final String clientSecret) {
+    public String ping(final PaymentProcessorConfig config, final boolean testSet, final String clientSecret) {
         if (config == null || config.getType() == null) {
             return Text.get("feedback.orgCommands.noConfig");
         }
         return switch (config.getType()) {
             case FAKE -> null;
-            case PAYPAL -> pingPayPal(config, sandbox, clientSecret);
-            case STRIPE -> pingStripe(config, sandbox, clientSecret);
+            case PAYPAL -> pingPayPal(config, KeySet.of(testSet), clientSecret);
+            case STRIPE -> pingStripe(config, KeySet.of(testSet), clientSecret);
             case ZEFFY -> Text.get("server.processorPing.unsupportedType", config.getType().name());
             case OFFLINE -> Text.get("server.processorPing.offline");
         };
     }
 
-    private String pingStripe(final PaymentProcessorConfig config, final boolean sandbox,
-            final String secretKey) {
-        // A config may now save with only one set's publishable key (rehearsing before Stripe verifies the
-        // account), so Test names the missing one: the checkout refuses a set without it ("not configured").
-        final String publishableKey = sandbox
-                ? config.getSandboxPublicConfig().get("clientId")
-                : config.getPublicConfig().get("clientId");
+    /**
+     * Whether Stripe has this config's webhook endpoint in the set's mode, enabled, with the events the app needs
+     * ({@link StripeProcessor#webhookEndpointProblem}). Null when it does, else why not. Only a STRIPE config has
+     * webhooks; any other type answers null.
+     *
+     * @param hookSaved whether the set's signing secret is stored: required, since the endpoint is useless to us
+     *                  without it, and the local stand-in's only evidence.
+     */
+    public String webhookEndpoint(final PaymentProcessorConfig config, final boolean testSet, final String secretKey,
+            final boolean hookSaved) {
+        if (config == null || config.getType() != ProcessorType.STRIPE) {
+            return null;
+        }
+        if (secretKey == null || secretKey.isBlank()) {
+            return testSet ? Text.get("server.processorPing.noSecretKeySandbox")
+                    : Text.get("server.processorPing.noSecretKey");
+        }
+        if (!hookSaved) {
+            return Text.get(testSet ? "server.processorPing.noSigningSecretTest"
+                    : "server.processorPing.noSigningSecretLive");
+        }
+        if (isLocalFake(secretKey)) {
+            return StripeProcessor.keyModeProblem(secretKey, testSet, "secret");
+        }
+        return StripeProcessor.webhookEndpointProblem(secretKey, testSet, config.getId().getValue(), stripeBaseUrl);
+    }
+
+    /**
+     * The local stand-in for the processors' own servers, so the webtests can walk Test, Check endpoint and Go live
+     * offline: in local mode ONLY, a secret whose random part starts with {@code fake} ({@code sk_live_fake1}, a
+     * PayPal secret {@code fake...}) is answered here, after the checks that need no network. Real keys, a
+     * developer's own Stripe test keys included, still go to the processor.
+     */
+    static boolean isLocalFake(final String secret) {
+        if (secret == null || !LocalMode.isLocal()) {
+            return false;
+        }
+        final int lastUnderscore = secret.lastIndexOf('_');
+        return secret.substring(lastUnderscore + 1).startsWith("fake");
+    }
+
+    private String pingStripe(final PaymentProcessorConfig config, final KeySet set, final String secretKey) {
+        // A config may save with only one set's publishable key (rehearsing before Stripe verifies the account),
+        // so Test names the missing one: the checkout refuses a set without it ("not configured").
+        final String publishableKey = set.publicId(config);
         if (publishableKey == null || publishableKey.isBlank()) {
-            return sandbox ? Text.get("server.processorPing.noPublishableKeySandbox")
+            return set.isTest() ? Text.get("server.processorPing.noPublishableKeySandbox")
                     : Text.get("server.processorPing.noPublishableKey");
         }
         if (secretKey == null || secretKey.isBlank()) {
-            return sandbox ? Text.get("server.processorPing.noSecretKeySandbox")
+            return set.isTest() ? Text.get("server.processorPing.noSecretKeySandbox")
                     : Text.get("server.processorPing.noSecretKey");
         }
-        final boolean testMode = sandbox || config.getMode() == PaymentProcessorConfig.ProcessorMode.SANDBOX;
-        return StripeProcessor.pingKey(secretKey, testMode, stripeBaseUrl);
+        if (isLocalFake(secretKey)) {
+            return StripeProcessor.keyModeProblem(secretKey, set.isTest(), "secret");
+        }
+        return StripeProcessor.pingKey(secretKey, set.isTest(), stripeBaseUrl);
     }
 
-    private String pingPayPal(final PaymentProcessorConfig config, final boolean sandbox,
-            final String clientSecret) {
-        // sandbox=true tests the SANDBOX credential set; otherwise the config's own set, whose endpoint
-        // follows its mode (a SANDBOX-mode config's primary credentials ARE sandbox credentials).
-        final boolean useSandbox =
-                sandbox || config.getMode() == PaymentProcessorConfig.ProcessorMode.SANDBOX;
-        final String clientId = sandbox
-                ? config.getSandboxPublicConfig().get("clientId")
-                : config.getPublicConfig().get("clientId");
+    private String pingPayPal(final PaymentProcessorConfig config, final KeySet set, final String clientSecret) {
+        final String clientId = set.publicId(config);
         if (clientId == null || clientId.isBlank()) {
-            return sandbox ? Text.get("server.processorPing.noClientIdSandbox")
+            return set.isTest() ? Text.get("server.processorPing.noClientIdSandbox")
                     : Text.get("server.processorPing.noClientId");
         }
         if (clientSecret == null || clientSecret.isBlank()) {
-            return sandbox ? Text.get("server.processorPing.noClientSecretSandbox")
+            return set.isTest() ? Text.get("server.processorPing.noClientSecretSandbox")
                     : Text.get("server.processorPing.noClientSecret");
         }
+        if (isLocalFake(clientSecret)) {
+            return null;
+        }
+        final boolean useSandbox = set.isTest();
         final String basic = Base64.getEncoder()
                 .encodeToString((clientId + ":" + clientSecret).getBytes(StandardCharsets.UTF_8));
         final HttpRequest request = HttpRequest.newBuilder()

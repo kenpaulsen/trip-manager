@@ -29,7 +29,11 @@ owner's per-unit approval rule (`HtmlCleanMigration`: fingerprints, `approve`, `
 first unit not cleared, `verify`, `rollback`; rows are read and conditionally rewritten as text through
 `dynamo/RawRows`; `docs/migrations/html-clean.md`). `migrate/OrgEditorPrivCli` (run by the private repo's
 `scripts/migrate-org-editor-privs.sh`) moves the retired org-scoped `contentAdmin`/`mediaAdmin` holders to `editor` /
-`webdev` from an owner-edited CSV, through the audited privilege writes (`docs/migrations/org-editor-privs.md`). The
+`webdev` from an owner-edited CSV, through the audited privilege writes (`docs/migrations/org-editor-privs.md`).
+`migrate/ProcessorKeySetsCli` (the private `scripts/migrate-processor-keysets.sh`) moves SANDBOX-mode processor
+configs' test keys from the live slot to the test slot; every secret write goes through `ProcessorSecrets.put`
+(read-merge-write, refused when the read fails), so it can touch only the config it names
+(`docs/migrations/processor-key-sets.md`). The
 family-accounts
 migration scripts (report/migrate/consistency) live in the private repo's `scripts/` -- see
 `docs/family-accounts.md`.

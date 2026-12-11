@@ -48,16 +48,33 @@ public class PaymentMailer {
         this.orgs = new OrgCommands(Caller::current, () -> mail);
     }
 
+    /**
+     * Whether {@link #sendConfirmation} would send for this payment under this effective config: the payer has an
+     * address, and a confirmation template and a From are set. The payment pages ask it before they promise a
+     * receipt (the same two tests the send makes, so the promise cannot drift from the mail).
+     */
+    public boolean willSend(final Payment payment, final TripPaymentConfig effective) {
+        return payment.getPayerId() != null && configured(effective) && mailable(people.apply(payment.getPayerId()));
+    }
+
+    private static boolean mailable(final Person payer) {
+        return payer != null && payer.getEmail() != null && !payer.getEmail().isBlank();
+    }
+
+    private static boolean configured(final TripPaymentConfig effective) {
+        return effective != null && effective.getConfirmationTemplateId() != null && effective.getMailFrom() != null;
+    }
+
     /** Sends per the EFFECTIVE config; false when unconfigured/unsendable (logged, never thrown). */
     public boolean sendConfirmation(final Payment payment, final Trip trip, final TripPaymentConfig effective,
             final String orgName, final String processorName, final String notifyEmail,
             final AuditActor actor) {
         final Person payer = people.apply(payment.getPayerId());
-        if (payer == null || payer.getEmail() == null || payer.getEmail().isBlank()) {
+        if (!mailable(payer)) {
             log.warn("Payment {}: payer has no address; confirmation not sent", payment.getPaymentId());
             return false;
         }
-        if (effective.getConfirmationTemplateId() == null || effective.getMailFrom() == null) {
+        if (!configured(effective)) {
             log.warn("Payment {}: confirmation mail unconfigured (template {}, from {})",
                     payment.getPaymentId(), effective.getConfirmationTemplateId(), effective.getMailFrom());
             return false;

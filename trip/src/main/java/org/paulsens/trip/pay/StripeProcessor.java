@@ -12,11 +12,18 @@ import com.stripe.model.BalanceTransaction;
 import com.stripe.model.Charge;
 import com.stripe.model.PaymentIntent;
 import com.stripe.model.PaymentMethodDomain;
+import com.stripe.model.StripeError;
+import com.stripe.model.WebhookEndpoint;
 import com.stripe.net.RequestOptions;
 import com.stripe.param.PaymentIntentCreateParams;
 import com.stripe.param.PaymentIntentRetrieveParams;
 import com.stripe.param.PaymentIntentUpdateParams;
 import com.stripe.param.PaymentMethodDomainCreateParams;
+import com.stripe.param.WebhookEndpointListParams;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.List;
 import java.util.OptionalLong;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.i18n.Text;
@@ -44,8 +51,16 @@ import org.paulsens.trip.util.Util;
 @Slf4j
 public final class StripeProcessor implements PaymentProcessor {
     private static final String USD = "usd";
-    private static final String TEST_MARKER = "_test_";
-    private static final String LIVE_MARKER = "_live_";
+    private static final String VERIFY_MICRODEPOSITS = "verify_with_microdeposits";
+    static final String TEST_MARKER = "_test_";
+    static final String LIVE_MARKER = "_live_";
+    /**
+     * The events an organization's webhook endpoint must send: what {@code api/StripeWebhookResource} acts on and the
+     * setup guide ({@code admin/help/stripe.xhtml}, Step 4) tells the admin to pick. {@code charge.refund.updated}
+     * is handled when it comes but is not asked for.
+     */
+    static final List<String> WEBHOOK_EVENTS = List.of("payment_intent.succeeded", "payment_intent.processing",
+            "payment_intent.payment_failed", "payment_intent.canceled", "charge.refunded");
 
     static {
         // Identifies the integration in Stripe's logs. Global by design and credential-free.
@@ -80,7 +95,8 @@ public final class StripeProcessor implements PaymentProcessor {
     }
 
     /**
-     * Null when {@code key} belongs to the expected Stripe mode, else a human message. Stripe keys carry
+     * Null when {@code key} belongs to the expected Stripe mode, else a message in the reader's language
+     * ({@code server.processorPing.*}; {@code kind} is "publishable" or "secret"). Stripe keys carry
      * their mode in the prefix ({@code sk_test_}, {@code pk_live_}, {@code rk_test_} for restricted keys);
      * the sandbox credential set must hold TEST keys and the live set LIVE keys, or a "sandbox" payment
      * would move real money.
@@ -91,17 +107,18 @@ public final class StripeProcessor implements PaymentProcessor {
         }
         final boolean looksTest = key.contains(TEST_MARKER);
         final boolean looksLive = key.contains(LIVE_MARKER);
+        final boolean publishable = "publishable".equals(kind);
         if (!looksTest && !looksLive) {
-            return "The Stripe " + kind + " key does not look like a Stripe key (expected sk_/pk_/rk_ plus "
-                    + "_test_ or _live_).";
+            return Text.get(publishable ? "server.processorPing.notStripeKey.publishable"
+                    : "server.processorPing.notStripeKey.secret");
         }
         if (testMode && !looksTest) {
-            return "The sandbox set needs a Stripe TEST-mode " + kind + " key (" + kind.charAt(0)
-                    + "k_test_...); a live key was given.";
+            return Text.get(publishable ? "server.processorPing.needsTestKey.publishable"
+                    : "server.processorPing.needsTestKey.secret");
         }
         if (!testMode && !looksLive) {
-            return "The live set needs a Stripe LIVE-mode " + kind + " key (" + kind.charAt(0)
-                    + "k_live_...); a test key was given.";
+            return Text.get(publishable ? "server.processorPing.needsLiveKey.publishable"
+                    : "server.processorPing.needsLiveKey.secret");
         }
         return null;
     }
@@ -153,6 +170,61 @@ public final class StripeProcessor implements PaymentProcessor {
         } catch (final StripeException ex) {
             return "Stripe refused: " + ex.getMessage();
         }
+    }
+
+    /**
+     * The webhook half of "Go live" and the page's Check endpoint: whether the Stripe account behind
+     * {@code secretKey}, in that key's mode, has an ENABLED webhook endpoint for this config (a URL ending in
+     * {@code /api/webhooks/stripe/{configId}}, on whichever host) that sends every event in {@link #WEBHOOK_EVENTS}
+     * (or all events). Null when it does, else a short reason for the growl. It cannot prove the signing secret the
+     * admin pasted is that endpoint's: Stripe never shows a secret again after creating it. The first event does.
+     */
+    static String webhookEndpointProblem(final String secretKey, final boolean testMode, final String configId,
+            final String baseUrl) {
+        final String problem = keyModeProblem(secretKey, testMode, "secret");
+        if (problem != null) {
+            return problem;
+        }
+        final String path = "/api/webhooks/stripe/" + configId;
+        final List<WebhookEndpoint> ours;
+        try {
+            ours = WebhookEndpoint.list(WebhookEndpointListParams.builder().setLimit(100L).build(),
+                    options(secretKey, baseUrl, null)).getData().stream()
+                    .filter(endpoint -> endpoint.getUrl() != null && endpoint.getUrl().endsWith(path))
+                    .toList();
+        } catch (final AuthenticationException ex) {
+            return Text.get("server.processorPing.stripeRejected", String.valueOf(ex.getStatusCode()));
+        } catch (final ApiConnectionException ex) {
+            return Text.get("server.processorPing.stripeUnreachable", String.valueOf(ex.getMessage()));
+        } catch (final StripeException ex) {
+            return Text.get("server.processorPing.stripeAnswered", String.valueOf(ex.getMessage()));
+        }
+        return endpointProblem(ours, testMode);
+    }
+
+    /** {@link #webhookEndpointProblem}'s verdict on the endpoints whose URL is this config's. */
+    static String endpointProblem(final List<WebhookEndpoint> ours, final boolean testMode) {
+        if (ours.isEmpty()) {
+            return Text.get(testMode ? "server.processorPing.noEndpointTest" : "server.processorPing.noEndpointLive");
+        }
+        final List<WebhookEndpoint> enabled = ours.stream().filter(e -> "enabled".equals(e.getStatus())).toList();
+        if (enabled.isEmpty()) {
+            return Text.get("server.processorPing.endpointDisabled");
+        }
+        for (final WebhookEndpoint endpoint : enabled) {
+            if (missingEvents(endpoint).isEmpty()) {
+                return null;
+            }
+        }
+        return Text.get("server.processorPing.endpointEvents", String.join(", ", missingEvents(enabled.get(0))));
+    }
+
+    private static List<String> missingEvents(final WebhookEndpoint endpoint) {
+        final List<String> sent = (endpoint.getEnabledEvents() == null) ? List.of() : endpoint.getEnabledEvents();
+        if (sent.contains("*")) {
+            return List.of();
+        }
+        return WEBHOOK_EVENTS.stream().filter(event -> !sent.contains(event)).toList();
     }
 
     private static String walletStatus(final PaymentMethodDomain.ApplePay wallet) {
@@ -268,7 +340,19 @@ public final class StripeProcessor implements PaymentProcessor {
             case "processing" -> {
                 return CaptureResult.pending(intent.getId());
             }
-            case "requires_payment_method", "requires_confirmation", "requires_action", "requires_capture" -> {
+            case "requires_action" -> {
+                return CaptureResult.waiting(actionOf(intent));
+            }
+            case "requires_payment_method" -> {
+                // Back here after a confirm: Stripe declined the method (it says why), or nothing was ever confirmed.
+                final StripeError error = intent.getLastPaymentError();
+                return CaptureResult.waiting(error == null ? NextStep.unfinished()
+                        : NextStep.declined(error.getMessage()));
+            }
+            case "requires_confirmation" -> {
+                return CaptureResult.waiting(NextStep.unfinished());
+            }
+            case "requires_capture" -> {
                 return CaptureResult.pending(null);
             }
             default -> {
@@ -277,6 +361,25 @@ public final class StripeProcessor implements PaymentProcessor {
                 return CaptureResult.failed();
             }
         }
+    }
+
+    /**
+     * The step a {@code requires_action} intent is waiting on. Only micro-deposit verification outlives the return to
+     * our page: Stripe.js finishes 3D Secure and the redirect kinds before it redirects, so any other action here is
+     * one the payer left unfinished (Stripe's lifecycle guide: branch on {@code next_action.type}, never on the
+     * status alone).
+     */
+    private static NextStep actionOf(final PaymentIntent intent) {
+        final PaymentIntent.NextAction action = intent.getNextAction();
+        if (action == null || !VERIFY_MICRODEPOSITS.equals(action.getType())
+                || action.getVerifyWithMicrodeposits() == null) {
+            return NextStep.unfinished();
+        }
+        final PaymentIntent.NextAction.VerifyWithMicrodeposits verify = action.getVerifyWithMicrodeposits();
+        final Long arrival = verify.getArrivalDate();
+        final LocalDate depositsBy = (arrival == null) ? null
+                : Instant.ofEpochSecond(arrival).atZone(ZoneOffset.UTC).toLocalDate();
+        return NextStep.verifyBank(verify.getHostedVerificationUrl(), depositsBy, verify.getMicrodepositType());
     }
 
     private static OptionalLong feeOf(final PaymentIntent intent) {

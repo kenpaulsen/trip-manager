@@ -8,11 +8,11 @@ import org.paulsens.trip.security.ProcessorSecrets;
 /**
  * Resolves the {@link PaymentProcessor} for a {@code PaymentProcessorConfig} -- the multi-tenant
  * replacement for the env-var singleton: credentials come from the CONFIG (public ids) and the payment
- * secret (API secrets), so which account gets paid is a property of the trip's chosen config, and sandbox vs
- * live is a property of the config's mode (plus the paymentsAdmin sandbox toggle, which selects the config's
- * SANDBOX credential set).
+ * secret (API secrets), so which account gets paid is a property of the trip's chosen config. Which of the config's
+ * two credential sets, and so test or live endpoints, is a {@link KeySet}: a payment passes the set it started with
+ * ({@code KeySet.of(payment, config)}).
  *
- * <p>Instances are memoized per (config id, version, sandbox): a config edit bumps the version, so
+ * <p>Instances are memoized per (config id, version, key set): a config edit bumps the version, so
  * credential rotation takes effect without a restart while steady-state requests reuse the built client.
  */
 public final class PaymentProcessors {
@@ -22,22 +22,21 @@ public final class PaymentProcessors {
     }
 
     /**
-     * @param sandbox use the config's SANDBOX credential set (the paymentsAdmin toggle); independent of the
-     *                config's own mode, which decides the endpoints for its PRIMARY credentials.
+     * @param testKeys use the config's TEST credential set ({@link KeySet#TEST}, the test endpoints); false = its
+     *                 LIVE set. Independent of the config's mode, which only decides which set a NEW payment takes.
      * @throws PaymentProcessor.ProcessorException when the type is unbuilt or credentials are missing.
      */
-    public static PaymentProcessor forConfig(final PaymentProcessorConfig config, final boolean sandbox) {
+    public static PaymentProcessor forConfig(final PaymentProcessorConfig config, final boolean testKeys) {
         if (config == null || config.getType() == null) {
             throw new PaymentProcessor.ProcessorException("No payment processor is configured.");
         }
+        final KeySet set = KeySet.of(testKeys);
         return switch (config.getType()) {
             case FAKE -> new FakeProcessor(FakeProcessor.isInline(config));
-            case PAYPAL -> CACHE.computeIfAbsent(
-                    config.getId().getValue() + ":" + config.getVersion() + ":" + sandbox,
-                    key -> buildPayPal(config, sandbox));
-            case STRIPE -> CACHE.computeIfAbsent(
-                    config.getId().getValue() + ":" + config.getVersion() + ":" + sandbox,
-                    key -> buildStripe(config, sandbox));
+            case PAYPAL -> CACHE.computeIfAbsent(config.getId().getValue() + ":" + config.getVersion() + ":" + set,
+                    key -> buildPayPal(config, set));
+            case STRIPE -> CACHE.computeIfAbsent(config.getId().getValue() + ":" + config.getVersion() + ":" + set,
+                    key -> buildStripe(config, set));
             case ZEFFY -> throw new PaymentProcessor.ProcessorException(
                     config.getType().name() + " is not supported yet.");
             case OFFLINE -> throw new PaymentProcessor.ProcessorException("An offline payment has no processor.");
@@ -47,25 +46,16 @@ public final class PaymentProcessors {
     /**
      * Stripe reuses PayPal's field names: {@code clientId} holds the PUBLISHABLE key and
      * {@code clientSecret} the SECRET key, so the admin page's badges, pings and deletes need no per-type
-     * branches. Test mode (the sandbox credential set, or a SANDBOX-mode config) must hold {@code _test_}
-     * keys; the processor refuses a mismatch so a "sandbox" payment can never move real money.
+     * branches. The test set must hold {@code _test_} keys and the live set {@code _live_} keys; the processor
+     * refuses a mismatch so a test payment can never move real money.
      */
-    private static PaymentProcessor buildStripe(final PaymentProcessorConfig config, final boolean sandbox) {
-        final Map<String, String> publicSet =
-                sandbox ? config.getSandboxPublicConfig() : config.getPublicConfig();
-        final String secret = ProcessorSecrets.getInstance().get(config.getId().getValue())
-                .get(sandbox ? "clientSecretSandbox" : "clientSecret");
-        final boolean testMode = sandbox || config.getMode() == PaymentProcessorConfig.ProcessorMode.SANDBOX;
-        return new StripeProcessor(publicSet.get("clientId"), secret, testMode);
+    private static PaymentProcessor buildStripe(final PaymentProcessorConfig config, final KeySet set) {
+        final String secret = ProcessorSecrets.getInstance().get(config.getId().getValue()).get(set.secretField());
+        return new StripeProcessor(set.publicId(config), secret, set.isTest());
     }
 
-    private static PaymentProcessor buildPayPal(final PaymentProcessorConfig config, final boolean sandbox) {
-        final Map<String, String> publicSet =
-                sandbox ? config.getSandboxPublicConfig() : config.getPublicConfig();
-        final String secret = ProcessorSecrets.getInstance().get(config.getId().getValue())
-                .get(sandbox ? "clientSecretSandbox" : "clientSecret");
-        final boolean sandboxEndpoints =
-                sandbox || config.getMode() == PaymentProcessorConfig.ProcessorMode.SANDBOX;
-        return new PayPalProcessor(publicSet.get("clientId"), secret, sandboxEndpoints);
+    private static PaymentProcessor buildPayPal(final PaymentProcessorConfig config, final KeySet set) {
+        final String secret = ProcessorSecrets.getInstance().get(config.getId().getValue()).get(set.secretField());
+        return new PayPalProcessor(set.publicId(config), secret, set.isTest());
     }
 }

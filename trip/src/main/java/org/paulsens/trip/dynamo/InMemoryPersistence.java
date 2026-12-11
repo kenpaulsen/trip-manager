@@ -112,7 +112,9 @@ public class InMemoryPersistence implements Persistence {
             // Payments round-trip locally (the FAKE-processor flow is fully webtestable), and their
             // conditional state transitions must be honestly rejectable or the double-capture race is
             // untestable.
-            Map.entry(PaymentDAO.PAYMENTS_TABLE, new TableKeys(PaymentDAO.PAYMENT_ID, null)),
+            // The by-payer index too: "Payments in progress" on the Balance page reads it.
+            Map.entry(PaymentDAO.PAYMENTS_TABLE, new TableKeys(PaymentDAO.PAYMENT_ID, null, Map.of(
+                    PaymentDAO.BY_PAYER, new TableKeys(PaymentDAO.PAYER_ID, PaymentDAO.CREATED_AT)))),
             // Lodging rows round-trip locally (FakeData seeds a hotel, the lodging pages edit them) and their
             // optimistic-version puts must be honestly rejectable: an accommodation's whole inventory is one row.
             Map.entry(LodgingDAO.ACCOMMODATIONS_TABLE, new TableKeys(LodgingDAO.ID, null)),

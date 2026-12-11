@@ -1,8 +1,11 @@
 package org.paulsens.trip.pay;
 
 import java.util.List;
+import org.paulsens.trip.model.Payment;
+import org.paulsens.trip.model.PaymentProcessorConfig;
 import org.paulsens.trip.model.PaymentProcessorConfig.ProcessorMode;
 import org.paulsens.trip.model.ProcessorType;
+import org.paulsens.trip.pay.ProcessorSetup.SetState;
 import org.paulsens.trip.pay.ProcessorSetup.State;
 import org.paulsens.trip.pay.ProcessorSetup.Step;
 import org.testng.annotations.Test;
@@ -14,156 +17,205 @@ import static org.testng.Assert.assertTrue;
 
 /**
  * The processor page's setup checklist, one case per row of its rule: which steps each type has, in order, and
- * when each is done, still to do, waiting on Stripe or not possible yet.
+ * when each is done, still to do, or not possible yet. The test set and the live set are each always their own
+ * mode's keys; the mode only says which one travelers use, and moves only through Go live.
  */
 public class ProcessorSetupTest {
+    private static final SetState TEST_KEYS = new SetState("pk_test_1", "sk_test_…abcd", false);
+    private static final SetState TEST_ALL = new SetState("pk_test_1", "sk_test_…abcd", true);
+    private static final SetState LIVE_KEYS = new SetState("pk_live_1", "sk_live_…wxyz", false);
+    private static final SetState LIVE_ALL = new SetState("pk_live_1", "sk_live_…wxyz", true);
 
     /**
-     * The state that prompted the checklist (CFPW, 2026-12): a Stripe config in Sandbox mode with only the
-     * sandbox keys in. The next step is the sandbox webhook, and under Sandbox mode the primary set takes test keys,
-     * so nothing waits on Stripe: those steps are plain TODO, and travelers cannot pay through it yet.
+     * The state that prompted the redesign (CFPW, 2026-12): a Stripe config in Sandbox mode with its test keys
+     * and test webhook in. Travelers pay with the test keys, so nobody is blocked; the live keys are next, entered
+     * while still in Sandbox, and Go live stays locked until they and the live webhook are in.
      */
     @Test
-    public void stripeInSandboxModeWithSandboxKeysOnlyNextConnectsTheSandboxWebhook() {
+    public void stripeRehearsingInSandboxNextTakesItsLiveKeys() {
         final ProcessorSetup s = ProcessorSetup.of(ProcessorType.STRIPE, ProcessorMode.SANDBOX, "Stripe",
-                "", "pk_test_1", false, true, false, false, true);
+                TEST_ALL, SetState.NONE, true);
         assertEquals(s.steps(), List.of(
                 new Step(ProcessorSetup.BASICS, State.DONE),
-                new Step(ProcessorSetup.SANDBOX_KEYS, State.DONE),
-                new Step(ProcessorSetup.SANDBOX_WEBHOOK, State.NEXT),
-                new Step(ProcessorSetup.LIVE_KEYS, State.TODO),
+                new Step(ProcessorSetup.TEST_KEYS, State.DONE),
+                new Step(ProcessorSetup.TEST_WEBHOOK, State.DONE),
+                new Step(ProcessorSetup.LIVE_KEYS, State.NEXT),
                 new Step(ProcessorSetup.LIVE_WEBHOOK, State.TODO),
+                new Step(ProcessorSetup.GO_LIVE, State.LATER),
                 new Step(ProcessorSetup.WALLETS, State.OPTIONAL)));
-        assertEquals(s.current(), ProcessorSetup.SANDBOX_WEBHOOK);
-        assertFalse(s.has(ProcessorSetup.VERIFY), "Sandbox mode waits on nothing");
-        assertTrue(s.travelersBlocked());
-        assertEquals(s.done(), 2);
-        assertEquals(s.total(), 5, "wallets are optional");
-        assertEquals(s.liveKeysNumber(), 4);
-        assertFalse(s.waiting());
+        assertEquals(s.current(), ProcessorSetup.LIVE_KEYS);
+        assertFalse(s.travelersBlocked(), "under Sandbox travelers use the complete test set");
+        assertFalse(s.goLiveReady());
+        assertFalse(s.live());
+        assertEquals(s.done(), 3);
+        assertEquals(s.total(), 6, "wallets is optional");
+        assertFalse(s.ready());
     }
 
-    /** The guide's path: Mode Live before Stripe has verified the account, so the live steps wait on it. */
+    /** Test keys are entered ONCE: with only them in, the next step is the test webhook, and travelers can pay. */
     @Test
-    public void stripeInLiveModeBeforeVerificationWaitsForStripe() {
-        final ProcessorSetup s = ProcessorSetup.of(ProcessorType.STRIPE, ProcessorMode.LIVE, "Stripe",
-                null, "pk_test_1", false, true, false, false, true);
-        assertEquals(s.state(ProcessorSetup.SANDBOX_WEBHOOK), "NEXT");
-        assertEquals(s.state(ProcessorSetup.VERIFY), "WAITING");
-        assertEquals(s.state(ProcessorSetup.LIVE_KEYS), "LATER");
-        assertEquals(s.state(ProcessorSetup.LIVE_WEBHOOK), "LATER");
-        assertEquals(s.number(ProcessorSetup.VERIFY), 4);
-        assertFalse(s.waiting(), "there is still a step to do now");
-
-        final ProcessorSetup hooked = ProcessorSetup.of(ProcessorType.STRIPE, ProcessorMode.LIVE, "Stripe",
-                null, "pk_test_1", false, true, false, true, true);
-        assertNull(hooked.current(), "nothing to do until Stripe verifies the account");
-        assertTrue(hooked.waiting());
-        assertFalse(hooked.ready());
+    public void stripeWithTestKeysOnlyNextConnectsTheTestWebhook() {
+        final ProcessorSetup s = ProcessorSetup.of(ProcessorType.STRIPE, ProcessorMode.SANDBOX, "Stripe",
+                TEST_KEYS, SetState.NONE, true);
+        assertEquals(s.current(), ProcessorSetup.TEST_WEBHOOK);
+        assertFalse(s.travelersBlocked());
+        assertEquals(s.blockedKeysNumber(), 2, "the test keys step is number 2");
     }
 
-    /** A live key pasted is the proof Stripe verified the account: the live steps become plain to-dos. */
+    /** The live steps done, still in Sandbox: Go live is the next step, and pressing it is allowed. */
     @Test
-    public void aLiveKeyEndsTheWaitOnStripe() {
-        final ProcessorSetup s = ProcessorSetup.of(ProcessorType.STRIPE, ProcessorMode.LIVE, "Stripe",
-                "pk_live_1", "pk_test_1", false, true, false, true, true);
-        assertEquals(s.state(ProcessorSetup.VERIFY), "DONE");
-        assertEquals(s.current(), ProcessorSetup.LIVE_KEYS, "the live secret key is still missing");
-        assertEquals(s.state(ProcessorSetup.LIVE_WEBHOOK), "TODO");
-        assertTrue(s.travelersBlocked());
+    public void theLiveStepsDoneMakeGoLiveNext() {
+        final ProcessorSetup s = ProcessorSetup.of(ProcessorType.STRIPE, ProcessorMode.SANDBOX, "Stripe",
+                TEST_ALL, LIVE_ALL, true);
+        assertEquals(s.current(), ProcessorSetup.GO_LIVE);
+        assertTrue(s.goLiveReady());
+        final ProcessorSetup noHook = ProcessorSetup.of(ProcessorType.STRIPE, ProcessorMode.SANDBOX, "Stripe",
+                TEST_ALL, LIVE_KEYS, true);
+        assertEquals(noHook.state(ProcessorSetup.GO_LIVE), "LATER", "Stripe needs its live webhook first");
+        assertEquals(noHook.current(), ProcessorSetup.LIVE_WEBHOOK);
     }
 
+    /** Live and complete: every counted step is done, the list says Ready, and Go live cannot be pressed again. */
     @Test
-    public void aFullySetStripeConfigIsReady() {
+    public void aLiveCompleteStripeConfigIsReady() {
         final ProcessorSetup s = ProcessorSetup.of(ProcessorType.STRIPE, ProcessorMode.LIVE, "Stripe",
-                "pk_live_1", "pk_test_1", true, true, true, true, true);
-        assertNull(s.current());
+                TEST_ALL, LIVE_ALL, true);
         assertTrue(s.ready());
-        assertFalse(s.waiting());
+        assertTrue(s.live());
+        assertNull(s.current());
+        assertEquals(s.state(ProcessorSetup.GO_LIVE), "DONE");
+        assertFalse(s.goLiveReady());
         assertFalse(s.travelersBlocked());
         assertEquals(s.state(ProcessorSetup.WALLETS), "OPTIONAL");
-        assertEquals(s.done(), s.total());
+    }
+
+    /** Under Live, the live set is what travelers use: missing live keys block them, the test set does not help. */
+    @Test
+    public void underLiveTravelersNeedTheLiveSet() {
+        final ProcessorSetup s = ProcessorSetup.of(ProcessorType.STRIPE, ProcessorMode.LIVE, "Stripe",
+                TEST_ALL, SetState.NONE, true);
+        assertTrue(s.travelersBlocked());
+        assertEquals(s.blockedKeysNumber(), 4, "the note points to the Live keys step");
+        assertFalse(ProcessorSetup.of(ProcessorType.STRIPE, ProcessorMode.LIVE, "Stripe", TEST_ALL, SetState.NONE,
+                false).travelersBlocked(), "a disabled config blocks nobody");
     }
 
     /**
-     * A Stripe key of the other mode is no key: Stripe refuses every payment with it. Test keys left in the primary
-     * set after switching to Mode Live do not prove Stripe verified the account, and a live key under Mode Sandbox
-     * (or in the sandbox set) does not finish its step either.
+     * A Stripe key of the other mode is no key: StripeProcessor would refuse it, so it counts as missing and the page
+     * says why. That holds for the publishable key and for the secret, judged by its mask's prefix.
      */
     @Test
     public void aStripeKeyOfTheOtherModeCountsAsMissing() {
-        final ProcessorSetup testKeysUnderLive = ProcessorSetup.of(ProcessorType.STRIPE, ProcessorMode.LIVE,
-                "Stripe", "pk_test_1", "pk_test_1", true, true, true, true, true);
-        assertEquals(testKeysUnderLive.state(ProcessorSetup.VERIFY), "WAITING");
-        assertEquals(testKeysUnderLive.state(ProcessorSetup.LIVE_KEYS), "LATER");
-        assertTrue(testKeysUnderLive.travelersBlocked());
-        assertTrue(testKeysUnderLive.liveKeyWrongMode());
-        assertFalse(testKeysUnderLive.ready());
+        final ProcessorSetup testInLive = ProcessorSetup.of(ProcessorType.STRIPE, ProcessorMode.SANDBOX, "Stripe",
+                TEST_ALL, new SetState("pk_test_1", "sk_test_…abcd", true), true);
+        assertTrue(testInLive.liveKeyWrongMode());
+        assertEquals(testInLive.state(ProcessorSetup.LIVE_KEYS), "NEXT");
+        assertEquals(testInLive.state(ProcessorSetup.GO_LIVE), "LATER");
 
-        final ProcessorSetup liveKeysUnderSandbox = ProcessorSetup.of(ProcessorType.STRIPE, ProcessorMode.SANDBOX,
-                "Stripe", "pk_live_1", "pk_live_2", true, true, true, true, true);
-        assertEquals(liveKeysUnderSandbox.current(), ProcessorSetup.SANDBOX_KEYS);
-        assertEquals(liveKeysUnderSandbox.state(ProcessorSetup.LIVE_KEYS), "TODO");
-        assertTrue(liveKeysUnderSandbox.travelersBlocked());
-        assertTrue(liveKeysUnderSandbox.liveKeyWrongMode());
-        assertTrue(liveKeysUnderSandbox.sandboxKeyWrongMode());
+        final ProcessorSetup liveSecretInTest = ProcessorSetup.of(ProcessorType.STRIPE, ProcessorMode.SANDBOX,
+                "Stripe", new SetState("pk_test_1", "sk_live_…abcd", true), SetState.NONE, true);
+        assertTrue(liveSecretInTest.testKeyWrongMode(), "the secret's mask names its mode");
+        assertTrue(liveSecretInTest.travelersBlocked());
+        assertFalse(liveSecretInTest.liveKeyWrongMode());
 
-        final ProcessorSetup right = ProcessorSetup.of(ProcessorType.STRIPE, ProcessorMode.SANDBOX, "Stripe",
-                "pk_test_1", "pk_test_2", true, true, true, true, true);
-        assertTrue(right.ready());
-        assertFalse(right.liveKeyWrongMode());
-        assertFalse(right.sandboxKeyWrongMode());
-        assertFalse(ProcessorSetup.of(ProcessorType.PAYPAL, ProcessorMode.LIVE, "PayPal", "pk_test_1", "x", true,
-                true, false, false, true).liveKeyWrongMode(), "only Stripe keys carry a mode");
+        assertFalse(ProcessorSetup.of(ProcessorType.PAYPAL, ProcessorMode.SANDBOX, "PayPal",
+                new SetState("id", "…abcd", false), new SetState("pk_test_1", "…wxyz", false), true)
+                .liveKeyWrongMode(), "PayPal credentials carry no mode");
     }
 
     /**
-     * A new config the page has not saved yet: the name step is next until a label and type are in; then the
-     * sandbox keys, because a Stripe config's first Save is refused without a publishable key.
+     * A Stripe key with no mode at all (cut short, or a PayPal id left from a type change) counts as missing with its
+     * own warning, never as a key of the other mode (review F5): replacing it is the fix, not waiting or swapping.
      */
     @Test
-    public void aNewConfigStartsAtItsNameThenItsSandboxKeys() {
-        final ProcessorSetup s = ProcessorSetup.of(ProcessorType.STRIPE, ProcessorMode.SANDBOX, " ",
-                null, null, false, false, false, false, false);
-        assertEquals(s.current(), ProcessorSetup.BASICS, "no label yet");
-        assertEquals(s.state(ProcessorSetup.SANDBOX_KEYS), "TODO");
-        assertFalse(s.travelersBlocked(), "a disabled config blocks nobody");
-        assertEquals(ProcessorSetup.of(ProcessorType.STRIPE, ProcessorMode.SANDBOX, "Stripe", null, null, false,
-                false, false, false, false).current(), ProcessorSetup.SANDBOX_KEYS);
+    public void aMalformedStripeKeyIsMissingNotOfTheOtherMode() {
+        final ProcessorSetup s = ProcessorSetup.of(ProcessorType.STRIPE, ProcessorMode.LIVE, "Stripe", TEST_ALL,
+                new SetState("AbC123", "sk_live_…abcd", true), true);
+        assertTrue(s.liveKeyMalformed());
+        assertFalse(s.liveKeyWrongMode());
+        assertFalse(s.testKeyMalformed());
+        assertEquals(s.state(ProcessorSetup.LIVE_KEYS), "NEXT");
+        assertTrue(s.travelersBlocked(), "under Live, travelers have no usable key");
 
-        final ProcessorSetup untyped = ProcessorSetup.of(null, null, "Stripe", null, null, false, false, false,
-                false, false);
-        assertEquals(untyped.steps(), List.of(new Step(ProcessorSetup.BASICS, State.NEXT)),
-                "no type picked yet: only the name step");
-        assertEquals(untyped.state(ProcessorSetup.LIVE_KEYS), "", "a step the type lacks reads blank in EL");
-        assertEquals(untyped.number(ProcessorSetup.LIVE_KEYS), 0);
+        final ProcessorSetup cut = ProcessorSetup.of(ProcessorType.STRIPE, ProcessorMode.SANDBOX, "Stripe",
+                new SetState("pk_lvie_1", "…abcd", true), SetState.NONE, true);
+        assertTrue(cut.testKeyMalformed(), "a cut-short key, and a secret whose mask has no kind");
+        assertFalse(cut.testKeyWrongMode());
+        assertFalse(ProcessorSetup.of(ProcessorType.STRIPE, ProcessorMode.SANDBOX, "Stripe",
+                new SetState("pk_test_1", "", true), SetState.NONE, true).testKeyMalformed(),
+                "a secret too short to show its kind is not judged");
     }
 
+    /** A new config opens at its name; once named and typed, at the test keys. No type, no key steps. */
     @Test
-    public void payPalHasNoWebhookAndNothingToWaitOn() {
-        final ProcessorSetup half = ProcessorSetup.of(ProcessorType.PAYPAL, ProcessorMode.LIVE, "PayPal",
-                null, "sb_id", false, true, false, false, true);
+    public void aNewConfigStartsAtItsNameThenItsTestKeys() {
+        final ProcessorSetup s = ProcessorSetup.of(ProcessorType.STRIPE, ProcessorMode.SANDBOX, " ",
+                SetState.NONE, SetState.NONE, false);
+        assertEquals(s.current(), ProcessorSetup.BASICS);
+        assertEquals(ProcessorSetup.of(ProcessorType.STRIPE, null, "Stripe", SetState.NONE, SetState.NONE, false)
+                .current(), ProcessorSetup.TEST_KEYS, "a null mode is Sandbox");
+        final ProcessorSetup untyped = ProcessorSetup.of(null, null, "Stripe", SetState.NONE, SetState.NONE, true);
+        assertEquals(untyped.steps(), List.of(new Step(ProcessorSetup.BASICS, State.NEXT)));
+        assertFalse(untyped.travelersBlocked(), "no type, nothing to pay with yet, nobody to block");
+        assertEquals(untyped.number(ProcessorSetup.LIVE_KEYS), 0);
+        assertEquals(untyped.state(ProcessorSetup.LIVE_KEYS), "");
+    }
+
+    /** PayPal: no webhook and no wallets, so Test keys, Live keys, Go live. */
+    @Test
+    public void payPalHasKeysAndGoLiveOnly() {
+        final SetState testSet = new SetState("sb_id", "…abcd", false);
+        final SetState liveSet = new SetState("live_id", "…wxyz", false);
+        final ProcessorSetup half = ProcessorSetup.of(ProcessorType.PAYPAL, ProcessorMode.SANDBOX, "PayPal",
+                testSet, SetState.NONE, true);
         assertEquals(half.steps(), List.of(
                 new Step(ProcessorSetup.BASICS, State.DONE),
-                new Step(ProcessorSetup.SANDBOX_KEYS, State.DONE),
-                new Step(ProcessorSetup.LIVE_KEYS, State.NEXT)));
-        assertTrue(half.travelersBlocked());
-
-        final ProcessorSetup full = ProcessorSetup.of(ProcessorType.PAYPAL, ProcessorMode.SANDBOX, "PayPal",
-                "live_id", "sb_id", true, true, false, false, true);
-        assertTrue(full.ready());
-        assertFalse(full.travelersBlocked());
-        assertEquals(ProcessorSetup.of(ProcessorType.ZEFFY, ProcessorMode.LIVE, "Zeffy", null, null, false,
-                false, false, false, false).current(), ProcessorSetup.SANDBOX_KEYS, "Zeffy is PayPal-shaped");
+                new Step(ProcessorSetup.TEST_KEYS, State.DONE),
+                new Step(ProcessorSetup.LIVE_KEYS, State.NEXT),
+                new Step(ProcessorSetup.GO_LIVE, State.LATER)));
+        assertFalse(half.has(ProcessorSetup.TEST_WEBHOOK));
+        assertTrue(ProcessorSetup.of(ProcessorType.PAYPAL, ProcessorMode.SANDBOX, "PayPal", testSet, liveSet, true)
+                .goLiveReady(), "PayPal goes live on its keys alone");
+        final ProcessorSetup live = ProcessorSetup.of(ProcessorType.PAYPAL, ProcessorMode.LIVE, "PayPal",
+                SetState.NONE, liveSet, true);
+        assertFalse(live.ready(), "the test keys are still a step");
+        assertFalse(live.travelersBlocked());
+        assertEquals(ProcessorSetup.of(ProcessorType.ZEFFY, ProcessorMode.SANDBOX, "Zeffy", SetState.NONE,
+                SetState.NONE, false).current(), ProcessorSetup.TEST_KEYS, "Zeffy is PayPal-shaped");
     }
 
     /** The local-mode fake needs no credentials: a saved one is ready and blocks nobody. */
     @Test
     public void theFakeProcessorIsReadyOnceSaved() {
         final ProcessorSetup s = ProcessorSetup.of(ProcessorType.FAKE, ProcessorMode.SANDBOX, "Test",
-                null, null, false, false, false, false, true);
+                SetState.NONE, SetState.NONE, true);
         assertEquals(s.steps(), List.of(new Step(ProcessorSetup.BASICS, State.DONE)));
         assertTrue(s.ready());
         assertFalse(s.travelersBlocked());
+    }
+
+    /** One rule for which set a payment uses: the toggle or Sandbox mode means TEST; a stamp beats the mode. */
+    @Test
+    public void theKeySetRule() {
+        final PaymentProcessorConfig sandbox = config(ProcessorMode.SANDBOX);
+        final PaymentProcessorConfig live = config(ProcessorMode.LIVE);
+        assertEquals(KeySet.forStart(false, sandbox), KeySet.TEST, "travelers under Sandbox use the test keys");
+        assertEquals(KeySet.forStart(false, live), KeySet.LIVE);
+        assertEquals(KeySet.forStart(true, live), KeySet.TEST, "the payments admin's sandbox toggle");
+        final Payment stamped = new Payment();
+        stamped.setTestKeys(true);
+        assertEquals(KeySet.of(stamped, live), KeySet.TEST, "made with the test keys, finished with them");
+        final Payment legacy = new Payment();
+        assertEquals(KeySet.of(legacy, live), KeySet.LIVE, "an unstamped payment: the old rule, current mode");
+        assertEquals(KeySet.of(legacy, sandbox), KeySet.TEST);
+        live.getSandboxPublicConfig().put("clientId", "pk_test_9");
+        assertEquals(KeySet.TEST.publicId(live), "pk_test_9");
+        assertNull(KeySet.LIVE.publicId(null));
+        assertEquals(KeySet.LIVE.webhookField(), "webhookSecret");
+        assertEquals(KeySet.TEST.secretField(), "clientSecretSandbox");
+    }
+
+    private static PaymentProcessorConfig config(final ProcessorMode mode) {
+        return PaymentProcessorConfig.builder().type(ProcessorType.STRIPE).mode(mode).build();
     }
 }

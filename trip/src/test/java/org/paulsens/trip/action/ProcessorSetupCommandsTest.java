@@ -3,10 +3,14 @@ package org.paulsens.trip.action;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
+import org.mockito.Mockito;
+import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.Organization;
+import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.PaymentProcessorConfig;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.ProcessorType;
+import org.paulsens.trip.pay.ProcessorPing;
 import org.paulsens.trip.pay.ProcessorSetup;
 import org.testng.annotations.Test;
 
@@ -34,33 +38,164 @@ public class ProcessorSetupCommandsTest {
         final ProcessorSetupCommands cmds = new ProcessorSetupCommands(() -> holdingNothing(admin));
         final OrgCommands orgs = new OrgCommands(() -> holdingNothing(admin));
 
-        assertNull(cmds.save(orgId, null, "Acme Stripe", "STRIPE", "SANDBOX", true, "", "", 0, 0, null,
+        assertNull(cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "", 0, 0, null,
                 "sk_test_1", null, null), "no publishable key: refused, nothing stored");
         assertEquals(cmds.editing(null, "STRIPE", "SANDBOX", "Acme Stripe", "", "", true).current(),
-                ProcessorSetup.SANDBOX_KEYS, "the refused new config opens where its publishable key goes");
+                ProcessorSetup.TEST_KEYS, "the refused new config opens where its publishable key goes");
         assertNull(cmds.firstToOpen(orgId), "no processor yet");
 
-        final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", "SANDBOX", true, "", "pk_test_1",
-                0, 0, null, "sk_test_1", null, null);
+        final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "pk_test_1",
+                0, 0, null, "sk_test_1234567890abcd", null, null);
         assertNotNull(cfgId);
         assertTrue(orgs.hasProcessorSecret(cfgId, true), "the NEW config's secret went in with the same Save");
-        final ProcessorSetup listed = cmds.of(orgs.findProcessorConfig(orgId, cfgId));
-        assertEquals(listed.current(), ProcessorSetup.SANDBOX_WEBHOOK);
-        assertTrue(listed.travelersBlocked());
-        final String done = cmds.save(orgId, null, "Acme PayPal", "PAYPAL", "LIVE", true, "live_id", "sb_id", 0, 0,
+        final PaymentProcessorConfig stored = orgs.findProcessorConfig(orgId, cfgId);
+        assertEquals(stored.getMode(), PaymentProcessorConfig.ProcessorMode.SANDBOX, "a new config starts in Sandbox");
+        final ProcessorSetup listed = cmds.of(stored);
+        assertEquals(listed.current(), ProcessorSetup.TEST_WEBHOOK);
+        assertFalse(listed.travelersBlocked(), "the test keys are in: under Sandbox travelers can pay");
+        final String done = cmds.save(orgId, null, "Acme PayPal", "PAYPAL", true, "live_id", "sb_id", 0, 0,
                 "live_secret", "sb_secret", null, null);
-        assertTrue(cmds.of(orgs.findProcessorConfig(orgId, done)).ready());
-        assertEquals(cmds.firstToOpen(orgId), cfgId, "the page opens on the first with a step to do, not on "
-                + "the first by label");
+        assertEquals(cmds.of(orgs.findProcessorConfig(orgId, done)).current(), ProcessorSetup.GO_LIVE);
+        assertEquals(cmds.firstToOpen(orgId), done, "the page opens on the first with a step to do, by label");
 
-        assertEquals(cmds.save(orgId, cfgId, "Acme Stripe", "STRIPE", "LIVE", true, "", "pk_test_1", 0, 0, null,
-                null, null, "whsec_test"), cfgId, "an edit answers the same id");
-        final ProcessorSetup edited = cmds.editing(cfgId, "STRIPE", "LIVE", "Acme Stripe", "", "pk_test_1", true);
-        assertTrue(edited.waiting(), "Live mode, sandbox all in: waiting on Stripe to verify the account");
-        assertEquals(edited.state(ProcessorSetup.SANDBOX_WEBHOOK), "DONE");
+        assertEquals(cmds.save(orgId, cfgId, "Acme Stripe", "STRIPE", true, "pk_live_1", "pk_test_1", 0, 0,
+                "sk_live_1234567890wxyz", null, "whsec_live_1234567890", "whsec_test_1234567890"), cfgId,
+                "an edit answers the same id");
+        final ProcessorSetup edited = cmds.editing(cfgId, "STRIPE", "SANDBOX", "Acme Stripe", "pk_live_1",
+                "pk_test_1", true);
+        assertTrue(edited.goLiveReady(), "live keys and webhook staged while still in Sandbox");
+        assertEquals(orgs.findProcessorConfig(orgId, cfgId).getMode(), PaymentProcessorConfig.ProcessorMode.SANDBOX,
+                "a Save never moves the mode");
         assertEquals(cmds.editing(cfgId, "OFFLINE", "LIVE", "x", "", "", true).steps().size(), 1,
                 "a type no org can configure reads as no type");
         assertEquals(cmds.of(null).steps().size(), 1, "no config: only the name step");
+    }
+
+    /**
+     * A saved secret shows as its kind and last four, for this organization's admin only; the page names one of four
+     * fields, never an arbitrary one, and the secret itself never comes back.
+     */
+    @Test
+    public void aSavedSecretShowsItsKindAndLastFourToItsOwnAdminOnly() throws IOException {
+        final Person admin = savedPerson();
+        final String orgId = orgWithAdmin(admin).getId().getValue();
+        final ProcessorSetupCommands cmds = new ProcessorSetupCommands(() -> holdingNothing(admin));
+        final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "pk_test_1", 0, 0, null,
+                "sk_test_1234567890abcd", null, "whsec_abcdefghij1234");
+        assertEquals(cmds.secretHints(orgId, cfgId), Map.of("testSecret", "sk_test_\u2026abcd",
+                "testHook", "whsec_\u20261234"), "only the page's own four names, and only what is stored");
+        assertTrue(cmds.secretHints(orgId, "").isEmpty(), "a new config has none");
+        assertTrue(new ProcessorSetupCommands(() -> holdingNothing(savedPerson())).secretHints(orgId, cfgId)
+                .isEmpty(), "an outsider sees nothing");
+        final String otherOrg = orgWithAdmin(admin).getId().getValue();
+        assertTrue(cmds.secretHints(otherOrg, cfgId).isEmpty(), "a config is read through its own organization");
+    }
+
+    /**
+     * Go live: refused until the live steps are done, then refused while the live keys fail their test (a real key
+     * cannot be reached offline) or a payment from before the key-set stamp is in flight, and with the local
+     * stand-in's keys it switches, audited; the way back needs only the test keys.
+     */
+    @Test
+    public void goLiveTestsFirstAndTheWayBackIsEasy() throws IOException {
+        final Person admin = savedPerson();
+        final String orgId = orgWithAdmin(admin).getId().getValue();
+        // A closed port stands in for Stripe: a real-looking key is tested and fails, without the network.
+        final ProcessorSetupCommands cmds = new ProcessorSetupCommands(() -> holdingNothing(admin),
+                new ProcessorPing(java.net.http.HttpClient.newHttpClient(), "http://127.0.0.1:1"));
+        final OrgCommands orgs = new OrgCommands(() -> holdingNothing(admin));
+        final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "pk_test_fake1", 0, 0,
+                null, "sk_test_fake1", null, "whsec_test_fake1");
+        assertFalse(cmds.goLive(orgId, cfgId), "no live keys yet");
+        assertEquals(mode(orgs, orgId, cfgId), PaymentProcessorConfig.ProcessorMode.SANDBOX);
+
+        cmds.save(orgId, cfgId, "Acme Stripe", "STRIPE", true, "pk_live_real", "pk_test_fake1", 0, 0,
+                "sk_live_real1234567890", null, "whsec_live_1", null);
+        assertTrue(cmds.of(orgs.findProcessorConfig(orgId, cfgId)).goLiveReady());
+        assertFalse(cmds.goLive(orgId, cfgId), "the live keys must pass their test at the click");
+        assertEquals(mode(orgs, orgId, cfgId), PaymentProcessorConfig.ProcessorMode.SANDBOX);
+
+        cmds.save(orgId, cfgId, "Acme Stripe", "STRIPE", true, "pk_live_fake1", "pk_test_fake1", 0, 0,
+                "sk_live_fake1", null, null, null);
+        final Payment inFlight = new Payment();
+        inFlight.setProcessorConfigId(cfgId);
+        inFlight.setOrgId(orgId);
+        inFlight.setStatus(Payment.Status.CREATED);
+        DAO.getInstance().createPayment(inFlight);
+        assertEquals(cmds.openUnstampedPayments(cfgId), 1L);
+        assertFalse(cmds.goLive(orgId, cfgId), "an unstamped payment in flight would change sets mid-payment");
+        inFlight.setStatus(Payment.Status.CANCELLED);
+        DAO.getInstance().transitionPayment(inFlight, Payment.Status.CREATED);
+        assertEquals(cmds.openUnstampedPayments(cfgId), 0L);
+
+        assertFalse(new ProcessorSetupCommands(() -> holdingNothing(savedPerson())).goLive(orgId, cfgId),
+                "an outsider cannot");
+        assertTrue(cmds.goLive(orgId, cfgId));
+        assertEquals(mode(orgs, orgId, cfgId), PaymentProcessorConfig.ProcessorMode.LIVE);
+        assertTrue(cmds.of(orgs.findProcessorConfig(orgId, cfgId)).ready());
+        assertTrue(cmds.goLive(orgId, cfgId), "already live: nothing to do");
+
+        assertTrue(cmds.useTestKeys(orgId, cfgId));
+        assertEquals(mode(orgs, orgId, cfgId), PaymentProcessorConfig.ProcessorMode.SANDBOX);
+        assertTrue(cmds.useTestKeys(orgId, cfgId), "already in Sandbox: nothing to do");
+    }
+
+    /**
+     * Live keys that pass their test are not enough for Stripe: a missing live endpoint keeps the config in Sandbox,
+     * because without it a settling bank debit or a dashboard refund would never reach the trip's ledger.
+     */
+    @Test
+    public void goLiveStopsAtAMissingLiveEndpoint() throws IOException {
+        final Person admin = savedPerson();
+        final String orgId = orgWithAdmin(admin).getId().getValue();
+        final ProcessorPing ping = Mockito.mock(ProcessorPing.class);
+        Mockito.when(ping.ping(Mockito.any(), Mockito.anyBoolean(), Mockito.any())).thenReturn(null);
+        Mockito.when(ping.webhookEndpoint(Mockito.any(), Mockito.eq(false), Mockito.any(), Mockito.anyBoolean()))
+                .thenReturn("No live-mode endpoint");
+        final ProcessorSetupCommands cmds = new ProcessorSetupCommands(() -> holdingNothing(admin), ping);
+        final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "pk_live_real", "pk_test_fake1",
+                0, 0, "sk_live_real1234567890", "sk_test_fake1", "whsec_live_1", "whsec_test_fake1");
+        assertFalse(cmds.goLive(orgId, cfgId));
+        assertEquals(mode(new OrgCommands(() -> holdingNothing(admin)), orgId, cfgId),
+                PaymentProcessorConfig.ProcessorMode.SANDBOX);
+        Mockito.verify(ping).webhookEndpoint(Mockito.any(), Mockito.eq(false), Mockito.eq("sk_live_real1234567890"),
+                Mockito.eq(true));
+    }
+
+    /** The way back is refused without a complete test set: travelers would have no keys at all. */
+    @Test
+    public void theWayBackNeedsTheTestKeys() throws IOException {
+        final Person admin = savedPerson();
+        final String orgId = orgWithAdmin(admin).getId().getValue();
+        final ProcessorSetupCommands cmds = new ProcessorSetupCommands(() -> holdingNothing(admin));
+        final OrgCommands orgs = new OrgCommands(() -> holdingNothing(admin));
+        final String cfgId = orgs.saveProcessorConfigId(orgId, null, "Live only", "PAYPAL", "LIVE", true,
+                "live_id", "", 0, 0);
+        assertEquals(mode(orgs, orgId, cfgId), PaymentProcessorConfig.ProcessorMode.LIVE,
+                "a script may create a config live; the page never does");
+        assertFalse(cmds.useTestKeys(orgId, cfgId));
+        assertEquals(mode(orgs, orgId, cfgId), PaymentProcessorConfig.ProcessorMode.LIVE);
+    }
+
+    /** Check endpoint, through the local stand-in: it needs the set's secret key and its signing secret. */
+    @Test
+    public void checkEndpointNeedsTheSigningSecret() throws IOException {
+        final Person admin = savedPerson();
+        final String orgId = orgWithAdmin(admin).getId().getValue();
+        final ProcessorSetupCommands cmds = new ProcessorSetupCommands(() -> holdingNothing(admin));
+        final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "pk_test_fake1", 0, 0,
+                null, "sk_test_fake1", null, null);
+        assertFalse(cmds.checkWebhook(orgId, cfgId, "TEST"), "no signing secret saved");
+        assertFalse(cmds.checkWebhook(orgId, cfgId, "LIVE"), "no live secret key");
+        cmds.save(orgId, cfgId, "Acme Stripe", "STRIPE", true, "", "pk_test_fake1", 0, 0, null, null, null,
+                "whsec_test_fake1");
+        assertTrue(cmds.checkWebhook(orgId, cfgId, "TEST"));
+        assertFalse(cmds.checkWebhook(orgId, "no-such-config", "TEST"));
+    }
+
+    private static PaymentProcessorConfig.ProcessorMode mode(final OrgCommands orgs, final String orgId,
+            final String cfgId) {
+        return orgs.findProcessorConfig(orgId, cfgId).getMode();
     }
 
     @Test
@@ -68,7 +203,7 @@ public class ProcessorSetupCommandsTest {
         final Organization acme = orgWithAdmin(savedPerson());
         final Person outsider = savedPerson();
         assertNull(new ProcessorSetupCommands(() -> holdingNothing(outsider)).save(acme.getId().getValue(), null,
-                "Theirs", "STRIPE", "SANDBOX", true, "", "pk_test_1", 0, 0, null, "sk_test_1", null, null));
+                "Theirs", "STRIPE", true, "", "pk_test_1", 0, 0, null, "sk_test_1", null, null));
     }
 
     /** The ONE list of the page's editing values: a config's own, or a new config's (empty, not enabled). */
@@ -106,8 +241,8 @@ public class ProcessorSetupCommandsTest {
         final Person admin = savedPerson();
         final String orgId = orgWithAdmin(admin).getId().getValue();
         final ProcessorSetupCommands cmds = new ProcessorSetupCommands(() -> holdingNothing(admin));
-        final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", "LIVE", true, "pk_live_1", "pk_test_1",
-                250, 30, null, null, null, null);
+        final String cfgId = new OrgCommands(() -> holdingNothing(admin)).saveProcessorConfigId(orgId, null,
+                "Acme Stripe", "STRIPE", "LIVE", true, "pk_live_1", "pk_test_1", 250, 30);
         assertNotNull(cfgId);
 
         final Map<String, Object> view = new HashMap<>();

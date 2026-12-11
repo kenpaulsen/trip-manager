@@ -11,13 +11,16 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
+import org.paulsens.trip.action.TenancyFixtures;
 import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.ProcessorType;
 import org.paulsens.trip.model.store.PendingOrder;
+import org.paulsens.trip.site.SiteContext;
 import org.testng.annotations.AfterClass;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.BeforeMethod;
@@ -120,6 +123,20 @@ public class StripeProcessorTest {
         assertNull(StripeProcessor.keyModeProblem(null, true, "secret"));
         assertTrue(StripeProcessor.keyModeProblem("sk_live_1", true, "secret").contains("TEST-mode"));
         assertTrue(StripeProcessor.keyModeProblem("sk_test_1", false, "secret").contains("LIVE-mode"));
+        assertTrue(StripeProcessor.keyModeProblem("pk_test_1", false, "publishable").contains("pk_live_"));
+        assertTrue(StripeProcessor.keyModeProblem("AbC123", true, "publishable").contains("does not look like"));
+        assertTrue(StripeProcessor.keyModeProblem("AbC123", true, "secret").contains("sk_ or rk_"));
+    }
+
+    /** The admin reads a wrong-mode key in their own language (review F5): the sentences are bundle keys. */
+    @Test
+    public void aKeyModeProblemSpeaksTheReadersLanguage() {
+        final String spanish = TenancyFixtures.onSite(SiteContext.shared("keys.example.org"),
+                Locale.forLanguageTag("es"), () -> StripeProcessor.keyModeProblem("sk_live_1", true, "secret"));
+        assertTrue(spanish.contains("modo de prueba"), spanish);
+        final String croatian = TenancyFixtures.onSite(SiteContext.shared("keys.example.org"),
+                Locale.forLanguageTag("hr"), () -> StripeProcessor.keyModeProblem("pk_test_1", false, "publishable"));
+        assertTrue(croatian.contains("javni"), croatian);
     }
 
     @Test
@@ -234,6 +251,56 @@ public class StripeProcessorTest {
             assertEquals(open.status(), PaymentProcessor.CaptureResult.Status.PENDING, status);
             assertFalse(open.isSettling(), status);
         }
+        routes.put("/v1/payment_intents/pi_held", new Canned(200, intent("pi_held", "requires_capture", 0L, "usd")
+                + "}"));
+        assertNull(processor().capture("pi_held").next(), "a manual-capture hold owes the payer nothing");
+    }
+
+    @Test
+    public void aBankAccountWaitingOnMicroDepositsNamesTheHostedPageAndTheDate() {
+        routes.put("/v1/payment_intents/pi_md", new Canned(200, intent("pi_md", "requires_action", 0L, "usd")
+                + ",\"next_action\":{\"type\":\"verify_with_microdeposits\",\"verify_with_microdeposits\":{"
+                + "\"arrival_date\":1765411200,\"hosted_verification_url\":\"https://payments.stripe.com/"
+                + "microdeposit/pacs_test\",\"microdeposit_type\":\"descriptor_code\"}}}"));
+        final PaymentProcessor.CaptureResult waiting = processor().capture("pi_md");
+        assertEquals(waiting.status(), PaymentProcessor.CaptureResult.Status.PENDING);
+        assertFalse(waiting.isSettling());
+        assertEquals(waiting.next().kind(), PaymentProcessor.NextStep.Kind.VERIFY_BANK);
+        assertEquals(waiting.next().url(), "https://payments.stripe.com/microdeposit/pacs_test");
+        assertEquals(waiting.next().depositsBy(), java.time.LocalDate.of(2025, 12, 11));
+        assertEquals(waiting.next().microdepositType(), "descriptor_code");
+
+        routes.put("/v1/payment_intents/pi_md2", new Canned(200, intent("pi_md2", "requires_action", 0L, "usd")
+                + ",\"next_action\":{\"type\":\"verify_with_microdeposits\",\"verify_with_microdeposits\":{"
+                + "\"hosted_verification_url\":\"https://x\",\"microdeposit_type\":\"amounts\"}}}"));
+        final PaymentProcessor.NextStep amounts = processor().capture("pi_md2").next();
+        assertNull(amounts.depositsBy(), "no arrival date: the page says 1 to 2 business days");
+        assertEquals(amounts.microdepositType(), "amounts");
+    }
+
+    @Test
+    public void anyOtherActionIsUnfinishedAndAReturnedDeclineSaysWhy() {
+        routes.put("/v1/payment_intents/pi_3ds", new Canned(200, intent("pi_3ds", "requires_action", 0L, "usd")
+                + ",\"next_action\":{\"type\":\"use_stripe_sdk\"}}"));
+        assertEquals(processor().capture("pi_3ds").next().kind(), PaymentProcessor.NextStep.Kind.UNFINISHED,
+                "only micro-deposits outlive the return; anything else was left unfinished");
+        routes.put("/v1/payment_intents/pi_bare", new Canned(200, intent("pi_bare", "requires_action", 0L, "usd")
+                + "}"));
+        assertEquals(processor().capture("pi_bare").next().kind(), PaymentProcessor.NextStep.Kind.UNFINISHED);
+        routes.put("/v1/payment_intents/pi_conf", new Canned(200, intent("pi_conf", "requires_confirmation", 0L,
+                "usd") + "}"));
+        assertEquals(processor().capture("pi_conf").next().kind(), PaymentProcessor.NextStep.Kind.UNFINISHED);
+
+        routes.put("/v1/payment_intents/pi_new", new Canned(200, intent("pi_new", "requires_payment_method", 0L,
+                "usd") + "}"));
+        assertEquals(processor().capture("pi_new").next().kind(), PaymentProcessor.NextStep.Kind.UNFINISHED,
+                "nothing ever confirmed");
+        routes.put("/v1/payment_intents/pi_no", new Canned(200, intent("pi_no", "requires_payment_method", 0L,
+                "usd") + ",\"last_payment_error\":{\"code\":\"card_declined\",\"message\":\"Your card was "
+                + "declined.\"}}"));
+        final PaymentProcessor.NextStep declined = processor().capture("pi_no").next();
+        assertEquals(declined.kind(), PaymentProcessor.NextStep.Kind.DECLINED);
+        assertEquals(declined.declineMessage(), "Your card was declined.");
     }
 
     @Test
@@ -285,6 +352,14 @@ public class StripeProcessorTest {
         routes.put("/v1/payment_intents/pi_done", new Canned(200, intent("pi_done", "canceled", 0L, "usd") + "}"));
         assertEquals(processor().cancel("pi_done"), PaymentProcessor.OrderState.OPEN, "already canceled");
         assertEquals(lastSeen().method(), "GET", "and not canceled a second time");
+
+        // A bank account still waiting on micro-deposits has moved no money: "Cancel and pay another way" releases it.
+        routes.put("/v1/payment_intents/pi_md", new Canned(200, intent("pi_md", "requires_action", 0L, "usd")
+                + ",\"next_action\":{\"type\":\"verify_with_microdeposits\"}}"));
+        routes.put("/v1/payment_intents/pi_md/cancel", new Canned(200, intent("pi_md", "canceled", 0L, "usd")
+                + "}"));
+        assertEquals(processor().cancel("pi_md"), PaymentProcessor.OrderState.OPEN);
+        assertTrue(lastSeen().path().endsWith("/v1/payment_intents/pi_md/cancel"));
     }
 
     /**
@@ -423,5 +498,56 @@ public class StripeProcessorTest {
         routes.put("/v1/payment_intents/pi_plain", new Canned(200, intent("pi_plain", "succeeded", 2017L, "usd")
                 + "}"));
         assertNull(processor().capture("pi_plain").methodType(), "unknown is null, never a guess");
+    }
+
+    /**
+     * Check endpoint and Go live: Stripe must list an ENABLED endpoint whose URL is this config's (on any host) and
+     * that sends every event the app needs, or all events.
+     */
+    @Test
+    public void theWebhookCheckFindsThisConfigsEnabledEndpointWithItsEvents() {
+        final String all = "\"payment_intent.succeeded\",\"payment_intent.processing\","
+                + "\"payment_intent.payment_failed\",\"payment_intent.canceled\",\"charge.refunded\"";
+        routes.put("/v1/webhook_endpoints", new Canned(200, endpoints(
+                endpoint("https://other.example/api/webhooks/stripe/cfg-2", "enabled", all))));
+        assertTrue(StripeProcessor.webhookEndpointProblem(SK, true, "cfg-1", baseUrl).contains("no test-mode"),
+                "another config's endpoint is not this one's");
+        assertEquals(lastSeen().method(), "GET");
+        assertTrue(lastSeen().auth().endsWith(SK), "asked with the set's own key");
+
+        routes.put("/v1/webhook_endpoints", new Canned(200, endpoints(
+                endpoint("https://a.example/api/webhooks/stripe/cfg-1", "disabled", all))));
+        assertTrue(StripeProcessor.webhookEndpointProblem(SK, true, "cfg-1", baseUrl).contains("disabled"));
+
+        routes.put("/v1/webhook_endpoints", new Canned(200, endpoints(
+                endpoint("https://a.example/api/webhooks/stripe/cfg-1", "enabled",
+                        "\"payment_intent.succeeded\",\"charge.refunded\""))));
+        final String missing = StripeProcessor.webhookEndpointProblem(SK, true, "cfg-1", baseUrl);
+        assertTrue(missing.contains("payment_intent.processing") && missing.contains("payment_intent.canceled")
+                && !missing.contains("charge.refunded"), missing);
+
+        routes.put("/v1/webhook_endpoints", new Canned(200, endpoints(
+                endpoint("https://a.example/api/webhooks/stripe/cfg-1", "enabled", "\"payment_intent.succeeded\""),
+                endpoint("https://b.example/api/webhooks/stripe/cfg-1", "enabled", all))));
+        assertNull(StripeProcessor.webhookEndpointProblem(SK, true, "cfg-1", baseUrl), "one good endpoint is enough");
+        routes.put("/v1/webhook_endpoints", new Canned(200, endpoints(
+                endpoint("https://a.example/api/webhooks/stripe/cfg-1", "enabled", "\"*\""))));
+        assertNull(StripeProcessor.webhookEndpointProblem(SK, true, "cfg-1", baseUrl), "all events");
+
+        assertTrue(StripeProcessor.webhookEndpointProblem(SK, false, "cfg-1", baseUrl).contains("LIVE-mode"),
+                "a test key cannot check the live endpoint");
+        routes.put("/v1/webhook_endpoints", new Canned(401,
+                "{\"error\":{\"type\":\"invalid_request_error\",\"message\":\"bad key\"}}"));
+        assertTrue(StripeProcessor.webhookEndpointProblem(SK, true, "cfg-1", baseUrl).contains("rejected"));
+    }
+
+    private static String endpoints(final String... items) {
+        return "{\"object\":\"list\",\"url\":\"/v1/webhook_endpoints\",\"has_more\":false,\"data\":["
+                + String.join(",", items) + "]}";
+    }
+
+    private static String endpoint(final String url, final String status, final String events) {
+        return "{\"id\":\"we_1\",\"object\":\"webhook_endpoint\",\"url\":\"" + url + "\",\"status\":\""
+                + status + "\",\"enabled_events\":[" + events + "]}";
     }
 }

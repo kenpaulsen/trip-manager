@@ -15,6 +15,7 @@ import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
+import org.paulsens.trip.dynamo.PaymentDAO;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.BindingType;
 import org.paulsens.trip.model.Config;
@@ -27,8 +28,10 @@ import org.paulsens.trip.model.ProcessorType;
 import org.paulsens.trip.model.SettingDef;
 import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripPaymentConfig;
 import org.paulsens.trip.model.store.PendingOrder;
 import org.paulsens.trip.pay.FakeProcessor;
+import org.paulsens.trip.pay.MoneyMath;
 import org.paulsens.trip.pay.PaymentMailer;
 import org.paulsens.trip.pay.PaymentProcessor;
 import org.paulsens.trip.pay.PaymentProcessors;
@@ -107,6 +110,8 @@ public class PaymentCommandsTest {
 
         final Payment stored = DAO.getInstance().getPayment(paymentId).orElseThrow();
         assertEquals(stored.getStatus(), Payment.Status.RECORDED);
+        assertEquals(stored.getTestKeys(), Boolean.TRUE,
+                "CFPW's processor is in Sandbox: a traveler uses the test keys");
         assertNotNull(stored.getCaptureId());
         assertEquals(stored.getCapturedGrossCents(), stored.getTotalChargedCents());
         assertFalse(stored.getTxIds().isEmpty());
@@ -122,6 +127,36 @@ public class PaymentCommandsTest {
         final int rows = txCmds.getTransactions(payer.getId()).size();
         assertEquals(commands.completePayment(paymentId, null).getStatus(), "recorded");
         assertEquals(txCmds.getTransactions(payer.getId()).size(), rows);
+    }
+
+    /**
+     * The key set is fixed when a payment starts and every later processor call follows it, never the config's
+     * current mode: a payment started with the LIVE keys is completed with them even though CFPW's processor is in
+     * Sandbox now (the reverse of going live while a bank debit settles).
+     */
+    @Test
+    public void aPaymentKeepsTheKeySetItStartedWith() throws IOException {
+        final Person payer = savedPerson();
+        final java.util.List<Boolean> asked = new java.util.concurrent.CopyOnWriteArrayList<>();
+        final PaymentCommands commands = commandsFor(payer, false, (config, testKeys) -> recording(asked, config,
+                testKeys));
+        final PaymentCommands.Start started = commands.startPayment(trip(),
+                Map.of(payer.getId().getValue(), "25"), null, false, "http://localhost/trip/payment.jsf");
+        assertNotNull(started);
+        assertEquals(asked, List.of(true), "started under a Sandbox-mode config: the test keys");
+
+        final Payment stored = DAO.getInstance().getPayment(started.getPaymentId()).orElseThrow();
+        stored.setTestKeys(false);
+        assertTrue(DAO.getInstance().transitionPayment(stored, Payment.Status.CREATED));
+        asked.clear();
+        assertEquals(commands.completePayment(started.getPaymentId(), null).getStatus(), "recorded");
+        assertEquals(asked, List.of(false), "completed on the set stamped on the payment, not the mode's");
+    }
+
+    private static PaymentProcessor recording(final List<Boolean> asked, final PaymentProcessorConfig config,
+            final boolean testKeys) {
+        asked.add(testKeys);
+        return PaymentProcessors.forConfig(config, testKeys);
     }
 
     // ------------------------------------------------------------------ sandbox
@@ -594,7 +629,11 @@ public class PaymentCommandsTest {
         final PaymentCommands.Completion pending = commands.completePayment(started.getPaymentId(), null);
         assertEquals(pending.getStatus(), "pending");
         assertTrue(pending.getMessage().contains("processing"), pending.getMessage());
-        assertTrue(pending.getMessage().contains("nothing more is needed"), pending.getMessage());
+        assertTrue(pending.getMessage().contains("Nothing more is needed"), pending.getMessage());
+        assertEquals(pending.getKind(), PaymentResults.SETTLING);
+        assertEquals(pending.getHeadline(), "Payment accepted. Your bank is processing it");
+        assertEquals(DAO.getInstance().getPayment(started.getPaymentId()).orElseThrow().getWaitingOn(),
+                Payment.WaitingOn.SETTLING, "seen settling: listed under Payments in progress");
         assertEquals(pending.getReference(), started.getClientSecret(), "the page's settle link needs it");
         assertEquals(DAO.getInstance().getPayment(started.getPaymentId()).orElseThrow().getStatus(),
                 Payment.Status.CREATED, "a settling payment stays CREATED until it clears");
@@ -614,6 +653,451 @@ public class PaymentCommandsTest {
         Mockito.verify(mailer, Mockito.times(1)).sendConfirmation(ArgumentMatchers.any(),
                 ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
                 ArgumentMatchers.any(), ArgumentMatchers.any());
+    }
+
+    // ------------------------------------------------------------------ after a payment attempt (2026-12-10)
+
+    @Test
+    public void aBankAccountToVerifySaysHowIsListedAndMovesOnWhenTheProcessorSaysSo() {
+        final Person payer = savedPerson();
+        final PaymentCommands commands = commandsFor(payer, false);
+        final PaymentCommands.Start started = commands.startPayment(inlineTrip(),
+                Map.of(payer.getId().getValue(), "30"), null, false, "http://localhost/trip/payment.jsf");
+        final String paymentId = started.getPaymentId();
+        assertTrue(commands.fakeMarkVerify(started.getClientSecret()));
+
+        final PaymentCommands.Completion verify = commands.completePayment(paymentId, null);
+        assertEquals(verify.getStatus(), "pending", "the wire status the apps know");
+        assertEquals(verify.getKind(), PaymentResults.VERIFY_BANK);
+        assertTrue(verify.isVerifyBank());
+        assertTrue(verify.getVerifyUrl().startsWith("/trip/fakeCheckout.jsf?verifyBank=1"), verify.getVerifyUrl());
+        assertNotNull(verify.getDepositsBy());
+        assertEquals(verify.getHeadline(), "One more step: verify your bank account");
+        assertTrue(verify.getBody().contains("SM"), verify.getBody());
+        assertNotNull(verify.getStartedAt());
+        assertTrue(verify.getStartedAt().endsWith("Z"), "an instant, for the page's local-time script");
+        assertEquals(verify.getSteps().size(), 5);
+        assertEquals(verify.getSteps().get(1).state(), "current");
+        assertEquals(verify.getPaymentId(), paymentId);
+        assertEquals(verify.getTripId(), FakeData.FAKE2_TRIP_ID);
+        final Payment row = DAO.getInstance().getPayment(paymentId).orElseThrow();
+        assertEquals(row.getWaitingOn(), Payment.WaitingOn.VERIFY_BANK);
+        assertNotNull(row.getWaitingSince());
+        assertEquals(row.getDepositsBy(), verify.getDepositsBy());
+
+        // A second visit changes nothing stored (the audit line is written once).
+        commands.completePayment(paymentId, null);
+        assertEquals(DAO.getInstance().getPayment(paymentId).orElseThrow().getWaitingSince(),
+                row.getWaitingSince());
+
+        final String orgId = inlineTrip().getOrgId();
+        final List<PaymentCommands.OpenPayment> open = commands.openPaymentsOf(orgId);
+        assertTrue(open.stream().anyMatch(p -> p.paymentId().equals(paymentId)
+                && "VERIFY_BANK".equals(p.waitingOn())), open.toString());
+        final PaymentCommands.OpenPayment listed = open.stream().filter(p -> p.paymentId().equals(paymentId))
+                .findFirst().orElseThrow();
+        assertEquals(listed.url(), "/trip/payment.jsf?trip=" + FakeData.FAKE2_TRIP_ID + "&payment=" + paymentId);
+        assertTrue(listed.actionNeeded());
+        assertEquals(listed.chipKey(), "pay.result.chip.verifyBank");
+        assertEquals(listed.severity(), "warning");
+        assertEquals(listed.actionKey(), "pay.result.verifyBank");
+        assertTrue(commandsFor(savedPerson(), false).openPaymentsOf(orgId).stream()
+                .noneMatch(p -> p.paymentId().equals(paymentId)), "only the payer's own");
+        assertTrue(commands.openPaymentsOf("another-org").isEmpty());
+        assertTrue(commands.openPaymentsOf(null).isEmpty());
+
+        // The payer verifies on the processor's page; only the processing event tells us.
+        final String result = commands.fakeVerifyBank(started.getClientSecret(), true);
+        assertEquals(result, "/trip/payment.jsf?trip=" + FakeData.FAKE2_TRIP_ID + "&payment=" + paymentId);
+        assertEquals(DAO.getInstance().getPayment(paymentId).orElseThrow().getWaitingOn(),
+                Payment.WaitingOn.SETTLING);
+        assertFalse(commands.settlingFromWebhook(paymentId), "already settling: nothing to change");
+        assertEquals(commands.completePayment(paymentId, null).getKind(), PaymentResults.SETTLING);
+
+        assertEquals(commands.fakeSettle(started.getClientSecret()).getStatus(), "recorded");
+        assertTrue(commands.openPaymentsOf(orgId).stream().noneMatch(p -> p.paymentId().equals(paymentId)),
+                "recorded: no longer in progress");
+        final PaymentCommands.Completion received = commands.completePayment(paymentId, null);
+        assertEquals(received.getKind(), PaymentResults.RECEIVED);
+        assertTrue(received.getSteps().stream().allMatch(step -> "done".equals(step.state())));
+    }
+
+    @Test
+    public void aVerificationThatRunsOutFailsWithItsCodeAndThePageSaysWhy() {
+        final Person payer = savedPerson();
+        final PaymentCommands commands = commandsFor(payer, false);
+        final PaymentCommands.Start started = commands.startPayment(inlineTrip(),
+                Map.of(payer.getId().getValue(), "31"), null, false, "http://localhost/trip/payment.jsf");
+        commands.fakeMarkVerify(started.getClientSecret());
+        commands.completePayment(started.getPaymentId(), null);
+        assertNotNull(commands.fakeVerifyBank(started.getClientSecret(), false));
+        final Payment row = DAO.getInstance().getPayment(started.getPaymentId()).orElseThrow();
+        assertEquals(row.getStatus(), Payment.Status.FAILED);
+        assertEquals(row.getFailureCode(), "payment_method_microdeposit_verification_timeout");
+        final PaymentCommands.Completion failed = commands.completePayment(started.getPaymentId(), null);
+        assertEquals(failed.getStatus(), "failed");
+        assertEquals(failed.getKind(), PaymentResults.VERIFY_FAILED);
+        assertTrue(failed.getBody().contains("10 days"), failed.getBody());
+        assertNull(commands.fakeVerifyBank("FAKE-nope", true));
+    }
+
+    @Test
+    public void aDebitTheBankReturnedIsToldApartFromAVerificationThatFailed() {
+        final Person payer = savedPerson();
+        final PaymentCommands commands = commandsFor(payer, false);
+        final String paymentId = commands.startPayment(inlineTrip(), Map.of(payer.getId().getValue(), "32"), null,
+                false, "http://localhost/trip/payment.jsf").getPaymentId();
+        assertTrue(commands.failFromWebhook(paymentId, "Insufficient funds", "insufficient_funds"));
+        final PaymentCommands.Completion returned = commands.completePayment(paymentId, null);
+        assertEquals(returned.getKind(), PaymentResults.BANK_RETURNED);
+        assertEquals(returned.getHeadline(), "Your bank returned this payment");
+    }
+
+    @Test
+    public void aCancelReturnThatCouldNotCancelSaysWhereThePaymentReallyStands() {
+        final Person payer = savedPerson();
+        final PaymentCommands commands = commandsFor(payer, false);
+        final PaymentCommands.Start settling = commands.startPayment(inlineTrip(),
+                Map.of(payer.getId().getValue(), "33"), null, false, "http://localhost/trip/payment.jsf");
+        commands.fakeMarkAsync(settling.getClientSecret());
+        final PaymentCommands.Completion still = commands.returnFromCancel(settling.getPaymentId());
+        assertEquals(still.getStatus(), "pending", "a debit in flight cannot be canceled");
+        assertEquals(still.getKind(), PaymentResults.SETTLING);
+
+        final String open = commands.startPayment(inlineTrip(), Map.of(payer.getId().getValue(), "34"), null,
+                false, "http://localhost/trip/payment.jsf").getPaymentId();
+        final PaymentCommands.Completion canceled = commands.returnFromCancel(open);
+        assertEquals(canceled.getKind(), PaymentResults.CANCELED);
+        assertEquals(canceled.getHeadline(), "Payment canceled");
+        assertEquals(commands.returnFromCancel("nope").getKind(), PaymentResults.NOT_FOUND);
+    }
+
+    @Test
+    public void tryingAgainGivesUpTheOpenPaymentFirstAndQuietly() {
+        final Person payer = savedPerson();
+        final PaymentCommands commands = commandsFor(payer, false);
+        final PaymentCommands.Start started = commands.startPayment(inlineTrip(),
+                Map.of(payer.getId().getValue(), "35"), null, false, "http://localhost/trip/payment.jsf");
+        commands.fakeMarkVerify(started.getClientSecret());
+        assertFalse(commandsFor(savedPerson(), false).startOver(started.getPaymentId()), "not theirs");
+        assertTrue(commands.startOver(started.getPaymentId()));
+        assertEquals(DAO.getInstance().getPayment(started.getPaymentId()).orElseThrow().getStatus(),
+                Payment.Status.CANCELLED);
+        assertFalse(commands.startOver(started.getPaymentId()), "already given up");
+        assertFalse(commands.startOver("nope"));
+    }
+
+    @Test
+    public void aRowAPaymentWroteLinksBackToItForThePayerOnly() {
+        final Person payer = savedPerson();
+        final PaymentCommands commands = commandsFor(payer, false);
+        final String paymentId = commands.startPayment(inlineTrip(), Map.of(payer.getId().getValue(), "36"), null,
+                false, "http://localhost/trip/payment.jsf").getPaymentId();
+        assertEquals(commands.completePayment(paymentId, null).getStatus(), "recorded");
+        final String expected = "/trip/payment.jsf?trip=" + FakeData.FAKE2_TRIP_ID + "&payment=" + paymentId;
+        assertEquals(commands.paymentOfRow(paymentId + "-pay"), expected);
+        final Map<String, String> links = commands.paymentLinksOf(List.of(paymentId + "-pay", paymentId + "-don",
+                "rent-pay", java.util.UUID.randomUUID() + "-pay"));
+        assertEquals(links, Map.of(paymentId + "-pay", expected, paymentId + "-don", expected),
+                "the caller's own payment's rows only, each payment read once");
+        assertTrue(commandsFor(savedPerson(), false).paymentLinksOf(List.of(paymentId + "-pay")).isEmpty(),
+                "another person gets no link to it");
+        assertTrue(commands.paymentLinksOf(List.of()).isEmpty());
+        assertTrue(commands.paymentLinksOf(null).isEmpty());
+        assertEquals(commands.paymentOfRow(paymentId + "-pay-" + payer.getId().getValue()), expected);
+        assertEquals(commands.paymentOfRow(paymentId + "-t-" + FakeData.FAKE_TRIP_ID + "-refund"), expected);
+        assertNull(commandsFor(savedPerson(), false).paymentOfRow(paymentId + "-pay"), "not the payer");
+        assertNull(commands.paymentOfRow("rent-pay"), "a hand-entered id that only ends like one");
+        assertNull(commands.paymentOfRow(java.util.UUID.randomUUID() + "-pay"), "no such payment");
+        assertNull(commands.paymentOfRow(null));
+        assertNull(commands.paymentOfRow(paymentId + "-bill"), "a store row is not the recorder's");
+    }
+
+    /**
+     * What a payment waits on follows the processor: a processor that could not be asked notes CHECKING, which never
+     * replaces a known state; a decline (or a step left unfinished) clears it, so the payment leaves "Payments in
+     * progress" instead of lingering there as "checking".
+     */
+    @Test
+    public void theWaitingStateFollowsTheProcessorAndADeclineClearsIt() {
+        final Person payer = savedPerson();
+        final ArgumentCaptor<Payment> started = ArgumentCaptor.forClass(Payment.class);
+        final PaymentProcessor processor = Mockito.mock(PaymentProcessor.class);
+        Mockito.when(processor.createOrder(started.capture(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any())).thenReturn(PaymentProcessor.CreatedOrder.inline("pi_w", "pk", "sec"));
+        final PaymentCommands commands = commandsFor(payer, false, (config, sandbox) -> processor);
+        commands.startPayment(trip(), Map.of(payer.getId().getValue(), "12"), null, false, "http://localhost/pay");
+        final String paymentId = started.getValue().getPaymentId();
+        final String orgId = trip().getOrgId();
+
+        Mockito.when(processor.capture(ArgumentMatchers.any()))
+                .thenReturn(PaymentProcessor.CaptureResult.pending(null));
+        assertEquals(commands.completePayment(paymentId, null).getKind(), PaymentResults.CHECKING);
+        assertEquals(waitingOf(paymentId), Payment.WaitingOn.CHECKING, "could not be asked: listed as checking");
+        assertEquals(listedState(commands, orgId, paymentId), "CHECKING");
+
+        Mockito.when(processor.capture(ArgumentMatchers.any())).thenReturn(PaymentProcessor.CaptureResult.waiting(
+                PaymentProcessor.NextStep.verifyBank("https://verify", null, "descriptor_code")));
+        assertEquals(commands.completePayment(paymentId, null).getKind(), PaymentResults.VERIFY_BANK);
+        Mockito.when(processor.capture(ArgumentMatchers.any()))
+                .thenReturn(PaymentProcessor.CaptureResult.pending(null));
+        commands.completePayment(paymentId, null);
+        assertEquals(waitingOf(paymentId), Payment.WaitingOn.VERIFY_BANK, "checking never replaces a known state");
+
+        Mockito.when(processor.capture(ArgumentMatchers.any())).thenReturn(PaymentProcessor.CaptureResult.waiting(
+                PaymentProcessor.NextStep.declined("Your bank declined it.")));
+        assertEquals(commands.completePayment(paymentId, null).getKind(), PaymentResults.DECLINED);
+        final Payment cleared = DAO.getInstance().getPayment(paymentId).orElseThrow();
+        assertNull(cleared.getWaitingOn(), "declined: nothing is in progress any more");
+        assertNull(cleared.getWaitingSince());
+        assertNull(listedState(commands, orgId, paymentId), "and it is no longer listed");
+
+        commands.completePayment(paymentId, null);
+        Mockito.when(processor.capture(ArgumentMatchers.any()))
+                .thenReturn(PaymentProcessor.CaptureResult.pending(null));
+        commands.completePayment(paymentId, null);
+        Mockito.when(processor.capture(ArgumentMatchers.any()))
+                .thenReturn(PaymentProcessor.CaptureResult.waiting(PaymentProcessor.NextStep.unfinished()));
+        assertEquals(commands.completePayment(paymentId, null).getKind(), PaymentResults.UNFINISHED);
+        assertNull(waitingOf(paymentId), "unfinished clears it the same way");
+    }
+
+    /** A captured payment held for an administrator is listed as HELD, with no action owed by the payer. */
+    @Test
+    public void aHeldPaymentIsListedAsHeld() {
+        final Person payer = savedPerson();
+        final ArgumentCaptor<Payment> started = ArgumentCaptor.forClass(Payment.class);
+        final PaymentProcessor processor = Mockito.mock(PaymentProcessor.class);
+        Mockito.when(processor.createOrder(started.capture(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any())).thenReturn(PaymentProcessor.CreatedOrder.inline("pi_h", "pk", "sec"));
+        Mockito.when(processor.capture(ArgumentMatchers.any())).thenReturn(new PaymentProcessor.CaptureResult(
+                PaymentProcessor.CaptureResult.Status.COMPLETED, "CAP-held", 123L, OptionalLong.empty()));
+        final PaymentCommands commands = commandsFor(payer, false, (config, sandbox) -> processor);
+        commands.startPayment(trip(), Map.of(payer.getId().getValue(), "13"), null, false, "http://localhost/pay");
+        final String paymentId = started.getValue().getPaymentId();
+        assertEquals(commands.completePayment(paymentId, null).getKind(), PaymentResults.HELD);
+        final PaymentCommands.OpenPayment held = commands.openPaymentsOf(trip().getOrgId()).stream()
+                .filter(p -> p.paymentId().equals(paymentId)).findFirst().orElseThrow();
+        assertEquals(held.waitingOn(), "HELD");
+        assertFalse(held.actionNeeded());
+        assertEquals(held.chipKey(), "pay.result.chip.held");
+        assertEquals(held.severity(), "info");
+        assertEquals(held.actionKey(), "common.view");
+    }
+
+    /**
+     * The processor's Cancel when the cancel cannot be confirmed: the result says so and shows the stored state,
+     * and NOTHING is captured (a PayPal capture is a write, and the payer asked to cancel).
+     */
+    @Test
+    public void aCancelReturnTheProcessorCouldNotConfirmNeverCaptures() {
+        final Person payer = savedPerson();
+        final ArgumentCaptor<Payment> started = ArgumentCaptor.forClass(Payment.class);
+        final PaymentProcessor processor = Mockito.mock(PaymentProcessor.class);
+        Mockito.when(processor.createOrder(started.capture(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any())).thenReturn(new PaymentProcessor.CreatedOrder("ORDER-c", "http://approve"));
+        Mockito.when(processor.cancel("ORDER-c")).thenReturn(PaymentProcessor.OrderState.UNKNOWN);
+        final PaymentCommands commands = commandsFor(payer, false, (config, sandbox) -> processor);
+        commands.startPayment(trip(), Map.of(payer.getId().getValue(), "14"), null, false, "http://localhost/pay");
+        final String paymentId = started.getValue().getPaymentId();
+
+        final PaymentCommands.Completion unknown = commands.returnFromCancel(paymentId);
+        Mockito.verify(processor, Mockito.never()).capture(ArgumentMatchers.any());
+        assertEquals(unknown.getStatus(), "pending");
+        assertEquals(unknown.getKind(), PaymentResults.CHECKING);
+        assertEquals(unknown.getCancelRefused(), Text.get("feedback.paymentCommands.cancelUnreachable"));
+        assertEquals(DAO.getInstance().getPayment(paymentId).orElseThrow().getStatus(), Payment.Status.CREATED);
+
+        Mockito.when(processor.cancel("ORDER-c")).thenReturn(PaymentProcessor.OrderState.SETTLING);
+        final PaymentCommands.Completion settling = commands.returnFromCancel(paymentId);
+        assertEquals(settling.getCancelRefused(), Text.get("feedback.paymentCommands.alreadySettling"));
+        Mockito.verify(processor, Mockito.never()).capture(ArgumentMatchers.any());
+
+        Mockito.when(processor.cancel("ORDER-c")).thenReturn(PaymentProcessor.OrderState.OPEN);
+        final PaymentCommands.Completion canceled = commands.returnFromCancel(paymentId);
+        assertEquals(canceled.getKind(), PaymentResults.CANCELED);
+        assertNull(canceled.getCancelRefused());
+        assertEquals(commands.returnFromCancel(paymentId).getKind(), PaymentResults.CANCELED,
+                "a second return reads the stored state");
+        Mockito.verify(processor, Mockito.never()).capture(ArgumentMatchers.any());
+    }
+
+    /** A cancel return for a payment the processor already has: recorded instead, and the page says why. */
+    @Test
+    public void aCancelReturnForAPaidPaymentRecordsItAndSaysSo() {
+        final Person payer = savedPerson();
+        final ArgumentCaptor<Payment> started = ArgumentCaptor.forClass(Payment.class);
+        final PaymentProcessor processor = Mockito.mock(PaymentProcessor.class);
+        Mockito.when(processor.createOrder(started.capture(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any())).thenReturn(PaymentProcessor.CreatedOrder.inline("pi_p", "pk", "sec"));
+        Mockito.when(processor.cancel("pi_p")).thenReturn(PaymentProcessor.OrderState.PAID);
+        final PaymentCommands commands = commandsFor(payer, false, (config, sandbox) -> processor);
+        commands.startPayment(trip(), Map.of(payer.getId().getValue(), "15"), null, false, "http://localhost/pay");
+        final Payment payment = started.getValue();
+        Mockito.when(processor.capture(ArgumentMatchers.any())).thenReturn(new PaymentProcessor.CaptureResult(
+                PaymentProcessor.CaptureResult.Status.COMPLETED, "CAP-p",
+                DAO.getInstance().getPayment(payment.getPaymentId()).orElseThrow().getTotalChargedCents(),
+                OptionalLong.empty()));
+        final PaymentCommands.Completion paid = commands.returnFromCancel(payment.getPaymentId());
+        assertEquals(paid.getKind(), PaymentResults.RECEIVED);
+        assertEquals(paid.getCancelRefused(), Text.get("feedback.paymentCommands.recordedInsteadOfCanceled"));
+        assertTrue(paid.isRecordedBefore(), "recorded by the cancel itself, before this answer");
+    }
+
+    /**
+     * The processor's Cancel answered OPEN, but the success webhook recorded the payment before the cancel's
+     * conditional put: the result says it was received and why it was not canceled, never "could not be reached,
+     * try again". A row another tab gave up meanwhile just reads canceled.
+     */
+    @Test
+    public void aCancelThatLosesTheRaceSaysWhatHappenedInstead() {
+        final Person payer = savedPerson();
+        final ArgumentCaptor<Payment> started = ArgumentCaptor.forClass(Payment.class);
+        final PaymentProcessor processor = Mockito.mock(PaymentProcessor.class);
+        Mockito.when(processor.createOrder(started.capture(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any())).thenReturn(PaymentProcessor.CreatedOrder.inline("pi_r", "pk", "sec"));
+        final PaymentCommands commands = commandsFor(payer, false, (config, sandbox) -> processor);
+        commands.startPayment(trip(), Map.of(payer.getId().getValue(), "16"), null, false, "http://localhost/pay");
+        final String paymentId = started.getValue().getPaymentId();
+        Mockito.when(processor.cancel("pi_r"))
+                .thenAnswer(ignored -> movedOnDuringTheCancel(paymentId, Payment.Status.RECORDED));
+
+        final PaymentCommands.Completion recorded = commands.returnFromCancel(paymentId);
+        assertEquals(recorded.getKind(), PaymentResults.RECEIVED);
+        assertEquals(recorded.getCancelRefused(), Text.get("feedback.paymentCommands.recordedInsteadOfCanceled"));
+        Mockito.verify(processor, Mockito.never()).capture(ArgumentMatchers.any());
+
+        commands.startPayment(trip(), Map.of(payer.getId().getValue(), "17"), null, false, "http://localhost/pay");
+        final String other = started.getValue().getPaymentId();
+        // doAnswer, not when(): re-stubbing with when() would call the first answer again.
+        Mockito.doAnswer(ignored -> movedOnDuringTheCancel(other, Payment.Status.CANCELLED))
+                .when(processor).cancel("pi_r");
+        final PaymentCommands.Completion canceled = commands.returnFromCancel(other);
+        assertEquals(canceled.getKind(), PaymentResults.CANCELED);
+        assertNull(canceled.getCancelRefused(), "given up by another door: nothing was refused");
+    }
+
+    /** Another writer moves the row on while the processor is asked to cancel, then the processor says OPEN. */
+    private static PaymentProcessor.OrderState movedOnDuringTheCancel(final String paymentId,
+            final Payment.Status to) throws IOException {
+        final Payment row = DAO.getInstance().getPayment(paymentId).orElseThrow();
+        row.setStatus(to);
+        DAO.getInstance().transitionPayment(row, Payment.Status.CREATED);
+        return PaymentProcessor.OrderState.OPEN;
+    }
+
+    /**
+     * The processor says the money is in, but the capture right after cannot confirm it yet: the payment stays
+     * CREATED, and the result still says why it was not canceled.
+     */
+    @Test
+    public void aPaidCancelWhoseCaptureIsNotConfirmedYetStillSaysWhy() {
+        final Person payer = savedPerson();
+        final ArgumentCaptor<Payment> started = ArgumentCaptor.forClass(Payment.class);
+        final PaymentProcessor processor = Mockito.mock(PaymentProcessor.class);
+        Mockito.when(processor.createOrder(started.capture(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any())).thenReturn(PaymentProcessor.CreatedOrder.inline("pi_q", "pk", "sec"));
+        Mockito.when(processor.cancel("pi_q")).thenReturn(PaymentProcessor.OrderState.PAID);
+        Mockito.when(processor.capture(ArgumentMatchers.any()))
+                .thenReturn(PaymentProcessor.CaptureResult.pending(null));
+        final PaymentCommands commands = commandsFor(payer, false, (config, sandbox) -> processor);
+        commands.startPayment(trip(), Map.of(payer.getId().getValue(), "18"), null, false, "http://localhost/pay");
+        final String paymentId = started.getValue().getPaymentId();
+
+        final PaymentCommands.Completion pending = commands.returnFromCancel(paymentId);
+        assertEquals(DAO.getInstance().getPayment(paymentId).orElseThrow().getStatus(), Payment.Status.CREATED);
+        assertNotNull(pending.getCancelRefused(), "the payer still learns why it was not canceled");
+    }
+
+    /** A recorded payment refunded later reads as refunded, never "received, a receipt is on its way". */
+    @Test
+    public void aRefundedPaymentSaysSo() throws IOException {
+        final Person payer = savedPerson();
+        final PaymentCommands commands = commandsFor(payer, false);
+        final String paymentId = commands.startPayment(inlineTrip(), Map.of(payer.getId().getValue(), "40"), null,
+                false, "http://localhost/trip/payment.jsf").getPaymentId();
+        assertEquals(commands.completePayment(paymentId, null).getKind(), PaymentResults.RECEIVED);
+        assertTrue(commands.completePayment(paymentId, null).isRecordedBefore(), "the second visit");
+        final PaymentDAO.Stored stored = DAO.getInstance().getPaymentStored(paymentId).orElseThrow();
+        stored.payment().setRefundedCents(1000L);
+        assertTrue(DAO.getInstance().replacePaymentIfUnchanged(stored.payment(), stored.content()));
+        final PaymentCommands.Completion part = commands.completePayment(paymentId, null);
+        assertEquals(part.getKind(), PaymentResults.REFUNDED);
+        assertEquals(part.getHeadline(), "Payment received, partly refunded");
+        assertTrue(part.getBody().startsWith("$10.00 of the "), part.getBody());
+        assertNull(part.getNext(), "no receipt promised");
+        assertEquals(part.getSteps().get(2).label(), "Refunded");
+        assertEquals(commands.paymentOfRow(paymentId + "-refund"),
+                "/trip/payment.jsf?trip=" + FakeData.FAKE2_TRIP_ID + "&payment=" + paymentId);
+    }
+
+    /**
+     * Mail is promised exactly when the mailer will send it: never for a sandbox payment, and otherwise only with a
+     * payer address, a confirmation template and a From (the mailer's own test, {@link PaymentMailer#willSend}).
+     */
+    @Test
+    public void mailIsPromisedOnlyWhenTheMailerWillSendIt() throws IOException {
+        final Person payer = savedPerson();
+        final Person silent = TestPeople.savedPerson("nomail");
+        silent.setEmail(null);
+        DAO.getInstance().savePerson(silent);
+        final TripPaymentConfig mailing = new TripPaymentConfig();
+        mailing.setConfirmationTemplateId("tmpl-1");
+        mailing.setMailFrom("office@example.org");
+        final OrgCommands orgs = Mockito.mock(OrgCommands.class);
+        Mockito.when(orgs.effectivePaymentConfig(ArgumentMatchers.any())).thenReturn(mailing);
+        final PrivilegeCommands privs = Mockito.mock(PrivilegeCommands.class);
+        final java.util.function.Supplier<Caller> callerSource = () -> new Caller(payer.getId(), false,
+                new AuditActor(payer.getEmail(), payer.getId().getValue()), privs);
+        final PaymentMailer real = new PaymentMailer(Mockito.mock(MailCommands.class),
+                id -> DAO.getInstance().getPerson(id, Cached.YES).orElse(null));
+        final PaymentCommands commands = new PaymentCommands(callerSource, orgs, new AuditCommands(),
+                new PaymentRecorder(), PaymentProcessors::forConfig, () -> real);
+        final Trip trip = trip();
+        final Payment live = Payment.builder().payerId(payer.getId()).tripId(trip.getId()).build();
+        assertTrue(commands.mailExpected(live, trip), "an address, a template and a From");
+        final Payment sandbox = Payment.builder().payerId(payer.getId()).tripId(trip.getId()).sandbox(true).build();
+        assertFalse(commands.mailExpected(sandbox, trip), "never for a sandbox payment");
+        final Payment noAddress = Payment.builder().payerId(silent.getId()).tripId(trip.getId()).build();
+        assertFalse(commands.mailExpected(noAddress, trip), "a payer with no address");
+        assertFalse(commands.mailExpected(live, null), "no trip");
+        mailing.setMailFrom(null);
+        assertFalse(commands.mailExpected(live, trip), "no From: the mailer would not send");
+        mailing.setMailFrom("office@example.org");
+        mailing.setConfirmationTemplateId(null);
+        assertFalse(commands.mailExpected(live, trip), "no template");
+    }
+
+    /** Each waiting state names its own chip word and severity, and only a bank to verify asks for the action. */
+    @Test
+    public void everyWaitingStateHasItsChipAndAction() {
+        for (final String[] state : new String[][] {{"VERIFY_BANK", "verifyBank", "warning"},
+                {"SETTLING", "settling", "info"}, {"CHECKING", "checking", "info"}, {"HELD", "held", "info"}}) {
+            final PaymentCommands.OpenPayment open = new PaymentCommands.OpenPayment("p", "t", "Trip", "$1.00",
+                    null, "", state[0], false, "/trip/payment.jsf?trip=t&payment=p");
+            assertEquals(open.chipKey(), "pay.result.chip." + state[1]);
+            assertEquals(open.severity(), state[2]);
+            assertEquals(open.actionNeeded(), "VERIFY_BANK".equals(state[0]));
+            assertEquals(open.actionKey(), open.actionNeeded() ? "pay.result.verifyBank" : "common.view");
+        }
+    }
+
+    private static Payment.WaitingOn waitingOf(final String paymentId) {
+        return DAO.getInstance().getPayment(paymentId).orElseThrow().getWaitingOn();
+    }
+
+    private static String listedState(final PaymentCommands commands, final String orgId, final String paymentId) {
+        return commands.openPaymentsOf(orgId).stream().filter(p -> p.paymentId().equals(paymentId))
+                .map(PaymentCommands.OpenPayment::waitingOn).findFirst().orElse(null);
+    }
+
+    @Test
+    public void anUnknownPaymentIsDescribedAsNotFound() {
+        final PaymentCommands.Completion none = commandsFor(savedPerson(), false).completePayment("nope", null);
+        assertEquals(none.getStatus(), "notfound");
+        assertEquals(none.getKind(), PaymentResults.NOT_FOUND);
+        assertEquals(none.getHeadline(), "We could not find that payment");
+        assertTrue(none.getSteps().isEmpty());
     }
 
     /**
@@ -1730,8 +2214,19 @@ public class PaymentCommandsTest {
                 ArgumentMatchers.eq(true), lines.capture(), ArgumentMatchers.any());
         final String recorded = lines.getAllValues().stream().filter(line -> line.startsWith("Payment recorded"))
                 .findFirst().orElseThrow();
-        assertTrue(recorded.contains(" of it on the trips' part, by trip: trip " + FakeData.FAKE_TRIP_ID + " $")
-                && recorded.contains(", trip " + second + " $"), recorded);
+        final Payment stored = DAO.getInstance().getPayment(paymentId).orElseThrow();
+        final long actualFee = stored.getActualFeeCents();
+        // The donation's part comes off by the QUOTED fees (the fixed per-charge fee is all the credits'), then the
+        // trips split the rest by their credits ($100 and $300).
+        final long tripsPart = MoneyMath.apportion(actualFee,
+                new long[]{stored.getCreditFeeCents(), stored.getDonationFeeCents()})[0];
+        final long[] byTrip = MoneyMath.apportion(tripsPart, new long[]{10000L, 30000L});
+        assertTrue(tripsPart > 0L && tripsPart < actualFee, "a donation took its part: " + tripsPart);
+        assertEquals(byTrip[0] + byTrip[1], tripsPart);
+        assertTrue(recorded.contains("the processor's fee " + MoneyMath.formatCents(actualFee) + ", "
+                + MoneyMath.formatCents(tripsPart) + " of it on the trips' part, by trip: trip " + FakeData.FAKE_TRIP_ID
+                + " " + MoneyMath.formatCents(byTrip[0]) + ", trip " + second + " " + MoneyMath.formatCents(byTrip[1])),
+                recorded);
         final int rows = txCmds.getTransactions(payer.getId()).size();
         assertEquals(commands.completePayment(paymentId, null).getStatus(), "recorded", "the return page again");
         assertEquals(txCmds.getTransactions(payer.getId()).size(), rows, "no second set of rows");

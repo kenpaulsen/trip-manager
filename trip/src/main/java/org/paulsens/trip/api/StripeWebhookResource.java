@@ -20,7 +20,6 @@ import java.util.Map;
 import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.action.AuditCommands;
-import org.paulsens.trip.action.OrgCommands;
 import org.paulsens.trip.action.PaymentCommands;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.Cached;
@@ -29,6 +28,7 @@ import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.PaymentProcessorConfig;
 import org.paulsens.trip.model.ProcessorType;
+import org.paulsens.trip.pay.KeySet;
 import org.paulsens.trip.security.ProcessorSecrets;
 
 /**
@@ -109,7 +109,7 @@ public class StripeWebhookResource extends BaseResource {
             return ignored(event, "no payment matches the event (metadata.paymentId "
                     + object.path("metadata").path("paymentId").asText(null) + ", intent " + intentId + ")");
         }
-        final String mismatch = mismatch(payment, configId.trim(), intentId, event, verified.sandbox());
+        final String mismatch = mismatch(payment, configId.trim(), intentId, event, verified.test());
         if (mismatch != null) {
             audit().payment(payment, false, "Webhook event " + event.getId() + " (" + type
                     + ") did not match the stored payment: " + mismatch, AuditActor.system());
@@ -154,6 +154,9 @@ public class StripeWebhookResource extends BaseResource {
                 return ok(Map.of("status", outcome.getStatus()));
             }
             case PROCESSING -> {
+                // Often the payer verifying their bank account on Stripe's own page, which never returns to ours:
+                // this is what moves the payment to "processing at your bank" in the payer's list.
+                commands.settlingFromWebhook(payment.getPaymentId());
                 return ok(Map.of("status", "processing"));
             }
             case FAILED -> {
@@ -162,8 +165,11 @@ public class StripeWebhookResource extends BaseResource {
                 final String reason = intent.path("last_payment_error").path("message")
                         .asText("the payment method was declined");
                 if ("us_bank_account".equals(method)) {
-                    // Accepted days ago, now returned by the bank: terminal, and the payer must be told.
-                    return ok(Map.of("status", commands.failFromWebhook(payment.getPaymentId(), reason)
+                    // Accepted days ago and returned by the bank, or a bank account never verified (Stripe puts
+                    // the intent back to requires_payment_method): terminal, and the payer must be told. The
+                    // code tells the payer's page which.
+                    final String code = intent.path("last_payment_error").path("code").asText(null);
+                    return ok(Map.of("status", commands.failFromWebhook(payment.getPaymentId(), reason, code)
                             ? "failed" : "unchanged"));
                 }
                 commands.noteFailure(payment.getPaymentId(), reason);
@@ -192,11 +198,13 @@ public class StripeWebhookResource extends BaseResource {
 
     /**
      * Why a verified event does not belong to {@code payment}, or null when it does. A mismatch is a
-     * misconfiguration (two configs sharing an endpoint, a live event on a sandbox row), never something a
-     * retry fixes, so the caller audits it and answers 200.
+     * misconfiguration (two configs sharing an endpoint, a live event on a test-key payment), never something a
+     * retry fixes, so the caller audits it and answers 200. The event must come from the endpoint of the key set the
+     * payment was made with ({@code KeySet.of}): a traveler's payment under a SANDBOX-mode config uses the TEST set,
+     * so its events arrive signed by the test endpoint although it is not a sandbox payment.
      */
     static String mismatch(final Payment payment, final String configId, final String intentId,
-            final Event event, final boolean verifiedWithSandboxSecret) {
+            final Event event, final boolean verifiedWithTestSecret) {
         if (!configId.equals(payment.getProcessorConfigId())) {
             return "config " + configId + " is not the payment's " + payment.getProcessorConfigId();
         }
@@ -206,18 +214,18 @@ public class StripeWebhookResource extends BaseResource {
         if (intentId == null || !intentId.equals(payment.getOrderRef())) {
             return "intent " + intentId + " is not the payment's " + payment.getOrderRef();
         }
-        if (payment.isSandbox() != verifiedWithSandboxSecret) {
-            return "a " + (verifiedWithSandboxSecret ? "test" : "live") + "-endpoint event for a "
-                    + (payment.isSandbox() ? "sandbox" : "live") + " payment";
-        }
         final PaymentProcessorConfig config = configOf(payment);
         if (config == null) {
             return "the payment's processor config no longer exists";
         }
-        final boolean testMode = verifiedWithSandboxSecret
-                || config.getMode() == PaymentProcessorConfig.ProcessorMode.SANDBOX;
-        if (event.getLivemode() != null && event.getLivemode() == testMode) {
-            return "livemode=" + event.getLivemode() + " disagrees with the config's mode";
+        final boolean testKeys = KeySet.of(payment, config).isTest();
+        if (testKeys != verifiedWithTestSecret) {
+            return "a " + (verifiedWithTestSecret ? "test" : "live") + "-endpoint event for a payment made with the "
+                    + (testKeys ? "test" : "live") + " keys";
+        }
+        if (event.getLivemode() != null && event.getLivemode() == testKeys) {
+            return "livemode=" + event.getLivemode() + " disagrees with the payment's " + (testKeys ? "test" : "live")
+                    + " keys";
         }
         return null;
     }
@@ -230,14 +238,22 @@ public class StripeWebhookResource extends BaseResource {
                 PaymentProcessorConfig.Id.from(payment.getProcessorConfigId()), Cached.NO).orElse(null);
     }
 
-    /** The event, and WHICH secret verified it (the test endpoint's or the live one's); null when neither. */
+    /**
+     * The event, and WHICH secret verified it (the test endpoint's or the live one's); null when neither. Both can
+     * verify only while the two slots hold the same signing secret: between the key-set migration's apply and its
+     * cleanup ({@code docs/migrations/processor-key-sets.md}), when the primary slot still holds the TEST endpoint's
+     * secret it was given under the old meaning. The event's own livemode then says which endpoint sent it.
+     */
     static Verified verify(final String payload, final String signature, final String configId) {
         final Map<String, String> secrets = ProcessorSecrets.getInstance().get(configId);
-        final Event live = tryVerify(payload, signature, secrets.get(OrgCommands.WEBHOOK_SECRET));
+        final Event live = tryVerify(payload, signature, secrets.get(KeySet.LIVE.webhookField()));
+        final Event test = tryVerify(payload, signature, secrets.get(KeySet.TEST.webhookField()));
+        if (live != null && test != null) {
+            return new Verified(live, !Boolean.TRUE.equals(live.getLivemode()));
+        }
         if (live != null) {
             return new Verified(live, false);
         }
-        final Event test = tryVerify(payload, signature, secrets.get(OrgCommands.WEBHOOK_SECRET_SANDBOX));
         return (test == null) ? null : new Verified(test, true);
     }
 
@@ -261,6 +277,6 @@ public class StripeWebhookResource extends BaseResource {
         return new AuditCommands();
     }
 
-    record Verified(Event event, boolean sandbox) {
+    record Verified(Event event, boolean test) {
     }
 }

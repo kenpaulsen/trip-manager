@@ -273,11 +273,40 @@ tenancy check; a foreign config id simply misses). Types: PAYPAL, STRIPE (stagea
 ids (`publicConfig.clientId` + a sandbox set), mode (SANDBOX/LIVE), and fee-estimate overrides
 (`feeBps`/`feeFixedCents`, 0 = the `ProcessorType` default).
 
+**The two key sets (2026-12, owner-approved; `pay/KeySet` is the ONE place the rule lives).** The TEST set is
+`sandboxPublicConfig.clientId` + the secrets `clientSecretSandbox`/`webhookSecretSandbox`: a payments admin's
+sandbox payments always use it, and travelers' payments use it while the mode is SANDBOX. The LIVE set is
+`publicConfig.clientId` + `clientSecret`/`webhookSecret`: travelers' payments once the mode is LIVE, nothing else.
+Each set always talks to its own endpoints and holds its own mode's keys (a Stripe key of the other mode counts as
+missing), so the mode no longer changes what a set means; it only says which set a NEW traveler's payment takes.
+The stored names are older than this meaning and were kept, so nothing was renamed. Until 2026-12 a SANDBOX-mode
+config's PRIMARY set took test keys, which made the admin paste test keys twice and left no way to stage live keys;
+`migrate/ProcessorKeySetsMigration` moved the existing configs (`docs/migrations/processor-key-sets.md`).
+- **A payment records its set** when it starts (`Payment.testKeys`, stamped in `PaymentCommands.startPrepared`), and
+  capture, cancel, reprice, the refund read and the webhook check all follow it (`KeySet.of(payment, config)`), so a
+  bank debit still settling when the organization goes live (or back) keeps its keys. A payment from before the
+  stamp is read by the old rule on the config's CURRENT mode, which is why Go live and the way back are refused
+  while such a payment is CREATED or CAPTURED (`ProcessorSetupCommands.openUnstampedPayments`).
+- **The mode moves only through Go live and back** (`procSetup.goLive` / `useTestKeys`, audited). The page's Save
+  never sends it, and `OrgCommands.saveProcessorConfigId` applies a mode only when it CREATES a config (the page
+  creates in Sandbox). Go live needs the live steps done, then runs Test on the live keys and, for Stripe, the live
+  webhook endpoint check AT THE CLICK, switching only when both pass: no "tested" flag is stored, so none can go
+  stale after a key rotation. The way back needs only a complete test set and runs no test.
+- **The endpoint check** (`StripeProcessor.webhookEndpointProblem`, the page's Check endpoint and part of Go live):
+  one `GET /v1/webhook_endpoints` with the set's secret key; it passes when an ENABLED endpoint's URL ends in
+  `/api/webhooks/stripe/{configId}` and it sends every event in `StripeProcessor.WEBHOOK_EVENTS` (or `*`). It cannot
+  prove the pasted signing secret matches (Stripe never shows a secret again): the first event does, and a wrong
+  one shows in Stripe's dashboard as failed deliveries.
+- **Local stand-in**: in local mode only, a secret whose random part starts with `fake` (`sk_live_fake1`, a PayPal
+  `fake...`) is answered by `ProcessorPing` without the network, after the offline checks, so the webtests can walk
+  Test, Check endpoint and Go live. Real keys, a developer's own Stripe test keys included, still go out.
+
 **Secrets never touch DynamoDB.** ONE Secrets Manager secret (`trip/payment-processors`, env
 `TRIP_PAYMENT_SECRET`, both task definitions) holds a JSON object keyed by config id --
 `security/ProcessorSecrets` (Pepper-style resolution; in-memory in local mode; the task role has Get+Put
-because org admins paste credentials through the UI, write-only fields; the page's setup checklist shows which are
-stored). A write replaces the
+because org admins paste credentials through the UI, write-only fields; the page shows a stored one as a Saved tag
+with its kind and last four, `security/SecretHints`, read from this store at render and never the secret: no hint is
+kept beside the config, so none can drift from the secret or reach DynamoDB). A write replaces the
 WHOLE secret, so `put` merges into a fresh read of the store and is REFUSED when that read fails or the body is not
 the expected JSON (2026-11: merging into a cache that never loaded erased every other organization's credentials); the
 cache is one immutable map swapped whole. Reads are cached 60 s: a stale map is served while one background read
@@ -613,10 +642,11 @@ completion path afterwards -- so the page's `initPage` is the one completion doo
 button is a FULL postback on purpose: the mounted iframes must never sit inside an ajax-updated region.
 
 **PENDING has two flavors** (`CaptureResult.isSettling()`): with a processor reference, the payer's method was
-ACCEPTED and settlement is outstanding (a US bank debit, 3-5 business days) -- the page says "Payment
-processing ... nothing more is needed from you" and the row stays CREATED until the webhook (or Finish)
-records it; without one, the payer simply has not finished (approved-uncaptured, a form still open) and may
-retry. A declined card inside the Element is NOT a terminal failure: the payer retries on the same intent.
+ACCEPTED and settlement is outstanding (a US bank debit, 3-5 business days) and the row stays CREATED until the
+webhook (or Finish) records it; without one, nothing was accepted yet, and since 2026-12-10 the processor says why in
+`CaptureResult.next` (a bank account to verify, a step left unfinished, a decline after the return), or says nothing
+because it could not be asked. The next section is what the payer is told in each case. A declined card inside the
+Element is NOT a terminal failure: the payer retries on the same intent.
 
 **The record race** (fixed 2026-11): the return page and the webhook can both finish one CAPTURED row. The
 loser's RECORDED conditional put fails; it re-reads the row and answers the winner's outcome WITHOUT mailing,
@@ -624,6 +654,63 @@ pushing or auditing again (`adoptWinner`). Before the fix the loser mailed a sec
 
 Audit: `AuditAction.PAYMENT` targeted at `payment:{id}` for start/complete/fail, `[SANDBOX] ` prefixed in
 sandbox.
+
+## After a payment attempt: what the payer sees (2026-12-10; owner-approved plan)
+
+A manually entered US bank account needs micro-deposit verification: the PaymentIntent stays `requires_action` with
+`next_action.type = verify_with_microdeposits` for up to 10 days. The page used to call that "try again in a moment"
+under "Payment processing", with no way off the page. Every outcome now has words, a time, a timeline and a way back.
+
+- **Words are Java's** (`action/PaymentResults`, `feedback.paymentResult.*`): `Completion.kind` (`received`,
+  `refunded`, `sandbox`, `canceled`, `failed`, `bankReturned`, `verifyFailed`, `declined`, `settling`, `verifyBank`,
+  `unfinished`, `checking`, `held`, `notFound`), `headline`, `body`, `next`, `steps` (the timeline: label, detail,
+  `done` / `current` / `todo` / `failed`), the receipt facts (`startedAt` as an ISO instant, `startedText`, amount,
+  organization, trips, processor). Filled only for the payer's own door (`completePayment`, `returnFromCancel`); the
+  payment page, the registration page and the REST `complete` (additive fields, `docs/api-contract.md`) read the
+  same. `status` keeps its wire values: a new status would render nothing on a page or app that does not know it.
+- **`StripeProcessor.verified`** branches on `next_action.type`, never on `requires_action` alone (Stripe's
+  lifecycle guide): `verify_with_microdeposits` is `NextStep.verifyBank(hosted_verification_url, arrival_date,
+  microdeposit_type)`; any other action and `requires_confirmation` are unfinished; `requires_payment_method` with a
+  `last_payment_error` is a decline (its message), without one unfinished. `cancel` still releases a
+  `requires_action` intent: no money moves before verification.
+- **The hosted verification page, not `stripe.verifyMicrodepositsForPayment`**: it is where Stripe's own email
+  sends the payer (live mode, when the payment method has a billing email, which the Payment Element collects), it
+  handles both deposit kinds and the attempt counting in Stripe's languages, and the intent is `processing` for days
+  after verification either way. **The URL is never stored**: it is read from the intent on each visit (the capture
+  read the page already makes). Stripe's ACH customer emails must stay ON (setup-instructions.txt, Stripe step 7).
+- **What a payment waits on is stored** the first time a door sees it (`Payment.waitingOn` VERIFY_BANK / SETTLING /
+  CHECKING, `waitingSince`, `depositsBy`; `PaymentCommands.noteWaiting`, an optimistic replace, CHECKING never
+  replacing a known state). The hosted page never returns to us, so the `payment_intent.processing` webhook
+  (`settlingFromWebhook`) moves VERIFY_BANK to SETTLING. A failure stores Stripe's `last_payment_error.code`
+  (`Payment.failureCode`): the micro-deposit codes read as `verifyFailed`, any other bank code as `bankReturned`.
+  These fields are also the hook for scheduled reminders (medjugorje#189, not built).
+- **Coming back**: the result URL (`/trip/payment.jsf?trip=..&payment=..`) re-reads the live state on every visit.
+  `openPaymentsOf(orgId)` lists the caller's OWN payments that are CREATED with a `waitingOn`, or CAPTURED and held,
+  of that organization and site reach (sandbox ones included, marked, so a payments admin can rehearse): the Balance
+  page's "Payments in progress" and the payment page's notice. It reads the payments table's `payerId-createdAt`
+  index (`PaymentDAO.BY_PAYER`; every put writes `payerId` and `createdAt` top level through one item builder; older
+  rows by the pages repo's `scripts/payments-payer-index.sh`; a missing index answers nothing, logged once), then each
+  row strongly. A CREATED row never seen waiting is a form the payer walked away from and is not listed; a decline or
+  a step left unfinished clears what a payment was noted waiting on, so it leaves the list. Recorded rows link back
+  through `paymentLinksOf(txIds)` (the recorder's deterministic ids, `PaymentRecorder.paymentIdOfRow`, matched
+  against the caller's own payment ids from the same index, each payment read once per page), for the payer only.
+  A registration checkout's links open the registration page (`PaymentCommands.resultUrlOf`), the rest the payment
+  page. A recorded payment refunded later reads `refunded`, never "a receipt is on its way"; and that promise is
+  made only on the visit that recorded the payment (`Completion.recordedBefore` says "was emailed" after that).
+- **The cancel return** (`returnFromCancel`) answers where the payment really stands when the cancel was refused (a
+  debit settling, the processor unreachable, the money already in), with the reason on the result itself
+  (`Completion.cancelRefused`); it used to say "canceled" whatever happened. It never CAPTURES: a PayPal capture is
+  a write, and the payer asked to cancel, so a cancel that could not be confirmed answers the stored state.
+  **"Try again"** (`startOver`) gives an open payment up first, quietly, so an intent left waiting cannot be
+  confirmed later and charge twice.
+- **Mail is promised only when it goes out** (`mailExpected`): never for sandbox, and otherwise exactly when
+  `PaymentMailer.willSend` says so (a payer address, a confirmation template and a From: the test the confirmation
+  send itself makes). Nothing is mailed when a payment
+  starts settling or needs verification; the confirmation goes when it is recorded, the failure notice from
+  `failFromWebhook`.
+- Tests: `PaymentResultsTest`, `PaymentCommandsTest` (verify, listing, the processing event, the failure codes, the
+  cancel return, try again, row links), `StripeProcessorTest`, `FakeProcessorTest` (`markVerify`, `verifyBank`),
+  `PaymentDAOTest` (the index through every put), `StripeWebhookResourceTest`; the webtests in `PaymentPagePwIT`.
 
 ## Idempotency (reviewed 2026-11-02; holds across concurrent ECS tasks)
 
@@ -664,7 +751,8 @@ trip offers sandbox to site admins only). The same grant opens the trip editor's
 and since 2026-11-12 it is also what `POST`/`PUT /api/trips` require to change a trip's `paymentConfig` and what a
 `GET /api/trips/{id}` requires to read it back (a trip manager or an `addTrip` creator without the grant gets 403
 on a changing write and no `paymentConfig` on the read; an unchanged or empty one passes).
-Sandbox runs the SAME pipeline against the config's sandbox credential set, but the recorder **dry-runs** --
+Sandbox runs the SAME pipeline against the config's TEST key set (whatever the config's mode), but the recorder
+**dry-runs** --
 no ledger rows, no mail, and the would-have-written rows render in the result panel. Sandbox payments are
 excluded from balances and the reconciliation list.
 
@@ -673,12 +761,15 @@ excluded from balances and the reconciliation list.
 `PaymentProcessor` SPI (createOrder → a redirect `approvalUrl` OR an inline client secret; capture → verified
 result, naming the method that paid when the processor says; cancel → release the order and answer where it
 stands: `OPEN`, `SETTLING`, `PAID`, `UNKNOWN`), built per config by `PaymentProcessors.forConfig(config, sandbox)`
-(memoized per config id+version+sandbox -- rotation without restart). `FakeProcessor` + `trip/fakeCheckout.xhtml`
+(the second argument is "use the TEST key set", `KeySet`; memoized per config id+version+set -- rotation without
+restart). `FakeProcessor` + `trip/fakeCheckout.xhtml`
 drive the whole flow locally (webtest: `PaymentPagePwIT`): the CFPW org default is the REDIRECT fake, and the
 INLINE fake (`publicConfig.inline=true`, `FakeData.CFPW_INLINE_PROCESSOR_ID`) is what the Summer Demo trip's
 own payment config points at for laptop runs and what the webtest points its OWN trip at through the trips
 API's `paymentConfig` (2026-11). The fake checkout page doubles as the inline fake's back end (`?async=1` =
-pay as bank, `?settle=1` = the webhook stand-in, `?captureShort=1` = a capture one cent short of the order, which
+pay as bank, `?verify=1` = pay as a bank account that needs micro-deposit verification, whose `?verifyBank=1` page
+stands in for Stripe's hosted one, `?settle=1` = the webhook stand-in, `?captureShort=1` = a capture one cent short of
+the order, which
 takes the real HELD path for the reconciliation page, `PaymentReconciliationPwIT`); `FakeProcessor.refund` /
 `PaymentCommands.fakeRefund` stand in for a dashboard refund, and the fake carries Stripe's bank pricing so
 re-pricing is exercised locally.
@@ -701,27 +792,29 @@ Zeffy: a future record-only kind.
   failure = plain PENDING, never FAILED, because FAILED is terminal and would strand paid money). The fee comes
   from the expanded balance transaction when present.
 - **Keys**: per org, pasted on `admin/orgProcessors.jsf`, a setup checklist per config (`pay/ProcessorSetup`, the
-  rule of which step is done, next, waiting on Stripe or later; through `#{procSetup}`). Under Mode LIVE a Stripe
-  config's live steps wait on Stripe verifying the account; under Mode SANDBOX the primary set takes test keys, so
-  nothing waits. A Stripe publishable key of the other mode (StripeProcessor refuses it) counts as missing, and
-  the page says so. `publicConfig.clientId` /
+  rule of which step is done, next or not yet; through `#{procSetup}`): Name and type, Test keys, Test webhook, Live
+  keys, Live webhook, Go live (locked until the live steps are done, DONE once live), Wallets (optional). The test
+  keys are entered once; the live keys can be pasted and tested while still in Sandbox. A Stripe key of the other
+  mode (StripeProcessor refuses it), the publishable key or the secret judged by its hint's prefix, counts as
+  missing, and the page says so. `publicConfig.clientId` /
   `sandboxPublicConfig.clientId` = the live / test publishable key; a STRIPE config needs at least one (a new org
   rehearses on the test set before Stripe verifies it), and a set without its key fails "not configured" at
   checkout and in Test until it is pasted. Secret-store `clientSecret`/`clientSecretSandbox` = secret key,
-  `webhookSecret`/`webhookSecretSandbox` = the two endpoints' signing secrets. The sandbox set is Stripe TEST mode; the
+  `webhookSecret`/`webhookSecretSandbox` = the two endpoints' signing secrets. The test set is Stripe TEST mode; the
   processor refuses a key whose `_test_`/`_live_` segment disagrees with the set. Every SDK call passes the
   key in `RequestOptions`; `ArchitectureTest` bans the process-global `Stripe.apiKey`.
 - **Webhook**: `api/StripeWebhookResource`, `POST /api/webhooks/stripe/{configId}` (the page shows the URL),
-  deliberately not `@TripApi`: the body's HMAC (`Stripe-Signature`) is verified against THAT config's live
-  then sandbox secret before anything is read. It reads only `metadata.paymentId`, the intent id, `status`
-  and the failed method's type from the RAW event JSON (the SDK's typed object is empty when the endpoint's
-  API version differs), checks the event belongs to the stored row (config, intent id, sandbox vs test
-  endpoint, livemode) -- a mismatch is audited and answered 200 -- then calls the trusted
-  `PaymentCommands.*FromWebhook` paths under the system actor: `payment_intent.succeeded` →
-  `completeFromWebhook` (re-reads the intent; 503 when the read answers pending so Stripe redelivers),
-  `payment_failed` with a `us_bank_account` → `failFromWebhook` (FAILED + the `payment-failed` mail; a card
-  decline is `noteFailure`, audit only), `canceled` → `cancelFromWebhook`, `processing` → 200. Re-delivery is
-  a no-op through the state machine; there is no event-id table.
+  deliberately not `@TripApi`: the body's HMAC (`Stripe-Signature`) is verified against THAT config's live and test
+  secrets before anything is read (both verify only while the two slots hold the same secret, between the key-set
+  migration's apply and cleanup; the event's livemode then says which endpoint sent it). It reads only
+  `metadata.paymentId`, the intent id, `status` and the failed method's type from the RAW event JSON (the SDK's typed
+  object is empty when the endpoint's API version differs), checks the event belongs to the stored row (config, intent
+  id, the endpoint of the key set the payment was made with, livemode) -- a mismatch is audited and answered 200 -- then
+  calls the trusted `PaymentCommands.*FromWebhook` paths under the system actor: `payment_intent.succeeded` →
+  `completeFromWebhook` (re-reads the intent; 503 when the read answers pending so Stripe redelivers), `payment_failed`
+  with a `us_bank_account` → `failFromWebhook` (FAILED + the `payment-failed` mail; a card decline is `noteFailure`,
+  audit only), `canceled` → `cancelFromWebhook`, `processing` → 200. Re-delivery is a no-op through the state machine;
+  there is no event-id table.
 - **Refunds (2026-11)**: the org refunds in its Stripe dashboard; `charge.refunded` (and
   `charge.refund.updated`) reach the same endpoint. The event's object is the CHARGE (or the refund), so the
   row is found by `metadata.paymentId` (Stripe copies the intent's metadata onto its charge) or by the intent

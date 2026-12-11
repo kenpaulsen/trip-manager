@@ -550,8 +550,8 @@ public class OrgCommandsTest {
                 cmds.findProcessorConfig(acme.getId().getValue(), cfgId);
         assertEquals(edited.getLabel(), "Edited");
         assertEquals(edited.getType(), org.paulsens.trip.model.ProcessorType.PAYPAL);
-        assertEquals(edited.getMode(),
-                org.paulsens.trip.model.PaymentProcessorConfig.ProcessorMode.LIVE);
+        assertEquals(edited.getMode(), org.paulsens.trip.model.PaymentProcessorConfig.ProcessorMode.SANDBOX,
+                "an edit never moves the mode: only Go live and back do (ProcessorSetupCommands)");
         assertFalse(edited.isEnabled());
         assertEquals(edited.getFeeBps(), 350);
 

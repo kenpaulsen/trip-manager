@@ -1,5 +1,7 @@
 package org.paulsens.trip.pay;
 
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.OptionalLong;
 import java.util.Set;
@@ -27,10 +29,18 @@ public final class FakeProcessor implements PaymentProcessor {
     /** The orders whose capture reports one cent less than the order was for (see {@link #captureShort}). */
     private static final Set<String> SHORT_CAPTURES = ConcurrentHashMap.newKeySet();
 
-    /** {@code bank} = the payer paid "as bank" (the fake checkout's async door) at any point. */
-    private record Order(long cents, String paymentId, boolean async, long refundedCents, boolean bank) {
+    /**
+     * {@code bank} = the payer paid "as bank" (the fake checkout's async door) at any point; {@code verify} = the
+     * bank account still waits on micro-deposit verification (the fake checkout's verify door).
+     */
+    private record Order(long cents, String paymentId, boolean async, long refundedCents, boolean bank,
+            boolean verify) {
         Order(final long cents, final String paymentId) {
-            this(cents, paymentId, false, 0L, false);
+            this(cents, paymentId, false, 0L, false, false);
+        }
+
+        Order with(final boolean newAsync, final long newRefunded, final boolean newVerify) {
+            return new Order(cents, paymentId, newAsync, newRefunded, bank || newAsync || newVerify, newVerify);
         }
 
         String methodType() {
@@ -40,6 +50,8 @@ public final class FakeProcessor implements PaymentProcessor {
 
     /** Stripe's name for a US bank debit: the one method the fake's bank pricing is for. */
     private static final String BANK = "us_bank_account";
+    /** The fake's stand-in for Stripe's hosted verification page (the token is appended). */
+    private static final String VERIFY_PAGE = "/trip/fakeCheckout.jsf?verifyBank=1&token=";
 
     private final boolean inline;
 
@@ -84,6 +96,11 @@ public final class FakeProcessor implements PaymentProcessor {
         if (order == null) {
             return CaptureResult.failed();
         }
+        if (order.verify()) {
+            // Like Stripe's requires_action + verify_with_microdeposits; the "hosted page" is the fake checkout's.
+            return CaptureResult.waiting(NextStep.verifyBank(VERIFY_PAGE + orderRef,
+                    LocalDate.now(ZoneOffset.UTC).plusDays(2), "descriptor_code"));
+        }
         if (order.async()) {
             return CaptureResult.pending("FAKE-PI-" + orderRef.substring(5));
         }
@@ -101,6 +118,7 @@ public final class FakeProcessor implements PaymentProcessor {
         if (order != null && order.async()) {
             return OrderState.SETTLING;
         }
+        // An order still waiting on verification has moved no money: it is released, as Stripe cancels it.
         if (order != null) {
             ORDERS.remove(orderRef);
         }
@@ -113,8 +131,36 @@ public final class FakeProcessor implements PaymentProcessor {
         if (order == null) {
             return false;
         }
-        ORDERS.put(orderRef, new Order(order.cents(), order.paymentId(), true, order.refundedCents(), true));
+        ORDERS.put(orderRef, order.with(true, order.refundedCents(), false));
         return true;
+    }
+
+    /** "Pay as a bank account that needs verifying": captures answer the verify step until {@link #verifyBank}. */
+    public static boolean markVerify(final String orderRef) {
+        final Order order = (orderRef == null) ? null : ORDERS.get(orderRef);
+        if (order == null) {
+            return false;
+        }
+        ORDERS.put(orderRef, order.with(false, order.refundedCents(), true));
+        return true;
+    }
+
+    /**
+     * The fake hosted verification page's answer. Verified: the order settles like any bank debit (what Stripe's
+     * {@code processing} is). Not verified: the order is dropped, as Stripe fails the intent. Answers the payment id,
+     * or null for an order that is not waiting on verification.
+     */
+    public static String verifyBank(final String orderRef, final boolean verified) {
+        final Order order = (orderRef == null) ? null : ORDERS.get(orderRef);
+        if (order == null || !order.verify()) {
+            return null;
+        }
+        if (verified) {
+            ORDERS.put(orderRef, order.with(true, order.refundedCents(), false));
+        } else {
+            ORDERS.remove(orderRef);
+        }
+        return order.paymentId();
     }
 
     /**
@@ -136,8 +182,7 @@ public final class FakeProcessor implements PaymentProcessor {
         if (order == null) {
             return null;
         }
-        ORDERS.put(orderRef, new Order(order.cents(), order.paymentId(), false, order.refundedCents(),
-                order.bank()));
+        ORDERS.put(orderRef, order.with(false, order.refundedCents(), false));
         return order.paymentId();
     }
 
@@ -150,7 +195,7 @@ public final class FakeProcessor implements PaymentProcessor {
         if (order == null || cents < 0 || cents > order.cents()) {
             return null;
         }
-        ORDERS.put(orderRef, new Order(order.cents(), order.paymentId(), order.async(), cents, order.bank()));
+        ORDERS.put(orderRef, order.with(order.async(), cents, order.verify()));
         return order.paymentId();
     }
 
@@ -171,7 +216,7 @@ public final class FakeProcessor implements PaymentProcessor {
             throw new ProcessorException("The test processor could not re-price the payment.");
         }
         ORDERS.put(orderRef, new Order(cents, order.paymentId(), order.async(), order.refundedCents(),
-                order.bank()));
+                order.bank(), order.verify()));
         return Repriced.REPRICED;
     }
 }

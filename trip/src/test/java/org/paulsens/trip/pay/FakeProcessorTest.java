@@ -57,6 +57,37 @@ public class FakeProcessorTest {
     }
 
     @Test
+    public void aBankAccountThatNeedsVerifyingWaitsThenSettlesOrIsDropped() {
+        final FakeProcessor fake = new FakeProcessor(true);
+        final Payment payment = Payment.builder()
+                .payerId(Person.Id.newInstance()).totalChargedCents(5000L).build();
+        final String ref = fake.createOrder(payment, "desc", "http://r", "http://c").orderRef();
+        assertTrue(FakeProcessor.markVerify(ref));
+        final PaymentProcessor.CaptureResult waiting = fake.capture(ref);
+        assertEquals(waiting.status(), PaymentProcessor.CaptureResult.Status.PENDING);
+        assertEquals(waiting.next().kind(), PaymentProcessor.NextStep.Kind.VERIFY_BANK);
+        assertTrue(waiting.next().url().startsWith("/trip/fakeCheckout.jsf?verifyBank=1&token=" + ref));
+        assertEquals(waiting.next().microdepositType(), "descriptor_code");
+        assertTrue(waiting.next().depositsBy() != null);
+        assertEquals(fake.cancel(ref), PaymentProcessor.OrderState.OPEN, "nothing moved before verification");
+
+        final String verified = fake.createOrder(payment, "desc", "http://r", "http://c").orderRef();
+        FakeProcessor.markVerify(verified);
+        assertEquals(FakeProcessor.verifyBank(verified, true), payment.getPaymentId());
+        assertTrue(fake.capture(verified).isSettling(), "verified: the debit settles like any bank payment");
+        assertEquals(FakeProcessor.verifyBank(verified, true), null, "no longer waiting on verification");
+        FakeProcessor.settle(verified);
+        assertEquals(fake.capture(verified).methodType(), "us_bank_account");
+
+        final String expired = fake.createOrder(payment, "desc", "http://r", "http://c").orderRef();
+        FakeProcessor.markVerify(expired);
+        assertEquals(FakeProcessor.verifyBank(expired, false), payment.getPaymentId());
+        assertEquals(fake.capture(expired).status(), PaymentProcessor.CaptureResult.Status.FAILED);
+        assertTrue(!FakeProcessor.markVerify(null) && !FakeProcessor.markVerify("FAKE-unknown"));
+        assertEquals(FakeProcessor.verifyBank(null, true), null);
+    }
+
+    @Test
     public void inlineIsAConfigFlag() {
         final org.paulsens.trip.model.PaymentProcessorConfig inline =
                 org.paulsens.trip.model.PaymentProcessorConfig.builder().type(ProcessorType.FAKE)

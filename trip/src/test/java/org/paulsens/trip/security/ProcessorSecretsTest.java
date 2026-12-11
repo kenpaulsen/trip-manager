@@ -366,4 +366,16 @@ public class ProcessorSecretsTest {
         assertTrue(secrets.put("cfg-d", java.util.Collections.singletonMap("clientSecret", "")));
         assertFalse(store.json.get().contains("cfg-d"), "An emptied entry is dropped from the secret JSON");
     }
+
+    @Test
+    public void readNowSaysWhetherTheStoreCouldBeRead() {
+        final FakeStore store = new FakeStore();
+        store.json.set("{\"c1\":{\"clientSecret\":\"sk_test_x\"}}");
+        final ProcessorSecrets secrets = heldBack(store);
+        assertTrue(secrets.readNow());
+        assertEquals(secrets.get("c1").get("clientSecret"), "sk_test_x");
+        store.failReads = true;
+        assertFalse(secrets.readNow(), "an unreadable store is not an empty one");
+        assertTrue(new ProcessorSecrets(null).readNow(), "local mode has nothing to read");
+    }
 }

@@ -6,15 +6,21 @@ import java.io.IOException;
 import java.io.Serial;
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -22,6 +28,7 @@ import java.util.stream.Collectors;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.audit.AuditActor;
+import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
@@ -38,6 +45,7 @@ import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripPaymentConfig;
 import org.paulsens.trip.model.store.StoreOrder;
 import org.paulsens.trip.pay.FakeProcessor;
+import org.paulsens.trip.pay.KeySet;
 import org.paulsens.trip.pay.MoneyMath;
 import org.paulsens.trip.pay.PaymentMailer;
 import org.paulsens.trip.pay.PaymentProcessor;
@@ -492,6 +500,9 @@ public class PaymentCommands {
     Start startPrepared(final Payment payment, final PaymentProcessorConfig config, final Person payer,
             final String returnBase, final String orderDescription) {
         final Caller current = caller();
+        // Fixed now, never re-derived: a payment still settling when the organization goes live (or back) must
+        // keep talking to the key set it was made with (KeySet).
+        payment.setTestKeys(KeySet.forStart(payment.isSandbox(), config).isTest());
         try {
             DAO.getInstance().createPayment(payment);
         } catch (final RuntimeException | IOException ex) {
@@ -506,7 +517,7 @@ public class PaymentCommands {
                 + (payment.hasCheckout() ? ", registration checkout" : "") + ")",
                 current.auditActor());
         try {
-            final PaymentProcessor processor = processors.apply(config, payment.isSandbox());
+            final PaymentProcessor processor = processorOf(config, payment);
             final PaymentProcessor.CreatedOrder order = processor.createOrder(payment, orderDescription,
                     returnBase, returnBase + "&cancelled=true");
             payment.setOrderRef(order.orderRef());
@@ -529,9 +540,147 @@ public class PaymentCommands {
         final Caller current = caller();
         final Payment payment = DAO.getInstance().getPayment(paymentId).orElse(null);
         if (payment == null || !mayComplete(current, payment)) {
-            return Completion.of("notfound", Text.get("api.payments.unknownPayment"));
+            return PaymentResults.describe(Completion.of("notfound", Text.get("api.payments.unknownPayment")),
+                    null, null);
         }
-        return complete(payment, token, current, Door.PAYER);
+        return described(complete(payment, token, current, Door.PAYER), paymentId);
+    }
+
+    /**
+     * The payer's words and timeline for an outcome of the payer's own door, from the payment as it is stored NOW
+     * (a completion may have moved it, or adopted another writer's row).
+     */
+    private Completion described(final Completion outcome, final String paymentId) {
+        final Payment stored = DAO.getInstance().getPayment(paymentId).orElse(null);
+        if (stored == null) {
+            return PaymentResults.describe(outcome, null, null);
+        }
+        return PaymentResults.describe(outcome, stored, factsOf(stored));
+    }
+
+    private PaymentResults.Facts factsOf(final Payment payment) {
+        final Trip trip = tripOf(payment);
+        final List<String> titles = new ArrayList<>();
+        if (trip != null && trip.getTitle() != null) {
+            titles.add(trip.getTitle());
+        }
+        for (final Payment.Allocation allocation : payment.getAllocations()) {
+            final String other = allocation.getTripId();
+            if (other != null && !other.equals(payment.getTripId())) {
+                final String title = PaymentMailer.tripTitleOf(other);
+                if (title != null && !title.isBlank() && !titles.contains(title)) {
+                    titles.add(title);
+                }
+            }
+        }
+        return new PaymentResults.Facts(orgNameOf(payment), processorDisplayNameOf(payment),
+                String.join(", ", titles), mailExpected(payment, trip), ReminderClock.zone(new ConfigCommands()));
+    }
+
+    /**
+     * Whether the payment's own mail (the confirmation when it is recorded, the failure notice when the bank
+     * returns it) will really go out, so a page never promises an email nobody sends: never for a sandbox payment,
+     * and otherwise exactly when {@link PaymentMailer#willSend} says so, the test the mailer's own send uses (a
+     * second copy of its conditions drifted: it once asked for a sendable From where the mailer asks for a From).
+     */
+    boolean mailExpected(final Payment payment, final Trip trip) {
+        if (payment.isSandbox() || payment.hasOrder() || trip == null) {
+            return false;
+        }
+        return mailerSource.get().willSend(payment, orgs.effectivePaymentConfig(trip));
+    }
+
+    /**
+     * The cancel URL's callback (the processor's Cancel, "Change amounts"): cancels the payment and says so, or,
+     * when it could not be canceled (a bank debit already settling, the processor unreachable, or the money
+     * already in), answers where the payment REALLY stands. It used to say "canceled, nothing charged" whatever
+     * the cancel did.
+     */
+    public Completion returnFromCancel(final String paymentId) {
+        final Caller current = caller();
+        final Payment payment = DAO.getInstance().getPayment(paymentId).orElse(null);
+        if (payment == null || !mayComplete(current, payment)) {
+            return completePayment(paymentId, null);
+        }
+        if (payment.getStatus() != Payment.Status.CREATED) {
+            // Already finished, given up or held: its stored state is the answer (no processor write).
+            return described(complete(payment, null, current, Door.PAYER), paymentId);
+        }
+        return switch (releaseAtProcessor(payment)) {
+            case OPEN -> markCanceled(payment, current, "Payment canceled by the payer")
+                    ? described(Completion.of("cancelled",
+                            Text.get("feedback.paymentCommands.canceledNothingCharged")), paymentId)
+                    : refusedCancel(paymentId, Text.get("feedback.paymentCommands.cancelUnreachable"));
+            // The processor has the money: finishing it is a read-and-record, as the cancel of giveUp does. A
+            // capture that cannot confirm it yet leaves the row CREATED, so the paid note is the reason then too.
+            case PAID -> refusedCancel(paymentId, paidInsteadNote(complete(payment, null, current, Door.PAYER)));
+            case SETTLING -> {
+                // The processor itself says the debit is in flight: that is the state, noted like any door's.
+                noteWaiting(payment, Payment.WaitingOn.SETTLING, null);
+                yield described(Completion.of("pending", Text.get("feedback.paymentCommands.settling"))
+                        .as(PaymentResults.SETTLING).withReference(payment), paymentId)
+                        .cancelRefused(Text.get("feedback.paymentCommands.alreadySettling"));
+            }
+            // Not confirmed either way: never capture here. A PayPal capture is a WRITE, and the payer asked to
+            // cancel; the stored state stands until the processor can be asked again.
+            case UNKNOWN -> refusedCancel(paymentId, Text.get("feedback.paymentCommands.cancelUnreachable"));
+        };
+    }
+
+    /**
+     * A cancel that did not happen, told on the result page itself (not a growl): the payment's stored state, with
+     * the reason it was not canceled. Never captures. {@code reasonIfOpen} is the reason while the row is still
+     * CREATED (the processor unreachable). A row that moved on while the cancel was asked (this visit's own
+     * read-and-record, or the processor's success webhook winning the race with the cancel's conditional put) is
+     * told what happened instead: "could not be reached, try again" would invite a cancel that can no longer
+     * happen. A row another door gave up meanwhile is simply canceled, with nothing refused.
+     */
+    private Completion refusedCancel(final String paymentId, final String reasonIfOpen) {
+        final Payment stored = DAO.getInstance().getPayment(paymentId).orElse(null);
+        if (stored == null) {
+            return described(Completion.of("notfound", null), paymentId).cancelRefused(reasonIfOpen);
+        }
+        if (stored.getStatus() == Payment.Status.CREATED) {
+            return described(waitingOutcome(stored), paymentId).cancelRefused(reasonIfOpen);
+        }
+        final Completion outcome = complete(stored, null, caller(), Door.PAYER);
+        final boolean givenUp = stored.getStatus() == Payment.Status.CANCELLED
+                || stored.getStatus() == Payment.Status.FAILED;
+        final String reason = givenUp ? null : paidInsteadNote(outcome);
+        return described(outcome, paymentId).cancelRefused(reason);
+    }
+
+    /**
+     * A CREATED payment's stored waiting state as an outcome, without asking the processor: what the payment page
+     * shows when it must not capture (a cancel that could not be confirmed).
+     */
+    private static Completion waitingOutcome(final Payment payment) {
+        final Payment.WaitingOn waiting = payment.getWaitingOn();
+        if (waiting == Payment.WaitingOn.SETTLING) {
+            return Completion.of("pending", Text.get("feedback.paymentCommands.settling"))
+                    .as(PaymentResults.SETTLING).withReference(payment);
+        }
+        if (waiting == Payment.WaitingOn.VERIFY_BANK) {
+            // The verification link is read fresh from the processor on a normal visit; "Check status" gets it.
+            return Completion.of("pending", Text.get("feedback.paymentCommands.verifyBank"))
+                    .as(PaymentResults.VERIFY_BANK).withReference(payment);
+        }
+        return Completion.of("pending", Text.get("feedback.paymentCommands.notCompletedYet")).withReference(payment);
+    }
+
+    /**
+     * "Try again" from a result: gives up the payment if it is still open at the processor, quietly (no growl;
+     * a payment that cannot be given up is simply left as it is), so an intent left waiting cannot be confirmed
+     * later and charge twice. True when it was canceled.
+     */
+    public boolean startOver(final String paymentId) {
+        final Caller current = caller();
+        final Payment payment = DAO.getInstance().getPayment(paymentId).orElse(null);
+        if (payment == null || payment.getStatus() != Payment.Status.CREATED || !mayComplete(current, payment)) {
+            return false;
+        }
+        return releaseAtProcessor(payment) == PaymentProcessor.OrderState.OPEN
+                && markCanceled(payment, current, "Payment canceled by the payer, who started again");
     }
 
     /**
@@ -604,7 +753,8 @@ public class PaymentCommands {
                     // The same for a store order whose row was never stamped as written.
                     return finalizeRecorded(payment, current);
                 }
-                return recordedOutcome(payment, Text.get("feedback.paymentCommands.alreadyRecorded"));
+                return recordedOutcome(payment, Text.get("feedback.paymentCommands.alreadyRecorded"))
+                        .recordedEarlier();
             }
             case CANCELLED, FAILED -> {
                 return (door == Door.WEBHOOK) ? paidAfterGivenUp(payment, current) : givenUpOutcome(payment);
@@ -670,10 +820,18 @@ public class PaymentCommands {
     }
 
     private Completion heldOutcome(final Payment payment, final Door door) {
+        return heldOutcome(payment, door, "feedback.paymentCommands.heldForReview");
+    }
+
+    /**
+     * What a held payment tells each door, the ONE place that decides it: an administrator reads the hold itself,
+     * the payer the sentence {@code payerKey} names (why it waits for review, never the amounts compared).
+     */
+    private Completion heldOutcome(final Payment payment, final Door door, final String payerKey) {
         if (door == Door.ADMIN) {
             return Completion.of("mismatch", Text.get("feedback.paymentCommands.heldForAdmin", holdOf(payment)));
         }
-        return Completion.of("mismatch", Text.get("feedback.paymentCommands.heldForReview"));
+        return Completion.of("mismatch", Text.get(payerKey));
     }
 
     /**
@@ -720,12 +878,17 @@ public class PaymentCommands {
             return null;
         }
         try {
-            return processors.apply(configOf(payment), payment.isSandbox()).capture(payment.getOrderRef());
+            return processorOf(configOf(payment), payment).capture(payment.getOrderRef());
         } catch (final RuntimeException ex) {
             log.warn("The processor could not be asked about payment {}: {}", payment.getPaymentId(),
                     ex.getMessage());
             return null;
         }
+    }
+
+    /** The processor for {@code payment}, on the key set it started with ({@code KeySet.of(payment, config)}). */
+    private PaymentProcessor processorOf(final PaymentProcessorConfig config, final Payment payment) {
+        return processors.apply(config, KeySet.of(payment, config).isTest());
     }
 
     private static void applyCapture(final Payment payment, final PaymentProcessor.CaptureResult result) {
@@ -742,7 +905,7 @@ public class PaymentCommands {
         final PaymentProcessorConfig config = configOf(payment);
         final PaymentProcessor processor;
         try {
-            processor = processors.apply(config, payment.isSandbox());
+            processor = processorOf(config, payment);
         } catch (final PaymentProcessor.ProcessorException ex) {
             return Completion.of("failed", ex.getMessage());
         }
@@ -751,17 +914,7 @@ public class PaymentCommands {
         switch (result.status()) {
             case COMPLETED, ALREADY_CAPTURED -> { }
             case PENDING -> {
-                if (result.isSettling()) {
-                    // A bank debit in flight: nothing more from the payer; the webhook (or an admin's
-                    // Finish) records it when it clears. The reference lets the page name it.
-                    audit.payment(payment, true, sandboxTag(payment) + "Payment accepted and processing at "
-                            + displayNameOf(config) + " (reference " + result.captureId() + ")",
-                            current.auditActor());
-                    return Completion.of("pending", Text.get("feedback.paymentCommands.settling"))
-                            .withReference(payment);
-                }
-                return Completion.of("pending", Text.get("feedback.paymentCommands.notCompletedYet"))
-                        .withReference(payment);
+                return pendingOutcome(payment, result, config, current);
             }
             default -> {
                 markFailed(payment, current, "capture failed at the processor");
@@ -795,10 +948,100 @@ public class PaymentCommands {
         if (wrongMethod != null) {
             audit.payment(payment, false, sandboxTag(payment) + "Captured, but " + wrongMethod
                     + "; NOT recorded (held for an administrator)", current.auditActor());
-            return (door == Door.ADMIN) ? heldOutcome(payment, door)
-                    : Completion.of("mismatch", Text.get("feedback.paymentCommands.heldWrongMethod"));
+            return heldOutcome(payment, door, "feedback.paymentCommands.heldWrongMethod");
         }
         return null;
+    }
+
+    /**
+     * A capture that took no money yet, told apart (docs/payments.md, "After a payment attempt"): a bank debit
+     * settling, a bank account the payer must verify, a step left unfinished, a method declined after the
+     * return, or a processor that could not be asked. The waiting kinds are stored on the row the first time a
+     * door sees them ({@link #noteWaiting}), which is what lists the payment under "Payments in progress"; the
+     * others store nothing, since the payer starts again.
+     */
+    private Completion pendingOutcome(final Payment payment, final PaymentProcessor.CaptureResult result,
+            final PaymentProcessorConfig config, final Caller current) {
+        if (result.isSettling()) {
+            // A bank debit in flight: nothing more from the payer; the webhook (or an admin's Finish) records it
+            // when it clears. The reference lets the page name it.
+            if (noteWaiting(payment, Payment.WaitingOn.SETTLING, null)) {
+                audit.payment(payment, true, sandboxTag(payment) + "Payment accepted and processing at "
+                        + displayNameOf(config) + " (reference " + result.captureId() + ")", current.auditActor());
+            }
+            return Completion.of("pending", Text.get("feedback.paymentCommands.settling"))
+                    .as(PaymentResults.SETTLING).withReference(payment);
+        }
+        final PaymentProcessor.NextStep next = result.next();
+        if (next == null) {
+            // The processor could not be asked (or a redirect kind has not captured yet). A payment already seen
+            // waiting keeps what it waits on; one never seen before is listed as "checking" from now on.
+            noteWaiting(payment, Payment.WaitingOn.CHECKING, null);
+            return Completion.of("pending", Text.get("feedback.paymentCommands.notCompletedYet"))
+                    .withReference(payment);
+        }
+        return switch (next.kind()) {
+            case VERIFY_BANK -> {
+                if (noteWaiting(payment, Payment.WaitingOn.VERIFY_BANK, next.depositsBy())) {
+                    audit.payment(payment, true, sandboxTag(payment) + "Waiting for the payer to verify the bank "
+                            + "account with " + displayNameOf(config) + "'s deposits"
+                            + (next.depositsBy() == null ? "" : " (expected by " + next.depositsBy() + ")"),
+                            current.auditActor());
+                }
+                yield Completion.of("pending", Text.get("feedback.paymentCommands.verifyBank"))
+                        .as(PaymentResults.VERIFY_BANK).withNext(next).withReference(payment);
+            }
+            // Nothing is in progress any more (the processor says so), so the payment leaves "Payments in
+            // progress": whatever a door noted it waiting on before is cleared.
+            case DECLINED -> {
+                noteWaiting(payment, null, null);
+                yield Completion.of("pending", Text.get("feedback.paymentCommands.declinedNotCharged"))
+                        .as(PaymentResults.DECLINED).withNext(next).withReference(payment);
+            }
+            case UNFINISHED -> {
+                noteWaiting(payment, null, null);
+                yield Completion.of("pending", Text.get("feedback.paymentCommands.notFinished"))
+                        .as(PaymentResults.UNFINISHED).withReference(payment);
+            }
+        };
+    }
+
+    /**
+     * Stores what a CREATED payment waits on, once per value: true when this call changed it. CHECKING never
+     * replaces a waiting state already seen (a processor that could not be asked says nothing new); null clears
+     * it (the processor says nothing is in progress: a decline, a step left unfinished). Optimistic,
+     * like the refund total: a row someone else changed meanwhile is left as they wrote it, since every door
+     * reads the processor again anyway.
+     */
+    private boolean noteWaiting(final Payment payment, final Payment.WaitingOn waitingOn,
+            final LocalDate depositsBy) {
+        final PaymentDAO.Stored stored = DAO.getInstance().getPaymentStored(payment.getPaymentId()).orElse(null);
+        if (stored == null || stored.payment().getStatus() != Payment.Status.CREATED) {
+            return false;
+        }
+        final Payment row = stored.payment();
+        final boolean keep = waitingOn == Payment.WaitingOn.CHECKING && row.getWaitingOn() != null;
+        if (keep || (row.getWaitingOn() == waitingOn && Objects.equals(row.getDepositsBy(), depositsBy))) {
+            return false;
+        }
+        if (row.getWaitingOn() != waitingOn) {
+            row.setWaitingSince(waitingOn == null ? null : LocalDateTime.now());
+        }
+        row.setWaitingOn(waitingOn);
+        row.setDepositsBy(depositsBy);
+        try {
+            DAO.getInstance().replacePaymentIfUnchanged(row, stored.content());
+        } catch (final ConditionalCheckFailedException ex) {
+            log.info("Payment {} changed while noting it waits on {}", payment.getPaymentId(), waitingOn);
+            return false;
+        } catch (final RuntimeException | IOException ex) {
+            log.warn("Unable to note that payment {} waits on {}", payment.getPaymentId(), waitingOn, ex);
+            return false;
+        }
+        payment.setWaitingOn(waitingOn);
+        payment.setWaitingSince(row.getWaitingSince());
+        payment.setDepositsBy(depositsBy);
+        return true;
     }
 
     /**
@@ -907,8 +1150,9 @@ public class PaymentCommands {
      * For a payment that paid several trips, the processor's ACTUAL fee on the trips' part, as each trip's share
      * (2026-12): no ledger row carries it (no fee rows, ever), so the audit trail is where the split is kept. The
      * processor's fee is on the whole charge, so a donation's part of it comes off first, in proportion to the
-     * amounts (the donation's rows stay on the payment's own trip), and only the credits' part is split by trip, as
-     * the credit rows split the quoted fee. Empty otherwise.
+     * QUOTED fees (the quote puts the whole fixed per-charge fee on the credits; by the amounts when nothing was
+     * quoted, an organization-pays config), the donation's rows staying on the payment's own trip, and only the
+     * credits' part is split by trip, as the credit rows split the quoted fee. Empty otherwise.
      */
     private static String actualFeeNote(final Payment payment) {
         if (payment.getActualFeeCents() == null) {
@@ -919,8 +1163,11 @@ public class PaymentCommands {
         if (credits <= 0L) {
             return "";
         }
-        final long creditsFee = MoneyMath.apportion(Math.max(0L, payment.getActualFeeCents()),
-                new long[]{credits, donation})[0];
+        final long quotedCredits = Math.max(0L, payment.getCreditFeeCents());
+        final long quotedDonation = Math.max(0L, payment.getDonationFeeCents());
+        final long[] weights = (quotedCredits + quotedDonation > 0L)
+                ? new long[]{quotedCredits, quotedDonation} : new long[]{credits, donation};
+        final long creditsFee = MoneyMath.apportion(Math.max(0L, payment.getActualFeeCents()), weights)[0];
         final Map<String, Long> shares = PaymentRecorder.feeSharesByTrip(payment, creditsFee);
         if (shares.size() < 2) {
             return "";
@@ -953,7 +1200,7 @@ public class PaymentCommands {
         }
         audit.payment(payment, true, payment.hasOrder() ? "Store order written for a payment recorded earlier"
                 : "Registrations written for a payment recorded earlier", current.auditActor());
-        return recordedOutcome(payment, Text.get("feedback.paymentCommands.alreadyRecorded"));
+        return recordedOutcome(payment, Text.get("feedback.paymentCommands.alreadyRecorded")).recordedEarlier();
     }
 
     /**
@@ -1074,7 +1321,7 @@ public class PaymentCommands {
         }
         final PaymentProcessor processor;
         try {
-            processor = processors.apply(configOf(payment), payment.isSandbox());
+            processor = processorOf(configOf(payment), payment);
         } catch (final RuntimeException ex) {
             // No usable credentials (a removed or half-entered config): the processor can never be asked, and a
             // payment that can never complete must not stay un-cancellable forever.
@@ -1111,12 +1358,22 @@ public class PaymentCommands {
      * False when the payment is not CREATED (already recorded, cancelled, or failed).
      */
     public boolean failFromWebhook(final String paymentId, final String reason) {
+        return failFromWebhook(paymentId, reason, null);
+    }
+
+    /**
+     * {@link #failFromWebhook(String, String)} with the processor's code for why ({@code last_payment_error.code}),
+     * stored so the payer's page can say the right thing: a bank verification that ran out or a debit the bank
+     * returned (docs/payments.md, "After a payment attempt").
+     */
+    public boolean failFromWebhook(final String paymentId, final String reason, final String code) {
         final Payment payment = DAO.getInstance().getPayment(paymentId).orElse(null);
         if (payment == null || payment.getStatus() != Payment.Status.CREATED) {
             return false;
         }
         final Caller current = systemCaller();
         payment.setStatus(Payment.Status.FAILED);
+        payment.setFailureCode(code == null || code.isBlank() ? null : code);
         try {
             DAO.getInstance().transitionPayment(payment, Payment.Status.CREATED);
         } catch (final RuntimeException | IOException ex) {
@@ -1161,6 +1418,25 @@ public class PaymentCommands {
         }
         audit.payment(payment, false, sandboxTag(payment) + "Payment attempt failed at the processor (via "
                 + "webhook), payer may retry: " + reason, systemCaller().auditActor());
+    }
+
+    /**
+     * The processor says a debit is settling (Stripe's {@code payment_intent.processing}). Most often this is the
+     * payer verifying their bank account on the processor's own page, which never comes back to ours, so this is
+     * what moves the payment from "verify your bank account" to "processing at your bank" in the payer's list.
+     * Nothing else changes. True when the row was updated.
+     */
+    public boolean settlingFromWebhook(final String paymentId) {
+        final Payment payment = DAO.getInstance().getPayment(paymentId).orElse(null);
+        if (payment == null || payment.getStatus() != Payment.Status.CREATED) {
+            return false;
+        }
+        final boolean changed = noteWaiting(payment, Payment.WaitingOn.SETTLING, null);
+        if (changed) {
+            audit.payment(payment, true, sandboxTag(payment) + "Payment accepted and processing at the processor "
+                    + "(via webhook)", systemCaller().auditActor());
+        }
+        return changed;
     }
 
     /** The processor reports the intent canceled (Stripe's {@code payment_intent.canceled}): CREATED -> CANCELLED. */
@@ -1222,7 +1498,7 @@ public class PaymentCommands {
         final PaymentProcessorConfig config = configOf(payment);
         final OptionalLong read;
         try {
-            read = processors.apply(config, payment.isSandbox()).refundedCents(payment.getOrderRef());
+            read = processorOf(config, payment).refundedCents(payment.getOrderRef());
         } catch (final RuntimeException ex) {
             log.warn("Refund read failed for payment {}: {}", payment.getPaymentId(), ex.getMessage());
             return Completion.of("pending", Text.get("feedback.paymentCommands.processorNotRead"));
@@ -1448,7 +1724,7 @@ public class PaymentCommands {
         }
         final PaymentProcessor.Repriced repriced;
         try {
-            repriced = processors.apply(config, payment.isSandbox()).reprice(payment.getOrderRef(),
+            repriced = processorOf(config, payment).reprice(payment.getOrderRef(),
                     fees.totalCents());
         } catch (final RuntimeException ex) {
             log.warn("Re-pricing payment {} at the processor failed: {}", payment.getPaymentId(), ex.getMessage());
@@ -1477,7 +1753,182 @@ public class PaymentCommands {
         return Reprice.of(payment, true);
     }
 
+    // ------------------------------------------------------------------ the payer's payments in progress
+
+    /**
+     * A payment of the caller's that is still in progress, for the Balance page's "Payments in progress" and the
+     * payment page's notice: a request-scoped record (never a view's). {@code waitingOn} is the stored
+     * {@link Payment.WaitingOn} name, or {@code HELD} for a captured payment an administrator must finish.
+     */
+    public record OpenPayment(String paymentId, String tripId, String tripTitles, String amountFormatted,
+            String startedAt, String startedText, String waitingOn, boolean sandbox, String url) {
+        /** Whether the payer owes the next step (a bank account to verify): the row's action is then primary. */
+        public boolean actionNeeded() {
+            return "VERIFY_BANK".equals(waitingOn);
+        }
+
+        /** The chip's word, as a page message key (the result panel's chip words, one per waiting state). */
+        public String chipKey() {
+            return "pay.result.chip." + switch (waitingOn) {
+                case "VERIFY_BANK" -> PaymentResults.VERIFY_BANK;
+                case "SETTLING" -> PaymentResults.SETTLING;
+                case "HELD" -> PaymentResults.HELD;
+                default -> PaymentResults.CHECKING;
+            };
+        }
+
+        /** The chip's PrimeFaces severity. */
+        public String severity() {
+            return actionNeeded() ? "warning" : "info";
+        }
+
+        /** The row's button, as a page message key. */
+        public String actionKey() {
+            return actionNeeded() ? "pay.result.verifyBank" : "common.view";
+        }
+    }
+
+    /**
+     * The page that shows a payment's result, live: the registration page for a registration checkout (its "Try
+     * again" and "Cancel and pay another way" lead back to the registration form, and it says who is registered),
+     * else the payment page.
+     */
+    static String resultUrlOf(final Payment payment) {
+        return (payment.hasCheckout() ? "/trip/joinTrip.jsf?trip=" : "/trip/payment.jsf?trip=")
+                + payment.getTripId() + "&payment=" + payment.getPaymentId();
+    }
+
+    /**
+     * The caller's OWN payments with {@code orgId} that are in progress, newest first: CREATED ones some door has
+     * seen waiting (a bank to verify, a debit settling, a processor to hear from) and CAPTURED ones held for an
+     * administrator. Only the payer's: {@link #mayComplete} would answer anyone else "Unknown payment", so no one
+     * gets a link they cannot open. A CREATED payment never seen waiting is a form the payer walked away from, and
+     * is not listed. Sandbox payments are listed (marked), so a payments admin can rehearse coming back; site reach
+     * applies as on every money read. One index query, then one strong read per hit.
+     */
+    public List<OpenPayment> openPaymentsOf(final String orgId) {
+        final Caller current = caller();
+        if (!current.isAuthenticated() || orgId == null || orgId.isBlank()) {
+            return List.of();
+        }
+        final List<OpenPayment> open = new ArrayList<>();
+        for (final String paymentId : DAO.getInstance().openPaymentIdsOf(current.personId())) {
+            final Payment payment = DAO.getInstance().getPayment(paymentId).orElse(null);
+            if (payment != null && isInProgress(payment) && orgId.equals(payment.getOrgId())
+                    && !payment.hasOrder() && payment.getTripId() != null
+                    && current.personId().equals(payment.getPayerId())
+                    && ListingScope.reachable(payment.getOrgId())) {
+                open.add(openPaymentOf(payment));
+            }
+        }
+        return open;
+    }
+
+    private static boolean isInProgress(final Payment payment) {
+        return (payment.getStatus() == Payment.Status.CREATED && payment.getWaitingOn() != null)
+                || (payment.getStatus() == Payment.Status.CAPTURED && isHeld(payment));
+    }
+
+    private OpenPayment openPaymentOf(final Payment payment) {
+        final PaymentResults.Facts facts = factsOf(payment);
+        final ZonedDateTime started = payment.getCreatedAt() == null ? null
+                : payment.getCreatedAt().atZone(ZoneOffset.UTC);
+        return new OpenPayment(payment.getPaymentId(), payment.getTripId(), facts.tripTitles(),
+                MoneyMath.formatCents(payment.getTotalChargedCents()),
+                started == null ? null : started.toInstant().toString(),
+                started == null ? "" : PaymentResults.inWords(started, facts.zone(),
+                        RequestContext.currentLocale()),
+                payment.getStatus() == Payment.Status.CAPTURED ? "HELD" : payment.getWaitingOn().name(),
+                payment.isSandbox(), resultUrlOf(payment));
+    }
+
+    /**
+     * The payment a ledger row was written by, for the Balance page's "View payment": the id is the row id less
+     * the recorder's deterministic suffix ({@code -pay}, {@code -pay-{person}}, {@code -t-{trip}-pay[-{person}]},
+     * {@code -don}, {@code -donx}, {@code -refund}, {@code -t-{trip}-refund}). Answered only when that payment
+     * exists, is a trip payment (a store row links to its order instead) and the caller is its payer (or a site
+     * admin): a family member whose row a manager paid gets no link, since the page would refuse them. Null for a
+     * hand-entered row, including one whose id merely ends like a recorder's.
+     */
+    public String paymentOfRow(final String txId) {
+        final String paymentId = PaymentRecorder.paymentIdOfRow(txId);
+        if (paymentId == null) {
+            return null;
+        }
+        final Payment payment = DAO.getInstance().getPayment(paymentId).orElse(null);
+        if (payment == null || payment.hasOrder() || payment.getTripId() == null
+                || !mayComplete(caller(), payment)) {
+            return null;
+        }
+        return resultUrlOf(payment);
+    }
+
+    /**
+     * The "View payment" links of a whole page of ledger rows, by row id, read ONCE per request (the Balance page's
+     * beforeEncode): only rows written by one of the CALLER's own payments get one. The caller's payment ids come
+     * from the by-payer index (one query), so another person's rows and hand-entered ones cost no read at all, and
+     * each of the caller's payments is read once however many rows it wrote (a payment writes a row per person,
+     * a donation pair, refunds). A site admin reading someone else's statement gets none: the link is the payer's.
+     */
+    public Map<String, String> paymentLinksOf(final Collection<String> txIds) {
+        final Caller current = caller();
+        if (!current.isAuthenticated() || txIds == null || txIds.isEmpty()) {
+            return Map.of();
+        }
+        final Set<String> mine = new HashSet<>(DAO.getInstance().paymentIdsOf(current.personId()));
+        final Map<String, String> urlByPayment = new HashMap<>();
+        final Map<String, String> links = new HashMap<>();
+        for (final String txId : txIds) {
+            final String paymentId = PaymentRecorder.paymentIdOfRow(txId);
+            if (paymentId != null && mine.contains(paymentId)) {
+                final String url = urlByPayment.computeIfAbsent(paymentId, id -> linkOf(id, current));
+                if (!url.isEmpty()) {
+                    links.put(txId, url);
+                }
+            }
+        }
+        return links;
+    }
+
+    /** One payment's result page for {@link #paymentLinksOf}, or "" for none (a computeIfAbsent value is non-null). */
+    private String linkOf(final String paymentId, final Caller current) {
+        final Payment payment = DAO.getInstance().getPayment(paymentId).orElse(null);
+        if (payment == null || payment.hasOrder() || payment.getTripId() == null
+                || !current.personId().equals(payment.getPayerId())) {
+            return "";
+        }
+        return resultUrlOf(payment);
+    }
+
     // ------------------------------------------------------------------ local-mode fake processor hooks
+
+    /** LOCAL ONLY: the fake checkout's "pay as a bank account that needs verifying". */
+    public boolean fakeMarkVerify(final String orderRef) {
+        return LocalMode.isLocal() && FakeProcessor.markVerify(orderRef);
+    }
+
+    /**
+     * LOCAL ONLY: the fake hosted verification page. Verified: the debit settles, and the stand-in for Stripe's
+     * {@code payment_intent.processing} event runs. Not verified: the stand-in for Stripe's failure event with
+     * the timeout code. Answers the payment's result page, or null.
+     */
+    public String fakeVerifyBank(final String orderRef, final boolean verified) {
+        if (!LocalMode.isLocal()) {
+            return null;
+        }
+        final String paymentId = FakeProcessor.verifyBank(orderRef, verified);
+        final Payment payment = paymentId == null ? null : DAO.getInstance().getPayment(paymentId).orElse(null);
+        if (payment == null) {
+            return null;
+        }
+        if (verified) {
+            settlingFromWebhook(paymentId);
+        } else {
+            failFromWebhook(paymentId, "The bank account was not verified in time.",
+                    "payment_method_microdeposit_verification_timeout");
+        }
+        return "/trip/payment.jsf?trip=" + payment.getTripId() + "&payment=" + paymentId;
+    }
 
     /** LOCAL ONLY: the fake checkout's "pay as bank" -- the fake order becomes a settling PENDING. */
     public boolean fakeMarkAsync(final String orderRef) {
@@ -2056,12 +2507,82 @@ public class PaymentCommands {
         /** Set by {@link #recordOffline}: the payment entered, and how it was received (echoed by REST). */
         private String paymentId;
         private Payment.OfflineReceipt offline;
+        /**
+         * What the payer sees (docs/payments.md, "After a payment attempt"): finer than {@link #status}, which keeps
+         * its wire values for the apps. One of {@link PaymentResults}' KIND constants.
+         */
+        private String kind;
+        /** The processor's next step for the payer, read fresh at this capture: never stored anywhere. */
+        private String verifyUrl;
+        private LocalDate depositsBy;
+        private String microdepositType;
+        private String declineMessage;
+        /** The payer's words, filled for the payer's own door by {@link PaymentResults#describe}. */
+        private String headline;
+        private String body;
+        private String next;
+        /** When the payment was started, as an ISO instant (for the page's local-time script and REST). */
+        private String startedAt;
+        /** The same moment in words, in the site's zone, for a reader without the script. */
+        private String startedText;
+        private String amountFormatted;
+        private String orgName;
+        private String tripId;
+        private String tripTitles;
+        private String processorName;
+        /** Whether the payment's mail (the confirmation, or the failure notice) will really be sent. */
+        private boolean mailExpected;
+        private List<Step> steps = List.of();
+        /** Recorded by an EARLIER visit (or the webhook): its receipt went out then, not now. */
+        private boolean recordedBefore;
+        /** Why a cancel the payer asked for did not happen, said on the result itself; null otherwise. */
+        private String cancelRefused;
 
         static Completion of(final String status, final String message) {
             final Completion completion = new Completion();
             completion.status = status;
             completion.message = message;
+            completion.kind = PaymentResults.kindOf(status);
             return completion;
+        }
+
+        /** The finer kind (see {@link #kind}); the status is unchanged. */
+        Completion as(final String newKind) {
+            this.kind = newKind;
+            return this;
+        }
+
+        /** The step the processor says the payer owes (a bank verification, a decline's words). */
+        Completion withNext(final PaymentProcessor.NextStep step) {
+            if (step != null) {
+                this.verifyUrl = step.url();
+                this.depositsBy = step.depositsBy();
+                this.microdepositType = step.microdepositType();
+                this.declineMessage = step.declineMessage();
+            }
+            return this;
+        }
+
+        /** Marks a recorded outcome as recorded before this visit. */
+        Completion recordedEarlier() {
+            this.recordedBefore = true;
+            return this;
+        }
+
+        /** Says why the cancel the payer asked for did not happen. */
+        Completion cancelRefused(final String reason) {
+            this.cancelRefused = reason;
+            return this;
+        }
+
+        /** The state chip's PrimeFaces severity for this outcome ({@link PaymentResults#severityOf}). */
+        public String getChipSeverity() {
+            return PaymentResults.severityOf(kind);
+        }
+
+        /** Whether the payment owes the payer's bank verification. */
+        public boolean isVerifyBank() {
+            return PaymentResults.VERIFY_BANK.equals(kind);
         }
 
         Completion withReference(final Payment payment) {
@@ -2074,5 +2595,36 @@ public class PaymentCommands {
             this.offline = payment.getOfflineReceipt();
             return this;
         }
+
+        void describe(final Payment payment, final String newHeadline, final String newBody, final String newNext,
+                final List<Step> newSteps) {
+            this.paymentId = payment.getPaymentId();
+            this.tripId = payment.getTripId();
+            this.headline = newHeadline;
+            this.body = newBody;
+            this.next = newNext;
+            this.steps = List.copyOf(newSteps);
+        }
+
+        void facts(final String newStartedAt, final String newStartedText, final String newAmount,
+                final String newOrgName, final String newTripTitles, final String newProcessorName,
+                final boolean newMailExpected) {
+            this.startedAt = newStartedAt;
+            this.startedText = newStartedText;
+            this.amountFormatted = newAmount;
+            this.orgName = newOrgName;
+            this.tripTitles = newTripTitles;
+            this.processorName = newProcessorName;
+            this.mailExpected = newMailExpected;
+        }
+    }
+
+    /**
+     * One step of the payer's timeline: its words, an optional detail (a date, "up to 4 business days"), and where
+     * it stands: {@code done}, {@code current}, {@code todo} or {@code failed}.
+     */
+    public record Step(String label, String detail, String state) implements Serializable {
+        @Serial
+        private static final long serialVersionUID = 1L; // Pinned: SerializationCompatibilityTest says when to bump.
     }
 }

@@ -326,6 +326,11 @@ public class LedgerCommands {
             return people.size() > 1;
         }
 
+        /** Every row's id on the statement, for the Balance page's one read of its "View payment" links. */
+        public List<String> txIds() {
+            return trips.stream().flatMap(group -> group.rows().stream()).map(Row::txId).toList();
+        }
+
         /**
          * Whether the amount owed is less than the trips' amounts due add up to, because another trip holds a
          * credit: the organization is owed, one group has a credit and another an amount due. The organization

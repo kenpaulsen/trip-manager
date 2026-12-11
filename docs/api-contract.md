@@ -769,9 +769,20 @@ processor's display name for the screen's footer), `POST /api/payments` → `{pa
 clientSecret?, merchantName}` -- `approvalUrl` set = a redirect processor (PayPal): open it and come back through the
 return URL; `clientSecret` + `publishableKey` set = a Stripe PaymentIntent: present the native PaymentSheet with them
 (`merchantName` is the organization's display name), then `POST /api/payments/{paymentId}/complete {token}` (`token`
-null for Stripe) and read `status` (`recorded`, `sandbox`, `pending` = a bank debit is processing and the server will
-email when it clears, `mismatch` = the money was received but the payment is held for an administrator, `failed`,
-`cancelled`), or `POST /api/payments/{id}/cancel` when the sheet is dismissed. The cancel answers 200 `{cancelled,
+null for Stripe) and read `status` (`recorded`, `sandbox`, `pending` = nothing is recorded yet: a bank debit is
+processing, the payer owes a step, or the processor could not be asked (`kind` says which), `mismatch` = the money was
+received but the payment is held for an administrator, `failed`, `cancelled`; an unknown payment, or one that is not
+the caller's, is a 404), or `POST /api/payments/{id}/cancel` when the sheet is dismissed. Since 2026-12-10 the answer
+also carries, additively, what the website's result page shows (`docs/payments.md`, "After a payment attempt"):
+`kind` (`received`, `refunded`, `sandbox`, `canceled`, `failed`, `bankReturned`, `verifyFailed`, `declined`, `settling`,
+`verifyBank`, `unfinished`, `checking`, `held`; finer than `status`, which keeps its values), `headline`, `body`,
+`next` (nullable) in the caller's language, `startedAt` (ISO instant), `mailExpected` (whether the server will really
+mail the payer when it clears or fails), and for `verifyBank` an `action` object `{type: "verify_bank_account", url,
+depositsBy, microdepositType}`: open `url` (Stripe's hosted micro-deposit verification page, read fresh from Stripe on
+every call and never stored, so call `complete` again rather than keeping it) in a browser; `depositsBy` is an ISO
+date or null; `microdepositType` is `descriptor_code` (one $0.01 deposit with an SM code) or `amounts`. A manually
+entered bank account in PaymentSheet (delayed methods are allowed) reaches `verifyBank`; it is not a capture to
+retry, and the server moves it to `settling` when Stripe reports the payer verified. The cancel answers 200 `{cancelled,
 state}`: `cancelled: false` means THIS call did not cancel it -- the payment was already finished or already canceled (a
 replayed cancel), the processor is still settling it (a bank debit in flight cannot be canceled, 2026-11) or already
 holds the money (it is then recorded instead), or the processor could not be reached. `state` (2026-11; null for a

@@ -926,7 +926,7 @@ public class StoreCheckoutCommandsTest {
 
         final PaymentCommands.Completion pending = flow.checkout().complete(CFPW, paymentId, null);
         assertEquals(pending.getStatus(), "pending");
-        assertTrue(pending.getMessage().contains("nothing more is needed from you"), pending.getMessage());
+        assertTrue(pending.getMessage().contains("Nothing more is needed from you"), pending.getMessage());
         assertEquals(flow.payment(paymentId).getStatus(), Payment.Status.CREATED, "settling: still CREATED");
         assertNull(flow.orderOf(paymentId), "and no order until the money is in");
         assertTrue(flow.rowsOf(paymentId).isEmpty());

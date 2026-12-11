@@ -213,16 +213,33 @@ public final class ProcessorSecrets {
         }
     }
 
+    /**
+     * Reads the store now, on the caller's thread; false when it could not be read. {@link #get} answers an empty
+     * map for a store it cannot read, which a one-shot tool (the key-set migration) must not mistake for "nothing
+     * stored": it calls this first and stops on false. Always true with no store (local mode).
+     */
+    public boolean readNow() {
+        return store == null || readInline();
+    }
+
+    /** {@link #readNow}'s read, under the instance lock like every other read (a public method may not hold it). */
+    private synchronized boolean readInline() {
+        loadedAt.set(clock.get());
+        return reload();
+    }
+
     /** One read of the store into the map, under {@link #put}'s lock so the two never interleave. */
-    private synchronized void reload() {
+    private synchronized boolean reload() {
         try {
             current = parse(store.read());
             loadedOkAt = clock.get();
             everLoaded = true;
+            return true;
         } catch (final RuntimeException ex) {
             // Keep serving the last-known values: a transient Secrets Manager blip must not fail a payment
             // that yesterday's credentials would have served.
             log.error("Unable to refresh payment secrets; serving cached values", ex);
+            return false;
         }
     }
 

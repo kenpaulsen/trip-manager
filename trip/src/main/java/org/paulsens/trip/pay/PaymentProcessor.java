@@ -1,5 +1,6 @@
 package org.paulsens.trip.pay;
 
+import java.time.LocalDate;
 import java.util.OptionalLong;
 import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.ProcessorType;
@@ -139,9 +140,14 @@ public interface PaymentProcessor {
      *
      * <p>{@code methodType} is the processor's name for the kind of method that paid ("card",
      * "us_bank_account"), or null when it does not say: what tells a card that paid a bank-priced total.
+     *
+     * <p>{@code next} is set only on a PENDING with no reference, when the processor said WHY nothing was
+     * accepted yet: the payer owes a step (verify a bank account), the payer did not finish, or the method was
+     * declined after the return. A PENDING with no reference and no {@code next} means the processor could not
+     * be asked (or a redirect kind has not captured yet): check again.
      */
     record CaptureResult(Status status, String captureId, long grossCents, OptionalLong actualFeeCents,
-            String methodType) {
+            String methodType, NextStep next) {
         public enum Status {
             COMPLETED, ALREADY_CAPTURED, PENDING, FAILED
         }
@@ -149,7 +155,13 @@ public interface PaymentProcessor {
         /** A result from a processor that does not say which kind of method paid (every redirect kind). */
         public CaptureResult(final Status status, final String captureId, final long grossCents,
                 final OptionalLong actualFeeCents) {
-            this(status, captureId, grossCents, actualFeeCents, null);
+            this(status, captureId, grossCents, actualFeeCents, null, null);
+        }
+
+        /** A result that names the method that paid, with no step owed. */
+        public CaptureResult(final Status status, final String captureId, final long grossCents,
+                final OptionalLong actualFeeCents, final String methodType) {
+            this(status, captureId, grossCents, actualFeeCents, methodType, null);
         }
 
         public static CaptureResult failed() {
@@ -161,9 +173,52 @@ public interface PaymentProcessor {
             return new CaptureResult(Status.PENDING, reference, 0L, OptionalLong.empty());
         }
 
+        /** Nothing accepted yet, and the processor says why (see the class javadoc). */
+        public static CaptureResult waiting(final NextStep next) {
+            return new CaptureResult(Status.PENDING, null, 0L, OptionalLong.empty(), null, next);
+        }
+
         /** Whether this is the "accepted, settling" flavor of PENDING (see the class javadoc). */
         public boolean isSettling() {
             return status == Status.PENDING && captureId != null && !captureId.isBlank();
+        }
+    }
+
+    /**
+     * Why a payment the processor holds is not accepted yet, as the processor says it right now. The verification
+     * URL is read fresh on every capture and never stored: the processor owns it, and a stored copy could outlive
+     * it.
+     *
+     * @param kind what the payer faces
+     * @param url where the payer takes the step (a bank verification page), or null
+     * @param depositsBy when the verification deposits should have arrived, or null
+     * @param microdepositType the processor's kind of verification deposit ({@code descriptor_code} or
+     *         {@code amounts}), or null
+     * @param declineMessage the processor's own words for a decline, or null
+     */
+    record NextStep(Kind kind, String url, LocalDate depositsBy, String microdepositType,
+            String declineMessage) {
+        /** What the payer faces. */
+        public enum Kind {
+            /** Verify the bank account with the small deposits the processor sends. */
+            VERIFY_BANK,
+            /** The payer left a step unfinished (an abandoned bank check, a form never confirmed). */
+            UNFINISHED,
+            /** The method was declined after the payer came back; nothing was charged. */
+            DECLINED
+        }
+
+        public static NextStep verifyBank(final String url, final LocalDate depositsBy,
+                final String microdepositType) {
+            return new NextStep(Kind.VERIFY_BANK, url, depositsBy, microdepositType, null);
+        }
+
+        public static NextStep unfinished() {
+            return new NextStep(Kind.UNFINISHED, null, null, null, null);
+        }
+
+        public static NextStep declined(final String message) {
+            return new NextStep(Kind.DECLINED, null, null, null, message);
         }
     }
 

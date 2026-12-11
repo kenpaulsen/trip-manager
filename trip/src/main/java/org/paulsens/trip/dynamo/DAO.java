@@ -601,6 +601,14 @@ public final class DAO {
     public List<Payment> getAllPayments() {
         return paymentDao.getAllPayments();
     }
+    public List<String> openPaymentIdsOf(final Person.Id payerId) {
+        return paymentDao.openPaymentIdsOf(payerId);
+    }
+
+    /** Every payment id of a payer, newest first ({@link PaymentDAO#paymentIdsOf}). */
+    public List<String> paymentIdsOf(final Person.Id payerId) {
+        return paymentDao.paymentIdsOf(payerId);
+    }
 
     // Inbound mail forwarding (see MailRouteDAO): UNCACHED. The app writes the route rows (one owner per address:
     // putMailRoute answers false, never throws, when another organization holds it); the sync Lambda alone writes

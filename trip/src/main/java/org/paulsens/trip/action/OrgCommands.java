@@ -44,6 +44,7 @@ import org.paulsens.trip.model.ProcessorType;
 import org.paulsens.trip.model.SharedSiteRegisterTarget;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripPaymentConfig;
+import org.paulsens.trip.pay.KeySet;
 import org.paulsens.trip.pay.ProcessorPing;
 import org.paulsens.trip.pay.StripeDomains;
 import org.paulsens.trip.security.ProcessorSecrets;
@@ -2217,8 +2218,8 @@ public class OrgCommands {
     // ------------------------------------------------------------------ payment processor configs
 
     /** Secret-store field names for a Stripe config's webhook signing secrets (live endpoint / test endpoint). */
-    public static final String WEBHOOK_SECRET = "webhookSecret";
-    public static final String WEBHOOK_SECRET_SANDBOX = "webhookSecretSandbox";
+    public static final String WEBHOOK_SECRET = KeySet.LIVE.webhookField();
+    public static final String WEBHOOK_SECRET_SANDBOX = KeySet.TEST.webhookField();
 
     /** Processor type names for the settings page's picker. */
     public List<String> getProcessorTypes() {
@@ -2292,9 +2293,12 @@ public class OrgCommands {
         }
         config.setLabel(label);
         config.setType(type);
-        config.setMode("LIVE".equalsIgnoreCase(modeName)
-                ? PaymentProcessorConfig.ProcessorMode.LIVE
-                : PaymentProcessorConfig.ProcessorMode.SANDBOX);
+        if (configId == null || configId.isBlank()) {
+            // Only at creation: a saved config's mode moves only through Go live and back (ProcessorSetupCommands),
+            // which test the keys first. The page creates with no mode, which is SANDBOX.
+            config.setMode("LIVE".equalsIgnoreCase(modeName)
+                    ? PaymentProcessorConfig.ProcessorMode.LIVE : PaymentProcessorConfig.ProcessorMode.SANDBOX);
+        }
         config.setEnabled(enabled);
         if (type == ProcessorType.STRIPE && (clientId == null || clientId.isBlank())
                 && (sandboxClientId == null || sandboxClientId.isBlank())) {
@@ -2346,8 +2350,8 @@ public class OrgCommands {
             return fail(Text.get("feedback.shared.notAllowed"), Text.get("feedback.orgCommands.payAdminOnly"));
         }
         final Map<String, String> fields = new java.util.HashMap<>();
-        putIfGiven(fields, "clientSecret", liveSecret);
-        putIfGiven(fields, "clientSecretSandbox", sandboxSecret);
+        putIfGiven(fields, KeySet.LIVE.secretField(), liveSecret);
+        putIfGiven(fields, KeySet.TEST.secretField(), sandboxSecret);
         putIfGiven(fields, WEBHOOK_SECRET, liveWebhookSecret);
         putIfGiven(fields, WEBHOOK_SECRET_SANDBOX, sandboxWebhookSecret);
         if (fields.isEmpty()) {
@@ -2371,13 +2375,13 @@ public class OrgCommands {
     /** Whether a (live/sandbox) secret is stored, for the settings page's badges. */
     public boolean hasProcessorSecret(final String configId, final boolean sandbox) {
         return configId != null && ProcessorSecrets.getInstance()
-                .hasSecret(configId.trim(), sandbox ? "clientSecretSandbox" : "clientSecret");
+                .hasSecret(configId.trim(), KeySet.of(sandbox).secretField());
     }
 
     /** Whether a (live/sandbox) Stripe webhook signing secret is stored, for the settings page's badges. */
     public boolean hasWebhookSecret(final String configId, final boolean sandbox) {
         return configId != null && ProcessorSecrets.getInstance()
-                .hasSecret(configId.trim(), sandbox ? WEBHOOK_SECRET_SANDBOX : WEBHOOK_SECRET);
+                .hasSecret(configId.trim(), KeySet.of(sandbox).webhookField());
     }
 
     /**
@@ -2430,13 +2434,12 @@ public class OrgCommands {
             return fail(Text.get("feedback.orgCommands.noHost"), Text.get("feedback.orgCommands.hostUnknown"));
         }
         final String secret = ProcessorSecrets.getInstance().get(configId.trim())
-                .get(sandbox ? "clientSecretSandbox" : "clientSecret");
+                .get(KeySet.of(sandbox).secretField());
         if (secret == null || secret.isBlank()) {
             return fail(Text.get("feedback.orgCommands.noSecretKey"), sandbox
                     ? Text.get("feedback.orgCommands.storeSandboxKey") : Text.get("feedback.orgCommands.storeKey"));
         }
-        final boolean testMode = sandbox || config.getMode() == PaymentProcessorConfig.ProcessorMode.SANDBOX;
-        final String outcome = StripeDomains.register(secret, testMode, host);
+        final String outcome = StripeDomains.register(secret, sandbox, host);
         if (outcome.startsWith("Stripe refused")) {
             return fail(Text.get("feedback.orgCommands.domainRegFailed"), outcome);
         }
@@ -2459,7 +2462,7 @@ public class OrgCommands {
             return fail(Text.get("feedback.shared.notAllowed"), Text.get("feedback.orgCommands.noConfig"));
         }
         final String secret = ProcessorSecrets.getInstance().get(configId.trim())
-                .get(sandbox ? "clientSecretSandbox" : "clientSecret");
+                .get(KeySet.of(sandbox).secretField());
         final String failure = new ProcessorPing().ping(config, sandbox, secret);
         if (failure != null) {
             // The reason is in the summary, the only part a growl shows: passing it as the detail too printed it twice.
@@ -2483,8 +2486,8 @@ public class OrgCommands {
         if (!DAO.getInstance().deletePaymentProcessorConfig(config.getOrgId(), config.getId())) {
             return fail(Text.get("feedback.orgCommands.deleteFailed"), Text.get("feedback.orgCommands.notDeleted"));
         }
-        ProcessorSecrets.getInstance().put(configId.trim(), Map.of("clientSecret", "",
-                "clientSecretSandbox", "", WEBHOOK_SECRET, "", WEBHOOK_SECRET_SANDBOX, ""));
+        ProcessorSecrets.getInstance().put(configId.trim(), Map.of(KeySet.LIVE.secretField(), "",
+                KeySet.TEST.secretField(), "", WEBHOOK_SECRET, "", WEBHOOK_SECRET_SANDBOX, ""));
         audit(current, findOrganization(orgId), "Processor config '" + config.getLabel() + "' DELETED");
         return true;
     }

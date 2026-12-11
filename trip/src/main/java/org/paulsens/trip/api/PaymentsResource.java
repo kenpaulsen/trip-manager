@@ -181,6 +181,22 @@ public class PaymentsResource extends BaseResource {
         result.put("status", outcome.getStatus());
         result.put("message", outcome.getMessage());
         result.put("dryRunLines", outcome.getDryRunLines());
+        // Additive (2026-12-10): the payer's own words and what to do next, so an app can show what the web shows
+        // without a new status (docs/api-contract.md).
+        result.put("kind", outcome.getKind());
+        result.put("headline", outcome.getHeadline());
+        result.put("body", outcome.getBody());
+        result.put("next", outcome.getNext());
+        result.put("startedAt", outcome.getStartedAt());
+        result.put("mailExpected", outcome.isMailExpected());
+        if (outcome.isVerifyBank()) {
+            final Map<String, Object> action = new LinkedHashMap<>();
+            action.put("type", "verify_bank_account");
+            action.put("url", outcome.getVerifyUrl());
+            action.put("depositsBy", outcome.getDepositsBy() == null ? null : outcome.getDepositsBy().toString());
+            action.put("microdepositType", outcome.getMicrodepositType());
+            result.put("action", action);
+        }
         return ok(result);
     }
 

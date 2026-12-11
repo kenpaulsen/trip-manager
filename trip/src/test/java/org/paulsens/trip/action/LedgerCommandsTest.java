@@ -136,7 +136,7 @@ public class LedgerCommandsTest {
     }
 
     private static List<String> txIds(final Statement statement) {
-        return statement.trips().stream().flatMap(group -> group.rows().stream()).map(Row::txId).toList();
+        return statement.txIds();
     }
 
     /** {@code viewFinances@org} through the real grant path: an org admin's grant to a member. */
@@ -445,6 +445,7 @@ public class LedgerCommandsTest {
         Assert.assertEquals(page.statement().balanceCents(), -65025L, "the family total: each member's own rows");
         Assert.assertEquals(page.statement().balance(), txs.getFamilyBalance(family), 1e-6);
         Assert.assertTrue(page.statement().hasBreakdown());
+        Assert.assertTrue(page.statement().txIds().contains(kids.getTxId()), "every row's id, for its links");
         Assert.assertEquals(page.statement().people().stream().map(LedgerCommands.PersonBalance::personId).toList(),
                 family, "in the order the subjects were given");
         final LedgerCommands.PersonBalance mine = page.statement().people().getFirst();

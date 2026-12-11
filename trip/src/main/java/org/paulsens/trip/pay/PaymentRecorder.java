@@ -8,6 +8,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
 import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.action.TransactionsCommands;
 import org.paulsens.trip.cache.Cached;
@@ -48,6 +50,26 @@ import org.paulsens.trip.util.Util;
  */
 @Slf4j
 public class PaymentRecorder {
+    /**
+     * The shape of every row id this recorder writes: the payment's id (a UUID) and one of the deterministic
+     * suffixes. Store rows ({@code -bill}, {@code -billrefund}) are written by {@code Bills}, not here.
+     */
+    private static final Pattern ROW_ID = Pattern.compile(
+            "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
+                    + "(?:-pay(?:-.+)?|-don|-donx|-refund|-t-.+-(?:pay(?:-.+)?|refund))$");
+
+    /**
+     * The payment a ledger row id was written for, or null for an id this recorder never writes (a row entered by
+     * hand). Only the shape is checked here; the caller asks the store whether that payment exists.
+     */
+    public static String paymentIdOfRow(final String txId) {
+        if (txId == null) {
+            return null;
+        }
+        final Matcher match = ROW_ID.matcher(txId);
+        return match.matches() ? match.group(1) : null;
+    }
+
     private final TransactionsCommands txCmds;
     private final Function<Person.Id, String> names;
 

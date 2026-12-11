@@ -3,28 +3,51 @@ package org.paulsens.trip.action;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.faces.context.FacesContext;
 import jakarta.inject.Named;
+import java.io.IOException;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.Supplier;
+import lombok.extern.slf4j.Slf4j;
+import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.PaymentProcessorConfig;
 import org.paulsens.trip.model.ProcessorType;
+import org.paulsens.trip.pay.KeySet;
+import org.paulsens.trip.pay.ProcessorPing;
 import org.paulsens.trip.pay.ProcessorSetup;
+import org.paulsens.trip.pay.ProcessorSetup.SetState;
+import org.paulsens.trip.security.ProcessorSecrets;
+import org.paulsens.trip.security.SecretHints;
+import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
 
 /**
- * The organization processor page's setup checklist and its Save, exposed as {@code #{procSetup}}
- * ({@code admin/orgProcessors.xhtml}). The checklist rule is {@link ProcessorSetup}'s; this bean feeds it the
- * stored secret flags and the page's own values. Every read and write goes through {@link OrgCommands}, so its
- * tenancy checks ({@code canManageOrg}, the (org, config) composite get) apply unchanged.
+ * The organization processor page's setup checklist, its Save, its tests and its Go live, exposed as
+ * {@code #{procSetup}} ({@code admin/orgProcessors.xhtml}). The checklist rule is {@link ProcessorSetup}'s; this bean
+ * feeds it what is stored, and every read and write checks the caller may manage the organization and goes through
+ * the (org, config) composite get, so another organization's config simply misses.
+ *
+ * <p>A config's MODE moves only here, through {@link #goLive} and {@link #useTestKeys}: the page's Save never sends
+ * it. Going live tests the live keys and the live webhook endpoint at the click and switches only when both pass,
+ * so no stored "tested" flag can go stale after a key is rotated.
  *
  * <p>Here rather than on {@code OrgCommands}, which sits at the checkstyle line cap.
  */
+@Slf4j
 @Named("procSetup")
 @ApplicationScoped
 public class ProcessorSetupCommands {
+    /** The page's names for the four stored secrets it may show a hint of, and where each is stored. */
+    private static final Map<String, String> HINT_FIELDS = Map.of(
+            "testSecret", KeySet.TEST.secretField(), "liveSecret", KeySet.LIVE.secretField(),
+            "testHook", KeySet.TEST.webhookField(), "liveHook", KeySet.LIVE.webhookField());
+
+    private final Supplier<Caller> callerSource;
     private final OrgCommands orgs;
+    private final ProcessorPing ping;
 
     public ProcessorSetupCommands() {
         this(Caller::current);
@@ -32,19 +55,25 @@ public class ProcessorSetupCommands {
 
     /** Test seam: {@code Caller.current()} needs a FacesContext. */
     public ProcessorSetupCommands(final Supplier<Caller> callerSource) {
+        this(callerSource, new ProcessorPing());
+    }
+
+    /** Test seam: a ping pointed at a local Stripe fake. */
+    ProcessorSetupCommands(final Supplier<Caller> callerSource, final ProcessorPing ping) {
+        this.callerSource = callerSource;
         this.orgs = new OrgCommands(callerSource);
+        this.ping = ping;
     }
 
     /** A saved config's checklist, for the page's list of processors. Null config: only the name step. */
     public ProcessorSetup of(final PaymentProcessorConfig config) {
         if (config == null) {
-            return ProcessorSetup.of(null, null, null, null, null, false, false, false, false, false);
+            return ProcessorSetup.of(null, null, null, SetState.NONE, SetState.NONE, false);
         }
-        final String id = config.getId().getValue();
+        final Map<String, String> secrets = ProcessorSecrets.getInstance().get(config.getId().getValue());
         return ProcessorSetup.of(config.getType(), config.getMode(), config.getLabel(),
-                config.getPublicConfig().get("clientId"), config.getSandboxPublicConfig().get("clientId"),
-                orgs.hasProcessorSecret(id, false), orgs.hasProcessorSecret(id, true),
-                orgs.hasWebhookSecret(id, false), orgs.hasWebhookSecret(id, true), config.isEnabled());
+                setState(KeySet.TEST, KeySet.TEST.publicId(config), secrets),
+                setState(KeySet.LIVE, KeySet.LIVE.publicId(config), secrets), config.isEnabled());
     }
 
     /**
@@ -64,14 +93,178 @@ public class ProcessorSetupCommands {
      * refusal points at is the one that opens. Secrets come from the store (they are write-only).
      */
     public ProcessorSetup editing(final String configId, final String typeName, final String modeName,
-            final String label, final String livePub, final String sandboxPub, final boolean enabled) {
+            final String label, final String livePub, final String testPub, final boolean enabled) {
         final boolean saved = configId != null && !configId.isBlank();
+        final Map<String, String> secrets = saved ? ProcessorSecrets.getInstance().get(configId.trim()) : Map.of();
         final PaymentProcessorConfig.ProcessorMode mode = "LIVE".equalsIgnoreCase(modeName)
                 ? PaymentProcessorConfig.ProcessorMode.LIVE : PaymentProcessorConfig.ProcessorMode.SANDBOX;
-        return ProcessorSetup.of(parseType(typeName), mode, label, livePub, sandboxPub,
-                saved && orgs.hasProcessorSecret(configId, false), saved && orgs.hasProcessorSecret(configId, true),
-                saved && orgs.hasWebhookSecret(configId, false), saved && orgs.hasWebhookSecret(configId, true),
-                enabled);
+        return ProcessorSetup.of(parseType(typeName), mode, label, setState(KeySet.TEST, testPub, secrets),
+                setState(KeySet.LIVE, livePub, secrets), enabled);
+    }
+
+    private static SetState setState(final KeySet set, final String pub, final Map<String, String> secrets) {
+        final String hook = secrets.get(set.webhookField());
+        return new SetState(pub, SecretHints.mask(secrets.get(set.secretField())), hook != null && !hook.isBlank());
+    }
+
+    /**
+     * What the page shows of one config's stored secrets ({@link SecretHints#mask}: {@code sk_test_…a1b2}), by the
+     * page's four names ({@code testSecret}, {@code liveSecret}, {@code testHook}, {@code liveHook}); a name with
+     * nothing stored is absent, so it reads null. Empty for a new config, or when the caller may not manage this
+     * organization's config. ONE call per render (the page keeps it in requestScope): each field reads it up to
+     * four times. The secrets themselves never leave.
+     */
+    public Map<String, String> secretHints(final String orgId, final String configId) {
+        if (configId == null || configId.isBlank() || !orgs.canManageOrg(orgId)
+                || orgs.findProcessorConfig(orgId, configId) == null) {
+            return Map.of();
+        }
+        final Map<String, String> stored = ProcessorSecrets.getInstance().get(configId.trim());
+        final Map<String, String> hints = new LinkedHashMap<>();
+        HINT_FIELDS.forEach((name, field) -> putHint(hints, name, stored.get(field)));
+        return Map.copyOf(hints);
+    }
+
+    private static void putHint(final Map<String, String> hints, final String name, final String secret) {
+        final String hint = SecretHints.mask(secret);
+        if (hint != null) {
+            hints.put(name, hint);
+        }
+    }
+
+    /** The Test button of a key step: {@code keySet} is TEST or LIVE (the button's f:param). */
+    public boolean test(final String orgId, final String configId, final String keySet) {
+        return orgs.testProcessorConnection(orgId, configId, KeySet.named(keySet).isTest());
+    }
+
+    /**
+     * The Check endpoint button of a webhook step: whether Stripe has this config's endpoint, enabled, with the
+     * events the app needs, in the {@code keySet}'s mode (TEST or LIVE). The outcome lands in a growl.
+     */
+    public boolean checkWebhook(final String orgId, final String configId, final String keySet) {
+        final PaymentProcessorConfig config = managed(orgId, configId);
+        if (config == null) {
+            return false;
+        }
+        final KeySet set = KeySet.named(keySet);
+        final String problem = endpointProblem(config, set);
+        if (problem != null) {
+            PageFeedback.error(Text.get("feedback.processorSetup.endpointFailed", problem));
+            return false;
+        }
+        PageFeedback.info(Text.get(set.isTest() ? "feedback.processorSetup.endpointOkTest"
+                : "feedback.processorSetup.endpointOkLive", config.getLabel()));
+        return true;
+    }
+
+    /**
+     * Go live: travelers' payments switch to the live keys. Refused (growled, mode unchanged) unless the live steps
+     * are done, the live keys pass Test and, for Stripe, the live webhook endpoint passes its check, both run NOW,
+     * and no payment that could still reach the processor was started before payments recorded their key set.
+     */
+    public boolean goLive(final String orgId, final String configId) {
+        final PaymentProcessorConfig config = managed(orgId, configId);
+        if (config == null) {
+            return false;
+        }
+        if (config.getMode() == PaymentProcessorConfig.ProcessorMode.LIVE) {
+            PageFeedback.info(Text.get("feedback.processorSetup.alreadyLive", config.getLabel()));
+            return true;
+        }
+        if (!of(config).goLiveReady()) {
+            return refuse(Text.get("feedback.processorSetup.liveStepsFirst"));
+        }
+        final String secret = ProcessorSecrets.getInstance().get(config.getId().getValue())
+                .get(KeySet.LIVE.secretField());
+        final String keyProblem = ping.ping(config, false, secret);
+        if (keyProblem != null) {
+            return refuse(Text.get("feedback.processorSetup.liveKeysFailed", keyProblem));
+        }
+        final String hookProblem = endpointProblem(config, KeySet.LIVE);
+        if (hookProblem != null) {
+            return refuse(Text.get("feedback.processorSetup.endpointFailed", hookProblem));
+        }
+        return switchMode(orgId, config, PaymentProcessorConfig.ProcessorMode.LIVE);
+    }
+
+    /**
+     * Back to Sandbox: travelers' payments use the test keys again. Needs only a complete test set (no test runs,
+     * so getting back is always easy) and, like {@link #goLive}, no unstamped payment still in flight.
+     */
+    public boolean useTestKeys(final String orgId, final String configId) {
+        final PaymentProcessorConfig config = managed(orgId, configId);
+        if (config == null) {
+            return false;
+        }
+        if (config.getMode() != PaymentProcessorConfig.ProcessorMode.LIVE) {
+            PageFeedback.info(Text.get("feedback.processorSetup.alreadyTest", config.getLabel()));
+            return true;
+        }
+        if (!"DONE".equals(of(config).state(ProcessorSetup.TEST_KEYS))) {
+            return refuse(Text.get("feedback.processorSetup.testKeysFirst"));
+        }
+        return switchMode(orgId, config, PaymentProcessorConfig.ProcessorMode.SANDBOX);
+    }
+
+    private boolean switchMode(final String orgId, final PaymentProcessorConfig config,
+            final PaymentProcessorConfig.ProcessorMode mode) {
+        final long inFlight = openUnstampedPayments(config.getId().getValue());
+        if (inFlight > 0) {
+            return refuse(Text.get("feedback.processorSetup.openPayments", inFlight));
+        }
+        config.setMode(mode);
+        try {
+            if (!Boolean.TRUE.equals(DAO.getInstance().savePaymentProcessorConfig(config))) {
+                return refuse(Text.get("feedback.orgCommands.reloadConfig"));
+            }
+        } catch (final ConditionalCheckFailedException ex) {
+            return refuse(Text.get("feedback.orgCommands.reloadConfig"));
+        } catch (final RuntimeException | IOException ex) {
+            log.error("Unable to switch processor config {} to {}", config.getId(), mode, ex);
+            return refuse(Text.get("feedback.orgCommands.processorSaveFailed", ex.getMessage()));
+        }
+        final boolean live = mode == PaymentProcessorConfig.ProcessorMode.LIVE;
+        orgs.audit(callerSource.get(), orgs.findOrganization(orgId), "Processor config '" + config.getLabel()
+                + "' " + (live ? "went LIVE: travelers' payments use its live keys"
+                        : "switched back to SANDBOX: travelers' payments use its test keys"));
+        PageFeedback.info(Text.get(live ? "feedback.processorSetup.wentLive" : "feedback.processorSetup.backToTest",
+                config.getLabel()));
+        return true;
+    }
+
+    /**
+     * Payments on this config that may still reach the processor (CREATED, or CAPTURED and held) and were started
+     * before payments recorded their key set: {@code KeySet.of} reads such a payment by the config's CURRENT mode, so
+     * switching it would send the payment's next call to the other set. Sandbox payments always use the test set and
+     * do not count. The payments table is small; the webhook scans it the same way.
+     */
+    long openUnstampedPayments(final String configId) {
+        return DAO.getInstance().getAllPayments().stream()
+                .filter(p -> configId.equals(p.getProcessorConfigId()) && p.getTestKeys() == null && !p.isSandbox())
+                .filter(p -> p.getStatus() == Payment.Status.CREATED || p.getStatus() == Payment.Status.CAPTURED)
+                .count();
+    }
+
+    private String endpointProblem(final PaymentProcessorConfig config, final KeySet set) {
+        final Map<String, String> secrets = ProcessorSecrets.getInstance().get(config.getId().getValue());
+        final String hook = secrets.get(set.webhookField());
+        return ping.webhookEndpoint(config, set.isTest(), secrets.get(set.secretField()),
+                hook != null && !hook.isBlank());
+    }
+
+    /** The config, when the caller may manage its organization; else null, with the refusal growled. */
+    private PaymentProcessorConfig managed(final String orgId, final String configId) {
+        final PaymentProcessorConfig config = orgs.canManageOrg(orgId) ? orgs.findProcessorConfig(orgId, configId)
+                : null;
+        if (config == null) {
+            PageFeedback.error(Text.get("feedback.orgCommands.noConfig"));
+        }
+        return config;
+    }
+
+    private static boolean refuse(final String message) {
+        PageFeedback.error(message);
+        return false;
     }
 
     /**
@@ -119,17 +312,17 @@ public class ProcessorSetupCommands {
      * The page's Save, on every step: {@link OrgCommands#saveProcessorConfigId}, then
      * {@link OrgCommands#setProcessorSecrets} under the id it answers, so a NEW config gets the secrets pasted in
      * the same Save. Answers the saved id, or null when the config was refused (growled). A refused secret write
-     * is growled too but still answers the id: the config itself saved, and the page must stay on it.
+     * is growled too but still answers the id: the config itself saved, and the page must stay on it. It never
+     * sends a mode: a new config starts in Sandbox, and only {@link #goLive} and {@link #useTestKeys} move it.
      */
     public String save(final String orgId, final String configId, final String label, final String typeName,
-            final String modeName, final boolean enabled, final String clientId, final String sandboxClientId,
-            final int feeBps, final int feeFixedCents, final String liveSecret, final String sandboxSecret,
-            final String liveWebhookSecret, final String sandboxWebhookSecret) {
-        final String savedId = orgs.saveProcessorConfigId(orgId, configId, label, typeName, modeName, enabled,
-                clientId, sandboxClientId, feeBps, feeFixedCents);
+            final boolean enabled, final String liveClientId, final String testClientId, final int feeBps,
+            final int feeFixedCents, final String liveSecret, final String testSecret, final String liveWebhookSecret,
+            final String testWebhookSecret) {
+        final String savedId = orgs.saveProcessorConfigId(orgId, configId, label, typeName, null, enabled,
+                liveClientId, testClientId, feeBps, feeFixedCents);
         if (savedId != null) {
-            orgs.setProcessorSecrets(orgId, savedId, liveSecret, sandboxSecret, liveWebhookSecret,
-                    sandboxWebhookSecret);
+            orgs.setProcessorSecrets(orgId, savedId, liveSecret, testSecret, liveWebhookSecret, testWebhookSecret);
         }
         return savedId;
     }

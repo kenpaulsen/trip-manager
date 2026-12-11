@@ -42,9 +42,9 @@ public class ProcessorPingTest {
                 "the sandbox set must hold a test key");
         final PaymentProcessorConfig sandboxMode = config(ProcessorType.STRIPE);
         sandboxMode.setMode(PaymentProcessorConfig.ProcessorMode.SANDBOX);
-        assertTrue(ping.ping(sandboxMode, false, "sk_live_1").contains("TEST-mode"),
-                "a SANDBOX-mode config's primary credentials are test keys");
-        assertTrue(ping.ping(sandboxMode, false, "sk_test_1").contains("Could not reach"),
+        assertTrue(ping.ping(sandboxMode, false, "sk_test_1").contains("LIVE-mode"),
+                "the live set is live keys whatever the mode: Sandbox mode no longer means test keys there");
+        assertTrue(ping.ping(sandboxMode, false, "sk_live_1").contains("Could not reach"),
                 "a well-formed key goes to the network (here: a closed port)");
     }
 
@@ -92,7 +92,7 @@ public class ProcessorPingTest {
     }
 
     @Test
-    public void sandboxFlagAndModePickTheSandboxEndpoint() throws Exception {
+    public void theKeySetAloneHowEverTheModePicksTheEndpoint() throws Exception {
         final HttpClient http = Mockito.mock(HttpClient.class);
         final HttpResponse<String> ok = response(200);
         final ArgumentCaptor<HttpRequest> sent = ArgumentCaptor.forClass(HttpRequest.class);
@@ -107,12 +107,38 @@ public class ProcessorPingTest {
         final PaymentProcessorConfig sandboxMode = config(ProcessorType.PAYPAL);
         sandboxMode.setMode(PaymentProcessorConfig.ProcessorMode.SANDBOX);
         assertNull(ping.ping(sandboxMode, false, "secret"));
-        assertEquals(sent.getValue().uri().toString(), ProcessorPing.PAYPAL_SANDBOX,
-                "A SANDBOX-mode config's own credentials test against the sandbox endpoint");
+        assertEquals(sent.getValue().uri().toString(), ProcessorPing.PAYPAL_LIVE,
+                "the live set tests against the live endpoint even while the config is in Sandbox");
 
         assertNull(ping.ping(live, true, "secret"));
         assertEquals(sent.getValue().uri().toString(), ProcessorPing.PAYPAL_SANDBOX,
-                "The explicit sandbox check uses the sandbox endpoint too");
+                "the test set uses the sandbox endpoint");
+    }
+
+    /**
+     * The local stand-in (the suite runs in local mode): a {@code fake} secret is answered without the network,
+     * after the checks that need none, so a wrong-mode fake still fails; a real-looking key still goes out.
+     */
+    @Test
+    public void aFakeKeyIsAnsweredLocallyAfterTheOfflineChecks() {
+        final HttpClient http = Mockito.mock(HttpClient.class);
+        final ProcessorPing ping = new ProcessorPing(http, "http://127.0.0.1:1");
+        assertTrue(ProcessorPing.isLocalFake("sk_live_fake1"));
+        assertTrue(ProcessorPing.isLocalFake("fakeSecret"));
+        assertTrue(!ProcessorPing.isLocalFake("sk_live_realfake") && !ProcessorPing.isLocalFake(null));
+        assertNull(ping.ping(config(ProcessorType.STRIPE), false, "sk_live_fake1"));
+        assertTrue(ping.ping(config(ProcessorType.STRIPE), false, "sk_test_fake1").contains("LIVE-mode"));
+        assertNull(ping.ping(config(ProcessorType.PAYPAL), false, "fakeSecret"));
+        Mockito.verifyNoInteractions(http);
+
+        final PaymentProcessorConfig stripe = config(ProcessorType.STRIPE);
+        assertNull(ping.webhookEndpoint(stripe, true, "sk_test_fake1", true));
+        assertTrue(ping.webhookEndpoint(stripe, true, "sk_test_fake1", false).contains("signing secret"));
+        assertTrue(ping.webhookEndpoint(stripe, false, "", true).contains("No secret key"));
+        assertTrue(ping.webhookEndpoint(stripe, false, "sk_test_fake1", true).contains("LIVE-mode"));
+        assertTrue(ping.webhookEndpoint(stripe, false, "sk_live_1", true).contains("Could not reach"),
+                "a real key asks Stripe (here: a closed port)");
+        assertNull(ping.webhookEndpoint(config(ProcessorType.PAYPAL), false, "x", false), "only Stripe has webhooks");
     }
 
     private String pingWithStatus(final int status, final boolean sandbox) throws Exception {

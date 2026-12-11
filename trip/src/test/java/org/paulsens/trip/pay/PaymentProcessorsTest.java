@@ -65,13 +65,14 @@ public class PaymentProcessorsTest {
         assertThrows(PaymentProcessor.ProcessorException.class,
                 () -> PaymentProcessors.forConfig(mixed, true));
 
+        // The live set is always live keys, whatever the mode: a test key left there from the old two-pass setup
+        // (where a SANDBOX-mode config's primary set took test keys) is refused, never used.
         final PaymentProcessorConfig sandboxMode = config(ProcessorType.STRIPE);
         sandboxMode.setMode(PaymentProcessorConfig.ProcessorMode.SANDBOX);
         sandboxMode.getPublicConfig().put("clientId", "pk_test_3");
         assertTrue(ProcessorSecrets.getInstance().put(sandboxMode.getId().getValue(),
                 Map.of("clientSecret", "sk_test_3")));
-        assertEquals(PaymentProcessors.forConfig(sandboxMode, false).type(), ProcessorType.STRIPE,
-                "a SANDBOX-mode config's primary credentials are test keys");
+        assertThrows(PaymentProcessor.ProcessorException.class, () -> PaymentProcessors.forConfig(sandboxMode, false));
     }
 
     @Test

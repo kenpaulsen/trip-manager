@@ -21,8 +21,11 @@ import lombok.Value;
  *
  * <p>Holds only NON-secret material. API secrets live in Secrets Manager under this config's id (see
  * {@code ProcessorSecrets}); {@code publicConfig} carries the processor-specific public identifiers (PayPal
- * client id, Stripe publishable key), with {@code sandboxPublicConfig} as the sandbox counterpart that powers
- * the paymentsAdmin sandbox toggle. Fee fields are the estimate model ({@code feeBps} basis points +
+ * client id, Stripe publishable key) of the LIVE key set, and {@code sandboxPublicConfig} those of the TEST set
+ * ({@code pay/KeySet}, the ONE place the rule lives): the test set always holds test credentials and serves a
+ * payments admin's sandbox payments and, while {@code mode} is SANDBOX, travelers' payments; the live set holds
+ * live credentials only. {@code mode} says only which set a NEW traveler's payment takes, and moves only through
+ * Go live and back ({@code ProcessorSetupCommands}). Fee fields are the estimate model ({@code feeBps} basis points +
  * {@code feeFixedCents}); zero means "use the {@link ProcessorType} default".
  *
  * <p>Optimistic {@code version} saves, the {@link Family} recipe. No cross-org sharing: orgs own their configs.

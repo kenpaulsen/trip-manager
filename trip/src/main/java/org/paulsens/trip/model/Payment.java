@@ -102,6 +102,37 @@ public final class Payment implements Serializable {
      * would drop it on its next transition of the row, which is why a store opens only once no such task runs.
      */
     private PendingOrder order;
+    /**
+     * What a CREATED payment is waiting on, once a completion door has seen it wait (docs/payments.md, "After a
+     * payment attempt"): the payer verifying their bank account, the bank settling the debit, or an answer from the
+     * processor. Null for a payment no door has seen waiting (a form the payer walked away from), and meaningless
+     * once the payment leaves CREATED. With {@link #waitingSince} and {@link #depositsBy} it is what the payer's
+     * "Payments in progress" list and a future reminder job read. Never the processor's verification URL, which is
+     * read fresh every time. Set through the setter, like {@link #checkout}.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private WaitingOn waitingOn;
+    /** When {@link #waitingOn} was first set for its current value. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private LocalDateTime waitingSince;
+    /** For {@link WaitingOn#VERIFY_BANK}: when the processor said the verification deposits arrive. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private LocalDate depositsBy;
+    /**
+     * The processor's code for why a FAILED payment failed ({@code payment_method_microdeposit_verification_timeout},
+     * {@code insufficient_funds}, ...), so the payer can be told the right thing; null when none was given.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String failureCode;
+    /**
+     * Whether this payment uses its processor config's TEST key set (true) or its LIVE set (false), fixed when it
+     * starts ({@code pay/KeySet}): a sandbox payment, or any payment under a SANDBOX-mode config, uses the test
+     * set. Every later processor call and the webhook check read it, so a payment still settling when the
+     * organization goes live (or back) keeps the keys it was made with. Null for a payment started before 2026-12,
+     * which {@code KeySet.of} reads by the old rule. Set through the setter, like {@link #checkout}.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Boolean testKeys;
 
     @Builder
     @JsonCreator
@@ -207,6 +238,16 @@ public final class Payment implements Serializable {
 
     public enum Status {
         CREATED, CAPTURED, RECORDED, CANCELLED, FAILED
+    }
+
+    /** What a CREATED payment waits on (see {@link #waitingOn}). */
+    public enum WaitingOn {
+        /** The payer must verify their bank account with the processor's small deposits. */
+        VERIFY_BANK,
+        /** The payer's bank account was accepted and the debit is settling (days). */
+        SETTLING,
+        /** The processor could not be asked; the next visit asks again. */
+        CHECKING
     }
 
     /**

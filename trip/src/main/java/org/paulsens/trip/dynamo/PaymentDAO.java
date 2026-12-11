@@ -2,13 +2,20 @@ package org.paulsens.trip.dynamo;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.model.Payment;
+import org.paulsens.trip.model.Person;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
+import software.amazon.awssdk.services.dynamodb.model.DynamoDbException;
+import software.amazon.awssdk.services.dynamodb.model.ResourceNotFoundException;
 
 /**
  * Payment attempts (PK paymentId). Deliberately UNCACHED, like the credentials and remember-me DAOs: every
@@ -19,14 +26,32 @@ import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedExce
  * ({@code attribute_not_exists}); {@link #transitionPayment} may only replace the exact stored status it was
  * told to expect. A lost race throws {@link ConditionalCheckFailedException} -- the caller re-reads and
  * discovers the other writer already advanced the payment (the concurrent return-page retry case).
+ *
+ * <p>One index, {@link #BY_PAYER} (2026-12-10): a payer's payments, so the Balance page and the payment page can
+ * list the ones still in progress without a scan.
  */
+@Slf4j
 public class PaymentDAO {
     /** Package-visible so {@link InMemoryPersistence} can register the table for local mode. */
     static final String PAYMENTS_TABLE = "payments";
     static final String PAYMENT_ID = "paymentId";
     static final String STATUS_ATTR = "paymentStatus";
+    /** The payer's person id, top level for the {@link #BY_PAYER} index (2026-12-10). */
+    static final String PAYER_ID = "payerId";
+    /** When the payment was started (ISO local date-time, UTC), the index's sort key. */
+    static final String CREATED_AT = "createdAt";
+    /**
+     * A payer's payments, newest first: partition {@link #PAYER_ID}, sort {@link #CREATED_AT}, projecting
+     * {@link #STATUS_ATTR}. Infrastructure-defined (the pages repo's CDK, setup-instructions.txt).
+     */
+    static final String BY_PAYER = "payerId-createdAt";
     private static final String CONTENT = "content";
 
+    private static final Set<String> OPEN_STATUSES =
+            Set.of(Payment.Status.CREATED.name(), Payment.Status.CAPTURED.name());
+
+    /** Whether the missing-index error was logged already (once per task: every Balance page would repeat it). */
+    private volatile boolean indexMissingLogged;
     private final ObjectMapper mapper;
     private final JsonRows rows;
     private final Persistence persistence;
@@ -112,10 +137,87 @@ public class PaymentDAO {
         return rows.scanAll(persistence, PAYMENTS_TABLE, Payment.class);
     }
 
+    /**
+     * The ids of a payer's payments that are not finished (CREATED or CAPTURED), newest first, from the
+     * {@link #BY_PAYER} index. The index is eventually consistent and carries only the keys and the status, so
+     * the caller reads each row strongly before trusting it.
+     */
+    protected List<String> openPaymentIdsOf(final Person.Id payerId) {
+        return idsByPayer(payerId, true);
+    }
+
+    /** Every payment id of a payer, whatever its status, newest first (the Balance page's "View payment" links). */
+    protected List<String> paymentIdsOf(final Person.Id payerId) {
+        return idsByPayer(payerId, false);
+    }
+
+    /**
+     * One {@link #BY_PAYER} query. A query the table refuses because the index is not there (the app deployed
+     * before the infrastructure) answers no ids, logged once; any other failure (throttling, the network, a bad
+     * expression) also answers none, but is logged every time, so it is never hidden behind that first line.
+     */
+    private List<String> idsByPayer(final Person.Id payerId, final boolean openOnly) {
+        if (payerId == null || payerId.getValue() == null || payerId.getValue().isBlank()) {
+            return List.of();
+        }
+        final List<Map<String, AttributeValue>> items;
+        try {
+            items = persistence.queryAll(q -> q.tableName(PAYMENTS_TABLE)
+                    .indexName(BY_PAYER)
+                    .keyConditionExpression("#p = :p")
+                    .expressionAttributeNames(Map.of("#p", PAYER_ID))
+                    .expressionAttributeValues(Map.of(":p", persistence.toStrAttr(payerId.getValue())))
+                    .scanIndexForward(false));
+        } catch (final RuntimeException ex) {
+            if (!isMissingIndex(ex)) {
+                log.warn("The {} index of {} could not be queried; payments by payer are not listed", BY_PAYER,
+                        PAYMENTS_TABLE, ex);
+            } else if (!indexMissingLogged) {
+                indexMissingLogged = true;
+                log.error("The {} index of {} is missing; payments by payer are not listed until it is built",
+                        BY_PAYER, PAYMENTS_TABLE, ex);
+            }
+            return List.of();
+        }
+        final List<String> ids = new ArrayList<>();
+        for (final Map<String, AttributeValue> item : items) {
+            final AttributeValue status = item.get(STATUS_ATTR);
+            final AttributeValue id = item.get(PAYMENT_ID);
+            if (id != null && (!openOnly || (status != null && OPEN_STATUSES.contains(status.s())))) {
+                ids.add(id.s());
+            }
+        }
+        return ids;
+    }
+
+    /**
+     * DynamoDB's answer to a query on an index the table does not have: a ValidationException naming it ("The
+     * table does not have the specified index"), or a missing table.
+     */
+    static boolean isMissingIndex(final RuntimeException ex) {
+        if (ex instanceof ResourceNotFoundException) {
+            return true;
+        }
+        return ex instanceof DynamoDbException dynamo && dynamo.getMessage() != null
+                && dynamo.getMessage().contains("specified index");
+    }
+
+    /**
+     * The ONE builder of a stored row, so every put (create, transition, replace) carries the index's top-level
+     * attributes: a put is a whole-item replace, and one that left them out would drop the row from the index.
+     */
     private Map<String, AttributeValue> itemFor(final Payment payment) throws IOException {
         final Map<String, AttributeValue> map = new HashMap<>();
         map.put(PAYMENT_ID, AttributeValue.builder().s(payment.getPaymentId()).build());
         map.put(STATUS_ATTR, AttributeValue.builder().s(payment.getStatus().name()).build());
+        if (payment.getPayerId() != null && payment.getPayerId().getValue() != null
+                && payment.getCreatedAt() != null) {
+            map.put(PAYER_ID, AttributeValue.builder().s(payment.getPayerId().getValue()).build());
+            // The JSON's own spelling (Jackson writes ISO_LOCAL_DATE_TIME), so the backfill script, which copies it
+            // from the content, and this put write the same string.
+            map.put(CREATED_AT, AttributeValue.builder()
+                    .s(DateTimeFormatter.ISO_LOCAL_DATE_TIME.format(payment.getCreatedAt())).build());
+        }
         map.put(CONTENT, AttributeValue.builder().s(mapper.writeValueAsString(payment)).build());
         return map;
     }

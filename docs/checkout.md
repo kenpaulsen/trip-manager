@@ -110,10 +110,11 @@ problem's message is a whole sentence, because pages put it in a growl summary.
 - "Pay and register" is a full postback, like the payment page's Pay: it redirects for a redirect processor,
   mounts the shared `WEB-INF/payInlineStep.xhtml` in place for an inline one (the payment page uses the same
   fragment), or registers a $0 party at once. The processor returns to the same page with `?payment=` (or
-  `&cancelled=true`); `initPage` completes or cancels and shows a result panel: registered (name, type, price,
-  status, ticket per person), sandbox dry run, cancelled, failed, processing (a settling bank debit: nobody is
-  registered yet) or mismatch. The payer is `checkout.payerFor`: the subject for a registration admin, else the
-  caller, so a family manager acting for a member pays as themselves.
+  `&cancelled=true`); `initPage` completes or cancels and shows the shared result panel (`WEB-INF/payResult.xhtml`,
+  the payment page's; `docs/payments.md`, "After a payment attempt"): its receipt, timeline and actions, with the
+  registered rows (name, type, price, status, ticket per person) for a recorded payment, and "nobody is registered
+  yet" while a bank debit settles or its bank account waits on verification. The payer is `checkout.payerFor`: the
+  subject for a registration admin, else the caller, so a family manager acting for a member pays as themselves.
 - Registration admins get "Record offline payment" (method, reference, amount, date received, partial) and may
   open the Registrations tab's `?id=` links on a priced trip (the page's gate becomes `registrationAdmin` there).
   The tab's "details" dialog then says how the row was paid ("Check 1042, received 10/30/2026", or the processor
