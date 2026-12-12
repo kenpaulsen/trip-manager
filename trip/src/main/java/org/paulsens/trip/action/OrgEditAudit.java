@@ -1,11 +1,13 @@
 package org.paulsens.trip.action;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.Organization;
+import org.paulsens.trip.model.PaymentProcessorConfig;
 
 /**
  * The audit message for an organization edit, with the one change that must be readable from the trail on its own
@@ -14,6 +16,9 @@ import org.paulsens.trip.model.Organization;
  * writers, the profile page and {@code PUT /api/orgs/{orgId}/profile}. A row that only said "edited" could not
  * answer "who published our trips, and when": a rename, a new contact address and both directions of this switch
  * would all read the same.
+ *
+ * <p>The default processor (the organization rung of the payment ladder) is named too: it decides which account
+ * every inheriting trip's payments reach.
  *
  * <p>Trip partners ({@code OrgTripPartners}) are named the same way, each organization by name: a grant lets
  * another organization's site list this one's trips, and the trail must say who opened or closed that door.
@@ -46,9 +51,26 @@ final class OrgEditAudit {
                     ? "; Shared sites turned on (its public trips may be listed on shared sites and in Discover)"
                     : "; Shared sites turned off (its public trips leave the shared sites and Discover)");
         }
+        defaultChange(out, stored, saved);
         partnerChanges(out, saved.tripPartners(), stored.tripPartners(), "; trips shared with ", orgs);
         partnerChanges(out, stored.tripPartners(), saved.tripPartners(), "; stopped sharing trips with ", orgs);
         return out.toString();
+    }
+
+    /** Appends the default processor's change ({@code ProcessorSetupCommands.setDefault}), by label and id. */
+    private static void defaultChange(final StringBuilder out, final Organization stored, final Organization saved) {
+        final String before = stored.getPaymentDefaults().getProcessorConfigId();
+        final String after = saved.getPaymentDefaults().getProcessorConfigId();
+        if (Objects.equals(before, after)) {
+            return;
+        }
+        out.append(after == null ? "; default processor cleared"
+                : "; default processor set to '" + configLabel(saved.getId(), after) + "' (" + after + ")");
+    }
+
+    private static String configLabel(final Organization.Id orgId, final String configId) {
+        return DAO.getInstance().getPaymentProcessorConfig(orgId, PaymentProcessorConfig.Id.from(configId), Cached.YES)
+                .map(PaymentProcessorConfig::getLabel).orElse(configId);
     }
 
     /** Appends {@code label} and each org in {@code now} but not {@code before}, by name (its id if unreadable). */

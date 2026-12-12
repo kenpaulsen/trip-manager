@@ -10,6 +10,7 @@ import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.PaymentProcessorConfig;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.ProcessorType;
+import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.pay.KeySet;
 import org.paulsens.trip.pay.ProcessorPing;
 import org.paulsens.trip.pay.ProcessorSetup;
@@ -255,6 +256,57 @@ public class ProcessorSetupCommandsTest {
         assertEquals(new OrgCommands(() -> holdingNothing(admin)).findProcessorConfig(orgId, cfgId).getType(),
                 ProcessorType.PAYPAL);
         assertEquals(stored(cfgId, KeySet.LIVE.secretField()), "live_secret");
+    }
+
+    /**
+     * The organization's default processor: only its admins set it, only to an ENABLED config of their own
+     * organization, and a trip with no processor of its own then inherits it, by name in the dialog. A default turned
+     * off later is still the default (the page warns), and the dialog says it is off; clearing it leaves none.
+     */
+    @Test
+    public void anOrgAdminSetsTheDefaultProcessor() throws IOException {
+        final Person admin = savedPerson();
+        final String orgId = orgWithAdmin(admin).getId().getValue();
+        final ProcessorSetupCommands cmds = offline(admin);
+        final OrgCommands orgs = new OrgCommands(() -> holdingNothing(admin));
+        final String on = orgs.saveProcessorConfigId(orgId, null, "Main PayPal", "PAYPAL", null, true, "live_id",
+                "sb_id", 0, 0);
+        final String off = orgs.saveProcessorConfigId(orgId, null, "Spare PayPal", "PAYPAL", null, false, "live_id",
+                "sb_id", 0, 0);
+        final Trip trip = Trip.builder().id("default-" + System.nanoTime()).build();
+        trip.setOrgId(orgId);
+        assertNull(cmds.defaultOf(orgId));
+        assertNull(inherited(cmds, orgs, trip), "no default: the trip inherits none");
+
+        assertFalse(cmds.setDefault(orgId, off), "a processor that is off cannot become the default");
+        assertFalse(cmds.setDefault(orgId, "no-such-config"));
+        final Person otherAdmin = savedPerson();
+        final String otherOrg = orgWithAdmin(otherAdmin).getId().getValue();
+        final String theirs = new OrgCommands(() -> holdingNothing(otherAdmin)).saveProcessorConfigId(otherOrg, null,
+                "Their PayPal", "PAYPAL", null, true, "live_id", "sb_id", 0, 0);
+        assertFalse(cmds.setDefault(orgId, theirs), "another organization's processor is not ours to pick");
+        assertFalse(new ProcessorSetupCommands(() -> holdingNothing(savedPerson())).setDefault(orgId, on),
+                "an outsider cannot");
+        assertNull(cmds.defaultOf(orgId), "none of the refusals stored anything");
+
+        assertTrue(cmds.setDefault(orgId, on));
+        assertEquals(cmds.defaultOf(orgId), on);
+        assertEquals(orgs.effectivePaymentConfig(trip).getProcessorConfigId(), on, "the organization rung");
+        assertEquals(inherited(cmds, orgs, trip).getLabel(), "Main PayPal");
+        trip.getPaymentConfig().setProcessorConfigId(off);
+        assertEquals(orgs.effectivePaymentConfig(trip).getProcessorConfigId(), off, "a trip's own still wins");
+
+        orgs.saveProcessorConfigId(orgId, on, "Main PayPal", "PAYPAL", null, false, "live_id", "sb_id", 0, 0);
+        assertEquals(cmds.defaultOf(orgId), on, "turning the default off leaves it the default");
+        assertFalse(inherited(cmds, orgs, trip).isEnabled(), "and the dialog can say it is off");
+        assertTrue(cmds.setDefault(orgId, ""));
+        assertNull(cmds.defaultOf(orgId));
+    }
+
+    /** What the trip dialog's Inherit choice names, the way the dialog asks. */
+    private static PaymentProcessorConfig inherited(final ProcessorSetupCommands cmds, final OrgCommands orgs,
+            final Trip trip) {
+        return cmds.inheritedProcessor(trip, orgs.inheritedPaymentConfig(trip));
     }
 
     private static String stored(final String cfgId, final String field) {

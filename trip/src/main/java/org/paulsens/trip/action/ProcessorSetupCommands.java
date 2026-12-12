@@ -13,17 +13,22 @@ import java.util.Map;
 import java.util.TreeSet;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.PaymentProcessorConfig;
 import org.paulsens.trip.model.ProcessorType;
+import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripPaymentConfig;
 import org.paulsens.trip.pay.KeySet;
 import org.paulsens.trip.pay.ProcessorPing;
 import org.paulsens.trip.pay.ProcessorSetup;
 import org.paulsens.trip.pay.ProcessorSetup.SetState;
 import org.paulsens.trip.security.ProcessorSecrets;
 import org.paulsens.trip.security.SecretHints;
+import org.paulsens.trip.util.Util;
 import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
 
 /**
@@ -269,6 +274,63 @@ public class ProcessorSetupCommands {
     private static boolean refuse(final String message) {
         PageFeedback.error(message);
         return false;
+    }
+
+    /** The organization's default processor's id (the organization rung of the payment ladder), or null. */
+    public String defaultOf(final String orgId) {
+        final Organization org = orgs.findOrganization(orgId);
+        return (org == null) ? null : Util.trimToNull(org.getPaymentDefaults().getProcessorConfigId());
+    }
+
+    /**
+     * Makes {@code configId} the organization's default processor, the one a trip with no processor of its own pays
+     * through, or clears the default when it is blank. Only this organization's admins, and only an ENABLED config
+     * of THIS organization, read uncached at the click (the composite get is the tenancy check). The save audits the
+     * change ({@code OrgEditAudit}). A default turned off later takes no payments, like a trip's own processor: the
+     * ladder never falls through to another config (docs/payments.md, "Configuration ladder").
+     */
+    public boolean setDefault(final String orgId, final String configId) {
+        if (!orgs.canManageOrg(orgId)) {
+            return refuse(Text.get("feedback.orgCommands.payAdminOnly"));
+        }
+        final boolean clear = configId == null || configId.isBlank();
+        final PaymentProcessorConfig config = clear ? null : orgs.findProcessorConfig(orgId, configId);
+        if (!clear && config == null) {
+            return refuse(Text.get("feedback.orgCommands.noConfig"));
+        }
+        if (!clear && !config.isEnabled()) {
+            return refuse(Text.get("feedback.processorSetup.defaultMustBeOn", config.getLabel()));
+        }
+        final Organization fresh = orgs.freshOrg(orgId);
+        if (fresh == null) {
+            return refuse(Text.get("feedback.orgCommands.unknownOrg"));
+        }
+        fresh.getPaymentDefaults().setProcessorConfigId(clear ? null : config.getId().getValue());
+        if (!orgs.saveAuthorized(fresh)) {
+            return false;
+        }
+        PageFeedback.info(clear ? Text.get("feedback.processorSetup.defaultCleared")
+                : Text.get("feedback.processorSetup.defaultSet", config.getLabel()));
+        return true;
+    }
+
+    /**
+     * The processor a trip's Payment Settings "Inherit" choice gives: the one {@code inherited} (the dialog's own
+     * {@link OrgCommands#inheritedPaymentConfig}, so the ladder runs once) names, the organization's default, so the
+     * dialog can name it and say when it is off. Null when it names none, or for a caller not signed in. Read through
+     * the trip's own organization, so a foreign id simply misses.
+     */
+    public PaymentProcessorConfig inheritedProcessor(final Trip trip, final TripPaymentConfig inherited) {
+        if (trip == null || inherited == null || trip.getOrgId() == null || trip.getOrgId().isBlank()
+                || !callerSource.get().isAuthenticated()) {
+            return null;
+        }
+        final String configId = inherited.getProcessorConfigId();
+        if (configId == null || configId.isBlank()) {
+            return null;
+        }
+        return DAO.getInstance().getPaymentProcessorConfig(Organization.Id.from(trip.getOrgId()),
+                PaymentProcessorConfig.Id.from(configId), Cached.YES).orElse(null);
     }
 
     /**

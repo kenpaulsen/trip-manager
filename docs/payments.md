@@ -332,6 +332,14 @@ renders the effective template with sample values to a PROMPTED address (prefill
 admin's own; never assumed), and its **Preview** button shows the same render in-page
 (`OrgCommands.previewPaymentMailSubject/Body`).
 
+**The organization's default processor** (`paymentDefaults.processorConfigId`, 2026-12) is set on the processors
+page (`procSetup.setDefault`: the organization's admins, an ENABLED config of that organization read at the click,
+audited by `OrgEditAudit`). Trips with no processor of their own pay through it, and so does the Store with none of
+its own. A default turned off later takes no payments, exactly as a trip's own processor turned off
+(`PaymentCommands.resolveConfig`, `StoreAccess.processorConfig`): the ladder never falls through to another config, so
+payments stop rather than reach an account nobody picked. The page says so on a default that is off, and the trip
+dialog's Inherit choice names the default.
+
 `mailFrom` is **not a text box** (2026-08-25): the dialog's From row is an Inherit/Custom menu plus the
 shared `/WEB-INF/mailFromComposer.xhtml` -- mailbox typed, domain picked from the owning org's allowed
 SES-verified domains. `OrgCommands.applyPaymentFrom` composes and validates it on Done / Send Test /

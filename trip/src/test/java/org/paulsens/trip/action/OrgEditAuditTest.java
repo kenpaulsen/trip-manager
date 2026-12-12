@@ -39,6 +39,19 @@ public class OrgEditAuditTest {
                 "Organization 'Holy Redeemer Parish' edited", "nothing to compare with names no change");
     }
 
+    /** The default processor decides which account every inheriting trip's payments reach: its change is named. */
+    @Test
+    public void aDefaultProcessorChangeIsNamed() {
+        final Organization before = org(null);
+        final Organization after = org(null);
+        after.getPaymentDefaults().setProcessorConfigId("cfg-unknown");
+        Assert.assertEquals(OrgEditAudit.message(before, after),
+                "Organization 'Holy Redeemer Parish' edited; default processor set to 'cfg-unknown' (cfg-unknown)",
+                "an unreadable config is named by its id");
+        Assert.assertEquals(OrgEditAudit.message(after, before),
+                "Organization 'Holy Redeemer Parish' edited; default processor cleared");
+    }
+
     @Test
     public void turningSharedSitesOffOrOnIsNamedWithItsDirection() {
         final String off = OrgEditAudit.message(org(null), org(Boolean.FALSE));
