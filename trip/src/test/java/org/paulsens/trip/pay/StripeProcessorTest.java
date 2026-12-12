@@ -389,6 +389,33 @@ public class StripeProcessorTest {
                 PaymentProcessor.OrderState.UNKNOWN, "an unreachable Stripe is never read as released");
     }
 
+    /** The account behind a key, for the key-change guard; a rejected key answers why instead. */
+    @Test
+    public void theAccountBehindAKey() {
+        routes.put("/v1/account", new Canned(200, "{\"id\":\"acct_123\",\"object\":\"account\"}"));
+        assertEquals(StripeProcessor.accountOf(SK, baseUrl).accountId(), "acct_123");
+        assertEquals(lastSeen().auth(), "Bearer " + SK);
+        routes.put("/v1/account", new Canned(401, "{\"error\":{\"type\":\"invalid_request_error\","
+                + "\"message\":\"Invalid API Key provided\"}}"));
+        final ProcessorPing.AccountRead rejected = StripeProcessor.accountOf(SK, baseUrl);
+        assertTrue(!rejected.known() && rejected.problem().contains("rejected"), String.valueOf(rejected));
+    }
+
+    /** An intent this key can read is its account's; Stripe's resource_missing is another account's. */
+    @Test
+    public void whetherAKeySeesAnIntent() {
+        routes.put("/v1/payment_intents/pi_1", new Canned(200, intent("pi_1", "processing", 0L, "usd") + "}"));
+        assertEquals(StripeProcessor.intentOf(SK, "pi_1", baseUrl), ProcessorPing.IntentRead.FOUND);
+        assertEquals(StripeProcessor.intentOf(SK, "pi_2", baseUrl), ProcessorPing.IntentRead.MISSING,
+                "the fake's default is Stripe's own resource_missing");
+        routes.put("/v1/payment_intents/pi_3", new Canned(400, "{\"error\":{\"type\":\"invalid_request_error\","
+                + "\"message\":\"bad\"}}"));
+        assertEquals(StripeProcessor.intentOf(SK, "pi_3", baseUrl), ProcessorPing.IntentRead.UNKNOWN);
+        routes.put("/v1/payment_intents/pi_4", new Canned(401, "{\"error\":{\"type\":\"invalid_request_error\","
+                + "\"message\":\"Invalid API Key provided\"}}"));
+        assertEquals(StripeProcessor.intentOf(SK, "pi_4", baseUrl), ProcessorPing.IntentRead.UNKNOWN);
+    }
+
     @Test
     public void pingReadsTheBalance() {
         routes.put("/v1/balance", new Canned(200, "{\"object\":\"balance\",\"available\":[],\"pending\":[]}"));

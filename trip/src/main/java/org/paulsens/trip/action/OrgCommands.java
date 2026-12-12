@@ -2247,7 +2247,7 @@ public class OrgCommands {
     /**
      * Page-facing create/edit (blank configId = create). Field values are applied onto a FRESH read; the
      * optimistic version surfaces lost admin races. Secrets never travel through here -- see
-     * {@link #setProcessorSecret}.
+     * {@link ProcessorSetupCommands#save}. A saved config keeps its type: its payments' orders are that processor's.
      */
     public boolean saveProcessorConfig(final String orgId, final String configId, final String label,
             final String typeName, final String modeName, final boolean enabled,
@@ -2287,6 +2287,11 @@ public class OrgCommands {
             if (config == null) {
                 return failNull(Text.get("feedback.shared.unableToSave"), Text.get("feedback.orgCommands.noConfig"));
             }
+            if (config.getType() != null && config.getType() != type) {
+                // Open payments would go to the other processor with order refs it never issued.
+                return failNull(Text.get("feedback.orgCommands.typeLocked"),
+                        Text.get("feedback.orgCommands.newProcessorForType"));
+            }
         }
         config.setLabel(label);
         config.setType(type);
@@ -2322,51 +2327,6 @@ public class OrgCommands {
     private String failNull(final String summary, final String detail) {
         fail(summary, detail);
         return null;
-    }
-
-    /**
-     * Stores pasted secrets for a config (write-only from the UI; blank means "leave unchanged"). Values go
-     * to the payment secret, never to DynamoDB.
-     */
-    public boolean setProcessorSecret(final String orgId, final String configId,
-            final String liveSecret, final String sandboxSecret) {
-        return setProcessorSecrets(orgId, configId, liveSecret, sandboxSecret, null, null);
-    }
-
-    /**
-     * {@link #setProcessorSecret} plus the two webhook signing secrets a Stripe config carries ({@code
-     * whsec_...}, one per Stripe endpoint: the live dashboard's and the test dashboard's). Same field
-     * contract: blank leaves the stored value alone.
-     */
-    public boolean setProcessorSecrets(final String orgId, final String configId,
-            final String liveSecret, final String sandboxSecret,
-            final String liveWebhookSecret, final String sandboxWebhookSecret) {
-        final Caller current = caller();
-        final PaymentProcessorConfig config = findProcessorConfig(orgId, configId);
-        if (config == null || !canManageOrg(orgId)) {
-            return fail(Text.get("feedback.shared.notAllowed"), Text.get("feedback.orgCommands.payAdminOnly"));
-        }
-        final Map<String, String> fields = new java.util.HashMap<>();
-        putIfGiven(fields, KeySet.LIVE.secretField(), liveSecret);
-        putIfGiven(fields, KeySet.TEST.secretField(), sandboxSecret);
-        putIfGiven(fields, KeySet.LIVE.webhookField(), liveWebhookSecret);
-        putIfGiven(fields, KeySet.TEST.webhookField(), sandboxWebhookSecret);
-        if (fields.isEmpty()) {
-            return true;
-        }
-        if (!ProcessorSecrets.getInstance().put(configId.trim(), fields)) {
-            return fail(Text.get("feedback.shared.unableToSave"), Text.get("feedback.orgCommands.secretsRejected"));
-        }
-        audit(current, findOrganization(orgId), "Secrets updated for processor config '"
-                + config.getLabel() + "' (" + String.join(", ", fields.keySet()) + ")");
-        return true;
-    }
-
-    private static void putIfGiven(final Map<String, String> fields, final String key,
-            final String value) {
-        if (value != null && !value.isBlank()) {
-            fields.put(key, value.trim());
-        }
     }
 
     /**
@@ -2471,8 +2431,7 @@ public class OrgCommands {
         if (!DAO.getInstance().deletePaymentProcessorConfig(config.getOrgId(), config.getId())) {
             return fail(Text.get("feedback.orgCommands.deleteFailed"), Text.get("feedback.orgCommands.notDeleted"));
         }
-        ProcessorSecrets.getInstance().put(configId.trim(), Map.of(KeySet.LIVE.secretField(), "",
-                KeySet.TEST.secretField(), "", KeySet.LIVE.webhookField(), "", KeySet.TEST.webhookField(), ""));
+        ProcessorSecrets.getInstance().put(configId.trim(), KeySet.clearAll());
         audit(current, findOrganization(orgId), "Processor config '" + config.getLabel() + "' DELETED");
         return true;
     }

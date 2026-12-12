@@ -5,10 +5,12 @@ import jakarta.faces.context.FacesContext;
 import jakarta.inject.Named;
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeSet;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.dynamo.DAO;
@@ -48,6 +50,7 @@ public class ProcessorSetupCommands {
     private final Supplier<Caller> callerSource;
     private final OrgCommands orgs;
     private final ProcessorPing ping;
+    private final ProcessorKeyGuard keys;
 
     public ProcessorSetupCommands() {
         this(Caller::current);
@@ -63,6 +66,7 @@ public class ProcessorSetupCommands {
         this.callerSource = callerSource;
         this.orgs = new OrgCommands(callerSource);
         this.ping = ping;
+        this.keys = new ProcessorKeyGuard(ping);
     }
 
     /** A saved config's checklist, for the page's list of processors. Null config: only the name step. */
@@ -309,22 +313,74 @@ public class ProcessorSetupCommands {
     }
 
     /**
-     * The page's Save, on every step: {@link OrgCommands#saveProcessorConfigId}, then
-     * {@link OrgCommands#setProcessorSecrets} under the id it answers, so a NEW config gets the secrets pasted in
-     * the same Save. Answers the saved id, or null when the config was refused (growled). A refused secret write
-     * is growled too but still answers the id: the config itself saved, and the page must stay on it. It never
-     * sends a mode: a new config starts in Sandbox, and only {@link #goLive} and {@link #useTestKeys} move it.
+     * The page's Save, on every step: {@link OrgCommands#saveProcessorConfigId}, then the pasted secrets under the id
+     * it answers, so a NEW config gets the secrets pasted in the same Save. Answers the saved id, or null when the
+     * Save was refused (growled). A Stripe secret key from another Stripe account while payments on its set are open
+     * ({@link ProcessorKeyGuard}) is refused BEFORE anything is written: storing the config's other edits (its
+     * publishable key among them) beside the old secret would split the set across two accounts. A secret write the
+     * store refuses is growled but still answers the id: the config itself saved, and the page must stay on it. It
+     * never sends a mode: a new config starts in Sandbox, and only {@link #goLive} and {@link #useTestKeys} move it.
      */
     public String save(final String orgId, final String configId, final String label, final String typeName,
             final boolean enabled, final String liveClientId, final String testClientId, final int feeBps,
             final int feeFixedCents, final String liveSecret, final String testSecret, final String liveWebhookSecret,
             final String testWebhookSecret) {
+        final Map<String, String> fields = secretFields(liveSecret, testSecret, liveWebhookSecret, testWebhookSecret);
+        final PaymentProcessorConfig before = orgs.canManageOrg(orgId) ? orgs.findProcessorConfig(orgId, configId)
+                : null;
+        final String refusal = (before == null) ? null : keys.check(before, fields);
+        if (refusal != null) {
+            return refuseNull(refusal);
+        }
         final String savedId = orgs.saveProcessorConfigId(orgId, configId, label, typeName, null, enabled,
                 liveClientId, testClientId, feeBps, feeFixedCents);
-        if (savedId != null) {
-            orgs.setProcessorSecrets(orgId, savedId, liveSecret, testSecret, liveWebhookSecret, testWebhookSecret);
+        if (savedId != null && !fields.isEmpty()) {
+            if (before == null) {
+                keys.stampNew(parseType(typeName), fields);
+            }
+            storeSecrets(orgId, savedId, label.trim(), fields);
         }
         return savedId;
+    }
+
+    private static String refuseNull(final String message) {
+        refuse(message);
+        return null;
+    }
+
+    /**
+     * The secrets as the store takes them: blank means "leave the stored one", so only given fields go in, trimmed.
+     * A Stripe config's webhook signing secrets are {@code whsec_...}, one per Stripe endpoint (live and test).
+     */
+    private static Map<String, String> secretFields(final String liveSecret, final String testSecret,
+            final String liveWebhookSecret, final String testWebhookSecret) {
+        final Map<String, String> fields = new HashMap<>();
+        putIfGiven(fields, KeySet.LIVE.secretField(), liveSecret);
+        putIfGiven(fields, KeySet.TEST.secretField(), testSecret);
+        putIfGiven(fields, KeySet.LIVE.webhookField(), liveWebhookSecret);
+        putIfGiven(fields, KeySet.TEST.webhookField(), testWebhookSecret);
+        return fields;
+    }
+
+    private static void putIfGiven(final Map<String, String> fields, final String key, final String value) {
+        if (value != null && !value.isBlank()) {
+            fields.put(key, value.trim());
+        }
+    }
+
+    /**
+     * Stores pasted secrets for a saved config: the payment secret, never DynamoDB (write-only from the page). Only
+     * after {@link OrgCommands#saveProcessorConfigId} accepted the caller and the config.
+     */
+    private void storeSecrets(final String orgId, final String configId, final String label,
+            final Map<String, String> fields) {
+        if (!ProcessorSecrets.getInstance().put(configId, fields)) {
+            PageFeedback.refuse(Text.get("feedback.shared.unableToSave"),
+                    Text.get("feedback.orgCommands.secretsRejected"));
+            return;
+        }
+        orgs.audit(callerSource.get(), orgs.findOrganization(orgId), "Secrets updated for processor config '"
+                + label + "' (" + String.join(", ", new TreeSet<>(fields.keySet())) + ")");
     }
 
     /** The same reading as the Save's: blank, unknown or not configurable (OFFLINE) is no type. */

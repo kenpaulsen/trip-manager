@@ -66,4 +66,14 @@ public class KeySetTest {
         config.setMode(mode);
         return config;
     }
+
+    /** Delete clears every field both sets keep, the account beside each key included. */
+    @Test
+    public void clearAllBlanksEveryStoredField() {
+        final Map<String, String> cleared = KeySet.clearAll();
+        assertEquals(cleared.size(), 6);
+        assertTrue(cleared.values().stream().allMatch(String::isEmpty));
+        assertTrue(cleared.containsKey(KeySet.TEST.accountField()) && cleared.containsKey(KeySet.LIVE.accountField()));
+        assertFalse(KeySet.TEST.accountField().equals(KeySet.LIVE.accountField()));
+    }
 }

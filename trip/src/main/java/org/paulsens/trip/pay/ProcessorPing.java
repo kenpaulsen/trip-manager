@@ -24,6 +24,8 @@ import org.paulsens.trip.model.ProcessorType;
 public class ProcessorPing {
     static final String PAYPAL_LIVE = "https://api-m.paypal.com/v1/oauth2/token";
     static final String PAYPAL_SANDBOX = "https://api-m.sandbox.paypal.com/v1/oauth2/token";
+    /** A local stand-in key whose random part starts with this belongs to a second fake Stripe account. */
+    private static final String OTHER_FAKE = "fakeB";
 
     /**
      * One client for the JVM. OrgCommands builds a {@code new ProcessorPing()} per "Test connection" click and never
@@ -101,6 +103,50 @@ public class ProcessorPing {
             return StripeProcessor.keyModeProblem(secretKey, testSet, "secret");
         }
         return StripeProcessor.webhookEndpointProblem(secretKey, testSet, config.getId().getValue(), stripeBaseUrl);
+    }
+
+    /**
+     * The Stripe account behind a secret key: its id ({@code acct_...}), or null with the reason when Stripe could not
+     * say (a rejected or restricted key, no network). The reason may be null.
+     */
+    public record AccountRead(String accountId, String problem) {
+        /** Whether the account is known. */
+        public boolean known() {
+            return accountId != null && !accountId.isBlank();
+        }
+    }
+
+    /** Whether a key can read a PaymentIntent: its account's (FOUND), another's (MISSING), or no answer. */
+    public enum IntentRead {
+        FOUND, MISSING, UNKNOWN
+    }
+
+    /**
+     * The Stripe account behind {@code secretKey} ({@link AccountRead}). The local stand-in's keys answer without the
+     * network: {@code acct_fakeB} for a random part starting {@code fakeB}, else {@code acct_fake}, so the
+     * webtests can rotate a key within one account and paste another account's.
+     */
+    public AccountRead stripeAccount(final String secretKey) {
+        if (secretKey == null || secretKey.isBlank()) {
+            return new AccountRead(null, null);
+        }
+        if (isLocalFake(secretKey)) {
+            return new AccountRead(secretKey.substring(secretKey.lastIndexOf('_') + 1).startsWith(OTHER_FAKE)
+                    ? "acct_" + OTHER_FAKE : "acct_fake", null);
+        }
+        return StripeProcessor.accountOf(secretKey, stripeBaseUrl);
+    }
+
+    /**
+     * Whether {@code secretKey} can read the PaymentIntent {@code orderRef} ({@link IntentRead}). The local stand-in's
+     * keys never get here (their account is always known), so they answer UNKNOWN rather than invent an intent.
+     */
+    public IntentRead stripeIntent(final String secretKey, final String orderRef) {
+        if (secretKey == null || secretKey.isBlank() || orderRef == null || orderRef.isBlank()
+                || isLocalFake(secretKey)) {
+            return IntentRead.UNKNOWN;
+        }
+        return StripeProcessor.intentOf(secretKey, orderRef, stripeBaseUrl);
     }
 
     /**

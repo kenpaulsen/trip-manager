@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.paulsens.trip.audit.AuditActor;
@@ -25,6 +26,7 @@ import static org.paulsens.trip.action.TenancyFixtures.onSite;
 import static org.paulsens.trip.action.TenancyFixtures.orgWithAdmin;
 import static org.paulsens.trip.action.TenancyFixtures.reload;
 import static org.paulsens.trip.action.TestCallers.grantsNothing;
+import static org.paulsens.trip.action.TestCallers.holdingNothing;
 import static org.paulsens.trip.util.TestPeople.savedPerson;
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
@@ -541,12 +543,15 @@ public class OrgCommandsTest {
         final Person acmeAdmin = savedPerson();
         final Organization acme = orgWithAdmin(acmeAdmin);
         final OrgCommands cmds = commandsFor(acmeAdmin);
-        assertTrue(cmds.saveProcessorConfig(acme.getId().getValue(), null, "Editable", "FAKE",
+        assertTrue(cmds.saveProcessorConfig(acme.getId().getValue(), null, "Editable", "PAYPAL",
                 "SANDBOX", true, null, null, 0, 0));
         final String cfgId = cmds.getProcessorConfigs(acme.getId().getValue()).get(0).getId().getValue();
 
         assertTrue(cmds.saveProcessorConfig(acme.getId().getValue(), cfgId, "Edited", "PAYPAL",
                 "LIVE", false, "live-id", "sb-id", 350, 45));
+        assertFalse(cmds.saveProcessorConfig(acme.getId().getValue(), cfgId, "Now Stripe", "STRIPE",
+                "SANDBOX", true, "pk_live_1", "pk_test_1", 0, 0),
+                "a saved config keeps its type: its open payments' orders are PayPal's");
         final org.paulsens.trip.model.PaymentProcessorConfig edited =
                 cmds.findProcessorConfig(acme.getId().getValue(), cfgId);
         assertEquals(edited.getLabel(), "Edited");
@@ -555,6 +560,7 @@ public class OrgCommandsTest {
                 "an edit never moves the mode: only Go live and back do (ProcessorSetupCommands)");
         assertFalse(edited.isEnabled());
         assertEquals(edited.getFeeBps(), 350);
+        assertEquals(edited.getPublicConfig().get("clientId"), "live-id", "the refused type change stored nothing");
 
         assertFalse(cmds.saveProcessorConfig(acme.getId().getValue(), cfgId, "  ", "PAYPAL", "LIVE",
                 true, null, null, 0, 0), "A blank label is refused");
@@ -569,21 +575,25 @@ public class OrgCommandsTest {
         final Person acmeAdmin = savedPerson();
         final Organization acme = orgWithAdmin(acmeAdmin);
         final OrgCommands cmds = commandsFor(acmeAdmin);
-        assertTrue(cmds.saveProcessorConfig(acme.getId().getValue(), null, "Secretive", "FAKE",
-                "SANDBOX", true, null, null, 0, 0));
-        final String cfgId = cmds.getProcessorConfigs(acme.getId().getValue()).get(0).getId().getValue();
+        final ProcessorSetupCommands setup = new ProcessorSetupCommands(() -> holdingNothing(acmeAdmin));
+        final String orgId = acme.getId().getValue();
+        assertTrue(cmds.saveProcessorConfig(orgId, null, "Secretive", "FAKE", "SANDBOX", true, null, null, 0, 0));
+        final String cfgId = cmds.getProcessorConfigs(orgId).get(0).getId().getValue();
 
         assertFalse(secretSaved(cfgId, false));
-        assertTrue(cmds.setProcessorSecret(acme.getId().getValue(), cfgId, "live-secret", null));
+        assertEquals(setup.save(orgId, cfgId, "Secretive", "FAKE", true, null, null, 0, 0, "live-secret", null,
+                null, null), cfgId);
         assertTrue(secretSaved(cfgId, false));
         assertFalse(secretSaved(cfgId, true), "Blank sandbox secret left unchanged");
-        assertTrue(cmds.setProcessorSecret(acme.getId().getValue(), cfgId, "", "sb-secret"));
+        setup.save(orgId, cfgId, "Secretive", "FAKE", true, null, null, 0, 0, "", "sb-secret", null, null);
         assertTrue(secretSaved(cfgId, true));
         assertTrue(secretSaved(cfgId, false), "Blank live secret left unchanged");
 
-        assertFalse(commandsFor(savedPerson()).setProcessorSecret(acme.getId().getValue(), cfgId,
-                "stolen", null), "Outsiders cannot write secrets");
-        assertNull(cmds.findProcessorConfig(acme.getId().getValue(), cfgId).getPublicConfig()
+        assertNull(new ProcessorSetupCommands(() -> holdingNothing(savedPerson())).save(orgId, cfgId, "Stolen",
+                "FAKE", true, null, null, 0, 0, "stolen", null, null, null), "Outsiders cannot write secrets");
+        assertEquals(org.paulsens.trip.security.ProcessorSecrets.getInstance().get(cfgId)
+                .get(KeySet.LIVE.secretField()), "live-secret", "the outsider's secret went nowhere");
+        assertNull(cmds.findProcessorConfig(orgId, cfgId).getPublicConfig()
                 .get("clientSecret"), "Secret material never lands in the row");
     }
 
@@ -608,14 +618,18 @@ public class OrgCommandsTest {
                 "pk_live_1", null, 0, 0), "a refusal answers null");
 
         assertFalse(hookSaved(cfgId, false));
-        assertTrue(cmds.setProcessorSecrets(acme.getId().getValue(), cfgId, "sk_live_1", null,
-                " whsec_live ", null));
+        final ProcessorSetupCommands setup = new ProcessorSetupCommands(() -> holdingNothing(acmeAdmin));
+        // The local stand-in's key: its account is read without the network.
+        setup.save(acme.getId().getValue(), cfgId, "Acme Stripe", "STRIPE", true, "pk_live_1", "pk_test_1", 0, 0,
+                "sk_live_fake1", null, " whsec_live ", null);
         assertTrue(secretSaved(cfgId, false));
         assertTrue(hookSaved(cfgId, false));
         assertFalse(hookSaved(cfgId, true), "blank leaves the sandbox webhook secret unset");
-        assertEquals(org.paulsens.trip.security.ProcessorSecrets.getInstance().get(cfgId)
-                .get(KeySet.LIVE.webhookField()), "whsec_live", "pasted values are trimmed");
-        assertTrue(cmds.setProcessorSecrets(acme.getId().getValue(), cfgId, null, null, null, "whsec_test"));
+        final Map<String, String> stored = org.paulsens.trip.security.ProcessorSecrets.getInstance().get(cfgId);
+        assertEquals(stored.get(KeySet.LIVE.webhookField()), "whsec_live", "pasted values are trimmed");
+        assertEquals(stored.get(KeySet.LIVE.accountField()), "acct_fake", "the key's account is kept beside it");
+        setup.save(acme.getId().getValue(), cfgId, "Acme Stripe", "STRIPE", true, "pk_live_1", "pk_test_1", 0, 0,
+                null, null, null, "whsec_test");
         assertTrue(hookSaved(cfgId, true));
 
         assertEquals(OrgCommands.webhookUrl("https://acme.unitetrip.com", cfgId),
@@ -632,6 +646,8 @@ public class OrgCommandsTest {
         assertFalse(hookSaved(cfgId, false), "delete wipes the webhook secrets too");
         assertFalse(hookSaved(cfgId, true));
         assertFalse(secretSaved(cfgId, false));
+        assertTrue(org.paulsens.trip.security.ProcessorSecrets.getInstance().get(cfgId).isEmpty(),
+                "and the account kept beside the key");
     }
 
     @Test

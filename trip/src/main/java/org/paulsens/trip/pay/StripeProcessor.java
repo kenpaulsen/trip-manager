@@ -7,6 +7,7 @@ import com.stripe.exception.AuthenticationException;
 import com.stripe.exception.InvalidRequestException;
 import com.stripe.exception.RateLimitException;
 import com.stripe.exception.StripeException;
+import com.stripe.model.Account;
 import com.stripe.model.Balance;
 import com.stripe.model.BalanceTransaction;
 import com.stripe.model.Charge;
@@ -135,13 +136,49 @@ public final class StripeProcessor implements PaymentProcessor {
         try {
             Balance.retrieve(options(secretKey, baseUrl, null));
             return null;
-        } catch (final AuthenticationException ex) {
-            return Text.get("server.processorPing.stripeRejected", String.valueOf(ex.getStatusCode()));
-        } catch (final ApiConnectionException ex) {
-            return Text.get("server.processorPing.stripeUnreachable", String.valueOf(ex.getMessage()));
         } catch (final StripeException ex) {
-            return Text.get("server.processorPing.stripeAnswered", String.valueOf(ex.getMessage()));
+            return problemOf(ex);
         }
+    }
+
+    /**
+     * The Stripe account behind {@code secretKey} ({@code GET /v1/account}; the balance read answers no account), for
+     * {@code action/ProcessorKeyGuard}. A restricted key without the Account read permission answers a problem.
+     */
+    static ProcessorPing.AccountRead accountOf(final String secretKey, final String baseUrl) {
+        try {
+            return new ProcessorPing.AccountRead(Account.retrieve(options(secretKey, baseUrl, null)).getId(), null);
+        } catch (final StripeException ex) {
+            return new ProcessorPing.AccountRead(null, problemOf(ex));
+        }
+    }
+
+    /**
+     * Whether {@code secretKey} can read the PaymentIntent {@code orderRef}: an intent exists in exactly one Stripe
+     * account, so FOUND means the key is that account's and MISSING ({@code resource_missing}) means another's.
+     * The guard's answer when the accounts themselves cannot be compared.
+     */
+    static ProcessorPing.IntentRead intentOf(final String secretKey, final String orderRef, final String baseUrl) {
+        try {
+            PaymentIntent.retrieve(orderRef, options(secretKey, baseUrl, null));
+            return ProcessorPing.IntentRead.FOUND;
+        } catch (final InvalidRequestException ex) {
+            return "resource_missing".equals(ex.getCode()) ? ProcessorPing.IntentRead.MISSING
+                    : ProcessorPing.IntentRead.UNKNOWN;
+        } catch (final StripeException ex) {
+            return ProcessorPing.IntentRead.UNKNOWN;
+        }
+    }
+
+    /** The short growl reason for a failed read, in the reader's language. */
+    private static String problemOf(final StripeException ex) {
+        if (ex instanceof AuthenticationException) {
+            return Text.get("server.processorPing.stripeRejected", String.valueOf(ex.getStatusCode()));
+        }
+        if (ex instanceof ApiConnectionException) {
+            return Text.get("server.processorPing.stripeUnreachable", String.valueOf(ex.getMessage()));
+        }
+        return Text.get("server.processorPing.stripeAnswered", String.valueOf(ex.getMessage()));
     }
 
     /**
@@ -192,12 +229,8 @@ public final class StripeProcessor implements PaymentProcessor {
                     options(secretKey, baseUrl, null)).getData().stream()
                     .filter(endpoint -> endpoint.getUrl() != null && endpoint.getUrl().endsWith(path))
                     .toList();
-        } catch (final AuthenticationException ex) {
-            return Text.get("server.processorPing.stripeRejected", String.valueOf(ex.getStatusCode()));
-        } catch (final ApiConnectionException ex) {
-            return Text.get("server.processorPing.stripeUnreachable", String.valueOf(ex.getMessage()));
         } catch (final StripeException ex) {
-            return Text.get("server.processorPing.stripeAnswered", String.valueOf(ex.getMessage()));
+            return problemOf(ex);
         }
         return endpointProblem(ours, testMode);
     }

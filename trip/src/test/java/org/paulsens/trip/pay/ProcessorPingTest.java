@@ -157,6 +157,25 @@ public class ProcessorPingTest {
         return response;
     }
 
+    /**
+     * The local stand-in's keys name their account offline, so the webtests can rotate within one account and paste
+     * another's; a real-looking key goes to Stripe (here a closed port, so no account and the reason). Their intent
+     * read is never needed and answers UNKNOWN.
+     */
+    @Test
+    public void stripeAccountsOfTheLocalStandIn() {
+        final ProcessorPing ping = new ProcessorPing(Mockito.mock(HttpClient.class), "http://127.0.0.1:1");
+        assertEquals(ping.stripeAccount("sk_test_fake1").accountId(), "acct_fake");
+        assertEquals(ping.stripeAccount("sk_live_fake9wxyz").accountId(), "acct_fake");
+        assertEquals(ping.stripeAccount("sk_test_fakeB2").accountId(), "acct_fakeB");
+        assertTrue(!ping.stripeAccount(" ").known() && ping.stripeAccount(null).problem() == null);
+        final ProcessorPing.AccountRead offline = ping.stripeAccount("sk_test_real1");
+        assertTrue(!offline.known() && offline.problem().contains("Could not reach"), String.valueOf(offline));
+        assertEquals(ping.stripeIntent("sk_test_fake1", "pi_1"), ProcessorPing.IntentRead.UNKNOWN);
+        assertEquals(ping.stripeIntent("sk_test_real1", " "), ProcessorPing.IntentRead.UNKNOWN);
+        assertEquals(ping.stripeIntent("sk_test_real1", "pi_1"), ProcessorPing.IntentRead.UNKNOWN);
+    }
+
     private static PaymentProcessorConfig config(final ProcessorType type) {
         return PaymentProcessorConfig.builder()
                 .label("Test").type(type)

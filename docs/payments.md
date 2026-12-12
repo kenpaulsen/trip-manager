@@ -297,9 +297,12 @@ config's PRIMARY set took test keys, which made the admin paste test keys twice 
   `/api/webhooks/stripe/{configId}` and it sends every event in `StripeProcessor.WEBHOOK_EVENTS` (or `*`). It cannot
   prove the pasted signing secret matches (Stripe never shows a secret again): the first event does, and a wrong
   one shows in Stripe's dashboard as failed deliveries.
+- **A saved config keeps its type, and a set keeps its Stripe account once payments went through it** (2026-12; open
+  or recorded, whose refunds come back through it): a new account needs a new processor. `action/ProcessorKeyGuard`.
 - **Local stand-in**: in local mode only, a secret whose random part starts with `fake` (`sk_live_fake1`, a PayPal
   `fake...`) is answered by `ProcessorPing` without the network, after the offline checks, so the webtests can walk
-  Test, Check endpoint and Go live. Real keys, a developer's own Stripe test keys included, still go out.
+  Test, Check endpoint and Go live; its account is `acct_fake` (`acct_fakeB` for `fakeB...`), and a Stripe
+  config on such keys pays through the inline fake. Real keys, a developer's own Stripe test keys included, go out.
 
 **Secrets never touch DynamoDB.** ONE Secrets Manager secret (`trip/payment-processors`, env
 `TRIP_PAYMENT_SECRET`, both task definitions) holds a JSON object keyed by config id --

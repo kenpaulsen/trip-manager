@@ -51,6 +51,11 @@ public final class PaymentProcessors {
      */
     private static PaymentProcessor buildStripe(final PaymentProcessorConfig config, final KeySet set) {
         final String secret = ProcessorSecrets.getInstance().get(config.getId().getValue()).get(set.secretField());
+        if (ProcessorPing.isLocalFake(secret)) {
+            // Local mode only: the stand-in's keys pay through the inline fake, so a webtest can hold a payment open
+            // on a Stripe config (the key-change guard) without reaching Stripe.
+            return new FakeProcessor(true);
+        }
         return new StripeProcessor(set.publicId(config), secret, set.isTest());
     }
 

@@ -37,7 +37,7 @@ public class ProcessorSetupCommandsTest {
         final Person admin = savedPerson();
         final Organization acme = orgWithAdmin(admin);
         final String orgId = acme.getId().getValue();
-        final ProcessorSetupCommands cmds = new ProcessorSetupCommands(() -> holdingNothing(admin));
+        final ProcessorSetupCommands cmds = offline(admin);
         final OrgCommands orgs = new OrgCommands(() -> holdingNothing(admin));
 
         assertNull(cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "", 0, 0, null,
@@ -82,7 +82,7 @@ public class ProcessorSetupCommandsTest {
     public void aSavedSecretShowsItsKindAndLastFourToItsOwnAdminOnly() throws IOException {
         final Person admin = savedPerson();
         final String orgId = orgWithAdmin(admin).getId().getValue();
-        final ProcessorSetupCommands cmds = new ProcessorSetupCommands(() -> holdingNothing(admin));
+        final ProcessorSetupCommands cmds = offline(admin);
         final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "pk_test_1", 0, 0, null,
                 "sk_test_1234567890abcd", null, "whsec_abcdefghij1234");
         assertEquals(cmds.secretHints(orgId, cfgId), Map.of("testSecret", "sk_test_\u2026abcd",
@@ -104,8 +104,7 @@ public class ProcessorSetupCommandsTest {
         final Person admin = savedPerson();
         final String orgId = orgWithAdmin(admin).getId().getValue();
         // A closed port stands in for Stripe: a real-looking key is tested and fails, without the network.
-        final ProcessorSetupCommands cmds = new ProcessorSetupCommands(() -> holdingNothing(admin),
-                new ProcessorPing(java.net.http.HttpClient.newHttpClient(), "http://127.0.0.1:1"));
+        final ProcessorSetupCommands cmds = offline(admin);
         final OrgCommands orgs = new OrgCommands(() -> holdingNothing(admin));
         final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "pk_test_fake1", 0, 0,
                 null, "sk_test_fake1", null, "whsec_test_fake1");
@@ -153,6 +152,7 @@ public class ProcessorSetupCommandsTest {
         final String orgId = orgWithAdmin(admin).getId().getValue();
         final ProcessorPing ping = Mockito.mock(ProcessorPing.class);
         Mockito.when(ping.ping(Mockito.any(), Mockito.anyBoolean(), Mockito.any())).thenReturn(null);
+        Mockito.when(ping.stripeAccount(Mockito.any())).thenReturn(new ProcessorPing.AccountRead(null, null));
         Mockito.when(ping.webhookEndpoint(Mockito.any(), Mockito.eq(false), Mockito.any(), Mockito.anyBoolean()))
                 .thenReturn("No live-mode endpoint");
         final ProcessorSetupCommands cmds = new ProcessorSetupCommands(() -> holdingNothing(admin), ping);
@@ -194,6 +194,77 @@ public class ProcessorSetupCommandsTest {
                 "whsec_test_fake1");
         assertTrue(cmds.checkWebhook(orgId, cfgId, "TEST"));
         assertFalse(cmds.checkWebhook(orgId, "no-such-config", "TEST"));
+    }
+
+    /**
+     * Pasting another Stripe account's secret key while a payment on that set is open is refused, and refuses the
+     * whole Save: the publishable key and label typed beside it stay unsaved, so the set never splits across two
+     * accounts. A rotation within the account goes through; the live set, with no live payment open, takes any
+     * account; once the payment is given up the test set does too (a recorded one would hold it: its refunds
+     * come back through that account). The local stand-in's keys name the accounts.
+     */
+    @Test
+    public void anotherAccountsKeyIsRefusedWhileItsSetHasOpenPayments() throws IOException {
+        final Person admin = savedPerson();
+        final String orgId = orgWithAdmin(admin).getId().getValue();
+        final ProcessorSetupCommands cmds = offline(admin);
+        final OrgCommands orgs = new OrgCommands(() -> holdingNothing(admin));
+        final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "pk_test_fake1", 0, 0,
+                null, "sk_test_fake1", null, "whsec_test_fake1");
+        assertEquals(stored(cfgId, KeySet.TEST.accountField()), "acct_fake", "a new config's key keeps its account");
+        final Payment settling = new Payment();
+        settling.setProcessorConfigId(cfgId);
+        settling.setOrgId(orgId);
+        settling.setStatus(Payment.Status.CREATED);
+        settling.setOrderRef("pi_settling");
+        settling.setTestKeys(true);
+        DAO.getInstance().createPayment(settling);
+
+        assertNull(cmds.save(orgId, cfgId, "Renamed", "STRIPE", true, "", "pk_test_other", 0, 0, null,
+                "sk_test_fakeB1", null, "whsec_test_other"), "another account's key, a payment open");
+        final PaymentProcessorConfig kept = orgs.findProcessorConfig(orgId, cfgId);
+        assertEquals(kept.getLabel(), "Acme Stripe", "nothing of the refused Save was written");
+        assertEquals(KeySet.TEST.publicId(kept), "pk_test_fake1");
+        assertEquals(stored(cfgId, KeySet.TEST.secretField()), "sk_test_fake1");
+        assertEquals(stored(cfgId, KeySet.TEST.webhookField()), "whsec_test_fake1");
+
+        assertEquals(cmds.save(orgId, cfgId, "Acme Stripe", "STRIPE", true, "", "pk_test_fake1", 0, 0, null,
+                "sk_test_fake2", null, null), cfgId, "a rotation within the account");
+        assertEquals(stored(cfgId, KeySet.TEST.secretField()), "sk_test_fake2");
+        assertEquals(cmds.save(orgId, cfgId, "Acme Stripe", "STRIPE", true, "pk_live_other", "pk_test_fake1", 0, 0,
+                "sk_live_fakeB1", null, null, null), cfgId, "no live payment is open");
+        assertEquals(stored(cfgId, KeySet.LIVE.accountField()), "acct_fakeB");
+
+        settling.setStatus(Payment.Status.CANCELLED);
+        DAO.getInstance().transitionPayment(settling, Payment.Status.CREATED);
+        assertEquals(cmds.save(orgId, cfgId, "Acme Stripe", "STRIPE", true, "", "pk_test_other", 0, 0, null,
+                "sk_test_fakeB1", null, null), cfgId, "given up: no payment went through the account");
+        assertEquals(stored(cfgId, KeySet.TEST.accountField()), "acct_fakeB");
+    }
+
+    /** A Save whose type differs from the stored config's is refused whole: its secrets are not stored either. */
+    @Test
+    public void aSavedConfigKeepsItsType() throws IOException {
+        final Person admin = savedPerson();
+        final String orgId = orgWithAdmin(admin).getId().getValue();
+        final ProcessorSetupCommands cmds = offline(admin);
+        final String cfgId = cmds.save(orgId, null, "Acme PayPal", "PAYPAL", true, "live_id", "sb_id", 0, 0,
+                "live_secret", "sb_secret", null, null);
+        assertNull(cmds.save(orgId, cfgId, "Acme PayPal", "STRIPE", true, "pk_live_1", "pk_test_1", 0, 0,
+                "sk_live_fake1", null, null, null));
+        assertEquals(new OrgCommands(() -> holdingNothing(admin)).findProcessorConfig(orgId, cfgId).getType(),
+                ProcessorType.PAYPAL);
+        assertEquals(stored(cfgId, KeySet.LIVE.secretField()), "live_secret");
+    }
+
+    private static String stored(final String cfgId, final String field) {
+        return ProcessorSecrets.getInstance().get(cfgId).get(field);
+    }
+
+    /** The commands with a closed port standing in for Stripe: a real-looking key fails without the network. */
+    private static ProcessorSetupCommands offline(final Person admin) {
+        return new ProcessorSetupCommands(() -> holdingNothing(admin),
+                new ProcessorPing(java.net.http.HttpClient.newHttpClient(), "http://127.0.0.1:1"));
     }
 
     private static PaymentProcessorConfig.ProcessorMode mode(final OrgCommands orgs, final String orgId,

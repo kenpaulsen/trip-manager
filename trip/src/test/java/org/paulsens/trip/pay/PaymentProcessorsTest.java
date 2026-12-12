@@ -23,6 +23,15 @@ public class PaymentProcessorsTest {
                 () -> PaymentProcessors.forConfig(new PaymentProcessorConfig(), false));
     }
 
+    /** Local mode: a Stripe config on the stand-in's keys pays through the inline fake, never Stripe. */
+    @Test
+    public void aStripeConfigOnTheLocalStandInPaysThroughTheInlineFake() {
+        final PaymentProcessorConfig config = config(ProcessorType.STRIPE);
+        assertTrue(ProcessorSecrets.getInstance().put(config.getId().getValue(),
+                Map.of("clientSecretSandbox", "sk_test_fake1")));
+        assertTrue(PaymentProcessors.forConfig(config, true) instanceof FakeProcessor);
+    }
+
     @Test
     public void payPalBuildsFromConfigAndSecretAndIsMemoized() {
         final PaymentProcessorConfig config = config(ProcessorType.PAYPAL);

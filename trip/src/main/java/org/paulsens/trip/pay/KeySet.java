@@ -1,5 +1,6 @@
 package org.paulsens.trip.pay;
 
+import java.util.HashMap;
 import java.util.Map;
 import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.PaymentProcessorConfig;
@@ -22,15 +23,17 @@ import org.paulsens.trip.model.PaymentProcessorConfig;
  * strands a payment that is still settling on the other set.
  */
 public enum KeySet {
-    TEST("clientSecretSandbox", "webhookSecretSandbox"),
-    LIVE("clientSecret", "webhookSecret");
+    TEST("clientSecretSandbox", "webhookSecretSandbox", "stripeAccountSandbox"),
+    LIVE("clientSecret", "webhookSecret", "stripeAccount");
 
     private final String secretField;
     private final String webhookField;
+    private final String accountField;
 
-    KeySet(final String secretField, final String webhookField) {
+    KeySet(final String secretField, final String webhookField, final String accountField) {
         this.secretField = secretField;
         this.webhookField = webhookField;
+        this.accountField = accountField;
     }
 
     /** The secret-store field holding this set's API secret (Stripe secret key, PayPal client secret). */
@@ -41,6 +44,26 @@ public enum KeySet {
     /** The secret-store field holding this set's Stripe webhook signing secret. */
     public String webhookField() {
         return webhookField;
+    }
+
+    /**
+     * The secret-store field holding the id of the Stripe account ({@code acct_...}) behind this set's stored secret
+     * key, blank when it could not be read. Not a secret: it sits beside the key so the two are written in ONE put
+     * and can never describe different keys ({@code action/ProcessorKeyGuard}).
+     */
+    public String accountField() {
+        return accountField;
+    }
+
+    /** Every field both sets keep in the secret store, each blank: the put that removes a config's secrets. */
+    public static Map<String, String> clearAll() {
+        final Map<String, String> fields = new HashMap<>();
+        for (final KeySet set : values()) {
+            fields.put(set.secretField, "");
+            fields.put(set.webhookField, "");
+            fields.put(set.accountField, "");
+        }
+        return fields;
     }
 
     /** Whether this is the test set: the processor's test (sandbox) endpoints, Stripe {@code _test_} keys. */

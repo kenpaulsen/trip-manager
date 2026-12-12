@@ -580,8 +580,10 @@ public class PaymentCommandsTest {
                 .quote(stripeTrip, Map.of("x", "100"), null);
         assertEquals(quote.getProcessorLabel(), "Stripe");
 
-        assertTrue(orgCmds.saveProcessorConfig(stripeOrg.getId().getValue(), configId, "PayPal Now",
-                "PAYPAL", "LIVE", true, null, null, 0, 0));
+        // A saved config keeps its type, so the trip moves to a PayPal config of its own.
+        final String payPalId = orgCmds.saveProcessorConfigId(stripeOrg.getId().getValue(), null, "PayPal Now",
+                "PAYPAL", "LIVE", true, null, null, 0, 0);
+        stripeTrip.getPaymentConfig().setProcessorConfigId(payPalId);
         assertEquals(commandsFor(savedPerson(), false)
                 .quote(stripeTrip, Map.of("x", "100"), null).getProcessorLabel(), "PayPal");
         assertTrue(quote.isPayable());
