@@ -238,4 +238,29 @@ public interface PaymentProcessor {
             super(message, cause);
         }
     }
+
+    /**
+     * The payment was started for ONE method (the web pages' step 1) and the processor will not present that method
+     * for it: the organization turned it off at the processor, or the amount is outside the method's range (Affirm
+     * under $35). The order ({@link #orderRef}) was released; the page keeps the payer on step 1 with words of its
+     * own, naming the method ({@link #type}).
+     */
+    class MethodNotOffered extends ProcessorException {
+        private final String type;
+        private final String orderRef;
+
+        public MethodNotOffered(final String type, final String orderRef) {
+            super("The processor does not offer " + type + " for this payment.");
+            this.type = type;
+            this.orderRef = orderRef;
+        }
+
+        public String type() {
+            return type;
+        }
+
+        public String orderRef() {
+            return orderRef;
+        }
+    }
 }

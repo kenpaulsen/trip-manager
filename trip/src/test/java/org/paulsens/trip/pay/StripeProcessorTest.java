@@ -1,5 +1,6 @@
 package org.paulsens.trip.pay;
 
+import com.stripe.param.PaymentIntentCreateParams;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -31,6 +32,7 @@ import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertThrows;
 import static org.testng.Assert.assertTrue;
+import static org.testng.Assert.expectThrows;
 
 /**
  * Drives the REAL Stripe SDK against a local fake of api.stripe.com (the SDK's base URL is a per-request
@@ -196,6 +198,37 @@ public class StripeProcessorTest {
     }
 
     /**
+     * A payment started for ONE method (the web pages' step 1, docs/payments.md, "Choosing the method before the
+     * payment starts") excludes every other type Stripe knows, the card included, whatever the config allows: the
+     * bank step's intent offers the bank debit alone, the card step's the card (its wallets ride on it). Link is never
+     * on Stripe's excludable list. Read off the params, no network; methods are still never pinned.
+     */
+    @Test
+    public void aPaymentStartedForOneMethodExcludesEveryOtherTheCardIncluded() {
+        final StripeProcessor stripe = new StripeProcessor(PK, SK, true, baseUrl,
+                List.of("card", "link", "us_bank_account", "klarna"));
+        final Payment bank = payment();
+        bank.setAllowedMethodTypes(PricedMethod.BANK.pickedNames());
+        final PaymentIntentCreateParams bankIntent = stripe.intentParams(bank, "Rome - payment");
+        assertTrue(bankIntent.getAutomaticPaymentMethods().getEnabled());
+        final List<PaymentIntentCreateParams.ExcludedPaymentMethodType> bankExcludes =
+                bankIntent.getExcludedPaymentMethodTypes();
+        assertTrue(bankExcludes.contains(PaymentIntentCreateParams.ExcludedPaymentMethodType.CARD), "no card");
+        assertTrue(bankExcludes.contains(PaymentIntentCreateParams.ExcludedPaymentMethodType.KLARNA),
+                "nor Klarna, which the config allows");
+        assertFalse(bankExcludes.contains(PaymentIntentCreateParams.ExcludedPaymentMethodType.US_BANK_ACCOUNT));
+
+        final Payment card = payment();
+        card.setAllowedMethodTypes(PricedMethod.CARD.pickedNames());
+        final List<PaymentIntentCreateParams.ExcludedPaymentMethodType> cardExcludes =
+                stripe.intentParams(card, "Rome - payment").getExcludedPaymentMethodTypes();
+        assertFalse(cardExcludes.contains(PaymentIntentCreateParams.ExcludedPaymentMethodType.CARD), "the card");
+        assertTrue(cardExcludes.contains(PaymentIntentCreateParams.ExcludedPaymentMethodType.US_BANK_ACCOUNT));
+        assertTrue(cardExcludes.contains(PaymentIntentCreateParams.ExcludedPaymentMethodType.KLARNA));
+        assertEquals(stripe.excludedTypes(payment()), stripe.excludedTypes(), "no list of its own: the config's");
+    }
+
+    /**
      * What the Stripe dashboard shows a payment is for: a trip's payment names its trip and nothing of the
      * store's; a store order's (docs/store.md) names the organization and the order, and has no {@code tripId}
      * key at all, because a metadata key sent with no value is how Stripe is told to UNSET it.
@@ -230,6 +263,47 @@ public class StripeProcessorTest {
             assertFalse(form.contains("=null"), form);
             assertEquals(lastSeen().idempotency(), order.getPaymentId());
         }
+    }
+
+    /**
+     * Step 1 lists what the allow-list allows; Stripe's computed {@code payment_method_types} says what this intent
+     * will present (the dashboard, the amount's range). A payment started for the bank whose intent came back without
+     * it (ACH off at the organization's account; Link alone does not count) is canceled at Stripe and refused, naming
+     * the method; a card start on the same answer starts, and an answer with no list starts as before.
+     */
+    @Test
+    public void aMethodTheIntentWillNotPresentIsCanceledAndRefused() {
+        routes.put("/v1/payment_intents", new Canned(200, "{\"id\":\"pi_n\",\"object\":\"payment_intent\","
+                + "\"client_secret\":\"pi_n_secret_x\",\"status\":\"requires_payment_method\","
+                + "\"payment_method_types\":[\"card\",\"link\"]}"));
+        routes.put("/v1/payment_intents/pi_n/cancel", new Canned(200, intent("pi_n", "canceled", 0L, "usd") + "}"));
+        final Payment bank = payment();
+        bank.setAllowedMethodTypes(PricedMethod.BANK.pickedNames());
+        bank.setStartedForMethod("us_bank_account");
+        final PaymentProcessor.MethodNotOffered refused = expectThrows(PaymentProcessor.MethodNotOffered.class,
+                () -> processor().createOrder(bank, "d", "http://r", "http://c"));
+        assertEquals(refused.type(), "us_bank_account");
+        assertEquals(refused.orderRef(), "pi_n");
+        final Seen cancel = lastSeen();
+        assertEquals(cancel.method(), "POST");
+        assertTrue(cancel.path().endsWith("/v1/payment_intents/pi_n/cancel"), "released at Stripe: " + cancel);
+
+        final Payment card = payment();
+        card.setAllowedMethodTypes(PricedMethod.CARD.pickedNames());
+        card.setStartedForMethod("card");
+        assertEquals(processor().createOrder(card, "d", "http://r", "http://c").orderRef(), "pi_n");
+
+        routes.put("/v1/payment_intents", new Canned(200, "{\"id\":\"pi_o\",\"object\":\"payment_intent\","
+                + "\"client_secret\":\"pi_o_secret_x\",\"status\":\"requires_payment_method\"}"));
+        assertEquals(processor().createOrder(bank, "d", "http://r", "http://c").orderRef(), "pi_o",
+                "no computed list: nothing to judge by");
+
+        // A cancel Stripe refuses still refuses the start: the intent is never shown, so it can take no money.
+        routes.remove("/v1/payment_intents/pi_n/cancel");
+        routes.put("/v1/payment_intents", new Canned(200, "{\"id\":\"pi_n\",\"object\":\"payment_intent\","
+                + "\"client_secret\":\"pi_n_secret_x\",\"payment_method_types\":[\"card\"]}"));
+        assertThrows(PaymentProcessor.MethodNotOffered.class,
+                () -> processor().createOrder(bank, "d", "http://r", "http://c"));
     }
 
     @Test

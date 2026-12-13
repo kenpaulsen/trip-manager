@@ -373,6 +373,45 @@ public class PaymentCommands {
      */
     public Start startTripsPayment(final Trip trip, final Map<String, Map<String, Object>> tripAmounts,
             final Object rawDonation, final boolean sandbox, final String pageUrl) {
+        return startTripsPayment(trip, tripAmounts, rawDonation, sandbox, pageUrl, null);
+    }
+
+    /**
+     * {@link #startPayment(Trip, PayForm, Map, Object, boolean, String)} for the method the payer chose before the
+     * start ({@link PayMethods}; null: every allowed method, as the apps start). Package-private: the page reaches it
+     * through {@code PayMethods.startTrip}, which resolves the method.
+     */
+    Start startPayment(final Trip trip, final PayForm form, final Map<String, Object> amounts,
+            final Object rawDonation, final boolean sandbox, final String pageUrl, final PricedMethod method) {
+        return startTripsPayment(trip, byTrip(form, amounts), rawDonation, sandbox, pageUrl, method);
+    }
+
+    /** Whether {@link #startPayment} would start these amounts: every refusal it makes, growled, and nothing saved. */
+    boolean readyToStart(final Trip trip, final PayForm form, final Map<String, Object> amounts,
+            final Object rawDonation, final boolean sandbox) {
+        return preparedTrips(trip, byTrip(form, amounts), rawDonation, sandbox) != null;
+    }
+
+    private Start startTripsPayment(final Trip trip, final Map<String, Map<String, Object>> tripAmounts,
+            final Object rawDonation, final boolean sandbox, final String pageUrl, final PricedMethod method) {
+        final TripsStart prepared = preparedTrips(trip, tripAmounts, rawDonation, sandbox);
+        if (prepared == null) {
+            return null;
+        }
+        final Payment payment = newPayment(trip, prepared.payer(), prepared.config(), prepared.effective(),
+                prepared.allocations(), prepared.donation(), sandbox);
+        return startPrepared(trip, payment, prepared.config(), prepared.payer(), pageUrl,
+                trip.getTitle() + " - payment", method);
+    }
+
+    /** What a trip payment starts from, once every check passed. */
+    private record TripsStart(Person payer, TripPaymentConfig effective, PaymentProcessorConfig config,
+            List<Payment.Allocation> allocations, long donation) {
+    }
+
+    /** The checks of a trip payment's start, in order; null with a growl at the first that fails. */
+    private TripsStart preparedTrips(final Trip trip, final Map<String, Map<String, Object>> tripAmounts,
+            final Object rawDonation, final boolean sandbox) {
         final Person payer = currentPerson();
         if (payer == null || trip == null) {
             return failNull(Text.get("feedback.shared.notSignedIn"),
@@ -403,8 +442,7 @@ public class PaymentCommands {
             return failNull(Text.get("feedback.paymentCommands.nothingToPay"),
                     Text.get("feedback.paymentCommands.enterAnAmount"));
         }
-        final Payment payment = newPayment(trip, payer, config, effective, allocations, donation, sandbox);
-        return startPrepared(trip, payment, config, payer, pageUrl, trip.getTitle() + " - payment");
+        return new TripsStart(payer, effective, config, allocations, donation);
     }
 
     /** A payment's fee shares and the total to charge. */
@@ -483,8 +521,14 @@ public class PaymentCommands {
      */
     Start startPrepared(final Trip trip, final Payment payment, final PaymentProcessorConfig config,
             final Person payer, final String pageUrl, final String orderDescription) {
+        return startPrepared(trip, payment, config, payer, pageUrl, orderDescription, null);
+    }
+
+    /** {@link #startPrepared(Trip, Payment, PaymentProcessorConfig, Person, String, String)} for a chosen method. */
+    Start startPrepared(final Trip trip, final Payment payment, final PaymentProcessorConfig config,
+            final Person payer, final String pageUrl, final String orderDescription, final PricedMethod method) {
         return startPrepared(payment, config, payer,
-                pageUrl + "?trip=" + trip.getId() + "&payment=" + payment.getPaymentId(), orderDescription);
+                pageUrl + "?trip=" + trip.getId() + "&payment=" + payment.getPaymentId(), orderDescription, method);
     }
 
     /**
@@ -496,6 +540,19 @@ public class PaymentCommands {
      */
     Start startPrepared(final Payment payment, final PaymentProcessorConfig config, final Person payer,
             final String returnBase, final String orderDescription) {
+        return startPrepared(payment, config, payer, returnBase, orderDescription, null);
+    }
+
+    /**
+     * {@link #startPrepared(Payment, PaymentProcessorConfig, Person, String, String)} for the method the payer chose
+     * before the start (the web pages' step 1, {@link PayMethods}): priced for it and offering only it (and Link,
+     * which Stripe cannot exclude), or refused when the config does not offer it there. Null: every allowed method.
+     */
+    Start startPrepared(final Payment payment, final PaymentProcessorConfig config, final Person payer,
+            final String returnBase, final String orderDescription, final PricedMethod method) {
+        if (method != null && !PayMethods.choosable(config).contains(method)) {
+            return failNull(Text.get("feedback.shared.notAllowed"), Text.get("api.payments.methodNotAllowed"));
+        }
         final Caller current = caller();
         // Fixed now, never re-derived: a payment still settling when the organization goes live (or back) must
         // keep talking to the key set it was made with (KeySet).
@@ -503,7 +560,10 @@ public class PaymentCommands {
         if (PricedMethod.appliesTo(config.getType())) {
             // Fixed now too: what the processor is told to offer is what the capture judges, however the
             // config's list changes while a debit settles.
-            payment.setAllowedMethodTypes(PricedMethod.allowedTypes(config));
+            payment.setAllowedMethodTypes(method == null ? PricedMethod.allowedTypes(config) : method.pickedNames());
+        }
+        if (method != null) {
+            PayMethods.priceFor(payment, config, method);
         }
         try {
             DAO.getInstance().createPayment(payment);
@@ -525,6 +585,11 @@ public class PaymentCommands {
             payment.setOrderRef(order.orderRef());
             DAO.getInstance().transitionPayment(payment, Payment.Status.CREATED);
             return Start.of(payment, order, orgNameOf(payment), payer.getEmail(), config);
+        } catch (final PaymentProcessor.MethodNotOffered ex) {
+            // Kept on the failed row, so the processor's cancel event finds this payment and changes nothing.
+            payment.setOrderRef(ex.orderRef());
+            return startFailed(payment, current, ex.getMessage(), Text.get("feedback.payMethods.notOffered",
+                    Text.get(PayMethods.keyOf(ex.type()))));
         } catch (final PaymentProcessor.ProcessorException ex) {
             return startFailed(payment, current, ex.getMessage(),
                     Text.get("feedback.paymentCommands.startFailedNothingCharged", ex.getMessage()));
@@ -983,7 +1048,7 @@ public class PaymentCommands {
         } else if (wrongMethod != null) {
             payment.setHeldReason(wrongMethod);
         } else {
-            payment.setPaidBy(CaptureMethods.throughLink(payment));
+            payment.setPaidBy(CaptureMethods.throughLink(payment, config));
         }
         payment.setStatus(Payment.Status.CAPTURED);
         try {
@@ -1754,7 +1819,9 @@ public class PaymentCommands {
         if (method == null || !CaptureMethods.offers(payment, method, config)) {
             return Reprice.refused(payment);
         }
-        if (!payment.isPayerPaysFee()) {
+        // A payment started for one method (the web's step 1, PayMethods) is priced for it, whatever the form then
+        // reports (Link, above all): the price follows the payer's pick, and the capture judges what paid.
+        if (!payment.isPayerPaysFee() || PricedMethod.startedFor(payment) != null) {
             return unchanged;
         }
         final Fees fees = feesFor(config, true, payment.getCreditTotalCents(), payment.getDonationCents(), method);
@@ -2469,7 +2536,7 @@ public class PaymentCommands {
         return PageFeedback.refuse(summary, detail);
     }
 
-    private Start failNull(final String summary, final String detail) {
+    private <T> T failNull(final String summary, final String detail) {
         fail(summary, detail);
         return null;
     }
@@ -2533,6 +2600,8 @@ public class PaymentCommands {
          */
         private String allowedTypes;
         private String ownPricedTypes;
+        /** The fee the payer pays on top (none when the organization covers it): step 2's "Paying by Bank, fee $X". */
+        private long feeCents;
 
         static Start of(final Payment payment, final PaymentProcessor.CreatedOrder order,
                 final String merchantName, final String payerEmail, final PaymentProcessorConfig config) {
@@ -2543,13 +2612,18 @@ public class PaymentCommands {
                 start.publishableKey = order.inline().publishableKey();
                 start.clientSecret = order.inline().clientSecret();
                 start.scriptUrl = order.inline().scriptUrl();
-                start.allowedTypes = String.join(",", PricedMethod.allowedTypes(config));
-                start.ownPricedTypes = String.join(",", PricedMethod.ownPricedTypes(config));
+                // The payment's own list: a payment started for one method offers only it (PayMethods).
+                final List<String> allowed = payment.getAllowedMethodTypes() == null
+                        ? PricedMethod.allowedTypes(config) : payment.getAllowedMethodTypes();
+                start.allowedTypes = String.join(",", allowed);
+                start.ownPricedTypes = String.join(",", PricedMethod.ownPricedTypes(config).stream()
+                        .filter(allowed::contains).toList());
             }
             start.merchantName = merchantName;
             start.payerEmail = payerEmail;
             start.totalCents = payment.getTotalChargedCents();
             start.payerPays = payment.isPayerPaysFee();
+            start.feeCents = start.payerPays ? payment.getCreditFeeCents() : 0L;
             return start;
         }
 
@@ -2579,6 +2653,11 @@ public class PaymentCommands {
 
         public String getTotalFormatted() {
             return MoneyMath.formatCents(totalCents);
+        }
+
+        /** The payer's fee, formatted; "" when the organization covers fees (step 2 then shows no fee). */
+        public String getFeeFormatted() {
+            return payerPays ? MoneyMath.formatCents(feeCents) : "";
         }
     }
 

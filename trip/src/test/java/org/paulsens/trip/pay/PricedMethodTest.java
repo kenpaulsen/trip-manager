@@ -2,6 +2,7 @@ package org.paulsens.trip.pay;
 
 import java.util.List;
 import java.util.Map;
+import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.PaymentProcessorConfig;
 import org.paulsens.trip.model.PaymentProcessorConfig.MethodSetting;
 import org.paulsens.trip.model.ProcessorType;
@@ -84,6 +85,51 @@ public class PricedMethodTest {
         assertTrue(PricedMethod.CARD.allowedBy(null));
         assertFalse(PricedMethod.CARD.optional());
         assertFalse(PricedMethod.LINK.optional(), "Stripe cannot exclude Link, so no switch may claim to");
+    }
+
+    /**
+     * Step 1's rows (docs/payments.md, "Choosing the method before the payment starts"): the bank debit first, the
+     * card next, then every other allowed method in the list's order, never Link; and the names a payment started
+     * for one method may be paid by, Link on each (Stripe cannot exclude it), from which the method reads back.
+     */
+    @Test
+    public void stepOneListsTheBankThenTheCardThenTheRestAndEachPickOffersItselfAndLink() {
+        final PaymentProcessorConfig config = PaymentProcessorConfig.builder().type(ProcessorType.STRIPE)
+                .methods(Map.of("klarna", new MethodSetting(true, null, null, null),
+                        "cashapp", new MethodSetting(true, null, null, null),
+                        "us_bank_account", new MethodSetting(false, null, null, null)))
+                .build();
+        assertEquals(PricedMethod.choosable(STRIPE), List.of(PricedMethod.BANK, PricedMethod.CARD));
+        assertEquals(PricedMethod.choosable(config),
+                List.of(PricedMethod.CARD, PricedMethod.KLARNA, PricedMethod.CASHAPP), "the bank turned off");
+        assertEquals(PricedMethod.CARD.pickedNames(), List.of("card", "apple_pay", "google_pay", "link"));
+        assertEquals(PricedMethod.BANK.pickedNames(), List.of("us_bank_account", "link"));
+        assertEquals(PricedMethod.LINK.pickedNames(), List.of("link"));
+        final Payment klarna = new Payment();
+        klarna.setStartedForMethod("klarna");
+        assertEquals(PricedMethod.startedFor(klarna), PricedMethod.KLARNA);
+        assertNull(PricedMethod.startedFor(new Payment()), "started for every allowed method: none");
+        klarna.setStartedForMethod("apple_pay");
+        assertNull(PricedMethod.startedFor(klarna), "a wallet is not a step-1 row");
+        assertNull(PricedMethod.startedFor(null));
+    }
+
+    /**
+     * With the bank debit off and nothing else turned on, every allowed method is the card's names and Link: the
+     * same list a card pick stores. A payment started with no method (the apps) still reads as started for none,
+     * because the pick is stored ({@code Payment.startedForMethod}), never inferred from that list.
+     */
+    @Test
+    public void aCardOnlyConfigStartedForNoMethodIsNotACardPick() {
+        final PaymentProcessorConfig cardOnly = PaymentProcessorConfig.builder().type(ProcessorType.STRIPE)
+                .methods(Map.of("us_bank_account", new MethodSetting(false, null, null, null))).build();
+        assertEquals(PricedMethod.allowedTypes(cardOnly), PricedMethod.CARD.pickedNames());
+        final Payment app = new Payment();
+        app.setAllowedMethodTypes(PricedMethod.allowedTypes(cardOnly));
+        assertNull(PricedMethod.startedFor(app), "the same list as a card pick, and no pick");
+        assertNull(PricedMethod.CARD.pricedFor(), "the card estimate, as a start with no method is priced");
+        assertEquals(PricedMethod.ownPricedTypes(cardOnly), List.of(), "nothing a pick could be re-priced to");
+        assertEquals(PricedMethod.choosable(cardOnly), List.of(PricedMethod.CARD));
     }
 
     @Test

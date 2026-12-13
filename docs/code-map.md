@@ -47,6 +47,9 @@ background, inline in local mode; reads the inbound sync's status row for the ac
 and for the Mail forwarding panel on `admin/organizations.xhtml`, whose Resync is `publishNow`; same doc),
 `payment` (PaymentCommands -- the whole payment
 flow in Java: quote/start/complete/cancel + reconciliation + paymentsAdmin sandbox; see `docs/payments.md`),
+`payMethods` (PayMethods -- "How you pay", step 1 of an inline payment on the payment page, a priced registration
+and a store checkout: each method's total, and the start for the picked method; `docs/payments.md`, "Choosing the
+method before the payment starts"),
 `paymentLookup` (PaymentLookup -- staff's read-only "Find a payment" by any reference, audited once per lookup;
 `docs/payments.md`, "Finding a payment"), `site`
 (SiteCommands -- the request's resolved `SiteContext`: shared /

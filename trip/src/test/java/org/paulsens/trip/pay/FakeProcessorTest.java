@@ -40,6 +40,12 @@ public class FakeProcessorTest {
         assertTrue(order.isInline());
         assertEquals(order.inline().publishableKey(), "pk_fake");
         assertEquals(order.inline().clientSecret(), order.orderRef());
+        // A payment started for one method tells the fake's form what its intent offers, as Stripe's intent does.
+        final Payment bank = Payment.builder().payerId(Person.Id.newInstance()).totalChargedCents(5000L).build();
+        bank.setAllowedMethodTypes(PricedMethod.BANK.pickedNames());
+        bank.setStartedForMethod("us_bank_account");
+        final PaymentProcessor.CreatedOrder bankOrder = fake.createOrder(bank, "desc", "http://r", "http://c");
+        assertEquals(bankOrder.inline().clientSecret(), bankOrder.orderRef() + "_secret_us_bank_account,link");
         assertEquals(order.inline().scriptUrl(), null, "null = the page's own fake Stripe.js");
 
         assertTrue(FakeProcessor.markAsync(order.orderRef()));

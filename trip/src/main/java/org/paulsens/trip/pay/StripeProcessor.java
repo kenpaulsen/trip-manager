@@ -308,18 +308,36 @@ public final class StripeProcessor implements PaymentProcessor {
      * is never excluded (the allow-list always names it), and Link is not on Stripe's list of excludable types.
      */
     List<PaymentIntentCreateParams.ExcludedPaymentMethodType> excludedTypes() {
-        if (allowedTypes == null) {
+        return excludedOutside(allowedTypes);
+    }
+
+    /**
+     * What {@code payment}'s intent excludes: every type Stripe knows outside the list the payment STARTED with
+     * ({@code Payment.allowedMethodTypes}), else outside the config's. A payment started for one method (the web
+     * pages' step 1, docs/payments.md, "Choosing the method before the payment starts") so offers only it: a bank
+     * debit's intent excludes the card too, which Stripe lets an intent exclude. Link is not excludable, which is why
+     * the page hides it and the capture judges it by its fee.
+     */
+    List<PaymentIntentCreateParams.ExcludedPaymentMethodType> excludedTypes(final Payment payment) {
+        final List<String> started = payment.getAllowedMethodTypes();
+        return started == null ? excludedTypes() : excludedOutside(Set.copyOf(started));
+    }
+
+    private static List<PaymentIntentCreateParams.ExcludedPaymentMethodType> excludedOutside(
+            final Set<String> allowed) {
+        if (allowed == null) {
             return List.of();
         }
         return Arrays.stream(PaymentIntentCreateParams.ExcludedPaymentMethodType.values())
-                .filter(type -> !allowedTypes.contains(type.getValue())).toList();
+                .filter(type -> !allowed.contains(type.getValue())).toList();
     }
 
     /**
      * Creates the PaymentIntent. Payment methods are NOT pinned here: the organization turns them on in its
-     * Stripe dashboard ({@code automatic_payment_methods}), and the intent only EXCLUDES every type the config's
-     * allow-list does not name ({@code excluded_payment_method_types}, {@link #excludedTypes}), so Stripe never
-     * offers a method the app cannot price (docs/payments.md, "The method allow-list"). Pinning
+     * Stripe dashboard ({@code automatic_payment_methods}), and the intent only EXCLUDES every type the payment's
+     * list (a payment started for one method) or else the config's allow-list does not name
+     * ({@code excluded_payment_method_types}, {@link #excludedTypes(Payment)}), so Stripe never offers a method
+     * the app cannot price (docs/payments.md, "The method allow-list"). Pinning
      * {@code payment_method_types} instead was rejected: it takes the methods away from the dashboard. The return
      * URLs are unused by an inline processor (the page passes its own to {@code confirmPayment}); the paymentId
      * rides in the metadata so the webhook can find our row.
@@ -327,6 +345,49 @@ public final class StripeProcessor implements PaymentProcessor {
     @Override
     public CreatedOrder createOrder(final Payment payment, final String description,
             final String returnUrl, final String cancelUrl) {
+        final PaymentIntentCreateParams params = intentParams(payment, description);
+        final PaymentIntent intent;
+        try {
+            intent = PaymentIntent.create(params, options(secretKey, baseUrl, payment.getPaymentId()));
+        } catch (final StripeException ex) {
+            log.error("Stripe PaymentIntent create failed for payment {}", payment.getPaymentId(), ex);
+            throw new ProcessorException("Stripe could not start the payment.", ex);
+        }
+        if (intent == null || intent.getId() == null || intent.getClientSecret() == null) {
+            throw new ProcessorException("Stripe did not answer a usable payment intent.");
+        }
+        final PricedMethod picked = PricedMethod.startedFor(payment);
+        if (picked != null && !presents(intent, picked)) {
+            release(intent);
+            throw new MethodNotOffered(picked.type(), intent.getId());
+        }
+        return CreatedOrder.inline(intent.getId(), publishableKey, intent.getClientSecret());
+    }
+
+    /**
+     * Whether the created intent will present {@code picked}. Step 1 lists what the allow-list allows, which knows
+     * nothing of the organization's dashboard (ACH Direct Debit off) or of a method's amount range (Affirm from $35):
+     * Stripe filters those into the intent's computed {@code payment_method_types}, so that list is read rather than
+     * Stripe's rules repeated here. Link does not count (the page hides it), and a card's wallets ride on "card". A
+     * missing or empty list says nothing, and the payment starts as it did before this check.
+     */
+    static boolean presents(final PaymentIntent intent, final PricedMethod picked) {
+        final List<String> types = intent.getPaymentMethodTypes();
+        return types == null || types.isEmpty() || types.contains(picked.type());
+    }
+
+    /** Cancels an intent this build will not show the payer; a failure leaves an unconfirmable intent, never money. */
+    private void release(final PaymentIntent intent) {
+        try {
+            intent.cancel(options(secretKey, baseUrl, null));
+        } catch (final StripeException ex) {
+            log.warn("Stripe PaymentIntent {} not canceled after its method was not offered: {}", intent.getId(),
+                    ex.getMessage());
+        }
+    }
+
+    /** The intent {@link #createOrder} asks Stripe for: built apart so a test can read it without a network. */
+    PaymentIntentCreateParams intentParams(final Payment payment, final String description) {
         final PaymentIntentCreateParams.Builder intentParams = PaymentIntentCreateParams.builder()
                 .setAmount(payment.getTotalChargedCents())
                 .setCurrency(USD)
@@ -346,19 +407,8 @@ public final class StripeProcessor implements PaymentProcessor {
             intentParams.putMetadata("storeOrderId", payment.getOrder().getOrderId());
             intentParams.putMetadata("storeOrderNumber", payment.getOrder().getOrderNumber());
         }
-        excludedTypes().forEach(intentParams::addExcludedPaymentMethodType);
-        final PaymentIntentCreateParams params = intentParams.build();
-        final PaymentIntent intent;
-        try {
-            intent = PaymentIntent.create(params, options(secretKey, baseUrl, payment.getPaymentId()));
-        } catch (final StripeException ex) {
-            log.error("Stripe PaymentIntent create failed for payment {}", payment.getPaymentId(), ex);
-            throw new ProcessorException("Stripe could not start the payment.", ex);
-        }
-        if (intent == null || intent.getId() == null || intent.getClientSecret() == null) {
-            throw new ProcessorException("Stripe did not answer a usable payment intent.");
-        }
-        return CreatedOrder.inline(intent.getId(), publishableKey, intent.getClientSecret());
+        excludedTypes(payment).forEach(intentParams::addExcludedPaymentMethodType);
+        return intentParams.build();
     }
 
     @Override

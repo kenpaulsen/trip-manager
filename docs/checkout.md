@@ -108,8 +108,13 @@ problem's message is a whole sentence, because pages put it in a growl summary.
   breakdown lines, the fee when the payer covers it, the total and every problem. Already-registered rows are
   read-only: their answers are what was paid for.
 - "Pay and register" is a full postback, like the payment page's Pay: it redirects for a redirect processor,
-  mounts the shared `WEB-INF/payInlineStep.xhtml` in place for an inline one (the payment page uses the same
-  fragment), or registers a $0 party at once. The processor returns to the same page with `?payment=` (or
+  registers a $0 party at once, and for an inline one first asks how the party pays (the shared
+  `WEB-INF/payMethodStep.xhtml`, once `CheckoutCommands.choosesFirst` finds the party would start; `docs/payments.md`,
+  "Choosing the method before the payment starts"). Its Continue starts the checkout for the picked method alone
+  (`PayMethods.startCheckout`, the 7-argument `start`) and mounts the shared `WEB-INF/payInlineStep.xhtml` in place
+  (the payment page uses the same fragments); "Change registration" on either step returns to the form with the
+  answers kept, cancelling a started payment, and step 2's "How you pay" and "Change" cancel it and return to the
+  choice. The processor returns to the same page with `?payment=` (or
   `&cancelled=true`); `initPage` completes or cancels and shows the shared result panel (`WEB-INF/payResult.xhtml`,
   the payment page's; `docs/payments.md`, "After a payment attempt"): its receipt, timeline and actions, with the
   registered rows (name, type, price, status, ticket per person) for a recorded payment, and "nobody is registered

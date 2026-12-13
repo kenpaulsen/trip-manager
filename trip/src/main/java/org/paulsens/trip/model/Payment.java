@@ -125,6 +125,16 @@ public final class Payment implements Serializable {
     @JsonDeserialize(using = MethodsDeserializer.class)
     private List<String> allowedMethodTypes;
     /**
+     * The one method the payer chose BEFORE the payment started (the web pages' step 1, docs/payments.md, "Choosing
+     * the method before the payment starts"), by its type; null for a payment started for every allowed method (the
+     * apps, an older caller). Stored rather than read off {@link #allowedMethodTypes}: a config that allows only the
+     * card gives an app payment the card's own list, which must not read as a card pick. Set through the setter,
+     * like {@link #checkout}; a build from before the field drops it on its next transition of the row, which leaves
+     * only the step-1 re-price guard off for a payment the payer already chose, during a deploy's overlap.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String startedForMethod;
+    /**
      * A store order waiting on this payment (docs/store.md): the exact order to write when it is recorded. Null
      * for every other payment; such a payment has an organization and NO trip. Set through the setter, like
      * {@link #checkout}; every transition puts the whole item, so it rides along. A build from before the field

@@ -1684,9 +1684,11 @@ public class PaymentCommandsTest {
         final Person payer = savedPerson();
         final Captured affirm = capture(payer, "pi_a1", "affirm", 2160L, "affirm");
         assertEquals(affirm.outcome().getStatus(), "recorded", "ceil(2030 / 0.94) = 2160");
-        final String held = heldCapture(payer, "pi_a2", "klarna", 2160L, "affirm");
+        assertEquals(capture(payer, "pi_a2", "klarna", 2160L, "affirm").outcome().getStatus(), "recorded",
+                "Klarna's total paid by Affirm at a fee no higher than Klarna's (the owner, 2026-12-13)");
+        final String held = heldCapture(payer, "pi_a3", null, 2124L, "affirm");
         assertTrue(DAO.getInstance().getPayment(held).orElseThrow().getHeldReason()
-                .startsWith("paid with affirm at the total priced for klarna"));
+                .startsWith("paid with affirm at the total priced for card"), "the card estimate it costs more than");
     }
 
     /**
@@ -1762,21 +1764,18 @@ public class PaymentCommandsTest {
     }
 
     /**
-     * Klarna's price guarded at capture, both ways (S7): a card or a bank debit that pays a Klarna-priced total is
-     * held (the payer overpaid), and Klarna paying the card estimate is held (the organization would absorb Klarna's
-     * higher fee). The payer reads why in words that fit both.
+     * Klarna's price guarded at capture by the fee (S7; the owner, 2026-12-13: "don't hold if the fee is the same or
+     * lower than expected"): a card or a bank debit that pays a Klarna-priced total costs less than Klarna and is
+     * recorded (the payer paid a little more), while Klarna paying the card estimate or the bank total is held (the
+     * organization would absorb Klarna's higher fee). The payer reads why in words that fit both.
      */
     @Test
-    public void klarnaAtAnotherMethodsPriceAndAnotherMethodAtKlarnasAreHeld() {
+    public void klarnaAtACheaperMethodsPriceIsHeldAndACheaperMethodAtKlarnasRecords() {
         final Person payer = savedPerson();
-        final String cardAtKlarna = heldCapture(payer, "pi_k1", "klarna", 2160L, "card");
-        assertEquals(DAO.getInstance().getPayment(cardAtKlarna).orElseThrow().getHeldReason(),
-                "paid with card at the total priced for klarna: $21.60 collected, $0.36 more than the $21.24 that "
-                        + "method is charged");
-        final String bankAtKlarna = heldCapture(payer, "pi_k2", "klarna", 2160L, "us_bank_account");
-        assertEquals(DAO.getInstance().getPayment(bankAtKlarna).orElseThrow().getHeldReason(),
-                "paid with us_bank_account at the total priced for klarna: $21.60 collected, $1.43 more than the "
-                        + "$20.17 that method is charged");
+        final int rows = txCmds.getTransactions(payer.getId()).size();
+        assertEquals(capture(payer, "pi_k1", "klarna", 2160L, "card").outcome().getStatus(), "recorded");
+        assertEquals(capture(payer, "pi_k2", "klarna", 2160L, "us_bank_account").outcome().getStatus(), "recorded");
+        assertEquals(txCmds.getTransactions(payer.getId()).size(), rows + 2, "both recorded");
         final String klarnaAtCard = heldCapture(payer, "pi_k3", null, 2124L, "klarna");
         assertEquals(DAO.getInstance().getPayment(klarnaAtCard).orElseThrow().getHeldReason(),
                 "paid with klarna at the total priced for card: $21.24 collected, $0.36 less than the $21.60 that "
@@ -1786,7 +1785,7 @@ public class PaymentCommandsTest {
                 "the bank price keeps its own words: another method paid the lower bank-debit total");
         assertTrue(DAO.getInstance().getPayment(klarnaAtBank.paymentId()).orElseThrow().getHeldReason()
                 .startsWith("paid with klarna at the total priced for us_bank_account"));
-        assertTrue(txCmds.getTransactions(payer.getId()).isEmpty(), "none of them recorded");
+        assertEquals(txCmds.getTransactions(payer.getId()).size(), rows + 2, "neither held one recorded");
     }
 
     /**
@@ -1817,7 +1816,8 @@ public class PaymentCommandsTest {
      * Klarna through Link (Stripe names such a charge only {@code link}, at Klarna's fee) is judged by the fee: at
      * the Klarna total with Klarna's fee it is recorded as "Klarna (via Link)"; at the card estimate with Klarna's fee
      * it is held (the organization would absorb Klarna's fee); a Link card at the card estimate is recorded; a Link
-     * card paying a Klarna total is held (the payer overpaid). A Link charge with no fee yet is not judged at all, at a
+     * card paying a Klarna total is recorded too, as Link (it costs less than Klarna: the owner, 2026-12-13). A Link
+     * charge with no fee yet is not judged at all, at a
      * Klarna total or a payer-pays card estimate: the capture answers pending and nothing moves until the fee is
      * posted. The fake inline config prices a card at 3.49% + $0.49, Klarna at 5.99% + $0.30.
      */
@@ -1837,7 +1837,11 @@ public class PaymentCommandsTest {
         final Captured card = capture(payer, "pi_l3", null, 2124L, "link", OptionalLong.of(123L));
         assertEquals(card.outcome().getStatus(), "recorded", "round(2124 x 3.49%) + 49 = 123");
         assertEquals(DAO.getInstance().getPayment(card.paymentId()).orElseThrow().getPaidBy().type(), "link");
-        heldCapture(payer, "pi_l4", "klarna", 2160L, "link", OptionalLong.of(124L));
+        // A card's fee through Link at a Klarna total costs less than Klarna: recorded (the owner, 2026-12-13), and
+        // named for what the processor said, not as Klarna.
+        final Captured cheaper = capture(payer, "pi_l4", "klarna", 2160L, "link", OptionalLong.of(124L));
+        assertEquals(cheaper.outcome().getStatus(), "recorded");
+        assertEquals(DAO.getInstance().getPayment(cheaper.paymentId()).orElseThrow().getPaidBy().type(), "link");
         // No fee posted yet: not judged, and nothing recorded or held; the payer is told it has not completed.
         final Captured early = capture(payer, "pi_l5", "klarna", 2160L, "link", OptionalLong.empty());
         assertEquals(early.outcome().getStatus(), "pending", "a Klarna-priced Link charge waits for its fee");

@@ -4,6 +4,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
+import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.PaymentProcessorConfig;
 import org.paulsens.trip.model.PaymentProcessorConfig.MethodSetting;
 import org.paulsens.trip.model.ProcessorType;
@@ -141,6 +142,40 @@ public enum PricedMethod {
     private static Stream<String> namesOf(final PricedMethod method) {
         return (method == CARD) ? Stream.concat(Stream.of(method.type), CARD_WALLETS.stream())
                 : Stream.of(method.type);
+    }
+
+    /**
+     * The names a payment STARTED FOR this method may be paid by (docs/payments.md, "Choosing the method before the
+     * payment starts"): its own (a card's with its wallets), plus Link on every method. Stripe cannot exclude Link
+     * from an intent, and Link delivers a card, a bank debit and a pay-later method alike, reporting each as
+     * {@code link}; the web form hides Link, and a Link capture that slips through is judged by its fee against
+     * this method's price ({@code CaptureMethods.linkReason}). Link itself is never chosen.
+     */
+    public List<String> pickedNames() {
+        return Stream.concat(namesOf(this), Stream.of(LINK.type)).distinct().toList();
+    }
+
+    /**
+     * The methods a payer chooses between BEFORE a payment starts (the web pages' step 1, docs/payments.md, "Choosing
+     * the method before the payment starts"), in its order: the bank debit first, then the card (with its wallets),
+     * then every other method {@code config} allows, in this list's order. Link is never one: it pays inside another
+     * method's form, and the web form hides it.
+     */
+    public static List<PricedMethod> choosable(final PaymentProcessorConfig config) {
+        return Stream.concat(Stream.of(BANK, CARD), Arrays.stream(values())
+                .filter(method -> method != BANK && method != CARD && method != LINK))
+                .filter(method -> method.allowedBy(config)).toList();
+    }
+
+    /**
+     * The method {@code payment} was started for ({@code Payment.startedForMethod}, set when the payer chose on step
+     * 1); null for a payment started for every allowed method (the apps, an older caller), or a stored type this
+     * list does not name exactly.
+     */
+    public static PricedMethod startedFor(final Payment payment) {
+        final String type = payment == null ? null : payment.getStartedForMethod();
+        final PricedMethod method = of(type);
+        return method != null && method.type.equals(type) ? method : null;
     }
 
     /** The allowed types with a price of their own: the methods a payer-pays total follows. */

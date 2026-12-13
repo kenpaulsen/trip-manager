@@ -2,6 +2,7 @@ package org.paulsens.trip.pay;
 
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
 import java.util.Set;
@@ -62,6 +63,8 @@ public final class FakeProcessor implements PaymentProcessor {
         }
     }
 
+    /** What separates the order ref from the offered types in an inline client secret, as in Stripe's. */
+    static final String SECRET_MARK = "_secret_";
     /** Stripe's name for a US bank debit: the one method the fake's bank pricing is for. */
     private static final String BANK = "us_bank_account";
     /** The fake's stand-in for Stripe's hosted verification page (the token is appended). */
@@ -95,13 +98,26 @@ public final class FakeProcessor implements PaymentProcessor {
         ORDERS.put(orderRef, new Order(payment.getTotalChargedCents(), payment.getPaymentId()));
         if (inline) {
             // The order ref doubles as the "client secret"; null script = the page's own fake Stripe.js.
-            return CreatedOrder.inline(orderRef, "pk_fake", orderRef, null);
+            return CreatedOrder.inline(orderRef, "pk_fake", clientSecretOf(orderRef, payment), null);
         }
         // The fake checkout page carries the real return/cancel URLs through as query params.
         final String url = "/trip/fakeCheckout.jsf?token=" + orderRef
                 + "&return=" + java.net.URLEncoder.encode(returnUrl, java.nio.charset.StandardCharsets.UTF_8)
                 + "&cancel=" + java.net.URLEncoder.encode(cancelUrl, java.nio.charset.StandardCharsets.UTF_8);
         return CreatedOrder.redirect(orderRef, url);
+    }
+
+    /**
+     * The inline fake's client secret: its order ref, and for a payment started for ONE method (the web pages' step
+     * 1, docs/payments.md, "Choosing the method before the payment starts") {@code _secret_} and the types its
+     * intent offers, comma-joined, as Stripe's secret is the intent's id and more. It is how fakeStripe.js learns
+     * what Stripe learns from the intent, and draws only those methods. Any other payment's secret is its order ref
+     * alone, and the fake form offers everything it always did.
+     */
+    static String clientSecretOf(final String orderRef, final Payment payment) {
+        final List<String> offered = payment.getAllowedMethodTypes();
+        return PricedMethod.startedFor(payment) == null ? orderRef
+                : orderRef + SECRET_MARK + String.join(",", offered);
     }
 
     @Override
