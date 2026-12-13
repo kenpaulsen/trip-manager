@@ -245,7 +245,6 @@ public class CheckoutCommandsTest {
         assertEquals(found.kind(), PaymentLookup.QueryKind.LEDGER_ROW);
         assertEquals(found.card().header().paymentId(), paymentId);
         assertEquals(found.card().header().foundBy(), "Found by one of its ledger rows");
-        assertEquals(found.card().header().mode(), "offline");
         assertEquals(found.card().header().modeKey(), "labels.enum.ProcessorType.OFFLINE");
         assertEquals(found.card().header().modeSeverity(), "", "real money: the quiet tag");
         assertTrue(found.card().ledger().lines().stream().anyMatch(line -> line.url().contains("&txId=" + billRow)),

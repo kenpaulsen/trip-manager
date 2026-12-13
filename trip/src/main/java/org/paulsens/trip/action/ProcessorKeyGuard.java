@@ -99,7 +99,8 @@ final class ProcessorKeyGuard {
      * may be the other set's, and the right account's key cannot see its intent either. Stamped payments are asked
      * first, at most {@link #PROBES} in all. When every probe was answered and one was missing, the refusal says the
      * key cannot see the payments rather than "try again": a retry asks the same intents and gets the same answers.
-     * One unanswered probe keeps "try again", since a retry may read that intent.
+     * One unanswered probe keeps "try again", since a retry may read that intent; its reason still says a probe was
+     * missing when one was, as "no answer" would blame Stripe for an answer it gave.
      */
     private String intentsDecide(final PaymentProcessorConfig config, final KeySet set, final String key,
             final List<Payment> through, final ProcessorPing.AccountRead read) {
@@ -122,8 +123,15 @@ final class ProcessorKeyGuard {
         if (unseen && !unanswered) {
             return Text.get("feedback.processorSetup.intentsUnseen", through.size());
         }
-        return Text.get("feedback.processorSetup.accountUnconfirmed", through.size(),
-                read.problem() == null ? Text.get("feedback.processorSetup.noAnswer") : read.problem());
+        return Text.get("feedback.processorSetup.accountUnconfirmed", through.size(), reasonOf(read, unseen));
+    }
+
+    /** Why the account went unconfirmed: the account read's problem, else what the intent probes answered. */
+    private static String reasonOf(final ProcessorPing.AccountRead read, final boolean unseen) {
+        if (read.problem() != null) {
+            return read.problem();
+        }
+        return Text.get(unseen ? "feedback.processorSetup.intentsMissing" : "feedback.processorSetup.noAnswer");
     }
 
     /** The payments whose intents are asked: stamped ones (certain of their set) first, at most {@link #PROBES}. */

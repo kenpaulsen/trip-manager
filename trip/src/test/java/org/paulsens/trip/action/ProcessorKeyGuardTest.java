@@ -29,6 +29,7 @@ import org.testng.annotations.Test;
 import static org.paulsens.trip.action.TenancyFixtures.orgWithAdmin;
 import static org.paulsens.trip.util.TestPeople.savedPerson;
 import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertTrue;
 
@@ -244,11 +245,13 @@ public class ProcessorKeyGuardTest {
         payment(config, p -> p.setTestKeys(true));
         final String refusal = guard.check(config, testKey("sk_test_c"));
         assertTrue(refusal.contains("could not confirm") && refusal.contains("did not answer"), refusal);
+        assertFalse(refusal.contains("cannot see some"), "no intent came back missing");
     }
 
     /**
      * One intent Stripe did not answer keeps "try again": a retry may read it. Here an unstamped test-mode payment's
-     * intent is missing for the live key, and Stripe fails on the other payment's.
+     * intent is missing for the live key, and Stripe fails on the other payment's. The reason says the key cannot see
+     * a payment, not that Stripe did not answer: it did, for one.
      */
     @Test
     public void anUnansweredIntentKeepsTryAgain() throws IOException {
@@ -257,6 +260,9 @@ public class ProcessorKeyGuardTest {
         payment(config, p -> unstampedRecorded(p, "pi_unanswered"));
         final String refusal = guard.check(config, liveKey("sk_live_a2"));
         assertTrue(refusal.contains("could not confirm") && refusal.contains("Try again"), refusal);
+        assertTrue(refusal.endsWith("Reason: The new secret key cannot see some of these payments at Stripe."),
+                refusal);
+        assertFalse(refusal.contains("did not answer"), refusal);
     }
 
     /** At most PROBES intents are read for one key, stamped payments first. */

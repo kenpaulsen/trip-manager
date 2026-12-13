@@ -254,8 +254,8 @@ public class PaymentLookupTest {
         final PaymentLookup.Card card = lookupAs(siteAdmin()).resolve(recorded.getPaymentId()).card();
         assertEquals(card.header().chipKey(), "pay.result.chip.received");
         assertEquals(card.header().chipSeverity(), "success");
-        assertEquals(card.header().mode(), "testKeys", "CFPW's processor is in Sandbox: the test keys");
-        assertEquals(card.header().modeKey(), "pay.processors.step.testKeys");
+        assertEquals(card.header().modeKey(), "pay.processors.step.testKeys",
+                "CFPW's processor is in Sandbox: the test keys");
         assertEquals(card.header().modeSeverity(), "info");
         assertFalse(card.header().openHere(), "a recorded payment has nothing to finish");
         assertTrue(card.who().payerName().startsWith(payer.getPreferredName()), card.who().payerName());
@@ -267,7 +267,7 @@ public class PaymentLookupTest {
         assertEquals(card.money().credit(), "$25.00");
         assertEquals(card.money().feesBy(), "The payer covered the fee");
         assertNull(card.money().refunded());
-        assertEquals(card.refs().processorType(), "FAKE");
+        assertEquals(card.refs().processorType(), ProcessorType.FAKE);
         assertNull(card.refs().stripeUrl(), "only a Stripe payment links to Stripe");
         assertEquals(card.ledger().count(), recorded.getTxIds().size());
         assertEquals(card.ledger().summary(), recorded.getTxIds().size() == 1 ? "1 line"
@@ -301,7 +301,6 @@ public class PaymentLookupTest {
     @Test
     public void aDryRunSaysNothingWasRecorded() {
         final PaymentLookup.Card card = lookupAs(siteAdmin()).resolve(dryRun.getOrderRef()).card();
-        assertEquals(card.header().mode(), "dryRun");
         assertEquals(card.header().modeKey(), "common.dryRun");
         assertEquals(card.header().modeSeverity(), "info");
         assertEquals(card.header().chipKey(), "common.dryRun");
@@ -355,7 +354,6 @@ public class PaymentLookupTest {
         assertEquals(lookup.resolve(recorded.getOrderRef()).card().refs().orderRefKey(),
                 "pay.lookup.processorReference", "the fake's reference");
         final PaymentLookup.Header live = lookup.resolve(stripe.getOrderRef()).card().header();
-        assertEquals(live.mode(), "live");
         assertEquals(live.modeKey(), "pay.processors.step.liveKeys");
         assertEquals(live.modeSeverity(), "", "real money: the quiet tag");
     }
@@ -489,6 +487,60 @@ public class PaymentLookupTest {
         final Caller self = caller(payer.getId(), false,
                 grants(Map.of(PrivilegeCommands.TRIP_FIN_ADMIN, FakeData.FAKE_TRIP_ID)));
         assertNotNull(twoTripCard(self, twoTrips.getPaymentId()).ledger().lines().get(0).url());
+    }
+
+    /**
+     * Every credit on the second trip, looked up by the finance admin of the payment's own trip only, whom that trip
+     * still admits: no credit or row of the other trip shows, and the ledger says the lines are on trips they do not
+     * manage, never "nothing recorded yet" (which could lead them to record the payment again by hand). Before it is
+     * recorded too: its credits being elsewhere is not "missing".
+     */
+    @Test
+    public void aPaymentWhollyOnAnotherTripSaysSoToItsOwnTripsFinanceAdmin() throws IOException {
+        final Person elsewhere = TestPeople.savedPerson("lookupelse");
+        final Payment open = row(ProcessorType.STRIPE, "pi_" + TestPeople.unique(), Payment.Status.CREATED);
+        open.setAllocations(List.of(new Payment.Allocation(elsewhere.getId(), 300L, FakeData.FAKE2_TRIP_ID)));
+        open.setTotalChargedCents(300L);
+        stored(open);
+        assertLinesElsewhere(open);
+        final Payment payment = row(ProcessorType.STRIPE, "pi_" + TestPeople.unique(), Payment.Status.RECORDED);
+        payment.setAllocations(List.of(new Payment.Allocation(elsewhere.getId(), 300L, FakeData.FAKE2_TRIP_ID)));
+        payment.setTotalChargedCents(300L);
+        payment.setCaptureId(payment.getOrderRef());
+        payment.setTxIds(new PaymentRecorder().record(payment, "CFPW", "Stripe").txIds());
+        stored(payment);
+        assertEquals(ledgerPeople(lookupAs(siteAdmin()).resolve(payment.getPaymentId()).card()),
+                List.of(nameOf(elsewhere)), "the second trip's row was written, and a site admin sees it");
+        assertLinesElsewhere(payment);
+    }
+
+    /**
+     * A two-trip payment not recorded yet: the first trip's finance admin, shown their own credit, reads "nothing
+     * recorded yet", which is true of their trip too; the other trip's credit being hidden does not change it.
+     */
+    @Test
+    public void anUnrecordedPaymentWithACreditHereIsStillNotYetRecorded() throws IOException {
+        final Payment open = row(ProcessorType.STRIPE, "pi_" + TestPeople.unique(), Payment.Status.CREATED);
+        open.setAllocations(List.of(new Payment.Allocation(payer.getId(), 101L),
+                new Payment.Allocation(onSecondTrip.getId(), 202L, FakeData.FAKE2_TRIP_ID)));
+        open.setTotalChargedCents(303L);
+        stored(open);
+        final PaymentLookup.Card card = lookupAs(financeAdminOf(FakeData.FAKE_TRIP_ID))
+                .resolve(open.getPaymentId()).card();
+        assertEquals(names(card), List.of(nameOf(payer)));
+        assertEquals(card.ledger().sub(), "Not yet");
+        assertTrue(card.ledger().emptyText().startsWith("Nothing recorded yet"), card.ledger().emptyText());
+    }
+
+    private void assertLinesElsewhere(final Payment payment) {
+        final PaymentLookup.Card card = lookupAs(financeAdminOf(FakeData.FAKE_TRIP_ID))
+                .resolve(payment.getPaymentId()).card();
+        assertNotNull(card, "the payment's own trip admits its finance admin");
+        assertTrue(card.who().credits().isEmpty(), card.who().credits().toString());
+        assertTrue(card.ledger().lines().isEmpty(), card.ledger().lines().toString());
+        assertEquals(card.ledger().summary(), "No lines");
+        assertEquals(card.ledger().sub(), "This payment's lines are on trips you do not manage.");
+        assertEquals(card.ledger().emptyText(), "This payment's lines are on trips you do not manage.");
     }
 
     /** The payment as {@code caller} finds it by {@code query}: the header and the money stay the whole charge. */

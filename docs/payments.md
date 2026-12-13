@@ -808,8 +808,12 @@ stored, so it gets the hint to paste the Payment ID instead.
   may pay several trips, `Payment.Allocation.tripId`); a store order's payment (no trip) needs one of the first two.
   A `tripFinAdmin` who is neither a site admin nor the organization's `paymentsAdmin` is shown only the credits and
   the ledger rows on trips where they hold `tripFinAdmin`: another trip's are left out entirely, not masked and not
-  counted (the Ledger tab's count is theirs). The header, the money and the references stay the payment's own. Like
-  every money read, only payments of organizations the request's site reaches ("Money is site-scoped on read").
+  counted (the Ledger tab's count is theirs). When that leaves their Ledger tab empty while every credit, or a row it
+  really wrote, is on another trip, the tab and the "On our ledger" tile say the lines are on trips they do not
+  manage, never "nothing recorded yet": the payment's own trip admits its finance admin even when every credit is
+  elsewhere, and that admin must not record it again by hand. The header, the money and the references stay the
+  payment's own. Like every money read, only payments of organizations the request's site reaches ("Money is
+  site-scoped on read").
   Access is checked before a match is chosen, and a payment out of reach answers EXACTLY like none, in the page and
   in the audit trail: the lookup never confirms that a payment exists. The page gate admits a site admin and anyone
   holding `paymentsAdmin` somewhere or `tripFinAdmin` on one of the site's 500 most recent trips (there is no index
