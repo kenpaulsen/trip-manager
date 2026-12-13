@@ -61,10 +61,11 @@ public final class StripeProcessor implements PaymentProcessor {
     /**
      * The events an organization's webhook endpoint must send: what {@code api/StripeWebhookResource} acts on and the
      * setup guide ({@code admin/help/stripe.xhtml}, Step 4) tells the admin to pick. {@code charge.refund.updated}
-     * is handled when it comes but is not asked for.
+     * is handled when it comes but is not asked for. {@code charge.updated} is: with asynchronous capture it is the
+     * only word that the fee has been posted after the charge succeeded, and without it most payments keep no fee.
      */
     static final List<String> WEBHOOK_EVENTS = List.of("payment_intent.succeeded", "payment_intent.processing",
-            "payment_intent.payment_failed", "payment_intent.canceled", "charge.refunded");
+            "payment_intent.payment_failed", "payment_intent.canceled", "charge.refunded", "charge.updated");
 
     static {
         // Identifies the integration in Stripe's logs. Global by design and credential-free.
@@ -525,7 +526,7 @@ public final class StripeProcessor implements PaymentProcessor {
     }
 
     private static OptionalLong feeOf(final PaymentIntent intent) {
-        final Charge charge = intent.getLatestChargeObject();
+        final Charge charge = (intent == null) ? null : intent.getLatestChargeObject();
         final BalanceTransaction balance = (charge == null) ? null : charge.getBalanceTransactionObject();
         return (balance == null || balance.getFee() == null) ? OptionalLong.empty()
                 : OptionalLong.of(balance.getFee());
@@ -617,6 +618,28 @@ public final class StripeProcessor implements PaymentProcessor {
             return OptionalLong.of(charge.getAmountRefunded());
         } catch (final StripeException ex) {
             log.warn("Stripe refund read for {} failed: {}", orderRef, ex.getMessage());
+            return OptionalLong.empty();
+        }
+    }
+
+    /**
+     * Stripe's fee on the intent's latest charge, from its balance transaction, re-read with this organization's key
+     * (never taken from a {@code charge.updated} event). Read through the INTENT, our {@code orderRef}, rather than the
+     * event's charge id, so the fee read is always the charge of the intent the payment row names. Empty when the
+     * balance transaction is not posted yet, the intent has no charge, or Stripe could not be read.
+     */
+    @Override
+    public OptionalLong feeCents(final String orderRef) {
+        if (orderRef == null || orderRef.isBlank()) {
+            return OptionalLong.empty();
+        }
+        final PaymentIntentRetrieveParams params = PaymentIntentRetrieveParams.builder()
+                .addExpand("latest_charge.balance_transaction")
+                .build();
+        try {
+            return feeOf(PaymentIntent.retrieve(orderRef, params, options(secretKey, baseUrl, null)));
+        } catch (final StripeException ex) {
+            log.warn("Stripe fee read for {} failed: {}", orderRef, ex.getMessage());
             return OptionalLong.empty();
         }
     }

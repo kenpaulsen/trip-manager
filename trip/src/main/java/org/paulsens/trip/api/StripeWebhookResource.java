@@ -41,17 +41,17 @@ import org.paulsens.trip.security.ProcessorSecrets;
  * from the body before the signature passes.
  *
  * <p>What the event is allowed to do: name a payment (a {@code payment_intent.*} event by its object, a
- * {@code charge.refunded} by the charge's intent). Amounts and outcomes are never taken from the event;
- * the trusted {@code PaymentCommands.*FromWebhook} paths re-read the PaymentIntent from Stripe with the
- * organization's own key, so a forged or stale event can at worst trigger a verification read. The fields
- * are read from the event's RAW JSON rather than the SDK's typed object: {@code getObject()} is empty
+ * {@code charge.refunded} or {@code charge.updated} by the charge's intent). Amounts, fees and outcomes are never
+ * taken from the event; the trusted {@code PaymentCommands.*FromWebhook} paths re-read the PaymentIntent from
+ * Stripe with the organization's own key, so a forged or stale event can at worst trigger a verification read.
+ * The fields are read from the event's RAW JSON rather than the SDK's typed object: {@code getObject()} is empty
  * whenever the endpoint's API version differs from the SDK's pinned one, a classic silent failure.
  *
  * <p>Answers: 400 for a bad or missing signature (Stripe will retry, which is right: a misconfigured secret
  * gets noticed in the dashboard); 413 for an oversize body; 200 for events that are not ours, do not match
  * the stored row, or are already handled (retrying cannot fix those, and the state machine makes
- * re-delivery a no-op); 503 ONLY when a succeeded event could not be completed because Stripe itself was
- * unreachable, so that Stripe retries the delivery.
+ * re-delivery a no-op); 503 ONLY when a succeeded, refund or fee event could not be finished because Stripe itself
+ * was unreachable (or the row moved under it too often), so that Stripe retries the delivery.
  */
 @Slf4j
 @Path("webhooks/stripe")
@@ -66,6 +66,11 @@ public class StripeWebhookResource extends BaseResource {
     static final String REFUNDED = "charge.refunded";
     /** A refund that changed after creation (failed, canceled): re-read the truth exactly like a refund. */
     static final String REFUND_UPDATED = "charge.refund.updated";
+    /**
+     * A charge that changed; the one this handles is its balance transaction arriving, which with asynchronous
+     * capture is how Stripe says the FEE is posted, often after {@code payment_intent.succeeded}.
+     */
+    static final String CHARGE_UPDATED = "charge.updated";
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -96,7 +101,8 @@ public class StripeWebhookResource extends BaseResource {
         }
         final Event event = verified.event();
         final String type = event.getType() == null ? "" : event.getType();
-        final boolean chargeEvent = REFUNDED.equals(type) || REFUND_UPDATED.equals(type);
+        final boolean chargeEvent = REFUNDED.equals(type) || REFUND_UPDATED.equals(type)
+                || CHARGE_UPDATED.equals(type);
         if (!type.startsWith("payment_intent.") && !chargeEvent) {
             return ignored(event, "not a payment_intent event");
         }
@@ -148,8 +154,7 @@ public class StripeWebhookResource extends BaseResource {
                     // or a stale read): tell Stripe to deliver again rather than dropping the event.
                     log.warn("Stripe webhook {}: succeeded event but verification answered pending; asking "
                             + "for a retry", event.getId());
-                    return Response.status(503).type(MediaType.APPLICATION_JSON)
-                            .entity(Map.of("status", "pending", "retry", true)).build();
+                    return redeliver();
                 }
                 return ok(Map.of("status", outcome.getStatus()));
             }
@@ -185,15 +190,46 @@ public class StripeWebhookResource extends BaseResource {
                 if ("pending".equals(outcome.getStatus())) {
                     log.warn("Stripe webhook {}: refund event but the refund read answered pending; asking "
                             + "for a retry", event.getId());
-                    return Response.status(503).type(MediaType.APPLICATION_JSON)
-                            .entity(Map.of("status", "pending", "retry", true)).build();
+                    return redeliver();
                 }
                 return ok(Map.of("status", outcome.getStatus()));
+            }
+            case CHARGE_UPDATED -> {
+                return feePosted(commands, payment, intent, event);
             }
             default -> {
                 return ignored(event, "unhandled type " + type);
             }
         }
+    }
+
+    /**
+     * A {@code charge.updated}: once the charge carries its balance transaction, the fee is posted, and a payment
+     * that stored none gets it ({@code PaymentCommands.feeFromWebhook}, which re-reads the fee from Stripe). Before
+     * that (a charge updated for another reason, its description, its receipt) there is no fee yet, and nothing to do.
+     * The charge's own status and method only say whether this may be the Link capture waiting on its fee
+     * ({@code CaptureMethods.awaitsLinkFee}), which then completes through the normal door, re-reading everything.
+     */
+    private Response feePosted(final PaymentCommands commands, final Payment payment, final JsonNode charge,
+            final Event event) {
+        final JsonNode balance = charge.path("balance_transaction");
+        if (balance.isMissingNode() || balance.isNull()) {
+            return ignored(event, "the charge has no balance transaction yet");
+        }
+        final String status = commands.feeFromWebhook(payment.getPaymentId(),
+                "succeeded".equals(charge.path("status").asText(null)),
+                "link".equals(charge.path("payment_method_details").path("type").asText(null)));
+        if ("pending".equals(status)) {
+            log.warn("Stripe webhook {}: the fee could not be read or stored yet; asking for a retry", event.getId());
+            return redeliver();
+        }
+        return ok(Map.of("status", status));
+    }
+
+    /** The one non-2xx answer for a verified event: Stripe redelivers it later, which is the point. */
+    private static Response redeliver() {
+        return Response.status(503).type(MediaType.APPLICATION_JSON)
+                .entity(Map.of("status", "pending", "retry", true)).build();
     }
 
     /**

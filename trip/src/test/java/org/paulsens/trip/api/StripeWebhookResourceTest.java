@@ -10,6 +10,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
+import java.util.concurrent.ConcurrentHashMap;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import org.paulsens.trip.action.AuditCommands;
@@ -22,6 +23,7 @@ import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
+import org.paulsens.trip.dynamo.PaymentDAO;
 import org.paulsens.trip.model.FeesPaidBy;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Payment;
@@ -52,6 +54,8 @@ public class StripeWebhookResourceTest extends ResourceTestSupport {
     private PaymentProcessor stripe;
     private PaymentMailer mailer;
     private PaymentProcessorConfig config;
+    /** How many times {@link #refundBetweenReadAndWrite} has rewritten each payment's row. */
+    private final Map<String, Integer> rewrites = new ConcurrentHashMap<>();
 
     @BeforeClass
     public void seed() {
@@ -280,6 +284,25 @@ public class StripeWebhookResourceTest extends ResourceTestSupport {
         Assert.assertEquals(entity(post(configId(), sign(body, LIVE_SECRET), body)).get("status"), "unchanged");
     }
 
+    /**
+     * A start refused because the intent would not present the picked method cancels that intent at Stripe once our
+     * row is FAILED (holding the intent, so the event matches it): the cancel event is answered 200 and changes
+     * nothing, never a redelivery loop or a mismatch on the trail.
+     */
+    @Test
+    public void theCancelOfAnIntentWhoseStartWasRefusedChangesNothing() throws IOException {
+        final Payment payment = created("pi_refused", false);
+        payment.setStatus(Payment.Status.FAILED);
+        DAO.getInstance().transitionPayment(payment, Payment.Status.CREATED);
+        final String body = event(StripeWebhookResource.CANCELED,
+                intent("pi_refused", "canceled", payment.getPaymentId(), null, null), true);
+        final Response response = post(configId(), sign(body, LIVE_SECRET), body);
+        Assert.assertEquals(response.getStatus(), 200);
+        Assert.assertEquals(entity(response).get("status"), "unchanged");
+        Assert.assertEquals(DAO.getInstance().getPayment(payment.getPaymentId()).orElseThrow().getStatus(),
+                Payment.Status.FAILED);
+    }
+
     @Test
     public void aSandboxPaymentIsFinishedByTheTestEndpointsSecret() throws IOException {
         final Payment payment = created("pi_sb", true);
@@ -407,6 +430,202 @@ public class StripeWebhookResourceTest extends ResourceTestSupport {
         Mockito.verify(stripe, Mockito.never()).refundedCents("pi_open_refund");
     }
 
+    // ------------------------------------------------------------------ the fee, posted after the charge
+
+    /**
+     * With asynchronous capture Stripe posts the fee after the charge succeeded and says so with
+     * {@code charge.updated}: a recorded payment that stored no fee gets the fee re-read from Stripe (never the
+     * event's), and nothing else moves. A redelivery, or a fee already there, reads nothing.
+     */
+    @Test
+    public void aChargeUpdatedFillsAMissingFeeAndChangesNothingElse() throws IOException {
+        final Payment payment = recorded("pi_fee");
+        Assert.assertNull(payment.getActualFeeCents(), "the capture stored no fee");
+        Mockito.when(stripe.feeCents("pi_fee")).thenReturn(OptionalLong.of(175L));
+        final String body = event(StripeWebhookResource.CHARGE_UPDATED,
+                feeCharge("ch_fee", "pi_fee", payment.getPaymentId(), "succeeded", "card", "\"txn_1\""), true);
+        Assert.assertEquals(entity(post(configId(), sign(body, LIVE_SECRET), body)).get("status"), "fee");
+        final Payment stored = DAO.getInstance().getPayment(payment.getPaymentId()).orElseThrow();
+        Assert.assertEquals(stored.getActualFeeCents(), Long.valueOf(175L));
+        Assert.assertEquals(stored.getStatus(), Payment.Status.RECORDED, "the status stays");
+        Assert.assertEquals(stored.getTxIds(), payment.getTxIds(), "the ledger stays");
+        Assert.assertEquals(stored.getCapturedGrossCents(), payment.getCapturedGrossCents());
+        Assert.assertEquals(stored.getPaidBy(), payment.getPaidBy(), "what paid stays");
+
+        // A redelivery, and a later fee change at Stripe: the stored fee is left as it is, and Stripe not asked.
+        Mockito.when(stripe.feeCents("pi_fee")).thenReturn(OptionalLong.of(999L));
+        Assert.assertEquals(entity(post(configId(), sign(body, LIVE_SECRET), body)).get("status"), "unchanged");
+        Assert.assertEquals(DAO.getInstance().getPayment(payment.getPaymentId()).orElseThrow().getActualFeeCents(),
+                Long.valueOf(175L));
+        Mockito.verify(stripe, Mockito.times(1)).feeCents("pi_fee");
+        Mockito.verify(stripe, Mockito.never()).capture(ArgumentMatchers.anyString());
+    }
+
+    /** A held payment gets its fee too, and stays held: only an administrator's Finish releases it. */
+    @Test
+    public void aHeldPaymentGetsItsFeeAndStaysHeld() throws IOException {
+        final Payment payment = created("pi_held_fee", false);
+        payment.setCaptureId("pi_held_fee");
+        payment.setCapturedGrossCents(payment.getTotalChargedCents() - 1L);
+        payment.setHeldReason("the processor captured less");
+        payment.setStatus(Payment.Status.CAPTURED);
+        DAO.getInstance().transitionPayment(payment, Payment.Status.CREATED);
+        Mockito.when(stripe.feeCents("pi_held_fee")).thenReturn(OptionalLong.of(174L));
+        final String body = event(StripeWebhookResource.CHARGE_UPDATED,
+                feeCharge("ch_h", "pi_held_fee", payment.getPaymentId(), "succeeded", "card", "\"txn_2\""), true);
+        Assert.assertEquals(entity(post(configId(), sign(body, LIVE_SECRET), body)).get("status"), "fee");
+        final Payment stored = DAO.getInstance().getPayment(payment.getPaymentId()).orElseThrow();
+        Assert.assertEquals(stored.getActualFeeCents(), Long.valueOf(174L));
+        Assert.assertEquals(stored.getStatus(), Payment.Status.CAPTURED);
+        Assert.assertEquals(stored.getHeldReason(), "the processor captured less");
+    }
+
+    /**
+     * A charge updated before its fee is posted, a payment we do not know, and a payment still open whose charge is
+     * not a Link charge (a bank debit settling) are answered 200 and read nothing; a fee Stripe cannot be asked for
+     * yet is redelivered.
+     */
+    @Test
+    public void aChargeUpdatedWithNoFeeOrNoPaymentOfOursDoesNothing() throws IOException {
+        final Payment payment = recorded("pi_nofee");
+        final String unposted = event(StripeWebhookResource.CHARGE_UPDATED,
+                feeCharge("ch_n", "pi_nofee", payment.getPaymentId(), "succeeded", "card", "null"), true);
+        Assert.assertTrue(((String) entity(post(configId(), sign(unposted, LIVE_SECRET), unposted)).get("ignored"))
+                .contains("no balance transaction"));
+
+        final String stranger = event(StripeWebhookResource.CHARGE_UPDATED,
+                feeCharge("ch_s", "pi_nobody", null, "succeeded", "card", "\"txn_3\""), true);
+        Assert.assertTrue(((String) entity(post(configId(), sign(stranger, LIVE_SECRET), stranger)).get("ignored"))
+                .contains("no payment matches"));
+
+        final Payment settling = created("pi_settling_fee", false);
+        final String bank = event(StripeWebhookResource.CHARGE_UPDATED, feeCharge("ch_b", "pi_settling_fee",
+                settling.getPaymentId(), "pending", "us_bank_account", "\"txn_4\""), true);
+        Assert.assertEquals(entity(post(configId(), sign(bank, LIVE_SECRET), bank)).get("status"), "unchanged",
+                "a 200, never a redelivery loop while a debit settles");
+        Assert.assertEquals(DAO.getInstance().getPayment(settling.getPaymentId()).orElseThrow().getStatus(),
+                Payment.Status.CREATED);
+        Mockito.verifyNoInteractions(stripe);
+
+        Mockito.when(stripe.feeCents("pi_nofee")).thenReturn(OptionalLong.empty());
+        final String posted = event(StripeWebhookResource.CHARGE_UPDATED,
+                feeCharge("ch_n", "pi_nofee", payment.getPaymentId(), "succeeded", "card", "\"txn_5\""), true);
+        Assert.assertEquals(post(configId(), sign(posted, LIVE_SECRET), posted).getStatus(), 503,
+                "the fee is posted but Stripe could not be read: ask again");
+        Assert.assertNull(DAO.getInstance().getPayment(payment.getPaymentId()).orElseThrow().getActualFeeCents());
+    }
+
+    /**
+     * A fee posted while its payment is still being captured or recorded is redelivered, never stored: the record
+     * puts the whole row from the copy the capture holds, so a fee written in that moment would be erased. A CAPTURED
+     * payment that is not held, and a CREATED one whose card charge already succeeded, answer 503 and read nothing;
+     * the redelivery finds the row RECORDED.
+     */
+    @Test
+    public void aFeePostedWhileThePaymentIsBeingRecordedIsRedelivered() throws IOException {
+        final Payment recording = created("pi_recording", false);
+        recording.setCaptureId("pi_recording");
+        recording.setCapturedGrossCents(recording.getTotalChargedCents());
+        recording.setStatus(Payment.Status.CAPTURED);
+        DAO.getInstance().transitionPayment(recording, Payment.Status.CREATED);
+        final String mid = event(StripeWebhookResource.CHARGE_UPDATED, feeCharge("ch_m", "pi_recording",
+                recording.getPaymentId(), "succeeded", "card", "\"txn_10\""), true);
+        Assert.assertEquals(post(configId(), sign(mid, LIVE_SECRET), mid).getStatus(), 503);
+
+        final Payment capturing = created("pi_capturing", false);
+        final String early = event(StripeWebhookResource.CHARGE_UPDATED, feeCharge("ch_e", "pi_capturing",
+                capturing.getPaymentId(), "succeeded", "card", "\"txn_11\""), true);
+        Assert.assertEquals(post(configId(), sign(early, LIVE_SECRET), early).getStatus(), 503);
+        Mockito.verify(stripe, Mockito.never()).feeCents(ArgumentMatchers.anyString());
+        Assert.assertNull(DAO.getInstance().getPayment(recording.getPaymentId()).orElseThrow().getActualFeeCents());
+        Assert.assertEquals(DAO.getInstance().getPayment(capturing.getPaymentId()).orElseThrow().getStatus(),
+                Payment.Status.CREATED, "nothing moved");
+    }
+
+    /**
+     * The fee is written under the same optimistic lock as a refund: a delivery whose row was rewritten between its
+     * read and its write (a concurrent refund) reads again and stores the fee, keeping the other writer's change; one
+     * that loses every time gives up with a redelivery request; a fee read that throws is redelivered too, and stores
+     * nothing.
+     */
+    @Test
+    public void aFeeDeliveryThatLosesTheLockReadsAgainAndOneThatAlwaysLosesIsRedelivered() throws IOException {
+        final Payment once = recorded("pi_fee_race");
+        Mockito.when(stripe.feeCents("pi_fee_race")).thenAnswer(call -> refundBetweenReadAndWrite(
+                once.getPaymentId(), 1, 175L));
+        final String raced = event(StripeWebhookResource.CHARGE_UPDATED,
+                feeCharge("ch_r", "pi_fee_race", once.getPaymentId(), "succeeded", "card", "\"txn_7\""), true);
+        Assert.assertEquals(entity(post(configId(), sign(raced, LIVE_SECRET), raced)).get("status"), "fee");
+        final Payment stored = DAO.getInstance().getPayment(once.getPaymentId()).orElseThrow();
+        Assert.assertEquals(stored.getActualFeeCents(), Long.valueOf(175L));
+        Assert.assertEquals(stored.getRefundedCents(), 1L, "the concurrent writer's change survives");
+        Mockito.verify(stripe, Mockito.times(2)).feeCents("pi_fee_race");
+
+        final Payment always = recorded("pi_fee_lost");
+        Mockito.when(stripe.feeCents("pi_fee_lost")).thenAnswer(call -> refundBetweenReadAndWrite(
+                always.getPaymentId(), Integer.MAX_VALUE, 175L));
+        final String lost = event(StripeWebhookResource.CHARGE_UPDATED,
+                feeCharge("ch_l2", "pi_fee_lost", always.getPaymentId(), "succeeded", "card", "\"txn_8\""), true);
+        Assert.assertEquals(post(configId(), sign(lost, LIVE_SECRET), lost).getStatus(), 503);
+        Assert.assertNull(DAO.getInstance().getPayment(always.getPaymentId()).orElseThrow().getActualFeeCents());
+        Mockito.verify(stripe, Mockito.times(4)).feeCents("pi_fee_lost");
+
+        final Payment unreadable = recorded("pi_fee_throws");
+        Mockito.when(stripe.feeCents("pi_fee_throws")).thenThrow(new IllegalStateException("Stripe is down"));
+        final String thrown = event(StripeWebhookResource.CHARGE_UPDATED, feeCharge("ch_t", "pi_fee_throws",
+                unreadable.getPaymentId(), "succeeded", "card", "\"txn_9\""), true);
+        Assert.assertEquals(post(configId(), sign(thrown, LIVE_SECRET), thrown).getStatus(), 503);
+        Assert.assertNull(DAO.getInstance().getPayment(unreadable.getPaymentId()).orElseThrow().getActualFeeCents());
+    }
+
+    /**
+     * A fee read during which another writer refunds a cent, for the payment's first {@code times} reads: the row
+     * the delivery read is no longer the stored one when it writes. Answers {@code fee}.
+     */
+    private OptionalLong refundBetweenReadAndWrite(final String paymentId, final int times, final long fee)
+            throws IOException {
+        if (rewrites.merge(paymentId, 1, Integer::sum) <= times) {
+            final PaymentDAO.Stored stored = DAO.getInstance().getPaymentStored(paymentId).orElseThrow();
+            stored.payment().setRefundedCents(stored.payment().getRefundedCents() + 1L);
+            Assert.assertTrue(DAO.getInstance().replacePaymentIfUnchanged(stored.payment(), stored.content()));
+        }
+        return OptionalLong.of(fee);
+    }
+
+    /**
+     * A Link capture with no fee yet is not judged (a Link charge names nothing of what funded it, so its fee is what
+     * tells a card from Klarna): its {@code payment_intent.succeeded} answers 503 and the payment stays open. The
+     * {@code charge.updated} that brings the fee completes it through the normal door, which reads the capture again
+     * and now judges it, and records it.
+     */
+    @Test
+    public void aLinkPaymentWaitingOnItsFeeCompletesWhenTheFeeArrives() throws IOException {
+        final Payment payment = created("pi_link", false);
+        payment.setFeesPaidBy(FeesPaidBy.PAYER);
+        DAO.getInstance().transitionPayment(payment, Payment.Status.CREATED);
+        Mockito.when(stripe.capture("pi_link")).thenReturn(new PaymentProcessor.CaptureResult(
+                PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_link", payment.getTotalChargedCents(),
+                OptionalLong.empty(), "link"));
+        final String succeeded = succeeded(payment, "pi_link");
+        Assert.assertEquals(post(configId(), sign(succeeded, LIVE_SECRET), succeeded).getStatus(), 503,
+                "not judged without its fee");
+        Assert.assertEquals(DAO.getInstance().getPayment(payment.getPaymentId()).orElseThrow().getStatus(),
+                Payment.Status.CREATED);
+
+        // The card's own fee on $50.00 (2.9% + $0.30): Link funded by a card, at the card estimate.
+        Mockito.when(stripe.capture("pi_link")).thenReturn(new PaymentProcessor.CaptureResult(
+                PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_link", payment.getTotalChargedCents(),
+                OptionalLong.of(175L), "link"));
+        final String body = event(StripeWebhookResource.CHARGE_UPDATED,
+                feeCharge("ch_l", "pi_link", payment.getPaymentId(), "succeeded", "link", "\"txn_6\""), true);
+        Assert.assertEquals(entity(post(configId(), sign(body, LIVE_SECRET), body)).get("status"), "recorded");
+        final Payment stored = DAO.getInstance().getPayment(payment.getPaymentId()).orElseThrow();
+        Assert.assertEquals(stored.getStatus(), Payment.Status.RECORDED);
+        Assert.assertEquals(stored.getActualFeeCents(), Long.valueOf(175L));
+        Assert.assertNull(stored.getHeldReason());
+        Mockito.verify(stripe, Mockito.never()).feeCents(ArgumentMatchers.anyString());
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private Payment recorded(final String intentId) throws IOException {
@@ -425,6 +644,19 @@ public class StripeWebhookResourceTest extends ResourceTestSupport {
         final StringBuilder json = new StringBuilder("{\"id\":\"" + id + "\",\"object\":\"charge\","
                 + "\"payment_intent\":\"" + intentId + "\",\"amount\":5000,\"amount_refunded\":" + amountRefunded
                 + ",\"refunded\":" + (amountRefunded >= 5000L));
+        if (paymentId != null) {
+            json.append(",\"metadata\":{\"paymentId\":\"").append(paymentId).append("\"}");
+        }
+        return json.append('}').toString();
+    }
+
+    /** A charge event's object: its status, the method that paid it and its balance transaction (JSON, or null). */
+    private static String feeCharge(final String id, final String intentId, final String paymentId,
+            final String status, final String method, final String balanceTransaction) {
+        final StringBuilder json = new StringBuilder("{\"id\":\"" + id + "\",\"object\":\"charge\","
+                + "\"payment_intent\":\"" + intentId + "\",\"amount\":5000,\"status\":\"" + status + "\","
+                + "\"payment_method_details\":{\"type\":\"" + method + "\"},\"balance_transaction\":"
+                + balanceTransaction);
         if (paymentId != null) {
             json.append(",\"metadata\":{\"paymentId\":\"").append(paymentId).append("\"}");
         }

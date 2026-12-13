@@ -596,6 +596,36 @@ public class StripeProcessorTest {
     }
 
     /**
+     * The fee read behind {@code charge.updated}: the intent's latest charge's balance transaction, read with the
+     * organization's own key and the balance transaction expanded. Not posted yet, no charge, a 404 or an outage are
+     * all "unknown", never a zero fee.
+     */
+    @Test
+    public void theFeeReadIsTheLatestChargesBalanceTransactionAndUnknownWithoutOne() {
+        routes.put("/v1/payment_intents/pi_fee", new Canned(200, intent("pi_fee", "succeeded", 10000L, "usd")
+                + ",\"latest_charge\":{\"id\":\"ch_1\",\"object\":\"charge\",\"balance_transaction\":"
+                + "{\"id\":\"txn_1\",\"object\":\"balance_transaction\",\"fee\":320}}}"));
+        assertEquals(processor().feeCents("pi_fee").getAsLong(), 320L);
+        final Seen sent = lastSeen();
+        assertEquals(sent.method(), "GET");
+        assertTrue(sent.path().endsWith("/v1/payment_intents/pi_fee"));
+        assertTrue(sent.auth().contains(SK), "the organization's own key");
+
+        routes.put("/v1/payment_intents/pi_unposted", new Canned(200, intent("pi_unposted", "succeeded", 10000L,
+                "usd") + ",\"latest_charge\":{\"id\":\"ch_2\",\"object\":\"charge\",\"balance_transaction\":null}}"));
+        assertTrue(processor().feeCents("pi_unposted").isEmpty(), "not posted yet = unknown");
+        routes.put("/v1/payment_intents/pi_nocharge", new Canned(200, intent("pi_nocharge", "succeeded", 1L, "usd")
+                + "}"));
+        assertTrue(processor().feeCents("pi_nocharge").isEmpty(), "no charge = unknown, never zero");
+        assertTrue(processor().feeCents("pi_missing").isEmpty(), "a 404 from Stripe is unknown");
+        routes.put("/v1/payment_intents/pi_down", new Canned(500, "{\"error\":{\"message\":\"down\"}}"));
+        assertTrue(processor().feeCents("pi_down").isEmpty());
+        assertTrue(processor().feeCents(" ").isEmpty());
+        assertTrue(processor().feeCents(null).isEmpty());
+        assertTrue(new FakeProcessor().feeCents("pi_fee").isEmpty(), "a kind with no fee read answers unknown");
+    }
+
+    /**
      * A re-price sends the amount and nothing else, whatever method it is for. Narrowing the methods
      * ({@code allowed_payment_method_types}) is refused by Stripe with a 400 on an intent created with
      * automatic payment methods, so the bank price is guarded at capture instead, never here.
@@ -692,7 +722,8 @@ public class StripeProcessorTest {
     @Test
     public void theWebhookCheckFindsThisConfigsEnabledEndpointWithItsEvents() {
         final String all = "\"payment_intent.succeeded\",\"payment_intent.processing\","
-                + "\"payment_intent.payment_failed\",\"payment_intent.canceled\",\"charge.refunded\"";
+                + "\"payment_intent.payment_failed\",\"payment_intent.canceled\",\"charge.refunded\","
+                + "\"charge.updated\"";
         routes.put("/v1/webhook_endpoints", new Canned(200, endpoints(
                 endpoint("https://other.example/api/webhooks/stripe/cfg-2", "enabled", all))));
         assertTrue(StripeProcessor.webhookEndpointProblem(SK, true, "cfg-1", baseUrl).contains("no test-mode"),
@@ -709,7 +740,7 @@ public class StripeProcessorTest {
                         "\"payment_intent.succeeded\",\"charge.refunded\""))));
         final String missing = StripeProcessor.webhookEndpointProblem(SK, true, "cfg-1", baseUrl);
         assertTrue(missing.contains("payment_intent.processing") && missing.contains("payment_intent.canceled")
-                && !missing.contains("charge.refunded"), missing);
+                && missing.contains("charge.updated") && !missing.contains("charge.refunded"), missing);
 
         routes.put("/v1/webhook_endpoints", new Canned(200, endpoints(
                 endpoint("https://a.example/api/webhooks/stripe/cfg-1", "enabled", "\"payment_intent.succeeded\""),

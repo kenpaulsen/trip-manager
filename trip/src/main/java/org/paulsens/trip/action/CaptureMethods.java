@@ -166,7 +166,9 @@ final class CaptureMethods {
      * Whether a Link capture must wait for the processor's fee before it is judged: a Link charge names no funding
      * source, so its fee is what tells Klarna from a card ({@link #linkReason}), and with automatic_async capture
      * Stripe may post the fee after the charge succeeds. Only where the fee decides: a payer-pays total, or one
-     * priced for a method. An organization that absorbs fees takes the charge whatever funded it, at once.
+     * priced for a method. An organization that absorbs fees takes the charge whatever funded it, at once. Such a
+     * payment stays CREATED until the {@code charge.updated} that brings the fee completes it through the webhook's
+     * door ({@code PaymentCommands.feeFromWebhook}).
      */
     static boolean awaitsLinkFee(final Payment payment, final PaymentProcessor.CaptureResult result,
             final PaymentProcessorConfig config) {

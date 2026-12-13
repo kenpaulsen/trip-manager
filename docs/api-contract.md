@@ -819,7 +819,8 @@ fee), so the page keeps Pay off while the pick disagrees with `pricedFor` (`meth
 read it); 404 for a payment the caller may not act on (its payer, a site admin, and for a checkout the trip's
 registration admins). `POST /api/webhooks/stripe/{configId}` is Stripe's, not a client's: no session, authenticated by
 the `Stripe-Signature` header; it takes the four `payment_intent.*` events plus `charge.refunded` /
-`charge.refund.updated` (a dashboard refund becomes a ledger row). Audit: `GET /api/audit?org&before=<ISO
+`charge.refund.updated` (a dashboard refund becomes a ledger row) and `charge.updated` (the processor's fee, posted
+after the charge succeeded, is stored on the payment). Audit: `GET /api/audit?org&before=<ISO
 instant>&actor&action&outcome&text&limit` → `{events[], searchedBackTo, complete, degraded, nextCursor}`. A `body` may
 carry the formatting markup (`**bold**`, `*italic*`, `__underline__`, `~~strike~~`, `- `/`1. ` list lines; the grammar
 is `trip/docs/chat-formatting.md`) beside `@{personId}` tokens; it is text, never HTML, and the app renders it with

@@ -81,7 +81,7 @@ public class PaymentCommands {
     /** How {@link #paidWith} prints the day a payment arrived: "10/30/2026", the receipt's own format. */
     private static final java.time.format.DateTimeFormatter RECEIVED_DATE =
             java.time.format.DateTimeFormatter.ofPattern("M/d/yyyy", java.util.Locale.US);
-    /** How many lost optimistic-lock races a refund delivery absorbs before asking for a redelivery. */
+    /** How many lost optimistic-lock races a refund or fee delivery absorbs before asking for a redelivery. */
     static final int REFUND_ATTEMPTS = 4;
 
     private final Supplier<Caller> callerSource;
@@ -1540,6 +1540,82 @@ public class PaymentCommands {
             return false;
         }
         return markCanceled(payment, systemCaller(), "Payment canceled at the processor (via webhook)");
+    }
+
+    /**
+     * The processor says a charge's fee is posted (Stripe's {@code charge.updated} once the charge has its balance
+     * transaction: with asynchronous capture that is often AFTER {@code payment_intent.succeeded}, so the capture
+     * stored no fee). A RECORDED payment, or a HELD one (which stays held), with no fee gets the processor's fee,
+     * re-read with the organization's own key, and nothing else: not its status, its ledger or what paid. A stored
+     * fee is left as it is. A CREATED payment whose Link charge succeeded is the one {@code CaptureMethods
+     * .awaitsLinkFee} left waiting for this fee: it completes through the webhook's door, as a redelivered
+     * {@code payment_intent.succeeded} would. A payment still being captured or recorded (CREATED with any other
+     * succeeded charge, CAPTURED and not held) answers {@code pending}: the record writes the whole row from the
+     * copy it holds, so a fee stored now would be erased by it, and the redelivery finds the row RECORDED. A CREATED
+     * payment whose charge has not succeeded (a bank debit settling) answers {@code unchanged}, never a redelivery
+     * loop. Answers {@code fee}, {@code unchanged}, {@code pending} (redeliver), {@code notfound}, or that
+     * completion's status.
+     */
+    public String feeFromWebhook(final String paymentId, final boolean succeeded, final boolean link) {
+        for (int attempt = 0; attempt < REFUND_ATTEMPTS; attempt++) {
+            final PaymentDAO.Stored stored = DAO.getInstance().getPaymentStored(paymentId).orElse(null);
+            if (stored == null) {
+                return "notfound";
+            }
+            final Payment payment = stored.payment();
+            if (payment.getStatus() == Payment.Status.CREATED) {
+                return createdFeeOutcome(payment, succeeded, link);
+            }
+            if (payment.getActualFeeCents() != null || (payment.getStatus() != Payment.Status.RECORDED
+                    && payment.getStatus() != Payment.Status.CAPTURED)) {
+                return "unchanged";
+            }
+            if (payment.getStatus() == Payment.Status.CAPTURED && payment.getHeldReason() == null) {
+                return "pending";
+            }
+            final String outcome = storeFee(stored);
+            if (outcome != null) {
+                return outcome;
+            }
+        }
+        return "pending";
+    }
+
+    /** {@link #feeFromWebhook} for a CREATED payment: a Link charge completes, another succeeded one waits. */
+    private String createdFeeOutcome(final Payment payment, final boolean succeeded, final boolean link) {
+        if (!succeeded) {
+            return "unchanged";
+        }
+        return link ? complete(payment, null, systemCaller(), Door.WEBHOOK).getStatus() : "pending";
+    }
+
+    /** One pass of {@link #feeFromWebhook}: the outcome, or null when the optimistic replace lost (read again). */
+    private String storeFee(final PaymentDAO.Stored stored) {
+        final Payment payment = stored.payment();
+        final OptionalLong fee;
+        try {
+            fee = processorOf(configOf(payment), payment).feeCents(payment.getOrderRef());
+        } catch (final RuntimeException ex) {
+            log.warn("Fee read failed for payment {}: {}", payment.getPaymentId(), ex.getMessage());
+            return "pending";
+        }
+        if (fee.isEmpty()) {
+            return "pending";
+        }
+        payment.setActualFeeCents(fee.getAsLong());
+        try {
+            // Optimistic, like a refund: a concurrent refund or Finish rewrote the row, so read it again rather
+            // than put back what this delivery read.
+            DAO.getInstance().replacePaymentIfUnchanged(payment, stored.content());
+        } catch (final ConditionalCheckFailedException ex) {
+            return null;
+        } catch (final RuntimeException | IOException ex) {
+            log.warn("Unable to store the processor fee of payment {}", payment.getPaymentId(), ex);
+            return "pending";
+        }
+        audit.payment(payment, true, sandboxTag(payment) + "Processor fee recorded: "
+                + MoneyMath.formatCents(fee.getAsLong()), systemCaller().auditActor());
+        return "fee";
     }
 
     /**

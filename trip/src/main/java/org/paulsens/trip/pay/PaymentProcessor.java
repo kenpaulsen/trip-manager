@@ -67,6 +67,16 @@ public interface PaymentProcessor {
     }
 
     /**
+     * The processor's own fee on a captured order (cents), re-read from the processor: Stripe may post it after the
+     * charge succeeded (asynchronous capture), and announces it with {@code charge.updated}. Empty = not known right
+     * now (not posted yet, the processor could not be reached, or this kind has no fee read), never zero. The default
+     * is the "no fee read" answer of every redirect processor.
+     */
+    default OptionalLong feeCents(final String orderRef) {
+        return OptionalLong.empty();
+    }
+
+    /**
      * Re-prices a not-yet-confirmed order (the payer picked a payment method whose fee differs, so the
      * grossed-up total changed). Only the amount changes: the methods offered stay whatever the processor's
      * dashboard decides, so nothing here stops a card from paying a bank-priced total. That case is held at

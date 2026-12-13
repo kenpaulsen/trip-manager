@@ -626,7 +626,7 @@ a tie, so never when the organization covers fees). Continue starts the payment 
 (`PayMethods.startTrip` / `startCheckout` / `startStore`, through `PaymentCommands.startPrepared` with the method):
 
 - the payment is priced for it (`feesFor(..., method)`), and `pricedForMethod` is `method.pricedFor()` whoever covers
-  fees: **the price follows the pick, whatever the processor later reports**;
+  fees: **the price follows the pick, whatever the processor later reports**; `startedForMethod` stores the pick;
 - `allowedMethodTypes` is `PricedMethod.pickedNames()`: that method's names (a card's with `apple_pay` and
   `google_pay`) PLUS `link` on every method, because Stripe delivers a card, a bank debit and Klarna through Link,
   reports each as `link`, and cannot exclude Link from an intent;
@@ -644,17 +644,19 @@ a tie, so never when the organization covers fees). Continue starts the payment 
   and changes nothing). The payer stays on step 1 with "Bank account is not available for this payment. Choose
   another way to pay" (`feedback.payMethods.notOffered`). A response with no list starts as before.
 
-Step 2 (`WEB-INF/payInlineStep.xhtml`) shows the stepper, whose "1 How you pay" is a button back, and "Paying by
-{method}, fee $X" with a "Change" button (its accessible name "Change how you pay"); both give the started payment up
-exactly as the host's own go-back does and show step 1 again with the pick kept. Then the processor's form for that
-method alone, and Pay. The page NEVER re-prices such a payment (`payElement.js` gets no re-price URL), and
-`selectMethod` answers it unchanged too (`PricedMethod.startedFor` its list). **Link is hidden on every step, the
-card's included** (`wallets: { link: "never" }`): that is what makes the organization's method switches real on the
-web, since Link brings back a method turned off. This reverses, for the web pages only, part of the 2026-12-12 "keep
-Link" decision ("A Link capture is judged by the processor's fee" below); the capture check that decision built stays
-as the safety net: a `link` capture on such a payment is judged by its fee against the priced method
-(`CaptureMethods.linkReason`), so Link funded by the picked method records ("Klarna (via Link)") and Link funded by
-anything else is held.
+Step 2 (`WEB-INF/payInlineStep.xhtml`) shows the stepper, whose "1 How you pay" is a button back, then "Paying $X to
+{org}" with the host's go-back beside it as on step 1 (since 2026-12-13; it was beside Pay), then "Paying by {method},
+fee $X" with a "Change" button (its accessible name "Change how you pay"); both give the started payment up exactly as
+the host's own go-back does and show step 1 again with the pick kept. Then the processor's form for that method alone,
+and Pay. The page NEVER re-prices such a payment (`payElement.js` gets no re-price URL), and `selectMethod` answers it
+unchanged too (`PricedMethod.startedFor`, which reads `Payment.startedForMethod`, the pick stored at the start; never
+inferred from the list, which a card-only config shares with an app's payment). **Link is hidden on every step, the
+card's included** (`wallets: { link: "never" }`): that is what makes the organization's method switches real on the web,
+since Link brings back a method turned off. This reverses, for the web pages only, part of the 2026-12-12 "keep Link"
+decision ("A Link capture is judged by the processor's fee" below); the capture check that decision built stays as the
+safety net: a `link` capture on such a payment is judged by its fee against the priced method
+(`CaptureMethods.linkReason`), so Link funded by the picked method, or by anything no costlier, records ("Klarna (via
+Link)"), and Link funded by a costlier source is held (2026-12-13, "A fee no higher than the priced method's" below).
 
 The three hosts: `trip/payment.xhtml` (after the amounts), `trip/joinTrip.xhtml` (after "Pay and register", once
 `CheckoutCommands.choosesFirst` finds the party would start; a free party, a refusal and a redirect processor start as
@@ -970,6 +972,30 @@ Zeffy: a future record-only kind.
   with a `us_bank_account` → `failFromWebhook` (FAILED + the `payment-failed` mail; a card decline is `noteFailure`,
   audit only), `canceled` → `cancelFromWebhook`, `processing` → 200. Re-delivery is a no-op through the state machine;
   there is no event-id table.
+- **The fee arrives later: `charge.updated` (2026-12-13).** Stripe captures asynchronously by default
+  (`automatic_async`, docs.stripe.com/payments/payment-intents/asynchronous-capture): when `payment_intent.succeeded`
+  fires, the charge's `balance_transaction`, which holds the fee, may still be null. Stripe fills it in later (its SLA
+  is an hour; usually seconds) and says so with `charge.updated`. Before this event was handled the capture stored
+  whatever its one read found, so most payments kept `actualFeeCents = null` (an Apple Pay card payment in production,
+  2026-12-13) and nothing ever filled it: the lookup's Money tab, the "Payment recorded" audit line's per-trip fee note
+  and the Link fee check all read that field. Now the webhook answers a `charge.updated` whose charge has a balance
+  transaction through `PaymentCommands.feeFromWebhook`: a RECORDED payment, or a HELD one (which stays held), with no
+  fee gets the fee re-read from Stripe with the organization's key (`PaymentProcessor.feeCents`, the intent's latest
+  charge, never the event's figure), under the same optimistic lock as a refund, and one audit line on the payment's
+  organization trail, "Processor fee recorded: $X". Nothing else changes: not the status, the ledger or what paid; a
+  stored fee is left as it is, so a redelivery reads nothing. A CREATED payment whose charge is a succeeded `link` one
+  is the Link capture `CaptureMethods.awaitsLinkFee` left waiting for its fee: it completes through
+  `completeFromWebhook`, the door a redelivered `payment_intent.succeeded` takes, so the Link fee check finally runs.
+  A payment still being captured or recorded is answered 503 so Stripe redelivers once it is RECORDED: a CREATED one
+  whose charge succeeded by anything but Link, and a CAPTURED one that is not held. The record writes the whole row
+  from the copy the capture holds (the RECORDED put conditions on the status only), so a fee stored in that moment
+  would be erased and the audit line would name a fee the row no longer holds. The cost: a CAPTURED row left by a
+  failed ledger write gets its fee only from a redelivery after an administrator's Finish, within Stripe's retry
+  period (about three days). A CREATED payment whose charge has not succeeded (a bank debit settling) is answered 200
+  unchanged, never 503, so Stripe does not redeliver for days. A charge with no balance transaction yet is answered
+  200 and read nothing; a fee read that fails is a 503. A payment recorded before this shipped keeps no fee:
+  `../medjugorje/scripts/payments-fee-report.sh` lists them. `charge.updated` is in `StripeProcessor.WEBHOOK_EVENTS`,
+  so Check endpoint and Go live flag an endpoint that does not send it.
 - **Refunds (2026-11)**: the org refunds in its Stripe dashboard; `charge.refunded` (and
   `charge.refund.updated`) reach the same endpoint. The event's object is the CHARGE (or the refund), so the
   row is found by `metadata.paymentId` (Stripe copies the intent's metadata onto its charge) or by the intent
@@ -1051,8 +1077,9 @@ Zeffy: a future record-only kind.
   PaymentMethod only `link`, at Klarna's fee ($0.38 on $1.34, one `stripe_fee` in `fee_details`). The group id is
   undocumented and never read. So `CaptureMethods.linkReason` compares the fee the capture reports (`actualFeeCents`)
   with what the stored total's method costs on the gross (`MoneyMath.processorFeeCents`): at a payer-pays card estimate
-  a Link charge may cost no more than a card (a cent of rounding), and at a total priced for a method it must cost what
-  that method does; either miss is HELD, as is a Link capture at a method's price with no fee to judge. Nothing is
+  a Link charge may cost no more than a card (a cent of rounding), and at a total priced for a method no more than
+  that method does (until 2026-12-13 it had to cost exactly that); either miss is HELD, as is a Link capture at a
+  method's price with no fee to judge. Nothing is
   judged when the organization absorbs fees on a total priced for no method; a web payment started for one method
   is priced for it whoever covers fees, so its Link capture is judged against that method (2026-12-13, "Choosing the
   method before the payment starts"; the web pages now hide Link, and this check is the safety net). A recorded Link
@@ -1061,7 +1088,8 @@ Zeffy: a future record-only kind.
   a payer-pays card estimate is held too (accepted by the owner). With `automatic_async` capture Stripe may post the fee
   after the charge succeeds, so `StripeProcessor` reads such a charge up to twice more, 400 ms apart, and a Link capture
   still without one is not judged yet where the fee decides (a payer-pays total, or one priced for a method;
-  `CaptureMethods.awaitsLinkFee`): the payer reads "not completed yet" and the webhook's 503 has Stripe redeliver. An
+  `CaptureMethods.awaitsLinkFee`): the payer reads "not completed yet" and the webhook's 503 has Stripe redeliver,
+  and the `charge.updated` that brings the fee completes it through the same door (the webhook section above). An
   organization that absorbs fees records it at once. The page's Klarna tab posts `klarna` to `/method`, so a payer-pays
   Klarna total is priced as Klarna before the charge says `link`. The local fake reports its Klarna the same way
   (`link`, Klarna's fee).
@@ -1070,8 +1098,8 @@ Zeffy: a future record-only kind.
   total and pay by card, leaving the organization to absorb the card fee. `Payment.pricedForMethod` records what the
   stored total is priced for, and `PaymentCommands.captureNow` checks the method the capture reports
   (`CaptureResult.methodType`) against it, beside the gross-vs-expected check and in the same put as the capture
-  (`wrongMethodReason`): a total priced for one method (a bank debit, a pay-later method) paid by any other, even at
-  the same figure (or by a method the processor did not name), is CAPTURED and HELD, never recorded, and so is a
+  (`wrongMethodReason`): a total priced for one method (a bank debit, a pay-later method) paid by another whose fee
+  is HIGHER (or by a method the processor did not name) is CAPTURED and HELD, never recorded, and so is a
   method with its own HIGHER price paying the CARD estimate when the payer covers fees (the organization would
   absorb the difference). A bank debit at the card estimate is NOT held: it costs the organization less, and an app
   build from before 2026-12 never re-priced it; nor is a priced method when the organization absorbs fees, which is
@@ -1085,6 +1113,14 @@ Zeffy: a future record-only kind.
   unchanged, still priced for the old method: `payElement.js`, `methodTotalOtherPick`), and so do the apps
   (`MethodPrice.agrees`); an app build from before 2026-12-12 keeps Pay on for a pay-later method at the card price,
   which this check holds.
+  **A fee no higher than the priced method's is recorded (the owner, 2026-12-13: "don't hold if the fee is the same
+  or lower than expected").** Another method paying a total priced for one method is held only when its fee is
+  higher than the priced method's on what was collected, a cent either way being rounding
+  (`CaptureMethods.feeNoHigher`, and `linkReason` for Link). The fee is the processor's when the capture reports
+  one, else the paid method's own rate. So a card or a bank debit paying a Klarna total, and Link funded by either,
+  is recorded (the payer paid a little more than that method costs, and the organization keeps it), while a card
+  paying a bank total, through Link or not, is still held. Before this a different method was held at any fee. A
+  method outside the allow-list is held whatever it costs: that is a fault at the processor, not a price.
   **History:** from 2026-11-12 the re-price also narrowed the intent to `us_bank_account`
   (`allowed_payment_method_types`) so Stripe would refuse a card, and the capture check only recorded the
   payment and audited the shortfall. Sandbox testing on 2026-12-09 showed Stripe refuses that parameter with
@@ -1141,7 +1177,8 @@ Kevin/user3 as its NON-site-admin org admin is the tenant-isolation demo.
 7. Grant `paymentsAdmin` to org members on the org People page (`/admin/orgPeople.jsf?orgId=…`) if
    non-site-admins need sandbox (bounded by the org's allow-list -- `docs/org-admin.md`).
 8. Stripe, per organization (2026-11): the numbered steps under "Stripe" in `medjugorje/setup-instructions.txt`
-   (keys, the two webhook endpoints with the four `payment_intent.*` events plus `charge.refunded`, wallet
+   (keys, the two webhook endpoints with the four `payment_intent.*` events plus `charge.refunded`,
+   `charge.refund.updated` and `charge.updated`, wallet
    domain registration per host, the iOS Apple Pay certificate, Stripe's own receipt off); the same steps in
    admin-facing words are the help pages `/admin/help/stripe.jsf` and `/admin/help/paypal.jsf` (medjugorje,
    linked from the processor page, the org hub and the trip editor's Payment Settings dialog); re-run
