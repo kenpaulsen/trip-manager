@@ -24,8 +24,11 @@ import com.stripe.param.WebhookEndpointListParams;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
 import java.util.OptionalLong;
+import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.Payment;
@@ -71,14 +74,30 @@ public final class StripeProcessor implements PaymentProcessor {
     private final String publishableKey;
     private final String secretKey;
     private final String baseUrl;
+    /** The method types a new intent may offer ({@link PricedMethod#allowedTypes}); null excludes nothing. */
+    private final Set<String> allowedTypes;
 
     public StripeProcessor(final String publishableKey, final String secretKey, final boolean testMode) {
-        this(publishableKey, secretKey, testMode, null);
+        this(publishableKey, secretKey, testMode, null, null);
     }
 
     /** Test seam: point the SDK at a local fake instead of api.stripe.com. */
     StripeProcessor(final String publishableKey, final String secretKey, final boolean testMode,
             final String baseUrl) {
+        this(publishableKey, secretKey, testMode, baseUrl, null);
+    }
+
+    /**
+     * A processor whose intents offer only {@code allowedTypes} (the config's method allow-list): every other type
+     * Stripe knows is excluded at creation ({@link #createOrder}).
+     */
+    public static StripeProcessor allowing(final String publishableKey, final String secretKey,
+            final boolean testMode, final Collection<String> allowedTypes) {
+        return new StripeProcessor(publishableKey, secretKey, testMode, null, allowedTypes);
+    }
+
+    StripeProcessor(final String publishableKey, final String secretKey, final boolean testMode,
+            final String baseUrl, final Collection<String> allowedTypes) {
         if (publishableKey == null || publishableKey.isBlank() || secretKey == null || secretKey.isBlank()) {
             throw new ProcessorException("Stripe keys are not configured.");
         }
@@ -93,6 +112,7 @@ public final class StripeProcessor implements PaymentProcessor {
         this.publishableKey = publishableKey;
         this.secretKey = secretKey;
         this.baseUrl = baseUrl;
+        this.allowedTypes = (allowedTypes == null) ? null : Set.copyOf(allowedTypes);
     }
 
     /**
@@ -290,10 +310,25 @@ public final class StripeProcessor implements PaymentProcessor {
     }
 
     /**
-     * Creates the PaymentIntent. Payment methods are NOT pinned here: the organization chooses them in its
-     * Stripe dashboard ({@code automatic_payment_methods}), which is what lets a bank debit or a wallet
-     * appear without a code change. The return URLs are unused by an inline processor (the page passes its
-     * own to {@code confirmPayment}); the paymentId rides in the metadata so the webhook can find our row.
+     * Every method type Stripe knows (this SDK's list) that the allow-list does not name; none without one. A card
+     * is never excluded (the allow-list always names it), and Link is not on Stripe's list of excludable types.
+     */
+    List<PaymentIntentCreateParams.ExcludedPaymentMethodType> excludedTypes() {
+        if (allowedTypes == null) {
+            return List.of();
+        }
+        return Arrays.stream(PaymentIntentCreateParams.ExcludedPaymentMethodType.values())
+                .filter(type -> !allowedTypes.contains(type.getValue())).toList();
+    }
+
+    /**
+     * Creates the PaymentIntent. Payment methods are NOT pinned here: the organization turns them on in its
+     * Stripe dashboard ({@code automatic_payment_methods}), and the intent only EXCLUDES every type the config's
+     * allow-list does not name ({@code excluded_payment_method_types}, {@link #excludedTypes}), so Stripe never
+     * offers a method the app cannot price (docs/payments.md, "The method allow-list"). Pinning
+     * {@code payment_method_types} instead was rejected: it takes the methods away from the dashboard. The return
+     * URLs are unused by an inline processor (the page passes its own to {@code confirmPayment}); the paymentId
+     * rides in the metadata so the webhook can find our row.
      */
     @Override
     public CreatedOrder createOrder(final Payment payment, final String description,
@@ -317,6 +352,7 @@ public final class StripeProcessor implements PaymentProcessor {
             intentParams.putMetadata("storeOrderId", payment.getOrder().getOrderId());
             intentParams.putMetadata("storeOrderNumber", payment.getOrder().getOrderNumber());
         }
+        excludedTypes().forEach(intentParams::addExcludedPaymentMethodType);
         final PaymentIntentCreateParams params = intentParams.build();
         final PaymentIntent intent;
         try {
@@ -337,7 +373,16 @@ public final class StripeProcessor implements PaymentProcessor {
                 .addExpand("latest_charge.balance_transaction")
                 .build();
         try {
-            return verified(PaymentIntent.retrieve(orderRef, params, options(secretKey, baseUrl, null)));
+            CaptureResult result = verified(PaymentIntent.retrieve(orderRef, params,
+                    options(secretKey, baseUrl, null)));
+            // A Link charge's fee is what the capture check judges it by (PaymentCommands.linkReason), and with
+            // automatic_async capture Stripe may post it a moment after the charge succeeds: read again, briefly,
+            // before the payer is told "not completed yet" and left to Stripe's webhook redelivery.
+            for (int reread = 0; reread < LINK_FEE_REREADS && linkWithoutFee(result); reread++) {
+                pause(LINK_FEE_PAUSE_MILLIS);
+                result = verified(PaymentIntent.retrieve(orderRef, params, options(secretKey, baseUrl, null)));
+            }
+            return result;
         } catch (final InvalidRequestException ex) {
             // The intent does not exist on this account (or the id is malformed): definitive, not transient.
             log.error("Stripe PaymentIntent {} could not be read: {}", orderRef, ex.getMessage());
@@ -354,6 +399,24 @@ public final class StripeProcessor implements PaymentProcessor {
         }
     }
 
+    /** How many more times a Link capture with no fee yet is read, and how long apart (about a second in all). */
+    private static final int LINK_FEE_REREADS = 2;
+    private static final long LINK_FEE_PAUSE_MILLIS = 400L;
+
+    private static boolean linkWithoutFee(final CaptureResult result) {
+        return result.status() == CaptureResult.Status.COMPLETED && result.actualFeeCents().isEmpty()
+                && PricedMethod.LINK.type().equals(result.methodType());
+    }
+
+    /** Blocks this (virtual) thread for {@code millis}; an interrupt ends the wait early and is kept. */
+    private static void pause(final long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (final InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     /** The one success shape: {@code succeeded} with a positive USD amount received; everything else is honest. */
     private static CaptureResult verified(final PaymentIntent intent) {
         if (intent == null || intent.getStatus() == null) {
@@ -367,8 +430,10 @@ public final class StripeProcessor implements PaymentProcessor {
                             received, intent.getCurrency());
                     return CaptureResult.failed();
                 }
-                return new CaptureResult(CaptureResult.Status.COMPLETED, intent.getId(), received,
-                        feeOf(intent), methodOf(intent));
+                // With automatic_async capture the fee may be posted after the charge succeeds: an empty fee here
+                // is "not yet", and the capture check decides whether it must wait for it (PaymentCommands).
+                return new CaptureResult(CaptureResult.Status.COMPLETED, intent.getId(), received, feeOf(intent),
+                        paidByOf(intent), null);
             }
             case "processing" -> {
                 return CaptureResult.pending(intent.getId());
@@ -422,11 +487,27 @@ public final class StripeProcessor implements PaymentProcessor {
                 : OptionalLong.of(balance.getFee());
     }
 
-    /** The kind of method on the intent's charge ("card", "us_bank_account"); null when Stripe does not say. */
-    private static String methodOf(final PaymentIntent intent) {
+    /**
+     * What paid, from the intent's charge ({@code latest_charge.payment_method_details}, already expanded for the
+     * fee): its kind ("card", "us_bank_account", "klarna"), a card's brand, last four and wallet, a bank debit's bank
+     * and last four. Null when Stripe does not say.
+     */
+    private static Payment.PaidBy paidByOf(final PaymentIntent intent) {
         final Charge charge = intent.getLatestChargeObject();
-        return (charge == null || charge.getPaymentMethodDetails() == null) ? null
-                : charge.getPaymentMethodDetails().getType();
+        final Charge.PaymentMethodDetails details = (charge == null) ? null : charge.getPaymentMethodDetails();
+        if (details == null || details.getType() == null) {
+            return null;
+        }
+        final Charge.PaymentMethodDetails.Card card = details.getCard();
+        if (card != null) {
+            return new Payment.PaidBy(details.getType(), card.getBrand(), card.getLast4(),
+                    card.getWallet() == null ? null : card.getWallet().getType(), null);
+        }
+        final Charge.PaymentMethodDetails.UsBankAccount bank = details.getUsBankAccount();
+        if (bank != null) {
+            return new Payment.PaidBy(details.getType(), null, bank.getLast4(), null, bank.getBankName());
+        }
+        return Payment.PaidBy.ofType(details.getType());
     }
 
     /**

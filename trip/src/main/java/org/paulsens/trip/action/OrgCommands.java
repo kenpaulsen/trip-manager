@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -46,6 +47,7 @@ import org.paulsens.trip.model.SharedSiteRegisterTarget;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripPaymentConfig;
 import org.paulsens.trip.pay.KeySet;
+import org.paulsens.trip.pay.PricedMethod;
 import org.paulsens.trip.pay.ProcessorPing;
 import org.paulsens.trip.pay.StripeDomains;
 import org.paulsens.trip.security.ProcessorSecrets;
@@ -2264,6 +2266,31 @@ public class OrgCommands {
     public String saveProcessorConfigId(final String orgId, final String configId, final String label,
             final String typeName, final String modeName, final boolean enabled,
             final String clientId, final String sandboxClientId, final int feeBps, final int feeFixedCents) {
+        return saveProcessorConfigId(orgId, configId, label, typeName, modeName, enabled, clientId, sandboxClientId,
+                new FeeOverrides(feeBps, feeFixedCents, null));
+    }
+
+    /**
+     * {@link #saveProcessorConfigId} with the payment methods too (the processor page's Save): each method of
+     * {@link PricedMethod}'s list the page sends, allowed or not and its own price's overrides. The map REPLACES
+     * the stored one (a method it does not name keeps the list's defaults); null leaves the stored one alone.
+     */
+    public String saveProcessorConfigId(final String orgId, final String configId, final String label,
+            final String typeName, final String modeName, final boolean enabled,
+            final String clientId, final String sandboxClientId, final int feeBps, final int feeFixedCents,
+            final Map<String, PaymentProcessorConfig.MethodSetting> methods) {
+        return saveProcessorConfigId(orgId, configId, label, typeName, modeName, enabled, clientId, sandboxClientId,
+                new FeeOverrides(feeBps, feeFixedCents, methods));
+    }
+
+    /** A config's fee-estimate overrides as a Save sends them; null methods leave the stored ones alone. */
+    private record FeeOverrides(int feeBps, int feeFixedCents,
+            Map<String, PaymentProcessorConfig.MethodSetting> methods) {
+    }
+
+    private String saveProcessorConfigId(final String orgId, final String configId, final String label,
+            final String typeName, final String modeName, final boolean enabled,
+            final String clientId, final String sandboxClientId, final FeeOverrides fees) {
         final Caller current = caller();
         if (!canManageOrg(orgId)) {
             return failNull(Text.get("feedback.shared.notAllowed"), Text.get("feedback.orgCommands.payAdminOnly"));
@@ -2314,14 +2341,46 @@ public class OrgCommands {
         config.getPublicConfig().put("clientId", (clientId == null) ? "" : clientId.trim());
         config.getSandboxPublicConfig().put("clientId",
                 (sandboxClientId == null) ? "" : sandboxClientId.trim());
-        config.setFeeBps(Math.max(0, feeBps));
-        config.setFeeFixedCents(Math.max(0, feeFixedCents));
+        if (!PricedMethod.ratesBelowFull(fees.feeBps(), fees.methods())) {
+            return failNull(Text.get("feedback.orgCommands.feeRateTooHigh"),
+                    Text.get("feedback.orgCommands.feeRateBelowFull"));
+        }
+        config.setFeeBps(Math.max(0, fees.feeBps()));
+        config.setFeeFixedCents(Math.max(0, fees.feeFixedCents()));
+        if (fees.methods() != null) {
+            config.setMethods(knownMethods(fees.methods()));
+        }
         if (!saveProcessorOrWarn(config)) {
             return null;
         }
         audit(current, findOrganization(orgId),
                 "Processor config '" + label + "' (" + type + ") saved; enabled=" + enabled);
         return config.getId().getValue();
+    }
+
+    /**
+     * The settings worth storing: a method of {@link PricedMethod}'s list (a name it does not know is dropped, so
+     * a hand-made request cannot store one), never the card (it is always on and costs the card estimate), only
+     * the on-or-off of a card-priced method, and nothing that only repeats the defaults.
+     */
+    private static Map<String, PaymentProcessorConfig.MethodSetting> knownMethods(
+            final Map<String, PaymentProcessorConfig.MethodSetting> methods) {
+        final Map<String, PaymentProcessorConfig.MethodSetting> kept = new HashMap<>();
+        methods.forEach((type, setting) -> keepKnown(kept, type, setting));
+        return kept;
+    }
+
+    private static void keepKnown(final Map<String, PaymentProcessorConfig.MethodSetting> kept, final String type,
+            final PaymentProcessorConfig.MethodSetting setting) {
+        final PricedMethod method = PricedMethod.of(type);
+        if (method == null || !method.type().equals(type) || !method.optional() || setting == null) {
+            return;
+        }
+        final PaymentProcessorConfig.MethodSetting stored = method.ownPrice() ? setting
+                : new PaymentProcessorConfig.MethodSetting(setting.allowed(), null, null, null);
+        if (!stored.isEmpty()) {
+            kept.put(type, stored);
+        }
     }
 
     private String failNull(final String summary, final String detail) {

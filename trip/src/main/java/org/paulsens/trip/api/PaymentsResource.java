@@ -25,6 +25,7 @@ import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.LocalMode;
 import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.site.SiteIndex;
 import org.paulsens.trip.site.SiteUrls;
@@ -228,7 +229,17 @@ public class PaymentsResource extends BaseResource {
         result.put("publishableKey", start.getPublishableKey());
         result.put("clientSecret", start.getClientSecret());
         result.put("merchantName", start.getMerchantName());
+        // Additive (2026-12), an inline form's only: the methods the processor allows and those with a price of
+        // their own, so an app needs no list of its own (docs/api-contract.md, "In-app checkout").
+        if (start.isInline()) {
+            result.put("allowedMethods", typesOf(start.getAllowedTypes()));
+            result.put("ownPricedMethods", typesOf(start.getOwnPricedTypes()));
+        }
         return result;
+    }
+
+    private static List<String> typesOf(final String joined) {
+        return (joined == null || joined.isBlank()) ? List.of() : List.of(joined.split(","));
     }
 
     /** Completes an approved payment (capture + record + mail); safe to retry. */
@@ -311,11 +322,34 @@ public class PaymentsResource extends BaseResource {
         result.put("orgName", outcome.getOrgName());
         result.put("tripTitles", outcome.getTripTitleList());
         result.put("processorName", outcome.getProcessorName());
+        // Additive (2026-12-12): what paid, as codes and in the request's words; null for a payment from before it.
+        result.put("paymentMethod", paymentMethodRow(outcome.getPaidBy()));
+        result.put("paymentMethodLabel", outcome.getPaymentMethodLabel());
         result.put("reference", outcome.getReference());
         result.put("orgContactEmail", outcome.getOrgContactEmail());
         result.put("recordedBefore", outcome.isRecordedBefore());
         result.put("cancelRefused", outcome.getCancelRefused());
         result.put("steps", outcome.getSteps().stream().map(PaymentsResource::stepRow).toList());
+    }
+
+    /** The method's codes ({@code type} always; the rest when the processor said), or null for none. */
+    private static Map<String, Object> paymentMethodRow(final Payment.PaidBy paidBy) {
+        if (paidBy == null) {
+            return null;
+        }
+        final Map<String, Object> row = new LinkedHashMap<>();
+        row.put("type", paidBy.type());
+        putIfPresent(row, "brand", paidBy.brand());
+        putIfPresent(row, "last4", paidBy.last4());
+        putIfPresent(row, "wallet", paidBy.wallet());
+        putIfPresent(row, "bankName", paidBy.bankName());
+        return row;
+    }
+
+    private static void putIfPresent(final Map<String, Object> row, final String key, final String value) {
+        if (value != null) {
+            row.put(key, value);
+        }
     }
 
     private static Map<String, Object> stepRow(final PaymentCommands.Step step) {
@@ -344,8 +378,9 @@ public class PaymentsResource extends BaseResource {
     /**
      * The payer picked a payment method inside the inline form (the page's Payment Element reports
      * {@code us_bank_account}, {@code card}, ...): re-price a payer-pays total for that method and answer the
-     * current fee and total ({@code changed} says whether anything moved). Harmless for every other case: a
-     * redirect processor, an org that absorbs fees, or an unknown method all answer the unchanged total.
+     * current fee and total ({@code changed} says whether anything moved). A method the processor does not allow
+     * (or one it does not know) is 409 {@code PAYMENT_METHOD_NOT_ALLOWED}: the payer picks another. Harmless for
+     * every other case: a redirect processor or an org that absorbs fees answers the unchanged total.
      */
     @POST
     @Path("{paymentId}/method")
@@ -360,6 +395,9 @@ public class PaymentsResource extends BaseResource {
                 paymentCommands().selectMethod(paymentId, body == null ? null : body.type());
         if (outcome == null) {
             return error(404, ApiErrors.NOT_FOUND, Text.get("api.payments.unknownPayment"));
+        }
+        if (!outcome.allowed()) {
+            return error(409, ApiErrors.PAYMENT_METHOD_NOT_ALLOWED, Text.get("api.payments.methodNotAllowed"));
         }
         final Map<String, Object> result = new LinkedHashMap<>();
         result.put("paymentId", outcome.paymentId());

@@ -130,6 +130,11 @@ public class PayPageCommands {
      * not on its roster home, which is where a family manager landed right after paying for a member who alone
      * is on the trip. A trip this site does not serve (or one with no organization) answers the plain page.
      *
+     * <p>{@code card} names the trip whose card the statement opens, scrolls to and briefly highlights (S6,
+     * 2026-12): on a family with several trips the paid one was otherwise far down the page. Unlike {@code ?trip=}
+     * it gates nothing and picks nothing: it only says which of the statement's own cards to show first, and a trip
+     * with no card there opens nothing.
+     *
      * @param familyView whether the payer manages a family, whose statement then shows whoever was paid for
      */
     public String balanceUrl(final String tripId, final boolean familyView) {
@@ -137,7 +142,8 @@ public class PayPageCommands {
         if (trip == null || isBlank(trip.getOrgId())) {
             return BALANCE_URL;
         }
-        return BALANCE_URL + "?" + (familyView ? "scope=family&" : "") + "org=" + trip.getOrgId().trim();
+        return BALANCE_URL + "?" + (familyView ? "scope=family&" : "") + "org=" + trip.getOrgId().trim()
+                + "&card=" + trip.getId();
     }
 
     // ------------------------------------------------------------------ whose page

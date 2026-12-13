@@ -805,21 +805,24 @@ must not keep an attempt "awaiting confirmation" on any answer but the last:
 
 A transport failure of the PayPal capture answers `pending`, never `failed` (2026-11): the money may have moved, and a
 later `complete` converges. `POST /api/payments/{paymentId}/method {type}` (2026-11; `type` is the processor's payment
-method type, `us_bank_account` or `card`) → `{paymentId, creditFeeCents, totalCents, totalFormatted, changed,
-pricedFor}`: re-prices a payer-pays Stripe payment for the picked method (the website's Payment Element calls it on
-its `change` event; since 2026-12 the apps call it on every pick in Stripe's FlowController, see "In-app checkout"
-below) and answers the current total either
-way; `pricedFor` = the one method the total is priced for (`us_bank_account`), null for the card estimate (a refused
-re-price answers `changed` false and the old `pricedFor`). A card that pays a bank-priced total is held at capture and
-`complete` answers `mismatch`, so the page keeps Pay off while `pricedFor` is a bank debit and another method is picked
-(`methodLocked` was dropped 2026-12-09; no app read it); 404 for
-a payment the caller may not act on (its payer, a site admin, and for a checkout the trip's registration admins). `POST
-/api/webhooks/stripe/{configId}` is Stripe's, not a client's: no session, authenticated by the `Stripe-Signature`
-header; it takes the four `payment_intent.*` events plus `charge.refunded` / `charge.refund.updated` (a dashboard refund
-becomes a ledger row). Audit: `GET /api/audit?org&before=<ISO instant>&actor&action&outcome&text&limit` → `{events[],
-searchedBackTo, complete, degraded, nextCursor}`. A `body` may carry the formatting markup (`**bold**`, `*italic*`,
-`__underline__`, `~~strike~~`, `- `/`1. ` list lines; the grammar is `trip/docs/chat-formatting.md`) beside
-`@{personId}` tokens; it is text, never HTML, and the app renders it with `ChatMarkup.swift`.
+method type, `us_bank_account`, `klarna` or `card`) → `{paymentId, creditFeeCents, totalCents, totalFormatted, changed,
+pricedFor}`, or 409 `PAYMENT_METHOD_NOT_ALLOWED` (since 2026-12-12) for a type the payment's processor does not allow or
+does not know (the payer picks another; its `message` says so): re-prices a payer-pays Stripe payment for the picked
+method (the website's Payment Element calls it on its `change` event; since 2026-12 the apps call it on every pick in
+Stripe's FlowController, see "In-app checkout" below) and answers the current total either way; `pricedFor` = the one
+method the total is priced for (`us_bank_account`, or since 2026-12-12 a pay-later method: `klarna`, `affirm`,
+`afterpay_clearpay`, `zip`), null for the card estimate (a refused re-price answers `changed` false and the old
+`pricedFor`). A method that pays another method's price, or one the processor does not allow, is held at capture and
+`complete` answers `mismatch` (a card at the bank or the Klarna price; Klarna at the card price when the payer pays the
+fee), so the page keeps Pay off while the pick disagrees with `pricedFor` (`methodLocked` was dropped 2026-12-09; no app
+read it); 404 for a payment the caller may not act on (its payer, a site admin, and for a checkout the trip's
+registration admins). `POST /api/webhooks/stripe/{configId}` is Stripe's, not a client's: no session, authenticated by
+the `Stripe-Signature` header; it takes the four `payment_intent.*` events plus `charge.refunded` /
+`charge.refund.updated` (a dashboard refund becomes a ledger row). Audit: `GET /api/audit?org&before=<ISO
+instant>&actor&action&outcome&text&limit` → `{events[], searchedBackTo, complete, degraded, nextCursor}`. A `body` may
+carry the formatting markup (`**bold**`, `*italic*`, `__underline__`, `~~strike~~`, `- `/`1. ` list lines; the grammar
+is `trip/docs/chat-formatting.md`) beside `@{personId}` tokens; it is text, never HTML, and the app renders it with
+`ChatMarkup.swift`.
 
 ### In-app checkout (2026-12; both apps; `docs/payments.md`, "After a payment attempt")
 
@@ -828,11 +831,20 @@ All additive: an older app ignores every field below, and every existing key kee
 **Picking a method (Stripe FlowController).** Since 2026-12 the apps present a started Stripe payment through
 PaymentSheet's FlowController: the app's own screen shows "Pay with", the payer picks a method in Stripe's options
 sheet, and the app calls `POST /api/payments/{paymentId}/method {type}` with the picked method's type on EVERY pick
-(`us_bank_account`, `card`, `apple_pay`, `google_pay`, `link`, ...; every type but `us_bank_account` is priced as a
-card). Pay stays disabled while the call is in flight, and while the answer's `pricedFor` disagrees with the pick
-(`us_bank_account` with another method picked; or null with a bank account picked, but only when the payer pays the
-fee: an organization that absorbs fees, or a processor without bank pricing, answers unchanged with no `pricedFor`, and
-the card total stands for every method). The registration party quote has no fee flag: `feeCents > 0` means the payer
+(`us_bank_account`, `klarna`, `card`, `apple_pay`, `google_pay`, `link`, ...). Since 2026-12-12 the start body of an
+inline processor (`POST /api/payments`, `party/checkout`) also carries `allowedMethods`, the types the organization's
+processor allows, by every name a pick may report (a card's wallets `apple_pay` and `google_pay` beside `card`; the
+sheet should offer no other: the intent excludes the rest), and `ownPricedMethods`, the allowed
+types with a price of their own (`us_bank_account`, `klarna`, ...): every other type is priced as a card. An app uses
+the server's `ownPricedMethods`, falling back to `us_bank_account` alone (all an older server priced) only when the
+field is absent. A pick of a type the processor does not allow answers 409 `PAYMENT_METHOD_NOT_ALLOWED`: Pay
+stays off and the app shows that answer's `message`, not a retry. Pay stays disabled while the call is in flight, and
+while the answer's `pricedFor` disagrees with the pick: THE rule (2026-12-12; before it, only the bank debit had a price
+of its own) is that a `pricedFor` method needs that same pick, and the card estimate (`pricedFor` null) with a pick that
+has a price of its own (`ownPricedMethods`) disagrees, but only when the payer pays the fee: an organization that
+absorbs fees, or a processor without that method's pricing, answers unchanged with no `pricedFor`, and the card total
+stands for every method. An app build from before this rule keeps Pay on for a pay-later method at the card price; the
+server holds such a payment at capture. The registration party quote has no fee flag: `feeCents > 0` means the payer
 pays it. A non-200 keeps Pay disabled with a retry. The button shows `totalFormatted`. The same applies to a payment
 started by `party/checkout`.
 
@@ -849,6 +861,13 @@ completion of `party/checkout` (a free party) and `party/offline` all answer the
   - `tripId` (the payment's page trip)
   - receipt facts: `amountFormatted`, `orgName`, `tripTitles` (array, one title per trip), `processorName`,
     `reference` (the processor's reference to an in-flight payment; absent otherwise)
+  - "Paid with" (additive, 2026-12-12): `paymentMethod`, the processor's codes for what paid, `{type, brand, last4,
+    wallet, bankName}` (`type` always: `card`, `us_bank_account`, `klarna`, `link`, ...; `brand` and `last4` a
+    card's (`visa`, `4242`), `wallet` the wallet a card was paid through (`apple_pay`, `google_pay`), `bankName` and
+    `last4` a bank debit's; each absent when unknown), and `paymentMethodLabel`, the same in the request's language
+    ("Visa ending in 4242", "Bank account ending in 6789 (STRIPE TEST BANK)", "Klarna"). Show the label as a receipt
+    fact; both are absent for a payment captured before 2026-12-12, one not captured yet, PayPal, and a kind the
+    server has no words for, so show nothing then
   - `orgContactEmail`: where payment and refund questions go (the organization's contact address; absent when it has
     none). Apple and Google do not handle these refunds.
   - `recordedBefore` (boolean: this payment was already on the balance before this call), `cancelRefused` (a

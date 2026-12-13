@@ -581,16 +581,16 @@ public class OrgCommandsTest {
         final String cfgId = cmds.getProcessorConfigs(orgId).get(0).getId().getValue();
 
         assertFalse(secretSaved(cfgId, false));
-        assertEquals(setup.save(orgId, cfgId, "Secretive", "FAKE", true, null, null, 0, 0, "live-secret", null,
+        assertEquals(setup.save(orgId, cfgId, "Secretive", "FAKE", true, null, null, 0, 0, null, "live-secret", null,
                 null, null), cfgId);
         assertTrue(secretSaved(cfgId, false));
         assertFalse(secretSaved(cfgId, true), "Blank sandbox secret left unchanged");
-        setup.save(orgId, cfgId, "Secretive", "FAKE", true, null, null, 0, 0, "", "sb-secret", null, null);
+        setup.save(orgId, cfgId, "Secretive", "FAKE", true, null, null, 0, 0, null, "", "sb-secret", null, null);
         assertTrue(secretSaved(cfgId, true));
         assertTrue(secretSaved(cfgId, false), "Blank live secret left unchanged");
 
         assertNull(new ProcessorSetupCommands(() -> holdingNothing(savedPerson())).save(orgId, cfgId, "Stolen",
-                "FAKE", true, null, null, 0, 0, "stolen", null, null, null), "Outsiders cannot write secrets");
+                "FAKE", true, null, null, 0, 0, null, "stolen", null, null, null), "Outsiders cannot write secrets");
         assertEquals(org.paulsens.trip.security.ProcessorSecrets.getInstance().get(cfgId)
                 .get(KeySet.LIVE.secretField()), "live-secret", "the outsider's secret went nowhere");
         assertNull(cmds.findProcessorConfig(orgId, cfgId).getPublicConfig()
@@ -620,7 +620,7 @@ public class OrgCommandsTest {
         assertFalse(hookSaved(cfgId, false));
         final ProcessorSetupCommands setup = new ProcessorSetupCommands(() -> holdingNothing(acmeAdmin));
         // The local stand-in's key: its account is read without the network.
-        setup.save(acme.getId().getValue(), cfgId, "Acme Stripe", "STRIPE", true, "pk_live_1", "pk_test_1", 0, 0,
+        setup.save(acme.getId().getValue(), cfgId, "Acme Stripe", "STRIPE", true, "pk_live_1", "pk_test_1", 0, 0, null,
                 "sk_live_fake1", null, " whsec_live ", null);
         assertTrue(secretSaved(cfgId, false));
         assertTrue(hookSaved(cfgId, false));
@@ -628,7 +628,7 @@ public class OrgCommandsTest {
         final Map<String, String> stored = org.paulsens.trip.security.ProcessorSecrets.getInstance().get(cfgId);
         assertEquals(stored.get(KeySet.LIVE.webhookField()), "whsec_live", "pasted values are trimmed");
         assertEquals(stored.get(KeySet.LIVE.accountField()), "acct_fake", "the key's account is kept beside it");
-        setup.save(acme.getId().getValue(), cfgId, "Acme Stripe", "STRIPE", true, "pk_live_1", "pk_test_1", 0, 0,
+        setup.save(acme.getId().getValue(), cfgId, "Acme Stripe", "STRIPE", true, "pk_live_1", "pk_test_1", 0, 0, null,
                 null, null, null, "whsec_test");
         assertTrue(hookSaved(cfgId, true));
 

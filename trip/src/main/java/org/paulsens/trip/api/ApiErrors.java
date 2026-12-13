@@ -53,6 +53,11 @@ public final class ApiErrors {
     public static final String NOT_CONFIRMED = "NOT_CONFIRMED";
     /** 403 from a shared itinerary: the trip, or the person, does not share it ({@code docs/shared-itineraries.md}). */
     public static final String ITINERARY_NOT_SHARED = "ITINERARY_NOT_SHARED";
+    /**
+     * 409 from a payment's {@code /method}: the processor does not allow the method picked ({@code docs/payments.md},
+     * "The method allow-list"); the payer picks another.
+     */
+    public static final String PAYMENT_METHOD_NOT_ALLOWED = "PAYMENT_METHOD_NOT_ALLOWED";
 
     private ApiErrors() {
     }

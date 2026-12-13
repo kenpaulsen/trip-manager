@@ -137,6 +137,35 @@ public class FakeProcessorTest {
     }
 
     /**
+     * "Pay with Klarna" (S7): the capture reports Klarna as Stripe does when it comes through Link (method
+     * {@code link}, Klarna's fee), and each kind carries the facts the receipt prints (S4).
+     */
+    @Test
+    public void klarnaIsMarkedPerOrderAndEachCaptureSaysWhatPaid() {
+        final FakeProcessor fake = new FakeProcessor(true);
+        final Payment payment = Payment.builder().payerId(Person.Id.newInstance()).totalChargedCents(2160L).build();
+        final String klarna = fake.createOrder(payment, "desc", "http://r", "http://c").orderRef();
+        final String card = fake.createOrder(payment, "desc", "http://r", "http://c").orderRef();
+        assertTrue(FakeProcessor.markKlarna(klarna));
+        assertFalse(FakeProcessor.markKlarna("FAKE-unknown"));
+        assertFalse(FakeProcessor.markKlarna(null));
+        assertEquals(fake.capture(klarna).paidBy(), Payment.PaidBy.ofType("link"));
+        assertEquals(fake.capture(klarna).actualFeeCents().getAsLong(), 159L, "round(2160 x 5.99%) + 30");
+        assertEquals(fake.capture(card).paidBy(), new Payment.PaidBy("card", "visa", "4242", null, null));
+        assertEquals(fake.capture(card).actualFeeCents().getAsLong(), 124L, "round(2160 x 3.49%) + 49");
+        assertTrue(FakeProcessor.markAsync(card));
+        assertEquals(FakeProcessor.settle(card), payment.getPaymentId());
+        assertEquals(fake.capture(card).paidBy(),
+                new Payment.PaidBy("us_bank_account", null, "6789", null, "STRIPE TEST BANK"));
+
+        final FakeProcessor redirect = new FakeProcessor();
+        final String paypalLike = redirect.createOrder(payment, "desc", "http://r", "http://c").orderRef();
+        assertEquals(redirect.capture(paypalLike).status(), PaymentProcessor.CaptureResult.Status.COMPLETED);
+        org.testng.Assert.assertNull(redirect.capture(paypalLike).paidBy(),
+                "the PayPal stand-in names no method, as PayPal does not");
+    }
+
+    /**
      * Like Stripe, nothing stops a card from paying a bank price: the capture completes and names "card", so
      * local mode reaches the hold that {@code PaymentCommands} puts on it.
      */

@@ -337,8 +337,10 @@ public class PayPageCommandsTest {
         final Trip trip = TenancyFixtures.tripOwnedBy(org, traveler);
         final String orgId = org.getId().getValue();
 
-        Assert.assertEquals(pay.balanceUrl(trip.getId(), false), "/trip/transactions.jsf?org=" + orgId);
-        Assert.assertEquals(pay.balanceUrl(trip.getId(), true), "/trip/transactions.jsf?scope=family&org=" + orgId,
+        Assert.assertEquals(pay.balanceUrl(trip.getId(), false),
+                "/trip/transactions.jsf?org=" + orgId + "&card=" + trip.getId(), "the paid trip's card is shown first");
+        Assert.assertEquals(pay.balanceUrl(trip.getId(), true),
+                "/trip/transactions.jsf?scope=family&org=" + orgId + "&card=" + trip.getId(),
                 "a family manager gets the family's statement: whoever they paid for is on it");
         Assert.assertFalse(pay.balanceUrl(trip.getId(), true).contains("trip="),
                 "the ?trip= form sends a payer who is not on the roster home");

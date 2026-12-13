@@ -95,6 +95,14 @@ public class PaymentsResourceTest extends ResourceTestSupport {
         Assert.assertEquals(again.get("totalCents"), 2124L);
         Assert.assertNull(again.get("pricedFor"), "the card estimate is for every method");
 
+        @SuppressWarnings("unchecked")
+        final Map<String, Object> klarna = (Map<String, Object>) resource.method(paymentId, CSRF_OK,
+                new PaymentsResource.MethodRequest("klarna")).getEntity();
+        Assert.assertEquals(klarna.get("totalCents"), 2160L, "Klarna's own rate, 5.99% + $0.30");
+        Assert.assertEquals(klarna.get("pricedFor"), "klarna", "the apps keep any other method off this total");
+        assertError(resource.method(paymentId, CSRF_OK, new PaymentsResource.MethodRequest("affirm")), 409,
+                ApiErrors.PAYMENT_METHOD_NOT_ALLOWED);
+
         assertError(resource.method("no-such-payment", CSRF_OK, new PaymentsResource.MethodRequest("card")), 404,
                 ApiErrors.NOT_FOUND);
         signedInAs(savedPerson().getId());
@@ -213,6 +221,7 @@ public class PaymentsResourceTest extends ResourceTestSupport {
         final String paymentId = paymentIdFrom(approvalUrl);
         Assert.assertEquals(startBody.get("paymentId"), paymentId, "the client completes by this id");
         Assert.assertNull(startBody.get("clientSecret"), "a redirect processor hands out no client secret");
+        Assert.assertFalse(startBody.containsKey("allowedMethods"), "nor a method list: the payer picks at PayPal");
         Assert.assertEquals(startBody.get("merchantName"), "CFPW");
 
         // Send the processor's token back the way a returning client does; it is the order reference the
@@ -262,6 +271,10 @@ public class PaymentsResourceTest extends ResourceTestSupport {
         Assert.assertEquals(startBody.get("publishableKey"), "pk_fake");
         Assert.assertTrue(((String) startBody.get("clientSecret")).startsWith("FAKE-"));
         Assert.assertNotNull(startBody.get("paymentId"));
+        Assert.assertEquals(startBody.get("allowedMethods"),
+                List.of("card", "apple_pay", "google_pay", "link", "us_bank_account", "klarna"),
+                "the inline fake allows Klarna too; a card's wallets are named");
+        Assert.assertEquals(startBody.get("ownPricedMethods"), List.of("us_bank_account", "klarna"));
 
         final Response completed = resource.complete((String) startBody.get("paymentId"), CSRF_OK,
                 new PaymentsResource.CompleteRequest(null));
@@ -397,6 +410,9 @@ public class PaymentsResourceTest extends ResourceTestSupport {
             Assert.assertEquals(outcome.get("tripTitles"), List.of(DAO.getInstance().getTrip(FakeData.FAKE2_TRIP_ID,
                     org.paulsens.trip.cache.Cached.NO).orElseThrow().getTitle()), "one entry per trip");
             Assert.assertEquals(outcome.get("processorName"), "Test Processor");
+            Assert.assertEquals(outcome.get("paymentMethod"), Map.of("type", "card", "brand", "visa", "last4", "4242"),
+                    "what paid, as the processor's codes");
+            Assert.assertEquals(outcome.get("paymentMethodLabel"), "Visa ending in 4242");
             Assert.assertEquals(outcome.get("orgContactEmail"), "office@cfpw.example.org");
             Assert.assertEquals(outcome.get("recordedBefore"), false, "this call recorded it");
             Assert.assertNull(outcome.get("cancelRefused"));
@@ -470,7 +486,8 @@ public class PaymentsResourceTest extends ResourceTestSupport {
 
     /**
      * {@code /method} on a checkout's payment (a deposit included) and for every wallet type: everything but a
-     * bank debit is priced as a card. Priced for a bank first each time, so "back to the card total" is proven.
+     * bank debit is priced as a card. Priced for a bank first each time, so "back to the card total" is proven. A
+     * method this build does not know is refused (the allow-list), never priced as a card.
      */
     @Test
     public void pickingAMethodOnACheckoutPricesEveryWalletAsACard() throws IOException {
@@ -479,7 +496,9 @@ public class PaymentsResourceTest extends ResourceTestSupport {
         for (final Long deposit : java.util.Arrays.asList(null, 4000L)) {
             final String paymentId = startedCheckout(pricedTrip(deposit), payer);
             final long cardTotal = DAO.getInstance().getPayment(paymentId).orElseThrow().getTotalChargedCents();
-            for (final String type : java.util.Arrays.asList("apple_pay", "google_pay", "link", "unknown", null)) {
+            assertError(resource.method(paymentId, CSRF_OK, new PaymentsResource.MethodRequest("unknown")), 409,
+                    ApiErrors.PAYMENT_METHOD_NOT_ALLOWED);
+            for (final String type : java.util.Arrays.asList("apple_pay", "google_pay", "link", null)) {
                 final Map<String, Object> bank = entity(resource.method(paymentId, CSRF_OK,
                         new PaymentsResource.MethodRequest("us_bank_account")));
                 Assert.assertEquals(bank.get("pricedFor"), "us_bank_account", "deposit " + deposit);

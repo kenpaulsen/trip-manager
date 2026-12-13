@@ -96,6 +96,15 @@ public final class Payment implements Serializable {
      */
     private String pricedForMethod;
     /**
+     * The method types the processor was told to offer when the payment started (comma-joined, as
+     * {@code PricedMethod.allowedTypes} gives them); null for a payment from before 2026-12 or a processor that does
+     * not take the list. The capture judges a method against THIS, not the config as it is later: a bank debit
+     * settles days after it was offered, and an admin may change the list meanwhile. Set through the setter, like
+     * {@link #checkout}.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String allowedMethods;
+    /**
      * A store order waiting on this payment (docs/store.md): the exact order to write when it is recorded. Null
      * for every other payment; such a payment has an organization and NO trip. Set through the setter, like
      * {@link #checkout}; every transition puts the whole item, so it rides along. A build from before the field
@@ -133,6 +142,16 @@ public final class Payment implements Serializable {
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private Boolean testKeys;
+    /**
+     * What the payment was paid with, as the processor reported it when the money was captured (2026-12): the method's
+     * kind and, for a card, its brand and last four, for a bank debit, the bank's name and last four (Stripe's
+     * {@code latest_charge.payment_method_details}). Never a full number: the processor sends none. The receipt, the
+     * REST result and the confirmation mail print it ("Paid with"); null for a payment captured before it existed, for
+     * a processor that does not say (PayPal), and for an offline payment, which shows nothing. Set through the setter,
+     * like {@link #checkout}.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private PaidBy paidBy;
 
     @Builder
     @JsonCreator
@@ -248,6 +267,33 @@ public final class Payment implements Serializable {
         SETTLING,
         /** The processor could not be asked; the next visit asks again. */
         CHECKING
+    }
+
+    /**
+     * A payment method's facts as the processor reported them at capture ({@link #paidBy}). {@code type} is the
+     * processor's name for the kind ({@code card}, {@code us_bank_account}, {@code klarna}, {@code link}, ...);
+     * {@code brand} and {@code last4} are a card's ({@code visa}, {@code 4242}) or a bank account's last four;
+     * {@code wallet} is the wallet a card was paid through ({@code apple_pay}, {@code google_pay}); {@code bankName} a
+     * bank debit's bank. Every part but {@code type} may be null. Stored as the processor's codes, never as words: the
+     * words are the reader's ({@code PaymentMethods.label}).
+     */
+    public record PaidBy(String type, String brand, String last4, String wallet, String bankName)
+            implements Serializable {
+        @Serial
+        private static final long serialVersionUID = 1L; // Pinned: SerializationCompatibilityTest says when to bump.
+
+        public PaidBy {
+            type = Util.trimToNull(type);
+            brand = Util.trimToNull(brand);
+            last4 = Util.trimToNull(last4);
+            wallet = Util.trimToNull(wallet);
+            bankName = Util.trimToNull(bankName);
+        }
+
+        /** Only the kind of method, when the processor says no more; null for none. */
+        public static PaidBy ofType(final String type) {
+            return (type == null || type.isBlank()) ? null : new PaidBy(type, null, null, null, null);
+        }
     }
 
     /**

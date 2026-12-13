@@ -45,6 +45,7 @@ import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripPaymentConfig;
 import org.paulsens.trip.pay.Bills;
 import org.paulsens.trip.pay.MoneyMath;
+import org.paulsens.trip.pay.PricedMethod;
 import org.paulsens.trip.util.PersonNames;
 
 /**
@@ -207,7 +208,8 @@ public class CheckoutCommands {
         final TripPaymentConfig effective = trip == null ? null : new OrgCommands(callerSource)
                 .effectivePaymentConfig(trip);
         final boolean payerPays = effective != null && effective.getFeesPaidBy() == FeesPaidBy.PAYER;
-        final PaymentCommands.Fees fees = PaymentCommands.feesFor(config, payerPays, credits, 0L, false);
+        final PaymentCommands.Fees fees = PaymentCommands.feesFor(config, payerPays, credits, 0L,
+                PricedMethod.CARD);
         return new Quote(prepared.persons(), prepared.problems(), prepared.totalCents(), credits,
                 payerPays ? fees.creditFeeCents() : 0L, fees.totalCents(), config != null,
                 policy.isDeposit() ? policy.getDepositCents() : null,

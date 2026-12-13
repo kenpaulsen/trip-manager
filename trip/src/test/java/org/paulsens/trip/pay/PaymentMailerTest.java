@@ -258,6 +258,16 @@ public class PaymentMailerTest {
                 mailer.values(orgPays, trip(), effective, joe, "CFPW", "PayPal");
         assertEquals(orgValues.get("feeNote"), "CFPW covered the PayPal processing fee.");
         assertEquals(orgValues.get("donationNote"), "");
+
+        // "Paid with" (S4) leads the fee sentence, in the token every installed confirmation already prints.
+        final Payment card = payment(joe);
+        card.setPaidBy(new Payment.PaidBy("card", "visa", "4242", null, null));
+        assertEquals(mailer.values(card, trip(), effective, joe, "CFPW", "Stripe").get("feeNote"),
+                "Paid with Visa ending in 4242. Includes a $75.00 Stripe fee on the trip portion.");
+        orgPays.setPaidBy(Payment.PaidBy.ofType("klarna"));
+        orgPays.setCreditFeeCents(0L);
+        assertEquals(mailer.values(orgPays, trip(), effective, joe, "CFPW", "Stripe").get("feeNote"),
+                "Paid with Klarna.", "alone when there is no fee sentence");
     }
 
     /** A payment for several trips lists each trip's title with its amounts, the payment's own trip first. */
@@ -407,6 +417,11 @@ public class PaymentMailerTest {
         assertEquals(values.get("donationNote"), "¡Gracias por tu donativo de $1,000.00 a CFPW!");
         assertEquals(values.get("feeNote"), "Incluye una comisión de PayPal de $75.00 sobre la parte del viaje.");
         assertEquals(values.get("paymentDate"), "9 de junio de 2026 a las 10:00 UTC");
+        final Payment bank = payment(payer);
+        bank.setPaidBy(new Payment.PaidBy("us_bank_account", null, "6789", null, "STRIPE TEST BANK"));
+        assertTrue(String.valueOf(mailer.values(bank, trip, effective, payer, "CFPW", "Stripe").get("feeNote"))
+                .startsWith("Forma de pago: Cuenta bancaria terminada en 6789 (STRIPE TEST BANK). "),
+                "in the payer's language");
 
         final Payment payment = payment(payer);
         payment.setCheckout(new org.paulsens.trip.model.PendingParty("party", payer.getId(), List.of(

@@ -11,6 +11,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -48,9 +49,11 @@ import org.paulsens.trip.pay.FakeProcessor;
 import org.paulsens.trip.pay.KeySet;
 import org.paulsens.trip.pay.MoneyMath;
 import org.paulsens.trip.pay.PaymentMailer;
+import org.paulsens.trip.pay.PaymentMethods;
 import org.paulsens.trip.pay.PaymentProcessor;
 import org.paulsens.trip.pay.PaymentProcessors;
 import org.paulsens.trip.pay.PaymentRecorder;
+import org.paulsens.trip.pay.PricedMethod;
 import org.paulsens.trip.site.ListingScope;
 import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
 
@@ -76,8 +79,6 @@ import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedExce
 @Named("payment")
 @ApplicationScoped
 public class PaymentCommands {
-    /** Stripe's name for a US bank debit: the one method with its own (lower) price. */
-    private static final String BANK_METHOD = "us_bank_account";
     /** How {@link #paidWith} prints the day a payment arrived: "10/30/2026", the receipt's own format. */
     private static final java.time.format.DateTimeFormatter RECEIVED_DATE =
             java.time.format.DateTimeFormatter.ofPattern("M/d/yyyy", java.util.Locale.US);
@@ -330,7 +331,8 @@ public class PaymentCommands {
         quote.payerPays = effective.getFeesPaidBy() == FeesPaidBy.PAYER;
         quote.creditCents = sumAmounts(rawAmounts);
         quote.donationCents = effective.isDonationOn() ? parseLenient(rawDonation) : 0L;
-        final Fees fees = feesFor(config, quote.payerPays, quote.creditCents, quote.donationCents, false);
+        final Fees fees = feesFor(config, quote.payerPays, quote.creditCents, quote.donationCents,
+                PricedMethod.CARD);
         quote.creditFeeCents = fees.creditFeeCents();
         quote.donationFeeCents = fees.donationFeeCents();
         quote.totalCents = fees.totalCents();
@@ -412,22 +414,17 @@ public class PaymentCommands {
     /**
      * The ONE computation of a payment's fees and total: the live quote, the stored payment, a method re-price
      * and the checkout quote all read it, so the figure a payer agrees to is the figure the capture's
-     * gross check expects. {@code bank} prices a US bank debit at the processor type's bank rate and cap; the
-     * card rate is the config's. A null config (the trip takes no payments) carries no fee.
+     * gross check expects. {@code method} prices a method with a price of its own (a US bank debit, a pay-later
+     * method) at its rate under the config, and every other at the config's card rate ({@link PricedMethod}). A null
+     * config (the trip takes no payments) carries no fee.
      */
     static Fees feesFor(final PaymentProcessorConfig config, final boolean payerPays, final long creditCents,
-            final long donationCents, final boolean bank) {
+            final long donationCents, final PricedMethod method) {
         if (config == null) {
             return new Fees(0L, 0L, MoneyMath.totalChargedCents(creditCents, 0L, donationCents, payerPays));
         }
-        final ProcessorType type = config.getType();
-        final long creditFee = bank
-                ? MoneyMath.bankCreditFeeCents(creditCents, type.getBankFeeBps(), type.getBankFeeCapCents())
-                : MoneyMath.creditFeeCents(creditCents, config.getEffectiveFeeBps(),
-                        config.getEffectiveFeeFixedCents());
-        final long donationFee = bank
-                ? MoneyMath.bankDonationFeeCents(donationCents, type.getBankFeeBps(), type.getBankFeeCapCents())
-                : MoneyMath.donationFeeCents(donationCents, config.getEffectiveFeeBps());
+        final long creditFee = method.creditFeeCents(config, creditCents);
+        final long donationFee = method.donationFeeCents(config, donationCents);
         return new Fees(creditFee, donationFee,
                 MoneyMath.totalChargedCents(creditCents, creditFee, donationCents, payerPays));
     }
@@ -459,7 +456,7 @@ public class PaymentCommands {
             final PaymentProcessorConfig config, final FeesPaidBy feesPaidBy,
             final List<Payment.Allocation> allocations, final long donation, final boolean sandbox) {
         final long credits = allocations.stream().mapToLong(Payment.Allocation::getAmountCents).sum();
-        final Fees fees = feesFor(config, feesPaidBy == FeesPaidBy.PAYER, credits, donation, false);
+        final Fees fees = feesFor(config, feesPaidBy == FeesPaidBy.PAYER, credits, donation, PricedMethod.CARD);
         return Payment.builder()
                 .tripId(tripId)
                 .orgId(orgId)
@@ -503,6 +500,11 @@ public class PaymentCommands {
         // Fixed now, never re-derived: a payment still settling when the organization goes live (or back) must
         // keep talking to the key set it was made with (KeySet).
         payment.setTestKeys(KeySet.forStart(payment.isSandbox(), config).isTest());
+        if (PricedMethod.appliesTo(config.getType())) {
+            // Fixed now too: what the processor is told to offer is what the capture judges, however the
+            // config's list changes while a debit settles.
+            payment.setAllowedMethods(String.join(",", PricedMethod.allowedTypes(config)));
+        }
         try {
             DAO.getInstance().createPayment(payment);
         } catch (final RuntimeException | IOException ex) {
@@ -522,7 +524,7 @@ public class PaymentCommands {
                     returnBase, returnBase + "&cancelled=true");
             payment.setOrderRef(order.orderRef());
             DAO.getInstance().transitionPayment(payment, Payment.Status.CREATED);
-            return Start.of(payment, order, orgNameOf(payment), payer.getEmail());
+            return Start.of(payment, order, orgNameOf(payment), payer.getEmail(), config);
         } catch (final PaymentProcessor.ProcessorException ex) {
             return startFailed(payment, current, ex.getMessage(),
                     Text.get("feedback.paymentCommands.startFailedNothingCharged", ex.getMessage()));
@@ -555,7 +557,8 @@ public class PaymentCommands {
         if (stored == null) {
             return PaymentResults.describe(outcome, null, null);
         }
-        return PaymentResults.describe(outcome, stored, factsOf(stored)).contactAt(orgContactEmailOf(stored));
+        return PaymentResults.describe(outcome, stored, factsOf(stored)).contactAt(orgContactEmailOf(stored))
+                .paidWith(stored.getPaidBy());
     }
 
     /**
@@ -921,6 +924,10 @@ public class PaymentCommands {
         payment.setActualFeeCents(result.actualFeeCents().isPresent()
                 ? result.actualFeeCents().getAsLong() : null);
         payment.setCapturedAt(LocalDateTime.now());
+        if (result.paidBy() != null) {
+            // What paid, for the receipt; a processor that does not say leaves an earlier read's facts alone.
+            payment.setPaidBy(result.paidBy());
+        }
     }
 
     /** Runs the capture; null means "captured, continue to recording", anything else is the outcome. */
@@ -945,6 +952,11 @@ public class PaymentCommands {
                 return Completion.of("failed", Text.get("feedback.paymentCommands.notCompletedNotCharged"));
             }
         }
+        if (awaitsLinkFee(payment, result, config)) {
+            // Not judged yet, and nothing moved here: the payer reads "not completed yet" and the webhook's 503
+            // has Stripe ask again once the fee is posted.
+            return pendingOutcome(payment, PaymentProcessor.CaptureResult.pending(null), config, current);
+        }
         applyCapture(payment, result);
         final boolean mismatch = result.grossCents() != payment.getTotalChargedCents();
         final String wrongMethod = mismatch ? null : wrongMethodReason(payment, result, config);
@@ -953,6 +965,8 @@ public class PaymentCommands {
             payment.setHeldReason(mismatchReason(payment));
         } else if (wrongMethod != null) {
             payment.setHeldReason(wrongMethod);
+        } else {
+            payment.setPaidBy(throughLink(payment));
         }
         payment.setStatus(Payment.Status.CAPTURED);
         try {
@@ -972,7 +986,7 @@ public class PaymentCommands {
         if (wrongMethod != null) {
             audit.payment(payment, false, sandboxTag(payment) + "Captured, but " + wrongMethod
                     + "; NOT recorded (held for an administrator)", current.auditActor());
-            return heldOutcome(payment, door, "feedback.paymentCommands.heldWrongMethod");
+            return heldOutcome(payment, door, heldMethodKey(payment, result, config));
         }
         return null;
     }
@@ -1069,29 +1083,171 @@ public class PaymentCommands {
     }
 
     /**
-     * Why a capture must be HELD because a method other than the one the total was priced for paid it (a card
-     * at the bank-debit price); null when the method is the priced-for one, or the total is the card estimate
-     * every method may pay. This check is THE guard on the bank price: the processor is not asked to refuse
-     * other methods (Stripe will not narrow an intent created with automatic payment methods), and the page's
-     * word about the picked method is not proof of what pays. A capture that does not name its method is held
-     * too. Held, never recorded: an administrator's Finish records it (the organization absorbs the
-     * difference) or the administrator refunds it (owner's decision 2026-12-09; until then it was recorded as
-     * paid and only audited).
+     * Why a capture must be HELD because of the method that paid; null when it may be recorded. Three cases
+     * (docs/payments.md, "A method at another method's price is held at capture", "The method allow-list"):
+     * <ul>
+     * <li>The config takes methods in its own form ({@link PricedMethod#appliesTo}) and the one that paid is not
+     * on its list, or not allowed by it: the processor was told to exclude it, so its offering it anyway is a fault
+     * no price can follow. Held whoever covers fees.</li>
+     * <li>The total is priced for one method ({@code Payment.pricedForMethod}: a bank debit, a pay-later method) and
+     * another paid it: a card at the bank price, a card or a bank debit at the Klarna price. A capture that does
+     * not name its method is held too.</li>
+     * <li>The total is the card estimate, the payer covers fees, and a method with its own HIGHER price paid it (a
+     * pay-later method costs the organization more than a card). A bank debit at the card estimate is NOT held (it
+     * costs the organization less, and an app build from before 2026-12 never re-priced it), nor is anything priced
+     * when the organization absorbs fees, which is never re-priced.</li>
+     * </ul>
+     * This check is THE guard: the processor's exclusion and the pick's refusal keep a method away, and the page's
+     * word about the picked method is not proof of what pays. Held, never recorded: an administrator's Finish
+     * records it (the organization absorbs any difference) or the administrator refunds it (owner's decision
+     * 2026-12-09; until then it was recorded as paid and only audited).
      */
     private String wrongMethodReason(final Payment payment, final PaymentProcessor.CaptureResult result,
             final PaymentProcessorConfig config) {
+        final String type = result.methodType();
+        if (notAllowed(type, payment, config)) {
+            return "paid with " + type + ", which this processor's payment methods do not allow: "
+                    + MoneyMath.formatCents(result.grossCents()) + " collected";
+        }
         final String pricedFor = payment.getPricedForMethod();
-        if (pricedFor == null || pricedFor.equals(result.methodType())) {
+        final PricedMethod paid = PricedMethod.of(type);
+        if (paid == PricedMethod.LINK && config != null && PricedMethod.appliesTo(config.getType())) {
+            return linkReason(payment, result, config);
+        }
+        if (pricedFor == null ? !costsMoreThanCharged(payment, paid, config)
+                : paid != null && pricedFor.equals(paid.type())) {
             return null;
         }
-        final long anyMethodTotal = feesFor(config, payment.isPayerPaysFee(), payment.getCreditTotalCents(),
-                payment.getDonationCents(), false).totalCents();
-        final String method = (result.methodType() == null) ? "a method the processor did not name"
-                : result.methodType();
-        return "paid with " + method + " at the total priced for " + pricedFor + ": "
-                + MoneyMath.formatCents(result.grossCents()) + " collected, "
-                + MoneyMath.formatCents(anyMethodTotal - payment.getTotalChargedCents()) + " less than the "
-                + MoneyMath.formatCents(anyMethodTotal) + " that method is charged";
+        final String method = (type == null) ? "a method the processor did not name" : type;
+        final String priced = "paid with " + method + " at the total priced for "
+                + (pricedFor == null ? "card" : pricedFor) + ": " + MoneyMath.formatCents(result.grossCents())
+                + " collected";
+        // A method the processor did not name is compared with the card estimate, the price nothing claims.
+        final PricedMethod compared = (type == null) ? PricedMethod.CARD : paid;
+        if (compared == null) {
+            return priced;
+        }
+        final long paidMethodTotal = methodTotal(payment, compared, config);
+        final long gap = paidMethodTotal - payment.getTotalChargedCents();
+        if (gap == 0) {
+            return priced + ", the same figure that method is charged";
+        }
+        return priced + ", " + MoneyMath.formatCents(Math.abs(gap)) + (gap < 0 ? " more than" : " less than")
+                + " the " + MoneyMath.formatCents(paidMethodTotal) + " that method is charged";
+    }
+
+    /**
+     * Why a Link capture must be HELD; null when it may be recorded. Link pays with whatever funds it (a saved card, a
+     * bank account, or a pay-later method such as Klarna, which Link offers on the payment form even when Klarna is
+     * off), and the charge then names only {@code link}: its {@code payment_method_details} carry no word of what
+     * funded it (Stripe sandbox, 2026-12-12: a Klarna-funded charge read {@code "type": "link"} with an undocumented
+     * funding-source group, at Klarna's fee). So a Link capture is judged by the fee the processor reports: at the
+     * card estimate it may cost no more than a card would (Klarna's higher fee is held, as Klarna at the card estimate
+     * is), and at a total priced for a method it must cost what that method does (a Link card paying a Klarna total,
+     * the payer overpaying, is held, as a card at that price is). Nothing is judged when the organization absorbs
+     * fees. Stripe's own capture waits for the fee ({@code StripeProcessor}); a capture that still has none is recorded
+     * at the card estimate and held at any other price. The owner's decision (2026-12-12), over taking Link at any
+     * price or turning Link off, accepting that a foreign card through Link at a payer-pays card estimate is held.
+     */
+    private static String linkReason(final Payment payment, final PaymentProcessor.CaptureResult result,
+            final PaymentProcessorConfig config) {
+        final String pricedFor = payment.getPricedForMethod();
+        if (pricedFor == null && !payment.isPayerPaysFee()) {
+            // The organization absorbs fees: nothing was priced for any method, so whatever funded Link is its cost,
+            // as for any method paying an absorbed total (costsMoreThanCharged).
+            return null;
+        }
+        final PricedMethod pricedAs = (pricedFor == null) ? PricedMethod.CARD : PricedMethod.of(pricedFor);
+        final String priced = "paid through link at the total priced for " + (pricedFor == null ? "card" : pricedFor)
+                + ": " + MoneyMath.formatCents(result.grossCents()) + " collected";
+        if (result.actualFeeCents().isEmpty() || pricedAs == null) {
+            return (pricedFor == null) ? null : priced + ", with no processor fee to tell what funded it";
+        }
+        final long fee = result.actualFeeCents().getAsLong();
+        final PricedMethod.MethodFee price = pricedAs.feeUnder(config);
+        final long expected = MoneyMath.processorFeeCents(result.grossCents(), price.bps(), price.fixedCents(),
+                price.capCents());
+        // A cent either way is rounding; above the card's fee at the card estimate is a costlier funding source.
+        if (pricedFor == null ? fee <= expected + 1 : Math.abs(fee - expected) <= 1) {
+            return null;
+        }
+        return priced + ", the processor's fee " + MoneyMath.formatCents(fee) + " where that method's is "
+                + MoneyMath.formatCents(expected);
+    }
+
+    /**
+     * Whether a Link capture must wait for the processor's fee before it is judged: a Link charge names no funding
+     * source, so its fee is what tells Klarna from a card ({@link #linkReason}), and with automatic_async capture
+     * Stripe may post the fee after the charge succeeds. Only where the fee decides: a payer-pays total, or one
+     * priced for a method. An organization that absorbs fees takes the charge whatever funded it, at once.
+     */
+    private static boolean awaitsLinkFee(final Payment payment, final PaymentProcessor.CaptureResult result,
+            final PaymentProcessorConfig config) {
+        return result.status() == PaymentProcessor.CaptureResult.Status.COMPLETED
+                && PricedMethod.LINK.type().equals(result.methodType()) && result.actualFeeCents().isEmpty()
+                && config != null && PricedMethod.appliesTo(config.getType())
+                && (payment.isPayerPaysFee() || payment.getPricedForMethod() != null);
+    }
+
+    /**
+     * What a recorded Link capture paid with: the method its total was priced for, through Link, once the fee check
+     * ({@link #linkReason}) matched that method's fee ("Klarna (via Link)" on the receipt); otherwise what the
+     * processor named.
+     */
+    private static Payment.PaidBy throughLink(final Payment payment) {
+        final Payment.PaidBy paidBy = payment.getPaidBy();
+        final String pricedFor = payment.getPricedForMethod();
+        if (paidBy == null || pricedFor == null || !PricedMethod.LINK.type().equals(paidBy.type())) {
+            return paidBy;
+        }
+        return new Payment.PaidBy(pricedFor, null, null, PricedMethod.LINK.type(), null);
+    }
+
+    /**
+     * Whether {@code type} paid where it may not: a config that takes methods in its own form, a capture that names
+     * its method, and a method missing from the list or turned off for this config.
+     */
+    private static boolean notAllowed(final String type, final Payment payment, final PaymentProcessorConfig config) {
+        if (type == null || config == null || !PricedMethod.appliesTo(config.getType())) {
+            return false;
+        }
+        final PricedMethod paid = PricedMethod.of(type);
+        if (paid == null) {
+            return true;
+        }
+        final String offered = payment.getAllowedMethods();
+        // The list the payment started with; an older payment, which kept none, is judged by the config.
+        return (offered == null) ? !paid.allowedBy(config)
+                : !Arrays.asList(offered.split(",")).contains(paid.type());
+    }
+
+    /** Whether a method with its own price paid a payer-pays card estimate that is less than that method costs. */
+    private static boolean costsMoreThanCharged(final Payment payment, final PricedMethod paid,
+            final PaymentProcessorConfig config) {
+        // A debit the processor accepted (settling, or waiting on its deposits) was offered at the price shown then;
+        // a price changed on the processor page while it settles does not make it the wrong method.
+        final boolean accepted = payment.getWaitingOn() == Payment.WaitingOn.SETTLING
+                || payment.getWaitingOn() == Payment.WaitingOn.VERIFY_BANK;
+        return !accepted && payment.isPayerPaysFee() && paid != null && paid.ownPrice() && config != null
+                && PricedMethod.appliesTo(config.getType())
+                && methodTotal(payment, paid, config) > payment.getTotalChargedCents();
+    }
+
+    /** What {@code payment} totals when its payer covers fees by {@code method}. */
+    private static long methodTotal(final Payment payment, final PricedMethod method,
+            final PaymentProcessorConfig config) {
+        return feesFor(config, payment.isPayerPaysFee(), payment.getCreditTotalCents(), payment.getDonationCents(),
+                method).totalCents();
+    }
+
+    /** The payer's words for a capture held by {@link #wrongMethodReason}. */
+    private static String heldMethodKey(final Payment payment, final PaymentProcessor.CaptureResult result,
+            final PaymentProcessorConfig config) {
+        if (notAllowed(result.methodType(), payment, config)) {
+            return "feedback.paymentCommands.heldMethodNotAllowed";
+        }
+        return PricedMethod.BANK.type().equals(payment.getPricedForMethod())
+                ? "feedback.paymentCommands.heldWrongMethod" : "feedback.paymentCommands.heldMethodPrice";
     }
 
     private Completion recordNow(final Payment payment, final Caller current) {
@@ -1715,20 +1871,21 @@ public class PaymentCommands {
     // ------------------------------------------------------------------ method-aware re-pricing (inline)
 
     /**
-     * The payer picked a payment method inside the processor's form, and the organization makes payers cover
-     * fees: a US bank debit costs the processor far less than a card (Stripe: 0.8% capped at $5.00 against
-     * 2.9% + $0.30), so the grossed-up total is recomputed for that method, the processor's order is
-     * re-priced to match, and the new total is answered for the page to show. A card (or any other method)
-     * re-prices back to the card estimate. Whoever may act on the payment ({@link #mayComplete}) may do this,
-     * only while the payment is CREATED, and only for a processor with bank pricing and a re-priceable order;
-     * everything else answers the CURRENT total unchanged, so the page never shows a figure the processor will
-     * not charge. Since 2026-12 the apps call it on every pick in PaymentSheet's FlowController (a wallet or Link
-     * is priced as a card); an older app build has no method callback and keeps the card estimate.
+     * The payer picked a payment method inside the processor's form. A method this config does not allow (off on
+     * the processor page, or missing from {@link PricedMethod}'s list) is REFUSED ({@code Reprice.allowed} false):
+     * nothing moves and the payer picks another. Otherwise, when the organization makes payers cover fees, a method
+     * with a price of its own (a US bank debit costs far less than a card, a pay-later method more) has the
+     * grossed-up total recomputed for it, the processor's order re-priced to match, and the new total answered for
+     * the page to show; a card-priced method (a card, a wallet, Link) re-prices back to the card estimate. Whoever
+     * may act on the payment ({@link #mayComplete}) may do this, only while the payment is CREATED, and only for a
+     * processor that takes methods in its own form and a re-priceable order; everything else answers the CURRENT
+     * total unchanged, so the page never shows a figure the processor will not charge. Since 2026-12 the apps call
+     * it on every pick in PaymentSheet's FlowController; an older app build has no method callback and keeps the
+     * card estimate.
      *
-     * <p>The page's word about the method is not proof of what pays, and the processor still offers every
-     * method at the new total, so the payment remembers what its total is priced for
-     * ({@code Payment.pricedForMethod}) and a card that pays a bank price anyway is HELD at capture
-     * ({@link #wrongMethodReason}).
+     * <p>The page's word about the method is not proof of what pays, so the payment remembers what its total is
+     * priced for ({@code Payment.pricedForMethod}) and a method that pays another method's price, or one not
+     * allowed, is HELD at capture ({@link #wrongMethodReason}).
      */
     public Reprice selectMethod(final String paymentId, final String methodType) {
         final Caller current = caller();
@@ -1738,30 +1895,33 @@ public class PaymentCommands {
         }
         final Reprice unchanged = Reprice.of(payment, false);
         final PaymentProcessorConfig config = configOf(payment);
-        if (payment.getStatus() != Payment.Status.CREATED || !payment.isPayerPaysFee() || config == null
-                || config.getType() == null || !config.getType().hasBankPricing()) {
+        if (payment.getStatus() != Payment.Status.CREATED || config == null
+                || !PricedMethod.appliesTo(config.getType())) {
             return unchanged;
         }
-        final boolean bank = BANK_METHOD.equals(methodType);
-        final Fees fees = feesFor(config, true, payment.getCreditTotalCents(), payment.getDonationCents(), bank);
-        if (fees.totalCents() == payment.getTotalChargedCents()) {
+        // No method named is the card, as it always was (a pick the page could not read).
+        final PricedMethod method = (methodType == null || methodType.isBlank()) ? PricedMethod.CARD
+                : PricedMethod.of(methodType);
+        if (method == null || !method.allowedBy(config)) {
+            return Reprice.refused(payment);
+        }
+        if (!payment.isPayerPaysFee()) {
             return unchanged;
         }
-        final PaymentProcessor.Repriced repriced;
-        try {
-            repriced = processorOf(config, payment).reprice(payment.getOrderRef(),
-                    fees.totalCents());
-        } catch (final RuntimeException ex) {
-            log.warn("Re-pricing payment {} at the processor failed: {}", payment.getPaymentId(), ex.getMessage());
+        final Fees fees = feesFor(config, true, payment.getCreditTotalCents(), payment.getDonationCents(), method);
+        final boolean sameTotal = fees.totalCents() == payment.getTotalChargedCents();
+        if (sameTotal && Objects.equals(method.pricedFor(), payment.getPricedForMethod())) {
             return unchanged;
         }
-        if (repriced == PaymentProcessor.Repriced.UNSUPPORTED) {
+        // The same total for another method (an override can make two rates equal) still moves what it is priced
+        // for, which the capture check reads, but the processor's order needs no new amount.
+        if (!sameTotal && !repricedAtProcessor(config, payment, fees.totalCents())) {
             return unchanged;
         }
         payment.setCreditFeeCents(fees.creditFeeCents());
         payment.setDonationFeeCents(fees.donationFeeCents());
         payment.setTotalChargedCents(fees.totalCents());
-        payment.setPricedForMethod(bank ? BANK_METHOD : null);
+        payment.setPricedForMethod(method.pricedFor());
         try {
             DAO.getInstance().transitionPayment(payment, Payment.Status.CREATED);
         } catch (final RuntimeException | IOException ex) {
@@ -1772,10 +1932,30 @@ public class PaymentCommands {
                     Text.get("feedback.paymentCommands.newTotalNotSaved"));
             return null;
         }
-        audit.payment(payment, true, sandboxTag(payment) + "Payment re-priced for " + (bank ? "a bank debit"
-                : "a card") + ": fee " + MoneyMath.formatCents(fees.creditFeeCents()) + ", total "
+        audit.payment(payment, true, sandboxTag(payment) + "Payment re-priced for " + auditNameOf(method)
+                + ": fee " + MoneyMath.formatCents(fees.creditFeeCents()) + ", total "
                 + MoneyMath.formatCents(fees.totalCents()), current.auditActor());
         return Reprice.of(payment, true);
+    }
+
+    /** Whether the processor's order now asks {@code totalCents}; false keeps the quoted total, never a refused one. */
+    private boolean repricedAtProcessor(final PaymentProcessorConfig config, final Payment payment,
+            final long totalCents) {
+        try {
+            return processorOf(config, payment).reprice(payment.getOrderRef(), totalCents)
+                    != PaymentProcessor.Repriced.UNSUPPORTED;
+        } catch (final RuntimeException ex) {
+            log.warn("Re-pricing payment {} at the processor failed: {}", payment.getPaymentId(), ex.getMessage());
+            return false;
+        }
+    }
+
+    /** The method a re-price is for, in the audit trail's English: a bank debit, a card, or the method's code. */
+    private static String auditNameOf(final PricedMethod method) {
+        if (method == PricedMethod.BANK) {
+            return "a bank debit";
+        }
+        return method.ownPrice() ? method.type() : "a card";
     }
 
     // ------------------------------------------------------------------ the payer's payments in progress
@@ -1972,6 +2152,11 @@ public class PaymentCommands {
     /** LOCAL ONLY: the fake checkout's "pay as bank" -- the fake order becomes a settling PENDING. */
     public boolean fakeMarkAsync(final String orderRef) {
         return LocalMode.isLocal() && FakeProcessor.markAsync(orderRef);
+    }
+
+    /** LOCAL ONLY: the fake checkout's "pay with Klarna" -- the fake order's capture names Klarna as what paid. */
+    public boolean fakeMarkKlarna(final String orderRef) {
+        return LocalMode.isLocal() && FakeProcessor.markKlarna(orderRef);
     }
 
     /** LOCAL ONLY: the fake checkout's "capture short" -- the fake order's capture comes back one cent short (HELD). */
@@ -2495,9 +2680,15 @@ public class PaymentCommands {
         private long totalCents;
         /** Whether the payer covers fees -- the page offers method-aware re-pricing only then. */
         private boolean payerPays;
+        /**
+         * For an inline form, the method types the processor allows and those with a price of their own
+         * ({@link PricedMethod}), comma-joined: scalars, since the class is parked in views. Null otherwise.
+         */
+        private String allowedTypes;
+        private String ownPricedTypes;
 
         static Start of(final Payment payment, final PaymentProcessor.CreatedOrder order,
-                final String merchantName, final String payerEmail) {
+                final String merchantName, final String payerEmail, final PaymentProcessorConfig config) {
             final Start start = new Start();
             start.paymentId = payment.getPaymentId();
             start.approvalUrl = order.approvalUrl();
@@ -2505,6 +2696,8 @@ public class PaymentCommands {
                 start.publishableKey = order.inline().publishableKey();
                 start.clientSecret = order.inline().clientSecret();
                 start.scriptUrl = order.inline().scriptUrl();
+                start.allowedTypes = String.join(",", PricedMethod.allowedTypes(config));
+                start.ownPricedTypes = String.join(",", PricedMethod.ownPricedTypes(config));
             }
             start.merchantName = merchantName;
             start.payerEmail = payerEmail;
@@ -2550,10 +2743,16 @@ public class PaymentCommands {
      * over REST only (the page's script reads it), so a record.
      */
     public record Reprice(String paymentId, long creditFeeCents, long totalCents, String totalFormatted,
-            boolean changed, String pricedForMethod) {
+            boolean changed, String pricedForMethod, boolean allowed) {
         static Reprice of(final Payment payment, final boolean changed) {
             return new Reprice(payment.getPaymentId(), payment.getCreditFeeCents(), payment.getTotalChargedCents(),
-                    MoneyMath.formatCents(payment.getTotalChargedCents()), changed, payment.getPricedForMethod());
+                    MoneyMath.formatCents(payment.getTotalChargedCents()), changed, payment.getPricedForMethod(), true);
+        }
+
+        /** A pick of a method the payment's processor does not allow: nothing moves, and the payer picks another. */
+        static Reprice refused(final Payment payment) {
+            return new Reprice(payment.getPaymentId(), payment.getCreditFeeCents(), payment.getTotalChargedCents(),
+                    MoneyMath.formatCents(payment.getTotalChargedCents()), false, payment.getPricedForMethod(), false);
         }
     }
 
@@ -2608,6 +2807,10 @@ public class PaymentCommands {
         /** A registration checkout's payment (docs/checkout.md): its result also says who it registered. */
         private boolean checkout;
         private String processorName;
+        /** What paid, as the processor reported it at capture; null when it is not known (an older payment). */
+        private Payment.PaidBy paidBy;
+        /** {@link #paidBy} in the reader's words ("Visa ending in 4242"); null when there is none to show. */
+        private String paymentMethodLabel;
         /** Whether the payment's mail (the confirmation, or the failure notice) will really be sent. */
         private boolean mailExpected;
         private List<Step> steps = List.of();
@@ -2652,6 +2855,13 @@ public class PaymentCommands {
         /** Names where payment and refund questions go. */
         Completion contactAt(final String email) {
             this.orgContactEmail = email;
+            return this;
+        }
+
+        /** Names what paid, in the request's language ({@link PaymentMethods#label}). */
+        Completion paidWith(final Payment.PaidBy what) {
+            this.paidBy = what;
+            this.paymentMethodLabel = PaymentMethods.label(what, RequestContext.currentLocale());
             return this;
         }
 

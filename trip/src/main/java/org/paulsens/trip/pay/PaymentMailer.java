@@ -9,6 +9,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.action.Caller;
 import org.paulsens.trip.action.ConfigCommands;
@@ -273,7 +274,8 @@ public class PaymentMailer {
         values.put("payerName", PersonNames.display(payer));
         values.put("tripTitle", (trip == null || trip.getTitle() == null) ? "" : trip.getTitle());
         values.put("totalPaid", MoneyMath.formatCents(payment.getTotalChargedCents()));
-        values.put("feeNote", feeNote(payment, orgName, processorName, locale));
+        values.put("feeNote", String.join(" ", Stream.of(paidWithNote(payment, locale),
+                feeNote(payment, orgName, processorName, locale)).filter(note -> !note.isEmpty()).toList()));
         values.put("donationAmount", MoneyMath.formatCents(payment.getDonationCents()));
         values.put("donationNote", payment.getDonationCents() > 0 ? Text.forLocale(locale,
                 "mail.payment.donationThanks", MoneyMath.formatCents(payment.getDonationCents()), orgName) : "");
@@ -283,6 +285,16 @@ public class PaymentMailer {
         values.put("orgName", orgName);
         values.put("amountsBlock", amountsBlock(payment));
         return values;
+    }
+
+    /**
+     * "Paid with Visa ending in 4242." ahead of the fee sentence (docs/payments.md, "Paid with"), or "" when the
+     * processor did not say: it rides the {@code feeNote} token, which every installed confirmation template (the plain
+     * one and the checkout's) already prints, so no organization's copy needs a new token to show it.
+     */
+    private static String paidWithNote(final Payment payment, final Locale locale) {
+        final String label = PaymentMethods.label(payment.getPaidBy(), locale);
+        return label == null ? "" : Text.forLocale(locale, "mail.payment.paidWith", label);
     }
 
     private static String feeNote(final Payment payment, final String orgName, final String processorName,

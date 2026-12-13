@@ -2,6 +2,7 @@ package org.paulsens.trip.action;
 
 import java.io.IOException;
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +34,7 @@ import org.paulsens.trip.model.store.PendingOrder;
 import org.paulsens.trip.pay.FakeProcessor;
 import org.paulsens.trip.pay.MoneyMath;
 import org.paulsens.trip.pay.PaymentMailer;
+import org.paulsens.trip.pay.PaymentMethods;
 import org.paulsens.trip.pay.PaymentProcessor;
 import org.paulsens.trip.pay.PaymentProcessors;
 import org.paulsens.trip.pay.PaymentRecorder;
@@ -1503,6 +1505,416 @@ public class PaymentCommandsTest {
 
         assertEquals(commandsFor(savedPersonAsSiteAdmin(), false).adminComplete(paymentId).getStatus(), "recorded",
                 "an administrator's Finish records it");
+    }
+
+    /**
+     * Klarna is priced like the bank debit (S7, 2026-12): a Klarna pick re-prices a payer-pays total at the Klarna
+     * rate (the inline fake carries Stripe's 5.99% + $0.30), a card prices it back, and a bank pick moves it to the
+     * bank price.
+     */
+    @Test
+    public void pickingKlarnaRePricesAPayerPaysTotalAtTheKlarnaRate() {
+        final Person payer = savedPerson();
+        final PaymentCommands commands = commandsFor(payer, false);
+        final String paymentId = commands.startPayment(inlineTrip(), Map.of(payer.getId().getValue(), "20"), null,
+                false, "http://localhost/trip/payment.jsf").getPaymentId();
+
+        final PaymentCommands.Reprice klarna = commands.selectMethod(paymentId, "klarna");
+        assertTrue(klarna.changed());
+        assertEquals(klarna.pricedForMethod(), "klarna");
+        assertEquals(klarna.totalCents(), 2160L, "ceil((2000 + 30) / 0.9401)");
+        assertEquals(klarna.creditFeeCents(), 160L);
+        final Payment stored = DAO.getInstance().getPayment(paymentId).orElseThrow();
+        assertEquals(stored.getTotalChargedCents(), 2160L);
+        assertEquals(stored.getPricedForMethod(), "klarna");
+
+        assertFalse(commands.selectMethod(paymentId, "klarna").changed(), "same method = nothing moves");
+        assertEquals(commands.selectMethod(paymentId, "us_bank_account").totalCents(), 2017L);
+        assertEquals(commands.selectMethod(paymentId, "klarna").totalCents(), 2160L, "bank to Klarna directly");
+        final PaymentCommands.Reprice card = commands.selectMethod(paymentId, "card");
+        assertEquals(card.totalCents(), 2124L, "back to the card estimate");
+        assertNull(card.pricedForMethod());
+    }
+
+    /** A config's Klarna override prices the pick, as its card override prices the quote. */
+    @Test
+    public void aConfigsKlarnaOverrideIsWhatAKlarnaPickCosts() throws IOException {
+        withInlineMethods(Map.of("klarna", new PaymentProcessorConfig.MethodSetting(true, 500, 50, null)),
+                this::klarnaPricedAtTheOverride);
+    }
+
+    private void klarnaPricedAtTheOverride() {
+        final Person payer = savedPerson();
+        final PaymentCommands commands = commandsFor(payer, false);
+        final String paymentId = commands.startPayment(inlineTrip(), Map.of(payer.getId().getValue(), "20"),
+                null, false, "http://localhost/trip/payment.jsf").getPaymentId();
+        assertEquals(commands.selectMethod(paymentId, "klarna").totalCents(), 2158L, "ceil((2000 + 50) / 0.95)");
+    }
+
+    /**
+     * Runs {@code body} with the seeded inline fake's payment methods set to {@code methods}, then puts back what
+     * it had: the config is shared by every test in the JVM.
+     */
+    private static void withInlineMethods(final Map<String, PaymentProcessorConfig.MethodSetting> methods,
+            final Runnable body) throws IOException {
+        final PaymentProcessorConfig config = inlineConfig();
+        final Map<String, PaymentProcessorConfig.MethodSetting> before = Map.copyOf(config.getMethods());
+        config.setMethods(new HashMap<>(methods));
+        DAO.getInstance().savePaymentProcessorConfig(config);
+        try {
+            body.run();
+        } finally {
+            final PaymentProcessorConfig back = inlineConfig();
+            back.setMethods(new HashMap<>(before));
+            DAO.getInstance().savePaymentProcessorConfig(back);
+        }
+    }
+
+    private static PaymentProcessorConfig inlineConfig() {
+        return DAO.getInstance().getPaymentProcessorConfig(Organization.Id.from(FakeData.CFPW_ORG_ID),
+                PaymentProcessorConfig.Id.from(FakeData.CFPW_INLINE_PROCESSOR_ID), Cached.NO).orElseThrow();
+    }
+
+    /**
+     * The allow-list at the pick: a method the config does not allow (Affirm, off by default), one this build does
+     * not know is REFUSED and nothing moves; a card wallet is the card, as is no method named.
+     */
+    @Test
+    public void aMethodTheConfigDoesNotAllowIsRefusedAtThePick() throws IOException {
+        final Person payer = savedPerson();
+        final PaymentCommands commands = commandsFor(payer, false);
+        final String paymentId = commands.startPayment(inlineTrip(), Map.of(payer.getId().getValue(), "20"), null,
+                false, "http://localhost/trip/payment.jsf").getPaymentId();
+        for (final String refused : new String[] {"affirm", "wechat_pay"}) {
+            final PaymentCommands.Reprice answer = commands.selectMethod(paymentId, refused);
+            assertFalse(answer.allowed(), refused + " is refused");
+            assertFalse(answer.changed());
+            assertEquals(answer.totalCents(), 2124L, "the card estimate stands");
+        }
+        final PaymentCommands.Reprice wallet = commands.selectMethod(paymentId, "apple_pay");
+        assertTrue(wallet.allowed(), "Apple Pay is a card");
+        assertNull(wallet.pricedForMethod());
+        assertEquals(commands.selectMethod(paymentId, "link").totalCents(), 2124L, "Link is card-priced");
+        assertTrue(commands.selectMethod(paymentId, " ").allowed(), "no method named is the card");
+
+        // The refusal comes before the absorbed-fees answer: an organization that pays the fee still refuses.
+        final Payment orgPays = Payment.builder()
+                .tripId(FakeData.FAKE2_TRIP_ID).orgId(FakeData.CFPW_ORG_ID).payerId(payer.getId())
+                .processorConfigId(FakeData.CFPW_INLINE_PROCESSOR_ID).processorType(ProcessorType.FAKE)
+                .allocations(List.of(new Payment.Allocation(payer.getId(), 2000L)))
+                .feesPaidBy(FeesPaidBy.ORGANIZATION).creditFeeCents(119L).totalChargedCents(2000L)
+                .orderRef("pi_orgpick").createdAt(java.time.LocalDateTime.now()).build();
+        DAO.getInstance().createPayment(orgPays);
+        assertFalse(commands.selectMethod(orgPays.getPaymentId(), "affirm").allowed(), "refused when the org pays");
+        assertTrue(commands.selectMethod(orgPays.getPaymentId(), "card").allowed());
+    }
+
+    /**
+     * A bank debit offered when the payment started is judged by what was offered then: the bank turned off while
+     * it settles (an admin, days later) does not hold it at capture. The payment keeps the list it started with.
+     */
+    @Test
+    public void aDebitOfferedBeforeTheBankWasTurnedOffIsRecorded() throws IOException {
+        final Person payer = savedPerson();
+        final PaymentProcessor processor = Mockito.mock(PaymentProcessor.class);
+        Mockito.when(processor.createOrder(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any())).thenReturn(PaymentProcessor.CreatedOrder.inline("pi_off", "pk", "sec"));
+        Mockito.when(processor.capture("pi_off")).thenReturn(new PaymentProcessor.CaptureResult(
+                PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_off", 2124L, OptionalLong.empty(),
+                "us_bank_account"));
+        final PaymentCommands commands = commandsFor(payer, false, (cfg, sandbox) -> processor);
+        final String paymentId = commands.startPayment(inlineTrip(), Map.of(payer.getId().getValue(), "20"), null,
+                false, "http://localhost/trip/payment.jsf").getPaymentId();
+        assertTrue(DAO.getInstance().getPayment(paymentId).orElseThrow().getAllowedMethods()
+                .contains("us_bank_account"), "the list the processor was told is kept on the payment");
+        withInlineMethods(Map.of("us_bank_account", new PaymentProcessorConfig.MethodSetting(false, null, null,
+                null)), () -> assertEquals(commands.completePayment(paymentId, null).getStatus(), "recorded",
+                        "offered when it started"));
+    }
+
+    /**
+     * Affirm turned on: priced at Stripe's Standard rate (6% + $0.30), and a total priced for Klarna is not Affirm's
+     * even at the same figure, so Affirm paying it is held (the method, not only the amount, must match).
+     */
+    @Test
+    public void aPayLaterMethodTurnedOnIsPricedAndMustPayItsOwnTotal() throws IOException {
+        withInlineMethods(Map.of("affirm", new PaymentProcessorConfig.MethodSetting(true, null, null, null),
+                "klarna", new PaymentProcessorConfig.MethodSetting(true, null, null, null)),
+                this::affirmPaysItsOwnTotalOnly);
+    }
+
+    private void affirmPaysItsOwnTotalOnly() {
+        final Person payer = savedPerson();
+        final Captured affirm = capture(payer, "pi_a1", "affirm", 2160L, "affirm");
+        assertEquals(affirm.outcome().getStatus(), "recorded", "ceil(2030 / 0.94) = 2160");
+        final String held = heldCapture(payer, "pi_a2", "klarna", 2160L, "affirm");
+        assertTrue(DAO.getInstance().getPayment(held).orElseThrow().getHeldReason()
+                .startsWith("paid with affirm at the total priced for klarna"));
+    }
+
+    /**
+     * The allow-list at capture: a method the config does not allow, or one this build does not know, is HELD
+     * whatever the total, in words that say the organization does not take it; when the organization absorbs fees
+     * too.
+     */
+    @Test
+    public void aMethodTheConfigDoesNotAllowIsHeldAtCapture() throws IOException {
+        final Person payer = savedPerson();
+        final Captured affirm = capture(payer, "pi_n1", null, 2124L, "affirm");
+        assertEquals(affirm.outcome().getStatus(), "mismatch");
+        assertEquals(affirm.outcome().getMessage(), Text.get("feedback.paymentCommands.heldMethodNotAllowed"));
+        assertEquals(DAO.getInstance().getPayment(affirm.paymentId()).orElseThrow().getHeldReason(),
+                "paid with affirm, which this processor's payment methods do not allow: $21.24 collected");
+        assertEquals(capture(payer, "pi_n2", null, 2124L, "wechat_pay").outcome().getMessage(),
+                Text.get("feedback.paymentCommands.heldMethodNotAllowed"), "a method this build does not know");
+        withInlineMethods(Map.of("us_bank_account", new PaymentProcessorConfig.MethodSetting(false, null, null,
+                null)), () -> assertEquals(capture(payer, "pi_n3", null, 2124L, "us_bank_account").outcome()
+                        .getMessage(), Text.get("feedback.paymentCommands.heldMethodNotAllowed"),
+                        "the bank debit turned off"));
+
+        final PaymentProcessor processor = Mockito.mock(PaymentProcessor.class);
+        Mockito.when(processor.capture("pi_orgoff")).thenReturn(new PaymentProcessor.CaptureResult(
+                PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_orgoff", 2000L, OptionalLong.empty(), "affirm"));
+        final Payment orgPays = Payment.builder()
+                .tripId(FakeData.FAKE2_TRIP_ID).orgId(FakeData.CFPW_ORG_ID).payerId(payer.getId())
+                .processorConfigId(FakeData.CFPW_INLINE_PROCESSOR_ID).processorType(ProcessorType.FAKE)
+                .allocations(List.of(new Payment.Allocation(payer.getId(), 2000L)))
+                .feesPaidBy(FeesPaidBy.ORGANIZATION).creditFeeCents(119L).totalChargedCents(2000L)
+                .orderRef("pi_orgoff").createdAt(java.time.LocalDateTime.now()).build();
+        DAO.getInstance().createPayment(orgPays);
+        assertEquals(commandsFor(payer, false, (cfg, sandbox) -> processor)
+                .completePayment(orgPays.getPaymentId(), null).getStatus(), "mismatch",
+                "held when the organization absorbs fees too");
+        assertTrue(txCmds.getTransactions(payer.getId()).isEmpty(), "none of them recorded");
+    }
+
+    /**
+     * Two rates an override makes equal still move what the total is priced for, so the capture check reads the
+     * method the payer picked; the processor's order is not touched, since its amount is already right.
+     */
+    @Test
+    public void aKlarnaPickAtTheCardsOwnFigureStillMarksTheTotalForKlarna() throws IOException {
+        final Person payer = savedPerson();
+        final PaymentProcessor processor = Mockito.mock(PaymentProcessor.class);
+        Mockito.when(processor.createOrder(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any())).thenReturn(PaymentProcessor.CreatedOrder.inline("pi_same", "pk", "sec"));
+        final PaymentCommands commands = commandsFor(payer, false, (cfg, sandbox) -> processor);
+        final String paymentId = commands.startPayment(inlineTrip(), Map.of(payer.getId().getValue(), "20"), null,
+                false, "http://localhost/trip/payment.jsf").getPaymentId();
+        final Payment payment = DAO.getInstance().getPayment(paymentId).orElseThrow();
+        // Stand in for a config whose Klarna override equals the card estimate: the row already carries the
+        // Klarna total, priced for nothing.
+        payment.setTotalChargedCents(2160L);
+        payment.setCreditFeeCents(160L);
+        DAO.getInstance().transitionPayment(payment, Payment.Status.CREATED);
+
+        final PaymentCommands.Reprice klarna = commands.selectMethod(paymentId, "klarna");
+        assertTrue(klarna.changed());
+        assertEquals(klarna.totalCents(), 2160L);
+        assertEquals(klarna.pricedForMethod(), "klarna");
+        Mockito.verify(processor, Mockito.never()).reprice(ArgumentMatchers.any(), ArgumentMatchers.anyLong());
+    }
+
+    /** A processor that prices nothing on its own (PayPal) is never re-priced, for Klarna or anything else. */
+    @Test
+    public void processorTypesThatPriceNoMethodNeverRePrice() {
+        assertFalse(ProcessorType.PAYPAL.pricesMethods());
+        assertTrue(ProcessorType.STRIPE.pricesMethods());
+        assertTrue(ProcessorType.FAKE.pricesMethods());
+        assertFalse(ProcessorType.OFFLINE.pricesMethods());
+    }
+
+    /**
+     * Klarna's price guarded at capture, both ways (S7): a card or a bank debit that pays a Klarna-priced total is
+     * held (the payer overpaid), and Klarna paying the card estimate is held (the organization would absorb Klarna's
+     * higher fee). The payer reads why in words that fit both.
+     */
+    @Test
+    public void klarnaAtAnotherMethodsPriceAndAnotherMethodAtKlarnasAreHeld() {
+        final Person payer = savedPerson();
+        final String cardAtKlarna = heldCapture(payer, "pi_k1", "klarna", 2160L, "card");
+        assertEquals(DAO.getInstance().getPayment(cardAtKlarna).orElseThrow().getHeldReason(),
+                "paid with card at the total priced for klarna: $21.60 collected, $0.36 more than the $21.24 that "
+                        + "method is charged");
+        final String bankAtKlarna = heldCapture(payer, "pi_k2", "klarna", 2160L, "us_bank_account");
+        assertEquals(DAO.getInstance().getPayment(bankAtKlarna).orElseThrow().getHeldReason(),
+                "paid with us_bank_account at the total priced for klarna: $21.60 collected, $1.43 more than the "
+                        + "$20.17 that method is charged");
+        final String klarnaAtCard = heldCapture(payer, "pi_k3", null, 2124L, "klarna");
+        assertEquals(DAO.getInstance().getPayment(klarnaAtCard).orElseThrow().getHeldReason(),
+                "paid with klarna at the total priced for card: $21.24 collected, $0.36 less than the $21.60 that "
+                        + "method is charged");
+        final Captured klarnaAtBank = capture(payer, "pi_k4", "us_bank_account", 2017L, "klarna");
+        assertEquals(klarnaAtBank.outcome().getMessage(), Text.get("feedback.paymentCommands.heldWrongMethod"),
+                "the bank price keeps its own words: another method paid the lower bank-debit total");
+        assertTrue(DAO.getInstance().getPayment(klarnaAtBank.paymentId()).orElseThrow().getHeldReason()
+                .startsWith("paid with klarna at the total priced for us_bank_account"));
+        assertTrue(txCmds.getTransactions(payer.getId()).isEmpty(), "none of them recorded");
+    }
+
+    /**
+     * What is NOT held: Klarna paying its own price, a bank debit at the card estimate (the organization pays less, and
+     * an app from before 2026-12 never re-priced), and Klarna when the organization absorbs fees (never re-priced).
+     */
+    @Test
+    public void klarnaAtItsOwnPriceABankAtTheCardPriceAndAnAbsorbedFeeAreRecorded() throws IOException {
+        final Person payer = savedPerson();
+        assertEquals(capture(payer, "pi_r1", "klarna", 2160L, "klarna").outcome().getStatus(), "recorded");
+        assertEquals(capture(payer, "pi_r2", null, 2124L, "us_bank_account").outcome().getStatus(), "recorded");
+
+        final PaymentProcessor processor = Mockito.mock(PaymentProcessor.class);
+        Mockito.when(processor.capture("pi_orgpays")).thenReturn(new PaymentProcessor.CaptureResult(
+                PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_orgpays", 2000L, OptionalLong.empty(), "klarna"));
+        final Payment orgPays = Payment.builder()
+                .tripId(FakeData.FAKE2_TRIP_ID).orgId(FakeData.CFPW_ORG_ID).payerId(payer.getId())
+                .processorConfigId(FakeData.CFPW_INLINE_PROCESSOR_ID).processorType(ProcessorType.FAKE)
+                .allocations(List.of(new Payment.Allocation(payer.getId(), 2000L)))
+                .feesPaidBy(FeesPaidBy.ORGANIZATION).creditFeeCents(119L).totalChargedCents(2000L)
+                .orderRef("pi_orgpays").createdAt(java.time.LocalDateTime.now()).build();
+        DAO.getInstance().createPayment(orgPays);
+        assertEquals(commandsFor(payer, false, (cfg, sandbox) -> processor)
+                .completePayment(orgPays.getPaymentId(), null).getStatus(), "recorded");
+    }
+
+    /**
+     * Klarna through Link (Stripe names such a charge only {@code link}, at Klarna's fee) is judged by the fee: at
+     * the Klarna total with Klarna's fee it is recorded as "Klarna (via Link)"; at the card estimate with Klarna's fee
+     * it is held (the organization would absorb Klarna's fee); a Link card at the card estimate is recorded; a Link
+     * card paying a Klarna total is held (the payer overpaid), and so is a Link capture at a Klarna total with no fee.
+     * The fake inline config prices a card at 3.49% + $0.49, Klarna at 5.99% + $0.30.
+     */
+    @Test
+    public void aLinkCaptureIsJudgedByTheProcessorsFee() {
+        final Person payer = savedPerson();
+        final Captured klarna = capture(payer, "pi_l1", "klarna", 2160L, "link", OptionalLong.of(159L));
+        assertEquals(klarna.outcome().getStatus(), "recorded", "round(2160 x 5.99%) + 30 = 159");
+        final Payment recorded = DAO.getInstance().getPayment(klarna.paymentId()).orElseThrow();
+        assertEquals(recorded.getPaidBy(), new Payment.PaidBy("klarna", null, null, "link", null));
+        assertEquals(PaymentMethods.label(recorded.getPaidBy(), java.util.Locale.ENGLISH), "Klarna (via Link)");
+
+        final String klarnaAtCard = heldCapture(payer, "pi_l2", null, 2124L, "link", OptionalLong.of(157L));
+        assertEquals(DAO.getInstance().getPayment(klarnaAtCard).orElseThrow().getHeldReason(),
+                "paid through link at the total priced for card: $21.24 collected, the processor's fee $1.57 where "
+                        + "that method's is $1.23");
+        final Captured card = capture(payer, "pi_l3", null, 2124L, "link", OptionalLong.of(123L));
+        assertEquals(card.outcome().getStatus(), "recorded", "round(2124 x 3.49%) + 49 = 123");
+        assertEquals(DAO.getInstance().getPayment(card.paymentId()).orElseThrow().getPaidBy().type(), "link");
+        heldCapture(payer, "pi_l4", "klarna", 2160L, "link", OptionalLong.of(124L));
+        // No fee posted yet: not judged, and nothing recorded or held; the payer is told it has not completed.
+        final Captured early = capture(payer, "pi_l5", "klarna", 2160L, "link", OptionalLong.empty());
+        assertEquals(early.outcome().getStatus(), "pending", "a Klarna-priced Link charge waits for its fee");
+        assertEquals(DAO.getInstance().getPayment(early.paymentId()).orElseThrow().getStatus(),
+                Payment.Status.CREATED);
+        assertEquals(capture(payer, "pi_l6", null, 2124L, "link", OptionalLong.empty()).outcome().getStatus(),
+                "pending", "and so does one at a payer-pays card estimate");
+    }
+
+    /** An organization that absorbs fees takes a Link charge at whatever its funding costs, as any method. */
+    @Test
+    public void aLinkCaptureOnAnAbsorbedFeeIsRecordedWhateverItsFee() throws IOException {
+        final Person payer = savedPerson();
+        final PaymentProcessor processor = Mockito.mock(PaymentProcessor.class);
+        Mockito.when(processor.capture("pi_orglink")).thenReturn(new PaymentProcessor.CaptureResult(
+                PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_orglink", 2000L, OptionalLong.of(150L), "link"));
+        final Payment orgPays = Payment.builder()
+                .tripId(FakeData.FAKE2_TRIP_ID).orgId(FakeData.CFPW_ORG_ID).payerId(payer.getId())
+                .processorConfigId(FakeData.CFPW_INLINE_PROCESSOR_ID).processorType(ProcessorType.FAKE)
+                .allocations(List.of(new Payment.Allocation(payer.getId(), 2000L)))
+                .feesPaidBy(FeesPaidBy.ORGANIZATION).creditFeeCents(119L).totalChargedCents(2000L)
+                .orderRef("pi_orglink").createdAt(java.time.LocalDateTime.now()).build();
+        DAO.getInstance().createPayment(orgPays);
+        assertEquals(commandsFor(payer, false, (cfg, sandbox) -> processor)
+                .completePayment(orgPays.getPaymentId(), null).getStatus(), "recorded",
+                "Klarna's fee through Link on an absorbed total is the organization's cost, not a hold");
+
+        // Nor does it wait for a fee it never reads: recorded on the first read, with none posted yet.
+        Mockito.when(processor.capture("pi_orglink2")).thenReturn(new PaymentProcessor.CaptureResult(
+                PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_orglink2", 2000L, OptionalLong.empty(), "link"));
+        final Payment noFee = Payment.builder()
+                .tripId(FakeData.FAKE2_TRIP_ID).orgId(FakeData.CFPW_ORG_ID).payerId(payer.getId())
+                .processorConfigId(FakeData.CFPW_INLINE_PROCESSOR_ID).processorType(ProcessorType.FAKE)
+                .allocations(List.of(new Payment.Allocation(payer.getId(), 2000L)))
+                .feesPaidBy(FeesPaidBy.ORGANIZATION).creditFeeCents(119L).totalChargedCents(2000L)
+                .orderRef("pi_orglink2").createdAt(java.time.LocalDateTime.now()).build();
+        DAO.getInstance().createPayment(noFee);
+        assertEquals(commandsFor(payer, false, (cfg, sandbox) -> processor)
+                .completePayment(noFee.getPaymentId(), null).getStatus(), "recorded");
+    }
+
+    /**
+     * A debit the processor already accepted (settling) was offered at the price shown then: a bank price raised on
+     * the processor page while it settles, above the card estimate it pays, does not hold it when it clears.
+     */
+    @Test
+    public void aSettlingDebitIsNotHeldForAPriceChangedWhileItSettles() throws IOException {
+        final Person payer = savedPerson();
+        final PaymentProcessor processor = Mockito.mock(PaymentProcessor.class);
+        Mockito.when(processor.createOrder(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any())).thenReturn(PaymentProcessor.CreatedOrder.inline("pi_settle", "pk", "sec"));
+        Mockito.when(processor.capture("pi_settle")).thenReturn(new PaymentProcessor.CaptureResult(
+                PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_settle", 2124L, OptionalLong.empty(),
+                "us_bank_account"));
+        final PaymentCommands commands = commandsFor(payer, false, (cfg, sandbox) -> processor);
+        final String paymentId = commands.startPayment(inlineTrip(), Map.of(payer.getId().getValue(), "20"), null,
+                false, "http://localhost/trip/payment.jsf").getPaymentId();
+        final Payment settling = DAO.getInstance().getPayment(paymentId).orElseThrow();
+        settling.setWaitingOn(Payment.WaitingOn.SETTLING);
+        DAO.getInstance().transitionPayment(settling, Payment.Status.CREATED);     // still CREATED, now settling
+        withInlineMethods(Map.of("us_bank_account", new PaymentProcessorConfig.MethodSetting(null, 900, 100, 0)),
+                () -> assertEquals(commands.completePayment(paymentId, null).getStatus(), "recorded",
+                        "9% + $1.00 would cost more than the card estimate, but it was accepted before"));
+    }
+
+    /** {@link #heldCapture} with the processor's own fee on the capture. */
+    private String heldCapture(final Person payer, final String intent, final String pick, final long gross,
+            final String paidWith, final OptionalLong fee) {
+        final Captured held = capture(payer, intent, pick, gross, paidWith, fee);
+        assertEquals(held.outcome().getStatus(), "mismatch", paidWith + " at the " + pick + " price");
+        assertEquals(held.outcome().getMessage(), Text.get("feedback.paymentCommands.heldMethodPrice"));
+        return held.paymentId();
+    }
+
+    /** {@link #capture}, asserting the payment was held and the payer told the method-price words. */
+    private String heldCapture(final Person payer, final String intent, final String pick, final long gross,
+            final String paidWith) {
+        final Captured held = capture(payer, intent, pick, gross, paidWith);
+        assertEquals(held.outcome().getStatus(), "mismatch", paidWith + " at the " + pick + " price");
+        assertEquals(held.outcome().getMessage(), Text.get("feedback.paymentCommands.heldMethodPrice"));
+        return held.paymentId();
+    }
+
+    /**
+     * Starts a $20 payer-pays payment on the inline trip, picks {@code pick} (null: none, the card estimate), and
+     * captures {@code gross} paid with {@code paidWith} through the payer's return page.
+     */
+    private Captured capture(final Person payer, final String intent, final String pick, final long gross,
+            final String paidWith) {
+        return capture(payer, intent, pick, gross, paidWith, OptionalLong.empty());
+    }
+
+    /** {@link #capture} with the processor's own fee on the capture. */
+    private Captured capture(final Person payer, final String intent, final String pick, final long gross,
+            final String paidWith, final OptionalLong fee) {
+        final PaymentProcessor processor = Mockito.mock(PaymentProcessor.class);
+        Mockito.when(processor.createOrder(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any())).thenReturn(PaymentProcessor.CreatedOrder.inline(intent, "pk", "sec"));
+        Mockito.when(processor.reprice(ArgumentMatchers.eq(intent), ArgumentMatchers.anyLong()))
+                .thenReturn(PaymentProcessor.Repriced.REPRICED);
+        Mockito.when(processor.capture(intent)).thenReturn(new PaymentProcessor.CaptureResult(
+                PaymentProcessor.CaptureResult.Status.COMPLETED, intent, gross, fee, paidWith));
+        final PaymentCommands commands = commandsFor(payer, false, (cfg, sandbox) -> processor);
+        final String paymentId = commands.startPayment(inlineTrip(), Map.of(payer.getId().getValue(), "20"), null,
+                false, "http://localhost/trip/payment.jsf").getPaymentId();
+        if (pick != null) {
+            commands.selectMethod(paymentId, pick);
+        }
+        assertEquals(DAO.getInstance().getPayment(paymentId).orElseThrow().getTotalChargedCents(), gross,
+                "the capture collects exactly the stored total");
+        return new Captured(paymentId, commands.completePayment(paymentId, null));
+    }
+
+    /** A payment {@link #capture} started, and what its capture answered. */
+    private record Captured(String paymentId, PaymentCommands.Completion outcome) {
     }
 
     /** A card paying the card estimate is the normal case: no hold, whatever method pays. */

@@ -6,6 +6,7 @@ import java.util.Map;
 import org.testng.annotations.Test;
 
 import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertTrue;
 
 public class PaymentProcessorConfigTest {
@@ -34,6 +35,8 @@ public class PaymentProcessorConfigTest {
                 .sandboxPublicConfig(Map.of("clientId", "sandbox-id"))
                 .feeBps(350)
                 .feeFixedCents(50)
+                .methods(Map.of("klarna", new PaymentProcessorConfig.MethodSetting(true, 650, 35, null),
+                        "us_bank_account", new PaymentProcessorConfig.MethodSetting(false, null, null, null)))
                 .createdBy(Person.Id.newInstance())
                 .created(LocalDateTime.of(2026, 8, 17, 10, 0))
                 .version(2L)
@@ -56,6 +59,18 @@ public class PaymentProcessorConfigTest {
 
         assertEquals(PaymentProcessorConfig.builder().build().getEffectiveFeeBps(), 0,
                 "No type, no default to fall back to");
+    }
+
+    @Test
+    public void aRowWrittenBeforeThePaymentMethodsReadsNoneAndAnEmptySettingSaysNothing() throws Exception {
+        final PaymentProcessorConfig old = MAPPER.readValue(
+                "{\"type\":\"STRIPE\",\"feeBps\":0,\"feeFixedCents\":0}", PaymentProcessorConfig.class);
+        assertTrue(old.getMethods().isEmpty());
+        assertTrue(new PaymentProcessorConfig.MethodSetting(null, null, null, null).isEmpty());
+        assertFalse(new PaymentProcessorConfig.MethodSetting(false, null, null, null).isEmpty());
+        assertFalse(new PaymentProcessorConfig.MethodSetting(null, null, null, 0).isEmpty());
+        assertFalse(MAPPER.writeValueAsString(new PaymentProcessorConfig.MethodSetting(true, null, null, null))
+                .contains("empty"), "isEmpty is not stored");
     }
 
     @Test

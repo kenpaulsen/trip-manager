@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.TreeSet;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
+import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.Text;
@@ -23,6 +24,8 @@ import org.paulsens.trip.model.ProcessorType;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripPaymentConfig;
 import org.paulsens.trip.pay.KeySet;
+import org.paulsens.trip.pay.PaymentMethods;
+import org.paulsens.trip.pay.PricedMethod;
 import org.paulsens.trip.pay.ProcessorPing;
 import org.paulsens.trip.pay.ProcessorSetup;
 import org.paulsens.trip.pay.ProcessorSetup.SetState;
@@ -47,6 +50,12 @@ import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedExce
 @Named("procSetup")
 @ApplicationScoped
 public class ProcessorSetupCommands {
+    /** The view keys of one payment method's editing values, each followed by the method's type. */
+    static final String METHOD_ON = "procMethodOn_";
+    static final String METHOD_BPS = "procMethodBps_";
+    static final String METHOD_FIXED = "procMethodFixed_";
+    static final String METHOD_CAP = "procMethodCap_";
+
     /** The page's names for the four stored secrets it may show a hint of, and where each is stored. */
     private static final Map<String, String> HINT_FIELDS = Map.of(
             "testSecret", KeySet.TEST.secretField(), "liveSecret", KeySet.LIVE.secretField(),
@@ -350,6 +359,33 @@ public class ProcessorSetupCommands {
         viewValues(config).forEach((key, value) -> putOrRemove(view, key, value));
     }
 
+    /**
+     * One row of the processor page's Payment methods: the method's type (its view keys' suffix), its name, whether
+     * it has a price of its own, and that price's defaults as the fields' placeholders (no cap: blank).
+     */
+    public record MethodRow(String type, String name, boolean ownPrice, String bpsHint, String fixedHint,
+            String capHint) {
+    }
+
+    /** The rows of the processor page's Payment methods, in the list's order; the card is not one (always on). */
+    public List<MethodRow> getMethodRows() {
+        return Arrays.stream(PricedMethod.values()).filter(PricedMethod::optional).map(ProcessorSetupCommands::rowOf)
+                .toList();
+    }
+
+    private static MethodRow rowOf(final PricedMethod method) {
+        final String name = PaymentMethods.methodName(method.type(), RequestContext.currentLocale());
+        final PricedMethod.MethodFee fee = method.defaultFee();
+        return new MethodRow(method.type(), name == null ? method.type() : name, method.ownPrice(),
+                fee == null ? "" : String.valueOf(fee.bps()), fee == null ? "" : String.valueOf(fee.fixedCents()),
+                fee == null || fee.capCents() == 0 ? "" : String.valueOf(fee.capCents()));
+    }
+
+    /** Whether a config of this type (the page's type name) takes the method list: the page shows it only then. */
+    public boolean pricesMethods(final String typeName) {
+        return PricedMethod.appliesTo(parseType(typeName));
+    }
+
     /** The page's editing values for {@code config}; null gives a new config's (all empty, not enabled). */
     static Map<String, Object> viewValues(final PaymentProcessorConfig config) {
         final boolean none = config == null;
@@ -363,7 +399,72 @@ public class ProcessorSetupCommands {
         values.put("procSandboxClientId", none ? null : config.getSandboxPublicConfig().get("clientId"));
         values.put("procFeeBps", none ? null : config.getFeeBps());
         values.put("procFeeFixed", none ? null : config.getFeeFixedCents());
+        for (final PricedMethod method : PricedMethod.values()) {
+            if (method.optional()) {
+                putMethod(values, method, config);
+            }
+        }
         return values;
+    }
+
+    /**
+     * One method's editing values, scalars keyed by its type: on or off as the config has it (its default when the
+     * config says nothing), and its own price's STORED overrides only, so a blank field shows the default (the
+     * page's placeholder) and keeps following it.
+     */
+    private static void putMethod(final Map<String, Object> values, final PricedMethod method,
+            final PaymentProcessorConfig config) {
+        final PaymentProcessorConfig.MethodSetting setting = (config == null) ? null
+                : config.getMethods().get(method.type());
+        values.put(METHOD_ON + method.type(), method.allowedBy(config));
+        if (method.ownPrice()) {
+            values.put(METHOD_BPS + method.type(), setting == null ? null : setting.feeBps());
+            values.put(METHOD_FIXED + method.type(), setting == null ? null : setting.feeFixedCents());
+            values.put(METHOD_CAP + method.type(), setting == null ? null : setting.feeCapCents());
+        }
+    }
+
+    /**
+     * The payment methods as the page's Save sends them, read back from the view's scalars ({@link #viewValues}):
+     * on or off only where it differs from the method's default (so a default the list changes later still
+     * reaches the config), and each price part the admin typed (blank keeps the default). The card is not here:
+     * it is always on.
+     */
+    public static Map<String, PaymentProcessorConfig.MethodSetting> methodsFrom(final Map<String, Object> view) {
+        final Map<String, PaymentProcessorConfig.MethodSetting> methods = new LinkedHashMap<>();
+        for (final PricedMethod method : PricedMethod.values()) {
+            if (method.optional()) {
+                methods.put(method.type(), settingFrom(view, method));
+            }
+        }
+        return methods;
+    }
+
+    /** {@link #methodsFrom} for the page's Save, which hands it the view map ({@code processors/saveButton.xhtml}). */
+    public Map<String, PaymentProcessorConfig.MethodSetting> methodsIn(final Map<String, Object> view) {
+        return methodsFrom(view);
+    }
+
+    private static PaymentProcessorConfig.MethodSetting settingFrom(final Map<String, Object> view,
+            final PricedMethod method) {
+        final Object on = view.get(METHOD_ON + method.type());
+        final boolean allowed = (on == null) ? method.allowedByDefault() : Boolean.parseBoolean(on.toString());
+        return new PaymentProcessorConfig.MethodSetting(allowed == method.allowedByDefault() ? null : allowed,
+                cents(view.get(METHOD_BPS + method.type())), cents(view.get(METHOD_FIXED + method.type())),
+                cents(view.get(METHOD_CAP + method.type())));
+    }
+
+    /** A typed whole number, or null for a blank or unreadable field (the default then stands). */
+    private static Integer cents(final Object value) {
+        if (value instanceof Number number) {
+            return Math.max(0, number.intValue());
+        }
+        final String text = (value == null) ? "" : value.toString().trim();
+        try {
+            return text.isEmpty() ? null : Math.max(0, Integer.parseInt(text));
+        } catch (final NumberFormatException ex) {
+            return null;
+        }
     }
 
     private static void putOrRemove(final Map<String, Object> view, final String key, final Object value) {
@@ -385,8 +486,9 @@ public class ProcessorSetupCommands {
      */
     public String save(final String orgId, final String configId, final String label, final String typeName,
             final boolean enabled, final String liveClientId, final String testClientId, final int feeBps,
-            final int feeFixedCents, final String liveSecret, final String testSecret, final String liveWebhookSecret,
-            final String testWebhookSecret) {
+            final int feeFixedCents, final Map<String, PaymentProcessorConfig.MethodSetting> methods,
+            final String liveSecret,
+            final String testSecret, final String liveWebhookSecret, final String testWebhookSecret) {
         final Map<String, String> fields = secretFields(liveSecret, testSecret, liveWebhookSecret, testWebhookSecret);
         final PaymentProcessorConfig before = orgs.canManageOrg(orgId) ? orgs.findProcessorConfig(orgId, configId)
                 : null;
@@ -395,7 +497,7 @@ public class ProcessorSetupCommands {
             return refuseNull(refusal);
         }
         final String savedId = orgs.saveProcessorConfigId(orgId, configId, label, typeName, null, enabled,
-                liveClientId, testClientId, feeBps, feeFixedCents);
+                liveClientId, testClientId, feeBps, feeFixedCents, methods);
         if (savedId != null && !fields.isEmpty()) {
             if (before == null) {
                 keys.stampNew(parseType(typeName), fields);

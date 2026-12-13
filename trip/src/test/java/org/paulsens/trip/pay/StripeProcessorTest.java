@@ -166,6 +166,34 @@ public class StripeProcessorTest {
     }
 
     /**
+     * The allow-list at Stripe: an intent excludes every type Stripe knows that the config does not allow, keeping
+     * {@code automatic_payment_methods} (the dashboard still turns methods on); a card is never excluded, and a
+     * processor built without a list excludes nothing.
+     */
+    @Test
+    public void anIntentExcludesEveryMethodTheConfigDoesNotAllow() {
+        routes.put("/v1/payment_intents", new Canned(200, "{\"id\":\"pi_3\",\"object\":\"payment_intent\","
+                + "\"client_secret\":\"pi_3_secret_x\",\"status\":\"requires_payment_method\"}"));
+        new StripeProcessor(PK, SK, true, baseUrl, List.of("card", "link", "us_bank_account", "klarna"))
+                .createOrder(payment(), "Rome - payment", "http://r", "http://c");
+        final String form = lastSeen().form();
+        assertTrue(form.contains("automatic_payment_methods[enabled]=true"), form);
+        assertTrue(form.contains("=affirm"), form);
+        assertTrue(form.contains("=afterpay_clearpay"), form);
+        assertTrue(form.contains("=cashapp"), form);
+        assertTrue(form.contains("excluded_payment_method_types"), form);
+        assertFalse(form.contains("=klarna"), "allowed: " + form);
+        assertFalse(form.contains("=us_bank_account"), form);
+        assertFalse(form.contains("=card"), form);
+        assertFalse(form.contains("&payment_method_types"), "methods are never pinned: " + form);
+
+        processor().createOrder(payment(), "Rome - payment", "http://r", "http://c");
+        assertFalse(lastSeen().form().contains("excluded_payment_method_types"), "no list, nothing excluded");
+        assertTrue(StripeProcessor.allowing(PK, SK, true, List.of("card")).excludedTypes().stream()
+                .anyMatch(type -> "us_bank_account".equals(type.getValue())));
+    }
+
+    /**
      * What the Stripe dashboard shows a payment is for: a trip's payment names its trip and nothing of the
      * store's; a store order's (docs/store.md) names the organization and the order, and has no {@code tripId}
      * key at all, because a metadata key sent with no value is how Stripe is told to UNSET it.
@@ -525,6 +553,60 @@ public class StripeProcessorTest {
         routes.put("/v1/payment_intents/pi_plain", new Canned(200, intent("pi_plain", "succeeded", 2017L, "usd")
                 + "}"));
         assertNull(processor().capture("pi_plain").methodType(), "unknown is null, never a guess");
+        assertNull(processor().capture("pi_plain").paidBy());
+    }
+
+    /**
+     * "Paid with" (S4): the same charge read carries a card's brand, last four and wallet, a bank debit's bank and last
+     * four, and Klarna's kind alone.
+     */
+    @Test
+    public void theCaptureCarriesWhatPaidFromTheChargesMethodDetails() {
+        routes.put("/v1/payment_intents/pi_visa", new Canned(200, charged("pi_visa",
+                "{\"type\":\"card\",\"card\":{\"brand\":\"visa\",\"last4\":\"4242\","
+                        + "\"wallet\":{\"type\":\"apple_pay\"}}}")));
+        assertEquals(processor().capture("pi_visa").paidBy(),
+                new Payment.PaidBy("card", "visa", "4242", "apple_pay", null));
+        routes.put("/v1/payment_intents/pi_amex", new Canned(200, charged("pi_amex",
+                "{\"type\":\"card\",\"card\":{\"brand\":\"amex\",\"last4\":\"0005\"}}")));
+        assertEquals(processor().capture("pi_amex").paidBy(), new Payment.PaidBy("card", "amex", "0005", null, null));
+        routes.put("/v1/payment_intents/pi_bank", new Canned(200, charged("pi_bank",
+                "{\"type\":\"us_bank_account\",\"us_bank_account\":{\"bank_name\":\"STRIPE TEST BANK\","
+                        + "\"last4\":\"6789\"}}")));
+        assertEquals(processor().capture("pi_bank").paidBy(),
+                new Payment.PaidBy("us_bank_account", null, "6789", null, "STRIPE TEST BANK"));
+        routes.put("/v1/payment_intents/pi_klarna", new Canned(200, charged("pi_klarna",
+                "{\"type\":\"klarna\",\"klarna\":{}}")));
+        assertEquals(processor().capture("pi_klarna").paidBy(), Payment.PaidBy.ofType("klarna"));
+        assertEquals(processor().capture("pi_klarna").methodType(), "klarna");
+    }
+
+    /**
+     * A Link charge is judged by its fee: a capture read before its balance transaction is posted (automatic async
+     * capture) completes with no fee, and PaymentCommands waits where the fee decides; the next read carries it.
+     */
+    @Test
+    public void aLinkCaptureCarriesItsFeeOnceStripePostsIt() {
+        final String link = "{\"type\":\"link\",\"link\":{\"country\":\"US\","
+                + "\"funding_source_group\":\"lfsg_004\"}}";
+        routes.put("/v1/payment_intents/pi_link", new Canned(200, charged("pi_link", link)));
+        final PaymentProcessor.CaptureResult early = processor().capture("pi_link");
+        assertEquals(early.status(), PaymentProcessor.CaptureResult.Status.COMPLETED);
+        assertTrue(early.actualFeeCents().isEmpty(), "not posted yet: PaymentCommands decides whether to wait");
+        routes.put("/v1/payment_intents/pi_link", new Canned(200, intent("pi_link", "succeeded", 2160L, "usd")
+                + ",\"latest_charge\":{\"id\":\"ch_1\",\"object\":\"charge\",\"payment_method_details\":"
+                + link + ",\"balance_transaction\":{\"id\":\"txn_1\",\"object\":\"balance_transaction\","
+                + "\"fee\":159}}}"));
+        final PaymentProcessor.CaptureResult done = processor().capture("pi_link");
+        assertEquals(done.status(), PaymentProcessor.CaptureResult.Status.COMPLETED);
+        assertEquals(done.actualFeeCents().getAsLong(), 159L);
+        assertEquals(done.methodType(), "link");
+    }
+
+    /** A succeeded intent whose charge carries {@code details} as its payment method details. */
+    private static String charged(final String id, final String details) {
+        return intent(id, "succeeded", 2160L, "usd") + ",\"latest_charge\":{\"id\":\"ch_1\",\"object\":\"charge\","
+                + "\"payment_method_details\":" + details + "}}";
     }
 
     /**

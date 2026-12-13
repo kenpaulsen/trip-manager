@@ -1,5 +1,8 @@
 package org.paulsens.trip.pay;
 
+import com.stripe.param.PaymentIntentCreateParams;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.paulsens.trip.model.PaymentProcessorConfig;
 import org.paulsens.trip.model.ProcessorType;
@@ -7,6 +10,7 @@ import org.paulsens.trip.security.ProcessorSecrets;
 import org.testng.annotations.Test;
 
 import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertThrows;
 import static org.testng.Assert.assertTrue;
 
@@ -53,6 +57,12 @@ public class PaymentProcessorsTest {
                 "these credentials cannot ask PayPal anything, and that is never read as 'released'");
     }
 
+    /** The method types a built Stripe processor's intents exclude, by Stripe's name. */
+    private static List<String> excluded(final PaymentProcessor processor) {
+        return ((StripeProcessor) processor).excludedTypes().stream()
+                .map(PaymentIntentCreateParams.ExcludedPaymentMethodType::getValue).toList();
+    }
+
     @Test
     public void stripeBuildsFromThePublishableKeyAndSecretKeyAndChecksTheirMode() {
         final PaymentProcessorConfig config = config(ProcessorType.STRIPE);
@@ -66,6 +76,14 @@ public class PaymentProcessorsTest {
         assertTrue(live instanceof StripeProcessor);
         assertTrue(live == PaymentProcessors.forConfig(config, false), "memoized per config/version/sandbox");
         assertTrue(live != PaymentProcessors.forConfig(config, true), "the sandbox toggle builds on the test keys");
+        assertTrue(excluded(live).contains("affirm"), "built with the config's allow-list: pay-later off by default");
+        assertFalse(excluded(live).contains("us_bank_account"), "the bank debit on by default");
+        final PaymentProcessorConfig noBank = config(ProcessorType.STRIPE);
+        noBank.getPublicConfig().put("clientId", "pk_live_9");
+        noBank.setMethods(new HashMap<>(Map.of("us_bank_account",
+                new PaymentProcessorConfig.MethodSetting(false, null, null, null))));
+        assertTrue(ProcessorSecrets.getInstance().put(noBank.getId().getValue(), Map.of("clientSecret", "sk_live_9")));
+        assertTrue(excluded(PaymentProcessors.forConfig(noBank, false)).contains("us_bank_account"));
 
         final PaymentProcessorConfig mixed = config(ProcessorType.STRIPE);
         mixed.getSandboxPublicConfig().put("clientId", "pk_test_2");

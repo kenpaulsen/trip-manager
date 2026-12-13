@@ -271,7 +271,9 @@ missing was a trip on some old rows (`docs/migrations/ledger-trip-binding.md`) a
 tenancy check; a foreign config id simply misses). Types: PAYPAL, STRIPE (stageable, unbuilt), ZEFFY
 (unbuilt, so not configurable: the processor page does not offer it), FAKE (local mode). Each carries public
 ids (`publicConfig.clientId` + a sandbox set), mode (SANDBOX/LIVE), and fee-estimate overrides
-(`feeBps`/`feeFixedCents`, 0 = the `ProcessorType` default).
+(`feeBps`/`feeFixedCents`, the card estimate; 0 = the `ProcessorType` default; the processor page's optional "Fees"
+fold), and since 2026-12-12 `methods`: per payment method of `pay/PricedMethod`'s list, allowed or not and its own
+price's overrides (`MethodSetting`, each part null = the list's default; the page's "Payment methods" fold).
 
 **The two key sets (2026-12, owner-approved; `pay/KeySet` is the ONE place the rule lives).** The TEST set is
 `sandboxPublicConfig.clientId` + the secrets `clientSecretSandbox`/`webhookSecretSandbox`: a payments admin's
@@ -718,6 +720,13 @@ under "Payment processing", with no way off the page. Every outcome now has word
   behind each row for its payer, on which `paymentLinksOf` is built (`TransactionsResource.forPerson` reads it once
   per ledger). A recorded payment refunded later reads `refunded`, never "a receipt is on its way"; and that promise is
   made only on the visit that recorded the payment (`Completion.recordedBefore` says "was emailed" after that).
+- **The way back to the balance** (2026-12-12): every result carries it. For a received payment it reads "See your
+  trip balance" (it read "See your updated balance", which was wrong for a payer opening the result again later), for
+  the rest "Back to your balance". On the website it is `PayPageCommands.balanceUrl`, the organization's statement
+  (never the `?trip=` form, which sends a payer who is not on the roster home) with `&card={tripId}`, which gates
+  nothing: the statement opens that trip's card, scrolls it to the top and outlines it for a moment (on a family
+  with several trips the paid one was otherwise far down the page). The apps land the same way on the statement
+  that opened the payment (iOS `OrgLedger.groupId(of:)`, Android its equivalent).
 - **The cancel return** (`returnFromCancel`) answers where the payment really stands when the cancel was refused (a
   debit settling, the processor unreachable, the money already in), with the reason on the result itself
   (`Completion.cancelRefused`); it used to say "canceled" whatever happened. It never CAPTURES: a PayPal capture is
@@ -861,33 +870,89 @@ Zeffy: a future record-only kind.
   anything else is audited and answered `unchanged`. An unreadable Stripe answers 503 so Stripe redelivers.
   Sandbox computes and writes nothing. No mail: Stripe's own refund receipt covers it, and the org knows.
   PayPal refunds stay a hand entry (no refund read; the SPI default is "unknown").
-- **Method-aware re-pricing (2026-11 on the web, 2026-12 in the apps)**: when the payer covers fees, the Payment
-  Element's `change` event names the picked method and `trip-js/payElement.js` posts it to
-  `POST /api/payments/{id}/method`, and the apps post every pick in FlowController's options sheet the same way
-  (Apple Pay, Google Pay and Link are priced as a card); `PaymentCommands.selectMethod` recomputes the gross-up for a
-  `us_bank_account` at `ProcessorType.STRIPE`'s bank pricing (80 bps, $5.00 cap:
-  `MoneyMath.bankCreditFeeCents`), re-prices the PaymentIntent (`PaymentProcessor.reprice`, the amount only)
-  and only then the `Payment` row, and the page rewrites every `[data-pay-total]` and calls
-  `elements.fetchUpdates()`. A
-  card (or Link, or anything else) prices it back to the card estimate. Whoever may act on the payment
-  (`PaymentCommands.mayComplete`: its payer, a site admin, a checkout's registration admins), CREATED
-  only, payer-pays only, processors with bank pricing only; a processor refusal keeps the quoted total (the
-  page must never show a figure the processor will not charge). Before 2026-12 the apps' PaymentSheet had no
-  method callback and kept the card estimate (the org kept the difference); an older app build still does, and
-  `actualFeeCents` records the truth either way.
-- **A card at the bank price is held at capture (owner's decision 2026-12-09).** The page's word about the
-  picked method is not proof of what pays: a payer could take the bank total and pay by card, leaving the
-  organization to absorb the card fee. `Payment.pricedForMethod` records what the stored total is priced for,
-  and `PaymentCommands.captureNow` checks the method the capture reports (`CaptureResult.methodType`) against
-  it, beside the gross-vs-expected check and in the same put as the capture: a bank-priced total paid by
-  anything but `us_bank_account` (or by a method the processor did not name) is CAPTURED and HELD, never
-  recorded. `heldReason` says "paid with card at the total priced for us_bank_account: $X collected, $Y less
-  than the $Z that method is charged", which the reconciliation page shows; the payer is told their payment
-  was received at the lower bank-debit total and waits for an administrator (`heldWrongMethod`); the webhook
-  and a reload of the return page find it held. An administrator's Finish records it (the organization
-  absorbs the difference) or the administrator refunds it at Stripe. The page also keeps Pay disabled while the
-  total is the bank price and another method is picked: the answer's `pricedFor` says what the total is
-  for, and a refused re-price answers unchanged, still bank-priced (`payElement.js`, `bankTotalOtherPick`).
+- **The method allow-list and price table (owner's decision 2026-12-12).** `pay/PricedMethod` is THE list of the
+  methods an inline processor (Stripe, and the local fake) may take, each with what it costs when the payer covers
+  fees. CARD-PRICED: `card` (Apple Pay and Google Pay are cards with a wallet; a pick may name `apple_pay` or
+  `google_pay`), `link`, `amazon_pay`, `cashapp`: the config's card estimate. A PRICE OF ITS OWN, Stripe's US
+  standard rate as the default (stripe.com/pricing/local-payment-methods, read 2026-12-12), overridable per config
+  part by part: `us_bank_account` 0.8% capped at $5.00, `klarna` 5.99% + $0.30, `affirm` 6% + $0.30 (Stripe's
+  Standard rate; Enhanced is 7.99% + $0.30, an override; both from a summarized read of the pricing page, so the
+  override is the safeguard), `afterpay_clearpay` 6% + $0.30, `zip` 4.5% + $0.30. The
+  international (+1.5%) and currency-conversion (+1%) surcharges are not modeled (US payers, USD); some businesses
+  get a temporary 2.9% + $0.30 on Klarna and Affirm, which is what the override is for. Allowed by default: the
+  card, Link and the bank debit; pay-later, Amazon Pay and Cash App Pay stay off until the organization turns them
+  on (the processor page); a card cannot be turned off. A rate of 100% or more (10000 basis points) is refused on
+  save, the card's or a method's: the gross-up divides by what is left (a stored one keeps the method's default
+  rather than throw inside a capture). Enforced in three places:
+  - **At Stripe**: the intent EXCLUDES every type Stripe knows (stripe-java's `ExcludedPaymentMethodType`) that the
+    config does not allow (`excluded_payment_method_types`, `StripeProcessor.excludedTypes`), keeping
+    `automatic_payment_methods`, so the dashboard still turns methods on and the app only takes some away. Link is
+    not an excludable type. Stripe accepts the whole list beside `automatic_payment_methods` (a sandbox create
+    with all of it, 2026-12-12: no 400, and an enabled Affirm gone); still to be verified: whether excluding `klarna`
+    hides Klarna reached THROUGH Link (one account showed that tab with Klarna off, and such a charge reports its method
+    as `link`, with Klarna only as Link's funding source).
+  - **At the pick**: `/method` refuses a type the config does not allow, or one the list does not know, with 409
+    `PAYMENT_METHOD_NOT_ALLOWED` ("This payment method isn't available; please choose another."); the page and the
+    apps keep Pay off and say so. No method named is the card, as it always was.
+  - **At capture**: a charge whose method was not allowed, or the list does not know, is HELD (`heldMethodNotAllowed`)
+    whoever covers fees, beside the price check below. "Allowed" is what the processor was told when the payment
+    STARTED (`Payment.allowedMethods`, kept at the start; a payment from before it is judged by the config): a bank
+    debit settles days later, and an admin turning the bank off meanwhile must not hold a debit that was offered. For
+    the same reason a debit the processor already accepted (settling, or waiting on its deposits) is not held for a
+    price changed on the processor page while it settles.
+- **Method-aware re-pricing (2026-11 on the web, 2026-12 in the apps; the price table 2026-12-12)**: when the payer
+  covers fees, the Payment Element's `change` event names the picked method and `trip-js/payElement.js` posts it to
+  `POST /api/payments/{id}/method`, and the apps post every pick in FlowController's options sheet the same way;
+  `PaymentCommands.selectMethod` recomputes the gross-up at the pick's price under the config
+  (`PricedMethod.creditFeeCents`: `MoneyMath.creditFeeCents` with the method's rate and fixed part, then its cap,
+  `MoneyMath.cappedFeeCents`), re-prices the PaymentIntent (`PaymentProcessor.reprice`, the amount only) and only
+  then the `Payment` row, and the page rewrites every `[data-pay-total]` and calls `elements.fetchUpdates()`. A
+  card-priced method prices it back to the card estimate. The pay-later methods pay the organization in full up
+  front and take their fee at once, like a card, so nothing else about such a payment differs. Whoever may act on
+  the payment (`PaymentCommands.mayComplete`: its payer, a site admin, a checkout's registration admins), CREATED
+  only, payer-pays only, processors that take methods in their own form only (`ProcessorType.pricesMethods`); a
+  processor refusal keeps the quoted total (the page must never show a figure the processor will not charge). The
+  started payment tells the page (`data-trip-own-priced`) and the apps (`ownPricedMethods`) which allowed methods
+  have a price of their own. Before 2026-12 the apps' PaymentSheet had no method callback and kept the card estimate
+  (the org kept the difference); an older app build still does, and `actualFeeCents` records the truth either way.
+- **A Link capture is judged by the processor's fee (owner's decision 2026-12-12, over taking Link at any price or
+  turning Link off).** Link pays with whatever funds it, a saved card, a bank account or a pay-later method (Stripe
+  offers Klarna through Link even where Klarna itself is off), and the charge then names only `link`: one organization's
+  sandbox Klarna charge read `{"link": {"country": "US", "funding_source_group": "lfsg_004"}, "type": "link"}`, its
+  PaymentMethod only `link`, at Klarna's fee ($0.38 on $1.34, one `stripe_fee` in `fee_details`). The group id is
+  undocumented and never read. So `PaymentCommands.linkReason` compares the fee the capture reports (`actualFeeCents`)
+  with what the stored total's method costs on the gross (`MoneyMath.processorFeeCents`): at a payer-pays card estimate
+  a Link charge may cost no more than a card (a cent of rounding), and at a total priced for a method it must cost what
+  that method does; either miss is HELD, as is a Link capture at a method's price with no fee to judge. Nothing is
+  judged when the organization absorbs fees. A recorded Link capture at a method's price is stored as that method
+  through Link (`PaidBy(klarna, wallet link)`: "Klarna (via Link)"). A Link payment by an international card (+1.5%) at
+  a payer-pays card estimate is held too (accepted by the owner). With `automatic_async` capture Stripe may post the fee
+  after the charge succeeds, so `StripeProcessor` reads such a charge up to twice more, 400 ms apart, and a Link capture
+  still without one is not judged yet where the fee decides (a payer-pays total, or one priced for a method;
+  `PaymentCommands.awaitsLinkFee`): the payer reads "not completed yet" and the webhook's 503 has Stripe redeliver. An
+  organization that absorbs fees records it at once. The page's Klarna tab posts `klarna` to `/method`, so a payer-pays
+  Klarna total is priced as Klarna before the charge says `link`. The local fake reports its Klarna the same way
+  (`link`, Klarna's fee).
+- **A method at another method's price is held at capture (owner's decisions 2026-12-09, bank; 2026-12-12, the
+  price table).** The page's word about the picked method is not proof of what pays: a payer could take the bank
+  total and pay by card, leaving the organization to absorb the card fee. `Payment.pricedForMethod` records what the
+  stored total is priced for, and `PaymentCommands.captureNow` checks the method the capture reports
+  (`CaptureResult.methodType`) against it, beside the gross-vs-expected check and in the same put as the capture
+  (`wrongMethodReason`): a total priced for one method (a bank debit, a pay-later method) paid by any other, even at
+  the same figure (or by a method the processor did not name), is CAPTURED and HELD, never recorded, and so is a
+  method with its own HIGHER price paying the CARD estimate when the payer covers fees (the organization would
+  absorb the difference). A bank debit at the card estimate is NOT held: it costs the organization less, and an app
+  build from before 2026-12 never re-priced it; nor is a priced method when the organization absorbs fees, which is
+  never re-priced. `heldReason` says "paid with card at the total priced for us_bank_account: $X collected, $Y less
+  than the $Z that method is charged" (or "more than"), which the reconciliation page shows; the payer is told their
+  payment was received at the lower bank-debit total (`heldWrongMethod`), with another method than its total was
+  priced for (`heldMethodPrice`), or with a method the organization does not accept online (`heldMethodNotAllowed`),
+  and waits for an administrator; the webhook and a reload of the return page find it held. An administrator's
+  Finish records it (the organization absorbs the difference) or the administrator refunds it at Stripe. The page
+  also keeps Pay disabled while the pick disagrees with the answer's `pricedFor` (a refused re-price answers
+  unchanged, still priced for the old method: `payElement.js`, `methodTotalOtherPick`), and so do the apps
+  (`MethodPrice.agrees`); an app build from before 2026-12-12 keeps Pay on for a pay-later method at the card price,
+  which this check holds.
   **History:** from 2026-11-12 the re-price also narrowed the intent to `us_bank_account`
   (`allowed_payment_method_types`) so Stripe would refuse a card, and the capture check only recorded the
   payment and audited the shortfall. Sandbox testing on 2026-12-09 showed Stripe refuses that parameter with
@@ -895,16 +960,30 @@ Zeffy: a future record-only kind.
   each bank pick left a failing call in Stripe's logs; it was removed, and the capture check became the
   guard. **Rejected:** creating intents with explicit `payment_method_types` so the lock would work. It
   takes the choice of methods away from the Stripe dashboard (`admin/help/stripe.xhtml`, Step 5, tells
-  admins what to turn on), and our code would have to repeat Stripe's currency and amount filtering and keep
-  a per-org methods setting; the remaining gap needs a race or deliberate tampering, and the money is still
-  caught at capture.
+  admins what to turn on), and our code would have to repeat Stripe's currency and amount filtering (Affirm,
+  for one, shows only between $35 and $30,000). The allow-list (above) EXCLUDES instead, which leaves both
+  to Stripe; the remaining gap needs a race or deliberate tampering, and the money is still caught at capture.
 - **Wallets**: "Register this site for wallets" (`OrgCommands.registerPaymentDomain`, Stripe's
   PaymentMethodDomain API) once per host per org account; `WellKnownServlet` serves Stripe's
   `apple-developer-merchantid-domain-association` on every host. The iOS app's Apple Pay certificate is per
   org account and user-run (setup-instructions.txt, "Stripe").
-- **Fees**: `ProcessorType.STRIPE(290, 30, 80, 500)`: the card rate is the quote, the bank rate applies once
-  the payer picks a US bank account, on the website or in an app of 2026-12 or later (above); in an older app the
-  card estimate stands and the org keeps the difference. `actualFeeCents` records the truth either way.
+- **Fees**: `ProcessorType.STRIPE(290, 30)` is the card rate, the quote; a method with a price of its own
+  (`PricedMethod`, above) applies once the payer picks it, on the website or in an app of 2026-12 or later; in an
+  older app the card estimate stands for a bank debit and the org keeps the difference, and a pay-later method at
+  the card estimate is held. `actualFeeCents` records the truth either way.
+- **Paid with (2026-12-12)**: the capture's one read of the intent (`latest_charge`, already expanded for the fee)
+  also carries `payment_method_details`, stored as `Payment.paidBy` (`Payment.PaidBy`: the kind, a card's brand,
+  last four and wallet, a bank debit's bank and last four; codes, never words, and never a full number, which Stripe
+  never sends). `pay/PaymentMethods.label` is the ONE place the words come from (`labels.paidBy.*`, one sentence key
+  per shape, brand, wallet and method names as proper names), in the reader's language: the result page's "Paid
+  with" fact (`Completion.paymentMethodLabel`), the REST result's `paymentMethod` + `paymentMethodLabel`
+  (`docs/api-contract.md`, "In-app checkout") and the confirmation mail, where it leads the `feeNote` token ("Paid
+  with Visa ending in 4242. Includes a ..."), which the plain and the checkout confirmation templates already print,
+  so no organization's installed copy needs a new token. A payment captured before 2026-12-12, a PayPal one (the
+  processor does not say) and an offline one show nothing; so does a kind the bundle has no words for. A non-card
+  method reached through a wallet reads "Klarna (via Link)" (`common.nameVia`). A capture
+  that names no method keeps what an earlier read stored. The fake processor reports Stripe's test data (the 4242
+  Visa, STRIPE TEST BANK 6789, and after `?klarna=1` Klarna through Link: `link` at Klarna's fee).
 - **No new AWS cost**: same Secrets Manager secret, same ALB (no path rules touch `/api/*`), same tables.
 
 ## Local mode seeds

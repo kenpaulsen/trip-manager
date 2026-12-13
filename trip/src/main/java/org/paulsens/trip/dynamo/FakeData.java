@@ -55,6 +55,7 @@ import org.paulsens.trip.model.WaiverDocument;
 import org.paulsens.trip.model.WaiverVersion;
 import org.paulsens.trip.model.chat.ChatChannel;
 import org.paulsens.trip.model.chat.ChatMembership;
+import org.paulsens.trip.pay.PricedMethod;
 import org.paulsens.trip.security.ProcessorSecrets;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.GetItemRequest;
@@ -1087,6 +1088,10 @@ public final class FakeData {
                     .mode(PaymentProcessorConfig.ProcessorMode.SANDBOX)
                     .enabled(true)
                     .publicConfig(inline ? Map.of("inline", "true") : Map.of())
+                    // The inline fake takes Klarna, off by default, so a webtest walks a pay-later method; Affirm
+                    // stays off, the method a payer is refused.
+                    .methods(inline ? Map.of(PricedMethod.KLARNA.type(),
+                            new PaymentProcessorConfig.MethodSetting(true, null, null, null)) : Map.of())
                     .createdBy(creator)
                     .created(LocalDateTime.now())
                     .build());

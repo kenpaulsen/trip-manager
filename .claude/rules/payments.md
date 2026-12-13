@@ -13,8 +13,14 @@ Read `docs/payments.md` before touching processors, `Payment` or org money rules
   `getDetails()[].getIssue()` (falling back to the raw body), as `PayPalProcessor.isAlreadyCaptured` does. A test
   mock must use that real shape: an issue code placed in `getMessage()` passes the test and never matches in
   production.
-- The bank-debit price is guarded at CAPTURE, never at Stripe (owner's decision 2026-12-09): a re-price sends the
-  amount only. `allowed_payment_method_types` gets a 400 on our intents (created with `automatic_payment_methods`),
-  and explicit `payment_method_types` was rejected because it takes the methods away from the org's dashboard. A
-  method other than `Payment.pricedForMethod` paying the total is HELD (`PaymentCommands.wrongMethodReason`),
-  never recorded; `docs/payments.md`, "A card at the bank price is held at capture".
+- A method's price is guarded at CAPTURE (owner's decision 2026-12-09): a re-price sends the amount only.
+  `allowed_payment_method_types` gets a 400 on our intents (created with `automatic_payment_methods`), and explicit
+  `payment_method_types` was rejected because it takes the methods away from the org's dashboard. A method other
+  than `Payment.pricedForMethod` paying the total is HELD (`PaymentCommands.wrongMethodReason`), never recorded, and
+  so is a method with its own higher price paying the card estimate when the payer covers fees (2026-12-12);
+  `docs/payments.md`, "A method at another method's price is held at capture".
+- `PricedMethod` is THE list of methods an inline processor may take (2026-12-12, "The method allow-list"): a
+  method missing from it, or off for the config, is excluded from the intent (`excluded_payment_method_types`,
+  which only removes), refused at `/method` (409) and held at capture. A new method goes into that enum with its
+  price and default; the page and the apps read the allowed and own-priced lists from the started payment, so they
+  need no change (their built-in list is only an older server's fallback).

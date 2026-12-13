@@ -94,14 +94,19 @@ public class MoneyMathTest {
     /** Stripe's ACH pricing: 0.8% grossed up, then capped at $5.00; the cap binds from about $620 of credits. */
     @Test
     public void bankFeesAreGrossedUpThenCapped() {
-        assertEquals(MoneyMath.bankCreditFeeCents(2000L, 80, 500), 17L, "ceil(2000 x 80 / 9920)");
-        assertEquals(MoneyMath.bankCreditFeeCents(3000L, 80, 500), 25L);
-        assertEquals(MoneyMath.bankCreditFeeCents(250000L, 80, 500), 500L, "the cap binds on $2,500");
-        assertEquals(MoneyMath.bankCreditFeeCents(250000L, 80, 0), 2017L, "no cap = the plain gross-up");
-        assertEquals(MoneyMath.bankCreditFeeCents(0L, 80, 500), 0L);
-        assertEquals(MoneyMath.bankDonationFeeCents(100000L, 80, 500), 500L, "$8.00 share clamped to $5.00");
-        assertEquals(MoneyMath.bankDonationFeeCents(2000L, 80, 500), 16L);
-        assertEquals(MoneyMath.bankDonationFeeCents(0L, 80, 500), 0L);
+        assertEquals(bankCredit(2000L, 500), 17L, "ceil(2000 x 80 / 9920)");
+        assertEquals(bankCredit(3000L, 500), 25L);
+        assertEquals(bankCredit(250000L, 500), 500L, "the cap binds on $2,500");
+        assertEquals(bankCredit(250000L, 0), 2017L, "no cap = the plain gross-up");
+        assertEquals(bankCredit(0L, 500), 0L);
+        assertEquals(MoneyMath.cappedFeeCents(MoneyMath.donationFeeCents(100000L, 80), 500), 500L,
+                "$8.00 share clamped to $5.00");
+        assertEquals(MoneyMath.cappedFeeCents(MoneyMath.donationFeeCents(2000L, 80), 500), 16L);
+        assertEquals(MoneyMath.cappedFeeCents(MoneyMath.donationFeeCents(0L, 80), 500), 0L);
+    }
+
+    private static long bankCredit(final long creditCents, final int capCents) {
+        return MoneyMath.cappedFeeCents(MoneyMath.creditFeeCents(creditCents, 80, 0), capCents);
     }
     /** A fee or refund spread over the trips one payment paid for: never a penny lost or added. */
     @Test

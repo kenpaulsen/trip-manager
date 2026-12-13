@@ -1,8 +1,11 @@
 package org.paulsens.trip.action;
 
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.mockito.Mockito;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.Organization;
@@ -12,6 +15,7 @@ import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.ProcessorType;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.pay.KeySet;
+import org.paulsens.trip.pay.PricedMethod;
 import org.paulsens.trip.pay.ProcessorPing;
 import org.paulsens.trip.pay.ProcessorSetup;
 import org.paulsens.trip.security.ProcessorSecrets;
@@ -41,14 +45,14 @@ public class ProcessorSetupCommandsTest {
         final ProcessorSetupCommands cmds = offline(admin);
         final OrgCommands orgs = new OrgCommands(() -> holdingNothing(admin));
 
-        assertNull(cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "", 0, 0, null,
+        assertNull(cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "", 0, 0, null, null,
                 "sk_test_1", null, null), "no publishable key: refused, nothing stored");
         assertEquals(cmds.editing(null, "STRIPE", "SANDBOX", "Acme Stripe", "", "", true).current(),
                 ProcessorSetup.TEST_KEYS, "the refused new config opens where its publishable key goes");
         assertNull(cmds.firstToOpen(orgId), "no processor yet");
 
         final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "pk_test_1",
-                0, 0, null, "sk_test_1234567890abcd", null, null);
+                0, 0, null, null, "sk_test_1234567890abcd", null, null);
         assertNotNull(cfgId);
         assertTrue(ProcessorSecrets.getInstance().hasSecret(cfgId, KeySet.TEST.secretField()),
                 "the NEW config's secret went in with the same Save");
@@ -57,12 +61,12 @@ public class ProcessorSetupCommandsTest {
         final ProcessorSetup listed = cmds.of(stored);
         assertEquals(listed.current(), ProcessorSetup.TEST_WEBHOOK);
         assertFalse(listed.travelersBlocked(), "the test keys are in: under Sandbox travelers can pay");
-        final String done = cmds.save(orgId, null, "Acme PayPal", "PAYPAL", true, "live_id", "sb_id", 0, 0,
+        final String done = cmds.save(orgId, null, "Acme PayPal", "PAYPAL", true, "live_id", "sb_id", 0, 0, null,
                 "live_secret", "sb_secret", null, null);
         assertEquals(cmds.of(orgs.findProcessorConfig(orgId, done)).current(), ProcessorSetup.GO_LIVE);
         assertEquals(cmds.firstToOpen(orgId), done, "the page opens on the first with a step to do, by label");
 
-        assertEquals(cmds.save(orgId, cfgId, "Acme Stripe", "STRIPE", true, "pk_live_1", "pk_test_1", 0, 0,
+        assertEquals(cmds.save(orgId, cfgId, "Acme Stripe", "STRIPE", true, "pk_live_1", "pk_test_1", 0, 0, null,
                 "sk_live_1234567890wxyz", null, "whsec_live_1234567890", "whsec_test_1234567890"), cfgId,
                 "an edit answers the same id");
         final ProcessorSetup edited = cmds.editing(cfgId, "STRIPE", "SANDBOX", "Acme Stripe", "pk_live_1",
@@ -76,6 +80,88 @@ public class ProcessorSetupCommandsTest {
     }
 
     /**
+     * The page's Payment methods: one row per optional method in the list's order (the card is always on, so not a
+     * row), named in the reader's language, its own price's defaults as the placeholders and no cap left blank; the
+     * fold shows only for a processor type that prices methods.
+     */
+    @Test
+    public void thePaymentMethodRowsFollowTheListAndOnlyStripeShowsThem() {
+        final ProcessorSetupCommands cmds = offline(savedPerson());
+        final List<ProcessorSetupCommands.MethodRow> rows = cmds.getMethodRows();
+        assertEquals(rows.stream().map(ProcessorSetupCommands.MethodRow::type).toList(),
+                Arrays.stream(PricedMethod.values()).filter(PricedMethod::optional).map(PricedMethod::type).toList());
+        assertEquals(rows.get(0), new ProcessorSetupCommands.MethodRow("link", "Link", false, "", "", ""));
+        assertEquals(rows.get(1), new ProcessorSetupCommands.MethodRow("us_bank_account", "Bank account", true, "80",
+                "0", "500"));
+        assertTrue(rows.contains(new ProcessorSetupCommands.MethodRow("klarna", "Klarna", true, "599", "30", "")),
+                "no cap: blank");
+        assertTrue(cmds.pricesMethods("STRIPE"));
+        assertTrue(cmds.pricesMethods("FAKE"));
+        assertFalse(cmds.pricesMethods("PAYPAL"));
+        assertFalse(cmds.pricesMethods(null));
+    }
+
+    /**
+     * The payment methods (S7) ride the page's Save as view scalars: on or off only where it differs from the
+     * default, each price part the admin typed; they come back into the page's values, and a save through the older
+     * OrgCommands signature, which sends none, leaves them as they were.
+     */
+    @Test
+    public void thePaymentMethodsAreSavedFromTheViewAndLoadBack() throws IOException {
+        final Person admin = savedPerson();
+        final String orgId = orgWithAdmin(admin).getId().getValue();
+        final ProcessorSetupCommands cmds = offline(admin);
+        final OrgCommands orgs = new OrgCommands(() -> holdingNothing(admin));
+        final Map<String, Object> view = new HashMap<>(ProcessorSetupCommands.viewValues(null));
+        assertEquals(view.get("procMethodOn_us_bank_account"), true, "a new config: the bank debit on");
+        assertEquals(view.get("procMethodOn_klarna"), false, "and pay-later off");
+        assertFalse(view.containsKey("procMethodBps_link"), "a card-priced method has no price of its own");
+        view.put("procMethodOn_klarna", "true");
+        view.put("procMethodBps_klarna", "650");
+        view.put("procMethodFixed_klarna", " 40 ");
+        view.put("procMethodCap_klarna", "");
+        view.put("procMethodOn_us_bank_account", false);
+        view.put("procMethodBps_affirm", "abc");
+        view.put("procMethodFixed_affirm", -5);
+        assertNull(cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "pk_test_1", 0, 0,
+                Map.of("klarna", new PaymentProcessorConfig.MethodSetting(true, 10_000, null, null)), null, null, null,
+                null), "a method's rate of 100% is refused: the gross-up cannot take it");
+        assertNull(cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "pk_test_1", 10_000, 0, null, null,
+                null, null, null), "and so is the card's");
+        final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "pk_test_1", 0, 0,
+                ProcessorSetupCommands.methodsFrom(view), null, null, null, null);
+        final PaymentProcessorConfig saved = orgs.findProcessorConfig(orgId, cfgId);
+        assertEquals(saved.getMethods().keySet(), Set.of("klarna", "us_bank_account", "affirm"),
+                "only what differs from the defaults is stored");
+        assertTrue(PricedMethod.KLARNA.allowedBy(saved));
+        assertFalse(PricedMethod.BANK.allowedBy(saved));
+        assertTrue(PricedMethod.LINK.allowedBy(saved), "a default stands");
+        assertEquals(PricedMethod.KLARNA.feeUnder(saved), new PricedMethod.MethodFee(650, 40, 0));
+        assertEquals(PricedMethod.AFFIRM.feeUnder(saved), new PricedMethod.MethodFee(600, 0, 0),
+                "an unreadable rate keeps the default, a negative part is zero");
+        final Map<String, Object> back = ProcessorSetupCommands.viewValues(saved);
+        assertEquals(back.get("procMethodOn_klarna"), true);
+        assertEquals(back.get("procMethodBps_klarna"), 650);
+        assertNull(back.get("procMethodCap_klarna"), "a blank part shows blank: the default's placeholder");
+        assertEquals(back.get("procMethodOn_us_bank_account"), false);
+
+        assertNotNull(orgs.saveProcessorConfigId(orgId, cfgId, "Acme Stripe", "STRIPE", null, true, "",
+                "pk_test_1", 0, 0));
+        assertTrue(PricedMethod.KLARNA.allowedBy(orgs.findProcessorConfig(orgId, cfgId)),
+                "untouched by a save sending none");
+        assertNotNull(orgs.saveProcessorConfigId(orgId, cfgId, "Acme Stripe", "STRIPE", null, true, "",
+                "pk_test_1", 0, 0, Map.of("card", new PaymentProcessorConfig.MethodSetting(false, null, null, null),
+                        "apple_pay", new PaymentProcessorConfig.MethodSetting(false, null, null, null),
+                        "bogus", new PaymentProcessorConfig.MethodSetting(true, null, null, null),
+                        "link", new PaymentProcessorConfig.MethodSetting(false, 999, null, null))));
+        final PaymentProcessorConfig handMade = orgs.findProcessorConfig(orgId, cfgId);
+        assertEquals(handMade.getMethods(),
+                Map.of("link", new PaymentProcessorConfig.MethodSetting(false, null, null, null)),
+                "a card stays on, an alias or unknown name is dropped, a card-priced method keeps on/off only");
+        assertTrue(PricedMethod.CARD.allowedBy(handMade));
+    }
+
+    /**
      * A saved secret shows as its kind and last four, for this organization's admin only; the page names one of four
      * fields, never an arbitrary one, and the secret itself never comes back.
      */
@@ -84,7 +170,7 @@ public class ProcessorSetupCommandsTest {
         final Person admin = savedPerson();
         final String orgId = orgWithAdmin(admin).getId().getValue();
         final ProcessorSetupCommands cmds = offline(admin);
-        final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "pk_test_1", 0, 0, null,
+        final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "pk_test_1", 0, 0, null, null,
                 "sk_test_1234567890abcd", null, "whsec_abcdefghij1234");
         assertEquals(cmds.secretHints(orgId, cfgId), Map.of("testSecret", "sk_test_\u2026abcd",
                 "testHook", "whsec_\u20261234"), "only the page's own four names, and only what is stored");
@@ -107,18 +193,18 @@ public class ProcessorSetupCommandsTest {
         // A closed port stands in for Stripe: a real-looking key is tested and fails, without the network.
         final ProcessorSetupCommands cmds = offline(admin);
         final OrgCommands orgs = new OrgCommands(() -> holdingNothing(admin));
-        final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "pk_test_fake1", 0, 0,
+        final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "pk_test_fake1", 0, 0, null,
                 null, "sk_test_fake1", null, "whsec_test_fake1");
         assertFalse(cmds.goLive(orgId, cfgId), "no live keys yet");
         assertEquals(mode(orgs, orgId, cfgId), PaymentProcessorConfig.ProcessorMode.SANDBOX);
 
-        cmds.save(orgId, cfgId, "Acme Stripe", "STRIPE", true, "pk_live_real", "pk_test_fake1", 0, 0,
+        cmds.save(orgId, cfgId, "Acme Stripe", "STRIPE", true, "pk_live_real", "pk_test_fake1", 0, 0, null,
                 "sk_live_real1234567890", null, "whsec_live_1", null);
         assertTrue(cmds.of(orgs.findProcessorConfig(orgId, cfgId)).goLiveReady());
         assertFalse(cmds.goLive(orgId, cfgId), "the live keys must pass their test at the click");
         assertEquals(mode(orgs, orgId, cfgId), PaymentProcessorConfig.ProcessorMode.SANDBOX);
 
-        cmds.save(orgId, cfgId, "Acme Stripe", "STRIPE", true, "pk_live_fake1", "pk_test_fake1", 0, 0,
+        cmds.save(orgId, cfgId, "Acme Stripe", "STRIPE", true, "pk_live_fake1", "pk_test_fake1", 0, 0, null,
                 "sk_live_fake1", null, null, null);
         final Payment inFlight = new Payment();
         inFlight.setProcessorConfigId(cfgId);
@@ -158,7 +244,7 @@ public class ProcessorSetupCommandsTest {
                 .thenReturn("No live-mode endpoint");
         final ProcessorSetupCommands cmds = new ProcessorSetupCommands(() -> holdingNothing(admin), ping);
         final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "pk_live_real", "pk_test_fake1",
-                0, 0, "sk_live_real1234567890", "sk_test_fake1", "whsec_live_1", "whsec_test_fake1");
+                0, 0, null, "sk_live_real1234567890", "sk_test_fake1", "whsec_live_1", "whsec_test_fake1");
         assertFalse(cmds.goLive(orgId, cfgId));
         assertEquals(mode(new OrgCommands(() -> holdingNothing(admin)), orgId, cfgId),
                 PaymentProcessorConfig.ProcessorMode.SANDBOX);
@@ -187,11 +273,11 @@ public class ProcessorSetupCommandsTest {
         final Person admin = savedPerson();
         final String orgId = orgWithAdmin(admin).getId().getValue();
         final ProcessorSetupCommands cmds = new ProcessorSetupCommands(() -> holdingNothing(admin));
-        final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "pk_test_fake1", 0, 0,
+        final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "pk_test_fake1", 0, 0, null,
                 null, "sk_test_fake1", null, null);
         assertFalse(cmds.checkWebhook(orgId, cfgId, "TEST"), "no signing secret saved");
         assertFalse(cmds.checkWebhook(orgId, cfgId, "LIVE"), "no live secret key");
-        cmds.save(orgId, cfgId, "Acme Stripe", "STRIPE", true, "", "pk_test_fake1", 0, 0, null, null, null,
+        cmds.save(orgId, cfgId, "Acme Stripe", "STRIPE", true, "", "pk_test_fake1", 0, 0, null, null, null, null,
                 "whsec_test_fake1");
         assertTrue(cmds.checkWebhook(orgId, cfgId, "TEST"));
         assertFalse(cmds.checkWebhook(orgId, "no-such-config", "TEST"));
@@ -210,7 +296,7 @@ public class ProcessorSetupCommandsTest {
         final String orgId = orgWithAdmin(admin).getId().getValue();
         final ProcessorSetupCommands cmds = offline(admin);
         final OrgCommands orgs = new OrgCommands(() -> holdingNothing(admin));
-        final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "pk_test_fake1", 0, 0,
+        final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "pk_test_fake1", 0, 0, null,
                 null, "sk_test_fake1", null, "whsec_test_fake1");
         assertEquals(stored(cfgId, KeySet.TEST.accountField()), "acct_fake", "a new config's key keeps its account");
         final Payment settling = new Payment();
@@ -221,7 +307,7 @@ public class ProcessorSetupCommandsTest {
         settling.setTestKeys(true);
         DAO.getInstance().createPayment(settling);
 
-        assertNull(cmds.save(orgId, cfgId, "Renamed", "STRIPE", true, "", "pk_test_other", 0, 0, null,
+        assertNull(cmds.save(orgId, cfgId, "Renamed", "STRIPE", true, "", "pk_test_other", 0, 0, null, null,
                 "sk_test_fakeB1", null, "whsec_test_other"), "another account's key, a payment open");
         final PaymentProcessorConfig kept = orgs.findProcessorConfig(orgId, cfgId);
         assertEquals(kept.getLabel(), "Acme Stripe", "nothing of the refused Save was written");
@@ -229,16 +315,16 @@ public class ProcessorSetupCommandsTest {
         assertEquals(stored(cfgId, KeySet.TEST.secretField()), "sk_test_fake1");
         assertEquals(stored(cfgId, KeySet.TEST.webhookField()), "whsec_test_fake1");
 
-        assertEquals(cmds.save(orgId, cfgId, "Acme Stripe", "STRIPE", true, "", "pk_test_fake1", 0, 0, null,
+        assertEquals(cmds.save(orgId, cfgId, "Acme Stripe", "STRIPE", true, "", "pk_test_fake1", 0, 0, null, null,
                 "sk_test_fake2", null, null), cfgId, "a rotation within the account");
         assertEquals(stored(cfgId, KeySet.TEST.secretField()), "sk_test_fake2");
         assertEquals(cmds.save(orgId, cfgId, "Acme Stripe", "STRIPE", true, "pk_live_other", "pk_test_fake1", 0, 0,
-                "sk_live_fakeB1", null, null, null), cfgId, "no live payment is open");
+                null, "sk_live_fakeB1", null, null, null), cfgId, "no live payment is open");
         assertEquals(stored(cfgId, KeySet.LIVE.accountField()), "acct_fakeB");
 
         settling.setStatus(Payment.Status.CANCELLED);
         DAO.getInstance().transitionPayment(settling, Payment.Status.CREATED);
-        assertEquals(cmds.save(orgId, cfgId, "Acme Stripe", "STRIPE", true, "", "pk_test_other", 0, 0, null,
+        assertEquals(cmds.save(orgId, cfgId, "Acme Stripe", "STRIPE", true, "", "pk_test_other", 0, 0, null, null,
                 "sk_test_fakeB1", null, null), cfgId, "given up: no payment went through the account");
         assertEquals(stored(cfgId, KeySet.TEST.accountField()), "acct_fakeB");
     }
@@ -249,9 +335,9 @@ public class ProcessorSetupCommandsTest {
         final Person admin = savedPerson();
         final String orgId = orgWithAdmin(admin).getId().getValue();
         final ProcessorSetupCommands cmds = offline(admin);
-        final String cfgId = cmds.save(orgId, null, "Acme PayPal", "PAYPAL", true, "live_id", "sb_id", 0, 0,
+        final String cfgId = cmds.save(orgId, null, "Acme PayPal", "PAYPAL", true, "live_id", "sb_id", 0, 0, null,
                 "live_secret", "sb_secret", null, null);
-        assertNull(cmds.save(orgId, cfgId, "Acme PayPal", "STRIPE", true, "pk_live_1", "pk_test_1", 0, 0,
+        assertNull(cmds.save(orgId, cfgId, "Acme PayPal", "STRIPE", true, "pk_live_1", "pk_test_1", 0, 0, null,
                 "sk_live_fake1", null, null, null));
         assertEquals(new OrgCommands(() -> holdingNothing(admin)).findProcessorConfig(orgId, cfgId).getType(),
                 ProcessorType.PAYPAL);
@@ -329,7 +415,7 @@ public class ProcessorSetupCommandsTest {
         final Organization acme = orgWithAdmin(savedPerson());
         final Person outsider = savedPerson();
         assertNull(new ProcessorSetupCommands(() -> holdingNothing(outsider)).save(acme.getId().getValue(), null,
-                "Theirs", "STRIPE", true, "", "pk_test_1", 0, 0, null, "sk_test_1", null, null));
+                "Theirs", "STRIPE", true, "", "pk_test_1", 0, 0, null, null, "sk_test_1", null, null));
     }
 
     /** The ONE list of the page's editing values: a config's own, or a new config's (empty, not enabled). */

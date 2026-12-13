@@ -30,6 +30,8 @@ public final class FakeProcessor implements PaymentProcessor {
     private static final Set<String> SHORT_CAPTURES = ConcurrentHashMap.newKeySet();
     /** The orders whose every cancel answers UNKNOWN (see {@link #refuseCancel}). */
     private static final Set<String> REFUSED_CANCELS = ConcurrentHashMap.newKeySet();
+    /** The orders paid "with Klarna" (see {@link #markKlarna}). */
+    private static final Set<String> KLARNA_ORDERS = ConcurrentHashMap.newKeySet();
 
     /**
      * {@code bank} = the payer paid "as bank" (the fake checkout's async door) at any point; {@code verify} = the
@@ -45,8 +47,18 @@ public final class FakeProcessor implements PaymentProcessor {
             return new Order(cents, paymentId, newAsync, newRefunded, bank || newAsync || newVerify, newVerify);
         }
 
-        String methodType() {
-            return bank ? BANK : "card";
+        /**
+         * What paid, as Stripe's test data names it: Stripe's test bank, Klarna THROUGH LINK (as Stripe reports a
+         * Klarna payment on an account where Klarna reaches the form through Link: {@code link}, nothing of
+         * Klarna), or the 4242 test Visa. The inline (Stripe-shaped) fake says so; the redirect one stands in for
+         * PayPal, which names no method, so says nothing.
+         */
+        Payment.PaidBy paidBy(final String orderRef) {
+            if (bank) {
+                return new Payment.PaidBy(BANK, null, "6789", null, "STRIPE TEST BANK");
+            }
+            return KLARNA_ORDERS.contains(orderRef) ? Payment.PaidBy.ofType(PricedMethod.LINK.type())
+                    : new Payment.PaidBy("card", "visa", "4242", null, null);
         }
     }
 
@@ -106,11 +118,16 @@ public final class FakeProcessor implements PaymentProcessor {
         if (order.async()) {
             return CaptureResult.pending("FAKE-PI-" + orderRef.substring(5));
         }
-        final long fee = MoneyMath.donationFeeCents(order.cents(), ProcessorType.FAKE.getDefaultFeeBps())
-                + ProcessorType.FAKE.getDefaultFeeFixedCents();
+        // The processor's own fee, as Stripe reports it: Klarna's for a Klarna order (its charge names only Link,
+        // so the fee is what tells it apart), else the fake's card rate.
+        final PricedMethod.MethodFee price = KLARNA_ORDERS.contains(orderRef) ? PricedMethod.KLARNA.defaultFee()
+                : new PricedMethod.MethodFee(ProcessorType.FAKE.getDefaultFeeBps(),
+                        ProcessorType.FAKE.getDefaultFeeFixedCents(), 0);
+        final long fee = MoneyMath.processorFeeCents(order.cents(), price.bps(), price.fixedCents(),
+                price.capCents());
         final long gross = SHORT_CAPTURES.contains(orderRef) ? order.cents() - 1 : order.cents();
         return new CaptureResult(CaptureResult.Status.COMPLETED, "CAP-" + orderRef.substring(5),
-                gross, OptionalLong.of(fee), order.methodType());
+                gross, OptionalLong.of(fee), inline ? order.paidBy(orderRef) : null, null);
     }
 
     /**
@@ -140,6 +157,19 @@ public final class FakeProcessor implements PaymentProcessor {
             return false;
         }
         ORDERS.put(orderRef, order.with(true, order.refundedCents(), false));
+        return true;
+    }
+
+    /**
+     * "Pay with Klarna": the order's capture reports Klarna through Link (method {@code link}, Klarna's fee; it pays
+     * at once, like a card), so the Klarna price and its capture check can be walked locally. Answers false for an
+     * unknown order.
+     */
+    public static boolean markKlarna(final String orderRef) {
+        if (orderRef == null || !ORDERS.containsKey(orderRef)) {
+            return false;
+        }
+        KLARNA_ORDERS.add(orderRef);
         return true;
     }
 
@@ -229,7 +259,8 @@ public final class FakeProcessor implements PaymentProcessor {
 
     /**
      * Re-prices like Stripe does: the amount only. Nothing stops a card from paying a bank-priced total, as at
-     * Stripe, so the capture's method check is what holds one (docs/payments.md, "A card at the bank price").
+     * Stripe, so the capture's method check is what holds one (docs/payments.md, "A method at another method's
+     * price is held at capture").
      */
     @Override
     public Repriced reprice(final String orderRef, final long cents) {

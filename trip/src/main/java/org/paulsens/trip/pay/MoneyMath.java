@@ -20,6 +20,8 @@ import java.math.RoundingMode;
  */
 public final class MoneyMath {
     private static final int BPS_SCALE = 10_000;
+    /** A rate of 100% (in basis points): the gross-up divides by what is left, so every rate must stay below it. */
+    public static final int MAX_RATE_BPS = BPS_SCALE;
 
     private MoneyMath() {
     }
@@ -77,24 +79,23 @@ public final class MoneyMath {
     }
 
     /**
-     * The fee added ON TOP when the payer covers fees and pays by BANK DEBIT: the same gross-up as
-     * {@link #creditFeeCents} without a fixed part, then clamped to the processor's per-payment cap
-     * (Stripe: 0.8%, at most $5.00). At the cap the processor takes the cap from {@code credits + cap},
-     * so the organization still nets the credits exactly.
+     * A fee clamped to a method's per-payment cap (Stripe's bank debit: 0.8%, at most $5.00); a cap of 0 is none.
+     * At the cap the processor takes the cap from {@code credits + cap}, so the organization still nets the credits
+     * exactly. The donation's informational share is clamped on its own (the processor caps the fee on the WHOLE
+     * payment; the split between the two shares is a display convention).
      */
-    public static long bankCreditFeeCents(final long creditCents, final int rateBps, final int capCents) {
-        final long uncapped = creditFeeCents(creditCents, rateBps, 0);
-        return (capCents > 0 && uncapped > capCents) ? capCents : uncapped;
+    public static long cappedFeeCents(final long feeCents, final int capCents) {
+        return (capCents > 0 && feeCents > capCents) ? capCents : feeCents;
     }
 
     /**
-     * The donation's informational fee share under bank-debit pricing: {@code rate x donation}, clamped to
-     * the cap like the credit fee (the processor caps the fee on the WHOLE payment; the split between the
-     * two shares is a display convention, so each share is clamped on its own).
+     * What the processor itself takes from a charge of {@code grossCents} at a method's price: the rate (half up), the
+     * fixed part, then the cap. The capture's Link check compares it with the fee the processor reports
+     * ({@code PaymentCommands.wrongMethodReason}).
      */
-    public static long bankDonationFeeCents(final long donationCents, final int rateBps, final int capCents) {
-        final long uncapped = donationFeeCents(donationCents, rateBps);
-        return (capCents > 0 && uncapped > capCents) ? capCents : uncapped;
+    public static long processorFeeCents(final long grossCents, final int rateBps, final int fixedCents,
+            final int capCents) {
+        return cappedFeeCents(donationFeeCents(grossCents, rateBps) + fixedCents, capCents);
     }
 
     /**

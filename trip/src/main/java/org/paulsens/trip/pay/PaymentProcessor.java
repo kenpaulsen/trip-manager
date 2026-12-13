@@ -70,7 +70,7 @@ public interface PaymentProcessor {
      * Re-prices a not-yet-confirmed order (the payer picked a payment method whose fee differs, so the
      * grossed-up total changed). Only the amount changes: the methods offered stay whatever the processor's
      * dashboard decides, so nothing here stops a card from paying a bank-priced total. That case is held at
-     * capture instead (docs/payments.md, "A card at the bank price is held at capture"). Answers
+     * capture instead (docs/payments.md, "A method at another method's price is held at capture"). Answers
      * {@link Repriced#UNSUPPORTED} when this kind has no re-pricing (a redirect processor, whose amount is final
      * once the payer is sent off). Throws
      * {@link ProcessorException} when the processor refused or could not be reached, so the caller keeps the
@@ -138,8 +138,9 @@ public interface PaymentProcessor {
      * from the payer, the webhook finishes it); with none, the payer simply has not finished at the
      * processor yet (approved but uncaptured, or the form is still open) and may retry.
      *
-     * <p>{@code methodType} is the processor's name for the kind of method that paid ("card",
-     * "us_bank_account"), or null when it does not say: what tells a card that paid a bank-priced total.
+     * <p>{@code paidBy} is what the processor says paid: the kind of method ("card", "us_bank_account", "klarna",
+     * {@link #methodType()}) with a card's brand and last four or a bank's name and last four, or null when it does not
+     * say. The kind is what tells a method that paid another method's price; the rest is the receipt's "Paid with".
      *
      * <p>{@code next} is set only on a PENDING with no reference, when the processor said WHY nothing was
      * accepted yet: the payer owes a step (verify a bank account), the payer did not finish, or the method was
@@ -147,7 +148,7 @@ public interface PaymentProcessor {
      * be asked (or a redirect kind has not captured yet): check again.
      */
     record CaptureResult(Status status, String captureId, long grossCents, OptionalLong actualFeeCents,
-            String methodType, NextStep next) {
+            Payment.PaidBy paidBy, NextStep next) {
         public enum Status {
             COMPLETED, ALREADY_CAPTURED, PENDING, FAILED
         }
@@ -161,7 +162,12 @@ public interface PaymentProcessor {
         /** A result that names the method that paid, with no step owed. */
         public CaptureResult(final Status status, final String captureId, final long grossCents,
                 final OptionalLong actualFeeCents, final String methodType) {
-            this(status, captureId, grossCents, actualFeeCents, methodType, null);
+            this(status, captureId, grossCents, actualFeeCents, Payment.PaidBy.ofType(methodType), null);
+        }
+
+        /** The processor's name for the kind of method that paid, or null when it does not say. */
+        public String methodType() {
+            return paidBy == null ? null : paidBy.type();
         }
 
         public static CaptureResult failed() {
