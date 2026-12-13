@@ -90,8 +90,8 @@ public class ProcessorSetupCommandsTest {
         final List<ProcessorSetupCommands.MethodRow> rows = cmds.getMethodRows();
         assertEquals(rows.stream().map(ProcessorSetupCommands.MethodRow::type).toList(),
                 Arrays.stream(PricedMethod.values()).filter(PricedMethod::optional).map(PricedMethod::type).toList());
-        assertEquals(rows.get(0), new ProcessorSetupCommands.MethodRow("link", "Link", false, "", "", ""));
-        assertEquals(rows.get(1), new ProcessorSetupCommands.MethodRow("us_bank_account", "Bank account", true, "80",
+        assertTrue(rows.stream().noneMatch(row -> "link".equals(row.type())), "no switch for Link: Stripe keeps it");
+        assertEquals(rows.get(0), new ProcessorSetupCommands.MethodRow("us_bank_account", "Bank account", true, "80",
                 "0", "500"));
         assertTrue(rows.contains(new ProcessorSetupCommands.MethodRow("klarna", "Klarna", true, "599", "30", "")),
                 "no cap: blank");
@@ -153,11 +153,13 @@ public class ProcessorSetupCommandsTest {
                 "pk_test_1", 0, 0, Map.of("card", new PaymentProcessorConfig.MethodSetting(false, null, null, null),
                         "apple_pay", new PaymentProcessorConfig.MethodSetting(false, null, null, null),
                         "bogus", new PaymentProcessorConfig.MethodSetting(true, null, null, null),
-                        "link", new PaymentProcessorConfig.MethodSetting(false, 999, null, null))));
+                        "link", new PaymentProcessorConfig.MethodSetting(false, null, null, null),
+                        "cashapp", new PaymentProcessorConfig.MethodSetting(true, 999, null, null))));
         final PaymentProcessorConfig handMade = orgs.findProcessorConfig(orgId, cfgId);
         assertEquals(handMade.getMethods(),
-                Map.of("link", new PaymentProcessorConfig.MethodSetting(false, null, null, null)),
-                "a card stays on, an alias or unknown name is dropped, a card-priced method keeps on/off only");
+                Map.of("cashapp", new PaymentProcessorConfig.MethodSetting(true, null, null, null)),
+                "a card and Link stay on, an alias or unknown name is dropped, a card-priced method keeps on/off only");
+        assertTrue(PricedMethod.LINK.allowedBy(handMade), "Link cannot be turned off: Stripe would still offer it");
         assertTrue(PricedMethod.CARD.allowedBy(handMade));
     }
 

@@ -77,12 +77,13 @@ public class PricedMethodTest {
                         "card", new MethodSetting(false, null, null, null)))
                 .build();
         assertEquals(PricedMethod.allowedTypes(config),
-                List.of("card", "apple_pay", "google_pay", "us_bank_account", "klarna"),
-                "a card cannot be turned off");
+                List.of("card", "apple_pay", "google_pay", "link", "us_bank_account", "klarna"),
+                "neither a card nor Link can be turned off");
         assertEquals(PricedMethod.ownPricedTypes(config), List.of("us_bank_account", "klarna"));
         assertFalse(PricedMethod.AFFIRM.allowedBy(config));
         assertTrue(PricedMethod.CARD.allowedBy(null));
         assertFalse(PricedMethod.CARD.optional());
+        assertFalse(PricedMethod.LINK.optional(), "Stripe cannot exclude Link, so no switch may claim to");
     }
 
     @Test

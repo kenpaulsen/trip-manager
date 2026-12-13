@@ -881,9 +881,10 @@ Zeffy: a future record-only kind.
   international (+1.5%) and currency-conversion (+1%) surcharges are not modeled (US payers, USD); some businesses
   get a temporary 2.9% + $0.30 on Klarna and Affirm, which is what the override is for. Allowed by default: the
   card, Link and the bank debit; pay-later, Amazon Pay and Cash App Pay stay off until the organization turns them
-  on (the processor page); a card cannot be turned off. A rate of 100% or more (10000 basis points) is refused on
-  save, the card's or a method's: the gross-up divides by what is left (a stored one keeps the method's default
-  rather than throw inside a capture). Enforced in three places:
+  on (the processor page); neither a card nor Link can be turned off (Link is not an excludable type, so a switch
+  would only refuse and hold a method the form keeps offering; a stored Link setting is dropped on save). A rate
+  of 100% or more (10000 basis points) is refused on save, the card's or a method's: the gross-up divides by what is
+  left (a stored one keeps the method's default rather than throw inside a capture). Enforced in three places:
   - **At Stripe**: the intent EXCLUDES every type Stripe knows (stripe-java's `ExcludedPaymentMethodType`) that the
     config does not allow (`excluded_payment_method_types`, `StripeProcessor.excludedTypes`), keeping
     `automatic_payment_methods`, so the dashboard still turns methods on and the app only takes some away. Link is

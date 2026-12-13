@@ -19,12 +19,14 @@ import org.paulsens.trip.model.ProcessorType;
  * overridable per config like the card rate; a payer-pays total is re-priced at it when the payer picks it, and
  * {@code Payment.pricedForMethod} stores its {@link #type()}. Which methods a config allows is the config's
  * ({@link MethodSetting#allowed()}), each method's default otherwise: the card family and the bank debit on,
- * pay-later off until the organization turns it on. A card is always allowed.
+ * pay-later off until the organization turns it on. A card and Link are always allowed: Link is not a type Stripe
+ * lets an intent exclude, so a switch for it would only refuse the picks and hold the charges of a method the form
+ * keeps offering.
  */
 public enum PricedMethod {
     /** A card; Apple Pay and Google Pay are cards to the processor (a wallet on the charge). Always allowed. */
     CARD("card", null, true),
-    /** Stripe's Link, paying with a saved card. */
+    /** Stripe's Link, paying with whatever the payer saved in it. Always allowed: Stripe cannot exclude it. */
     LINK("link", null, true),
     /** A US bank debit (ACH): 0.8%, no fixed part, at most $5.00. */
     BANK("us_bank_account", new MethodFee(80, 0, 500), true),
@@ -86,9 +88,12 @@ public enum PricedMethod {
         return allowedByDefault;
     }
 
-    /** Whether an organization may turn this method off (a card never: every wallet rides on it). */
+    /**
+     * Whether an organization may turn this method off: a card never (every wallet rides on it), nor Link, which
+     * Stripe's intent cannot exclude (no {@code link} among its excludable types), so the form would still offer it.
+     */
     public boolean optional() {
-        return this != CARD;
+        return this != CARD && this != LINK;
     }
 
     /**
