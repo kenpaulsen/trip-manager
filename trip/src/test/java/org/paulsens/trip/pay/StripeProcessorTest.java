@@ -106,20 +106,22 @@ public class StripeProcessorTest {
     }
 
     private StripeProcessor processor() {
-        return new StripeProcessor(PK, SK, true, baseUrl);
+        return new StripeProcessor(PK, SK, true, baseUrl, null);
     }
 
     @Test
     public void keysAreRequiredAndMustMatchTheMode() {
-        assertThrows(PaymentProcessor.ProcessorException.class, () -> new StripeProcessor(null, SK, true));
-        assertThrows(PaymentProcessor.ProcessorException.class, () -> new StripeProcessor(PK, " ", true));
-        assertThrows("a live key in the test set", PaymentProcessor.ProcessorException.class,
-                () -> new StripeProcessor(PK, "sk_live_9", true));
-        assertThrows("a test key in the live set", PaymentProcessor.ProcessorException.class,
-                () -> new StripeProcessor("pk_live_1", "sk_test_9", false));
         assertThrows(PaymentProcessor.ProcessorException.class,
-                () -> new StripeProcessor("pk_live_1", "not-a-key", false));
-        assertEquals(new StripeProcessor("pk_live_1", "rk_live_9", false).type(), ProcessorType.STRIPE);
+                () -> new StripeProcessor(null, SK, true, null, null));
+        assertThrows(PaymentProcessor.ProcessorException.class,
+                () -> new StripeProcessor(PK, " ", true, null, null));
+        assertThrows("a live key in the test set", PaymentProcessor.ProcessorException.class,
+                () -> new StripeProcessor(PK, "sk_live_9", true, null, null));
+        assertThrows("a test key in the live set", PaymentProcessor.ProcessorException.class,
+                () -> new StripeProcessor("pk_live_1", "sk_test_9", false, null, null));
+        assertThrows(PaymentProcessor.ProcessorException.class,
+                () -> new StripeProcessor("pk_live_1", "not-a-key", false, null, null));
+        assertEquals(new StripeProcessor("pk_live_1", "rk_live_9", false, null, null).type(), ProcessorType.STRIPE);
         assertNull(StripeProcessor.keyModeProblem(null, true, "secret"));
         assertTrue(StripeProcessor.keyModeProblem("sk_live_1", true, "secret").contains("TEST-mode"));
         assertTrue(StripeProcessor.keyModeProblem("sk_test_1", false, "secret").contains("LIVE-mode"));
@@ -357,7 +359,7 @@ public class StripeProcessorTest {
         assertEquals(result.status(), PaymentProcessor.CaptureResult.Status.PENDING);
         assertFalse(result.isSettling());
 
-        final StripeProcessor unreachable = new StripeProcessor(PK, SK, true, "http://127.0.0.1:1");
+        final StripeProcessor unreachable = new StripeProcessor(PK, SK, true, "http://127.0.0.1:1", null);
         assertEquals(unreachable.capture("pi_x").status(), PaymentProcessor.CaptureResult.Status.PENDING,
                 "a paid intent must never be marked FAILED because Stripe was unreachable");
     }
@@ -413,7 +415,7 @@ public class StripeProcessorTest {
         routes.put("/v1/payment_intents/pi_down", new Canned(500, "{\"error\":{\"type\":\"api_error\","
                 + "\"message\":\"down\"}}"));
         assertEquals(processor().cancel("pi_down"), PaymentProcessor.OrderState.UNKNOWN);
-        assertEquals(new StripeProcessor(PK, SK, true, "http://127.0.0.1:1").cancel("pi_x"),
+        assertEquals(new StripeProcessor(PK, SK, true, "http://127.0.0.1:1", null).cancel("pi_x"),
                 PaymentProcessor.OrderState.UNKNOWN, "an unreachable Stripe is never read as released");
     }
 

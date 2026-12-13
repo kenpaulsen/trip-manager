@@ -522,8 +522,8 @@ public class OrgCommandsTest {
         final Organization other = orgWithAdmin(savedPerson());
         final OrgCommands cmds = commandsFor(acmeAdmin);
 
-        assertTrue(cmds.saveProcessorConfig(acme.getId().getValue(), null, "Acme Fake", "FAKE",
-                "SANDBOX", true, "client-1", "sb-client-1", 0, 0));
+        assertNotNull(cmds.saveProcessorConfig(acme.getId().getValue(), null, new ProcessorForm("Acme Fake", "FAKE",
+                "SANDBOX", true, "client-1", "sb-client-1", 0, 0, null)));
         final List<org.paulsens.trip.model.PaymentProcessorConfig> mine =
                 cmds.getProcessorConfigs(acme.getId().getValue());
         assertEquals(mine.size(), 1);
@@ -532,8 +532,8 @@ public class OrgCommandsTest {
 
         assertEquals(cmds.getProcessorConfigs(other.getId().getValue()), List.of(),
                 "Another tenant's configs are invisible");
-        assertFalse(cmds.saveProcessorConfig(other.getId().getValue(), null, "Sneaky", "FAKE",
-                "SANDBOX", true, null, null, 0, 0), "...and unwritable");
+        assertNull(cmds.saveProcessorConfig(other.getId().getValue(), null, new ProcessorForm("Sneaky", "FAKE",
+                "SANDBOX", true, null, null, 0, 0, null)), "...and unwritable");
         assertNull(cmds.findProcessorConfig(other.getId().getValue(), mine.get(0).getId().getValue()),
                 "The composite key means a foreign config id simply misses");
     }
@@ -543,14 +543,14 @@ public class OrgCommandsTest {
         final Person acmeAdmin = savedPerson();
         final Organization acme = orgWithAdmin(acmeAdmin);
         final OrgCommands cmds = commandsFor(acmeAdmin);
-        assertTrue(cmds.saveProcessorConfig(acme.getId().getValue(), null, "Editable", "PAYPAL",
-                "SANDBOX", true, null, null, 0, 0));
+        assertNotNull(cmds.saveProcessorConfig(acme.getId().getValue(), null, new ProcessorForm("Editable", "PAYPAL",
+                "SANDBOX", true, null, null, 0, 0, null)));
         final String cfgId = cmds.getProcessorConfigs(acme.getId().getValue()).get(0).getId().getValue();
 
-        assertTrue(cmds.saveProcessorConfig(acme.getId().getValue(), cfgId, "Edited", "PAYPAL",
-                "LIVE", false, "live-id", "sb-id", 350, 45));
-        assertFalse(cmds.saveProcessorConfig(acme.getId().getValue(), cfgId, "Now Stripe", "STRIPE",
-                "SANDBOX", true, "pk_live_1", "pk_test_1", 0, 0),
+        assertNotNull(cmds.saveProcessorConfig(acme.getId().getValue(), cfgId, new ProcessorForm("Edited", "PAYPAL",
+                "LIVE", false, "live-id", "sb-id", 350, 45, null)));
+        assertNull(cmds.saveProcessorConfig(acme.getId().getValue(), cfgId, new ProcessorForm("Now Stripe", "STRIPE",
+                "SANDBOX", true, "pk_live_1", "pk_test_1", 0, 0, null)),
                 "a saved config keeps its type: its open payments' orders are PayPal's");
         final org.paulsens.trip.model.PaymentProcessorConfig edited =
                 cmds.findProcessorConfig(acme.getId().getValue(), cfgId);
@@ -562,12 +562,12 @@ public class OrgCommandsTest {
         assertEquals(edited.getFeeBps(), 350);
         assertEquals(edited.getPublicConfig().get("clientId"), "live-id", "the refused type change stored nothing");
 
-        assertFalse(cmds.saveProcessorConfig(acme.getId().getValue(), cfgId, "  ", "PAYPAL", "LIVE",
-                true, null, null, 0, 0), "A blank label is refused");
-        assertFalse(cmds.saveProcessorConfig(acme.getId().getValue(), cfgId, "X", "NOT_A_TYPE", "LIVE",
-                true, null, null, 0, 0), "An unknown type is refused");
-        assertFalse(cmds.saveProcessorConfig(acme.getId().getValue(), "no-such-config", "X", "FAKE",
-                "LIVE", true, null, null, 0, 0));
+        assertNull(cmds.saveProcessorConfig(acme.getId().getValue(), cfgId, new ProcessorForm("  ", "PAYPAL", "LIVE",
+                true, null, null, 0, 0, null)), "A blank label is refused");
+        assertNull(cmds.saveProcessorConfig(acme.getId().getValue(), cfgId, new ProcessorForm("X", "NOT_A_TYPE", "LIVE",
+                true, null, null, 0, 0, null)), "An unknown type is refused");
+        assertNull(cmds.saveProcessorConfig(acme.getId().getValue(), "no-such-config", new ProcessorForm("X", "FAKE",
+                "LIVE", true, null, null, 0, 0, null)));
     }
 
     @Test
@@ -577,7 +577,8 @@ public class OrgCommandsTest {
         final OrgCommands cmds = commandsFor(acmeAdmin);
         final ProcessorSetupCommands setup = new ProcessorSetupCommands(() -> holdingNothing(acmeAdmin));
         final String orgId = acme.getId().getValue();
-        assertTrue(cmds.saveProcessorConfig(orgId, null, "Secretive", "FAKE", "SANDBOX", true, null, null, 0, 0));
+        assertNotNull(cmds.saveProcessorConfig(orgId, null,
+                new ProcessorForm("Secretive", "FAKE", "SANDBOX", true, null, null, 0, 0, null)));
         final String cfgId = cmds.getProcessorConfigs(orgId).get(0).getId().getValue();
 
         assertFalse(secretSaved(cfgId, false));
@@ -602,20 +603,21 @@ public class OrgCommandsTest {
         final Person acmeAdmin = savedPerson();
         final Organization acme = orgWithAdmin(acmeAdmin);
         final OrgCommands cmds = commandsFor(acmeAdmin);
-        assertFalse(cmds.saveProcessorConfig(acme.getId().getValue(), null, "Acme Stripe", "STRIPE",
-                "LIVE", true, "  ", " ", 0, 0), "Stripe needs a publishable key in at least one set");
+        assertNull(cmds.saveProcessorConfig(acme.getId().getValue(), null, new ProcessorForm("Acme Stripe", "STRIPE",
+                "LIVE", true, "  ", " ", 0, 0, null)), "Stripe needs a publishable key in at least one set");
         // Before Stripe verifies an account there is no live key yet: the sandbox key alone saves.
         final Organization newcomer = orgWithAdmin(acmeAdmin);
-        final String early = cmds.saveProcessorConfigId(newcomer.getId().getValue(), null, "Newcomer Stripe",
-                "STRIPE", "LIVE", true, "", "pk_test_1", 0, 0);
+        final String early = cmds.saveProcessorConfig(newcomer.getId().getValue(), null,
+                new ProcessorForm("Newcomer Stripe", "STRIPE", "LIVE", true, "", "pk_test_1", 0, 0, null));
         assertEquals(cmds.findProcessorConfig(newcomer.getId().getValue(), early).getSandboxPublicConfig()
                 .get("clientId"), "pk_test_1", "the sandbox-only config saved");
-        final String cfgId = cmds.saveProcessorConfigId(acme.getId().getValue(), null, "Acme Stripe", "STRIPE",
-                "SANDBOX", true, "pk_live_1", "pk_test_1", 0, 0);
+        final String cfgId = cmds.saveProcessorConfig(acme.getId().getValue(), null,
+                new ProcessorForm("Acme Stripe", "STRIPE", "SANDBOX", true, "pk_live_1", "pk_test_1", 0, 0, null));
         assertEquals(cfgId, cmds.getProcessorConfigs(acme.getId().getValue()).get(0).getId().getValue(),
                 "the page needs the NEW config's id to store its secrets and show its webhook URL");
-        assertNull(cmds.saveProcessorConfigId(acme.getId().getValue(), null, " ", "STRIPE", "SANDBOX", true,
-                "pk_live_1", null, 0, 0), "a refusal answers null");
+        assertNull(cmds.saveProcessorConfig(acme.getId().getValue(), null,
+                new ProcessorForm(" ", "STRIPE", "SANDBOX", true,
+                "pk_live_1", null, 0, 0, null)), "a refusal answers null");
 
         assertFalse(hookSaved(cfgId, false));
         final ProcessorSetupCommands setup = new ProcessorSetupCommands(() -> holdingNothing(acmeAdmin));
@@ -655,8 +657,8 @@ public class OrgCommandsTest {
         final Person acmeAdmin = savedPerson();
         final Organization acme = orgWithAdmin(acmeAdmin);
         final OrgCommands cmds = commandsFor(acmeAdmin);
-        assertTrue(cmds.saveProcessorConfig(acme.getId().getValue(), null, "Acme Fake", "FAKE",
-                "SANDBOX", true, "x", "y", 0, 0));
+        assertNotNull(cmds.saveProcessorConfig(acme.getId().getValue(), null, new ProcessorForm("Acme Fake", "FAKE",
+                "SANDBOX", true, "x", "y", 0, 0, null)));
         final String cfgId = cmds.getProcessorConfigs(acme.getId().getValue()).get(0).getId().getValue();
         assertFalse(cmds.registerPaymentDomain(acme.getId().getValue(), cfgId, false));
         assertFalse(commandsFor(savedPerson()).registerPaymentDomain(acme.getId().getValue(), cfgId, false),
@@ -668,8 +670,8 @@ public class OrgCommandsTest {
         final Person acmeAdmin = savedPerson();
         final Organization acme = orgWithAdmin(acmeAdmin);
         final OrgCommands cmds = commandsFor(acmeAdmin);
-        assertTrue(cmds.saveProcessorConfig(acme.getId().getValue(), null, "Pingable", "FAKE",
-                "SANDBOX", true, null, null, 0, 0));
+        assertNotNull(cmds.saveProcessorConfig(acme.getId().getValue(), null, new ProcessorForm("Pingable", "FAKE",
+                "SANDBOX", true, null, null, 0, 0, null)));
         final String cfgId = cmds.getProcessorConfigs(acme.getId().getValue()).get(0).getId().getValue();
 
         assertTrue(cmds.testProcessorConnection(acme.getId().getValue(), cfgId, false),
@@ -724,10 +726,10 @@ public class OrgCommandsTest {
         final Person acmeAdmin = savedPerson();
         final Organization acme = orgWithAdmin(acmeAdmin);
         final OrgCommands cmds = commandsFor(acmeAdmin);
-        assertTrue(cmds.saveProcessorConfig(acme.getId().getValue(), null, "On", "FAKE", "SANDBOX",
-                true, null, null, 0, 0));
-        assertTrue(cmds.saveProcessorConfig(acme.getId().getValue(), null, "Off", "FAKE", "SANDBOX",
-                false, null, null, 0, 0));
+        assertNotNull(cmds.saveProcessorConfig(acme.getId().getValue(), null, new ProcessorForm("On", "FAKE", "SANDBOX",
+                true, null, null, 0, 0, null)));
+        assertNotNull(cmds.saveProcessorConfig(acme.getId().getValue(), null,
+                new ProcessorForm("Off", "FAKE", "SANDBOX", false, null, null, 0, 0, null)));
 
         final org.paulsens.trip.model.Trip trip = org.paulsens.trip.model.Trip.builder()
                 .id("choices-" + unique()).build();

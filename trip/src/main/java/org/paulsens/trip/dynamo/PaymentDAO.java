@@ -4,11 +4,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.Person;
@@ -47,8 +49,9 @@ public class PaymentDAO {
     static final String BY_PAYER = "payerId-createdAt";
     private static final String CONTENT = "content";
 
-    private static final Set<String> OPEN_STATUSES =
-            Set.of(Payment.Status.CREATED.name(), Payment.Status.CAPTURED.name());
+    /** The stored names of the open statuses ({@link Payment.Status#isOpen}), for a raw index row's filter. */
+    private static final Set<String> OPEN_STATUSES = Arrays.stream(Payment.Status.values())
+            .filter(Payment.Status::isOpen).map(Payment.Status::name).collect(Collectors.toUnmodifiableSet());
 
     /** Whether the missing-index error was logged already (once per task: every Balance page would repeat it). */
     private volatile boolean indexMissingLogged;

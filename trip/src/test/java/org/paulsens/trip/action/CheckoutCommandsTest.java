@@ -224,6 +224,34 @@ public class CheckoutCommandsTest {
         assertEquals(txCmds.getBalance(other.getId()), -100.0, "the deposit in cash, $100 left");
     }
 
+    /**
+     * Staff find a registration's payment by the Bill row its recording wrote, which its Ledger tab lists too; and
+     * a check recorded offline reads "Offline payment", never test keys: it has no processor and so no key set.
+     */
+    @Test
+    public void anOfflineCheckoutIsFoundByItsBillRowAndReadsAsOffline() throws IOException {
+        final Trip trip = pricedTrip(true);
+        final Person attendee = savedPerson(LocalDate.of(1985, 1, 1));
+        final RegistrationDraft draft = new RegistrationDraft();
+        pick(draft, attendee, "full", null);
+        final Flow flow = flowFor(savedPerson(LocalDate.of(1970, 1, 1)), true);
+        final String paymentId = flow.checkout.recordOffline(trip, draft, List.of(attendee), attendee.getId(),
+                "CHECK", "1042", 150.0, null, true).getPaymentId();
+        final String billRow = CheckoutCommands.billTxId(DAO.getInstance().getPayment(paymentId).orElseThrow(),
+                attendee.getId());
+        final Caller admin = TestCallers.siteAdmin();
+        final PaymentLookup.Result found = new PaymentLookup(() -> admin, flow.payments, new AuditCommands())
+                .resolve(billRow);
+        assertEquals(found.kind(), PaymentLookup.QueryKind.LEDGER_ROW);
+        assertEquals(found.card().header().paymentId(), paymentId);
+        assertEquals(found.card().header().foundBy(), "Found by one of its ledger rows");
+        assertEquals(found.card().header().mode(), "offline");
+        assertEquals(found.card().header().modeKey(), "labels.enum.ProcessorType.OFFLINE");
+        assertEquals(found.card().header().modeSeverity(), "", "real money: the quiet tag");
+        assertTrue(found.card().ledger().lines().stream().anyMatch(line -> line.url().contains("&txId=" + billRow)),
+                found.card().ledger().lines().toString());
+    }
+
     /** Under a LIVE processor the quote says real money moves: the apps word their dry-run switch by it. */
     @Test
     public void aQuoteUnderALiveProcessorSaysSo() throws IOException {

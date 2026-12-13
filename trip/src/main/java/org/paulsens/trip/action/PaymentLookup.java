@@ -3,13 +3,18 @@ package org.paulsens.trip.action;
 import jakarta.enterprise.context.RequestScoped;
 import jakarta.inject.Named;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.paulsens.trip.action.PaymentCommands.Completion;
 import org.paulsens.trip.action.PaymentCommands.Step;
 import org.paulsens.trip.audit.RequestContext;
@@ -26,6 +31,7 @@ import org.paulsens.trip.model.ProcessorType;
 import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.pay.KeySet;
 import org.paulsens.trip.pay.MoneyMath;
+import org.paulsens.trip.pay.PaymentMethods;
 import org.paulsens.trip.pay.PaymentRecorder;
 import org.paulsens.trip.site.ListingScope;
 
@@ -35,11 +41,19 @@ import org.paulsens.trip.site.ListingScope;
  * as we recorded it. Read-only: nothing here asks the processor or changes a payment
  * ({@link PaymentCommands#staffOutcome}).
  *
- * <p><b>Who sees what</b> (owner's decision): a site admin every payment, an organization's {@code paymentsAdmin}
- * that organization's, a {@code tripFinAdmin} the payments on that trip; a store order's payment (no trip) needs one
- * of the first two. Like every money read, only a payment of an organization the request's site reaches
+ * <p><b>Who sees what</b> (owner's decisions): a site admin every payment, an organization's {@code paymentsAdmin}
+ * that organization's, a {@code tripFinAdmin} a payment on their trip: its own trip, or the trip of ANY of its
+ * credits (one charge may pay several trips of the organization). A store order's payment (no trip) needs one of the
+ * first two. Like every money read, only a payment of an organization the request's site reaches
  * ({@code ListingScope}). A payment outside the caller's reach answers EXACTLY like one that does not exist, in the
  * result and in the audit trail, so the lookup never confirms that a payment exists.
+ *
+ * <p>A {@code tripFinAdmin} who is neither a site admin nor the organization's {@code paymentsAdmin} sees only the
+ * credits and the ledger rows on trips where they hold {@code tripFinAdmin}: another trip's are left out entirely,
+ * not masked and not counted. The header, the money and the references stay the payment's own (one charge, one
+ * total). The links follow the pages they open: a ledger row links only for a reader the transaction page admits
+ * ({@link #linked}), the trip only for one its ledger admits ({@link TripFinanceGate#seesMoney}); anyone else reads
+ * plain text.
  *
  * <p><b>Audited once per lookup</b> ({@link #find}): the actor, the KIND of reference (never the text typed) and the
  * payment id or "none", because a hit shows payer data. A page re-renders its result through {@link #resolve},
@@ -58,6 +72,17 @@ public class PaymentLookup {
     static final int GATE_TRIPS = 500;
 
     private static final String KEY = "feedback.paymentLookup.";
+    private static final String MODE_DRY_RUN = "dryRun";
+    private static final String MODE_TEST_KEYS = "testKeys";
+    private static final String MODE_OFFLINE = "offline";
+    private static final String MODE_LIVE = "live";
+    /**
+     * A Bill row a payment's recording wrote beside the recorder's own ({@code PaymentRecorder.paymentIdOfRow}): a
+     * registration's {@code {paymentId}-bill-{personId}} ({@code CheckoutCommands.billTxId}), a store order's
+     * {@code {paymentId}-bill} and {@code {paymentId}-billrefund} ({@code StoreOrders}).
+     */
+    private static final Pattern BILL_ROW = Pattern.compile(
+            "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-(?:bill(?:-.+)?|billrefund)$");
     private static final Pattern UUID = Pattern.compile(
             "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
     private static final Pattern PAYPAL = Pattern.compile("^[A-Z0-9]{17}$");
@@ -102,15 +127,32 @@ public class PaymentLookup {
 
     /**
      * The header: amount, the status chip (the result page's label key and severity), the mode ({@code dryRun},
-     * {@code testKeys} or {@code live}) and how it was found. {@code openHere} is true for a site admin looking at a
-     * payment still open, which Admin, Payments can finish or abandon.
+     * {@code testKeys}, {@code live} or {@code offline}) and how it was found. {@code openHere} is true for a site
+     * admin looking at a payment still open, which Admin, Payments can finish or abandon.
      */
     public record Header(String paymentId, String amount, String chipKey, String chipSeverity, String mode,
             String foundBy, boolean openHere) {
+        /** The mode's label key, ONE mapping for every tag that shows it (the header and the References tab). */
+        public String modeKey() {
+            return switch (mode) {
+                case MODE_DRY_RUN -> "common.dryRun";
+                case MODE_TEST_KEYS -> "pay.processors.step.testKeys";
+                case MODE_OFFLINE -> "labels.enum.ProcessorType.OFFLINE";
+                default -> "pay.processors.step.liveKeys";
+            };
+        }
+
+        /** The mode tag's severity: {@code info} for a dry run or test keys, none (quiet) for real money. */
+        public String modeSeverity() {
+            return MODE_DRY_RUN.equals(mode) || MODE_TEST_KEYS.equals(mode) ? "info" : "";
+        }
     }
 
-    /** Who paid, what for, and the organization; {@code payerEmail} is null when the payer's privacy withholds it. */
-    public record Who(String payerName, String payerEmail, String paidFor, String tripId, String orgName,
+    /**
+     * Who paid, what for, and the organization; {@code payerEmail} is null when the payer's privacy withholds it,
+     * {@code tripUrl} (the trip's ledger) when the reader may not open it or the payment is on no trip.
+     */
+    public record Who(String payerName, String payerEmail, String paidFor, String tripUrl, String orgName,
             List<Credit> credits) {
         public Who {
             credits = List.copyOf(credits);
@@ -132,6 +174,14 @@ public class PaymentLookup {
      */
     public record Refs(String paymentId, String orderRef, String captureId, String processorType, String processor,
             String processorLabel, String stripeUrl) {
+        /** The label key of {@code orderRef}: Stripe's Payment ID, PayPal's order id, or the processor's reference. */
+        public String orderRefKey() {
+            return switch (processorType) {
+                case "STRIPE" -> "pay.lookup.stripePaymentId";
+                case "PAYPAL" -> "pay.lookup.paypalOrderId";
+                default -> "pay.lookup.processorReference";
+            };
+        }
     }
 
     /** Our ledger rows: the tile's figure and line under it, the rows, and what an empty tab says. */
@@ -145,7 +195,7 @@ public class PaymentLookup {
         }
     }
 
-    /** One ledger row, linked to that person's row on the trip's books. */
+    /** One ledger row, linked to that person's row on the trip's books; {@code url} null when not for this reader. */
     public record LedgerLine(String person, String date, String note, String amount, String url) {
     }
 
@@ -196,7 +246,7 @@ public class PaymentLookup {
     /** The hint under the input: what kind of reference this looks like, or "" for nothing typed. */
     public String kindOf(final String query) {
         final QueryKind kind = kind(query);
-        return kind == QueryKind.EMPTY ? "" : Text.get(KEY + "kind." + camel(kind.name()));
+        return kind == QueryKind.EMPTY ? "" : Text.get(KEY + "kind." + segment(kind));
     }
 
     /**
@@ -204,42 +254,48 @@ public class PaymentLookup {
      * visit. A blank query finds nothing and logs nothing.
      */
     public Result find(final String query) {
-        final Result result = resolve(query);
+        final Lookup lookup = lookup(query);
+        final Result result = lookup.result();
         if (result.blank()) {
             return result;
         }
         final String message = "Payment lookup by " + result.kind().name() + ": "
                 + (result.found() ? "found" : "none");
-        final Optional<Payment> hit = result.found()
-                ? DAO.getInstance().getPayment(result.card().header().paymentId()) : Optional.empty();
-        if (hit.isPresent()) {
-            // On the payment's own organization's trail, as every other record of that payment is.
-            audit.payment(hit.get(), true, message, callerSource.get().auditActor());
-        } else {
+        // Audited from the payment the card was built from, never a second read: a payment deleted between two
+        // reads would be shown and logged as none.
+        if (lookup.hit() == null) {
             audit.payment("none", true, message, callerSource.get().auditActor());
+        } else {
+            // On the payment's own organization's trail, as every other record of that payment is.
+            audit.payment(lookup.hit().payment(), true, message, callerSource.get().auditActor());
         }
         return result;
     }
 
     /** {@link #find} without the audit: the page's re-render of a lookup it already made. */
     public Result resolve(final String query) {
+        return lookup(query).result();
+    }
+
+    /** One lookup: the payment matched ({@code hit}, null for none) and the answer built from it. */
+    private record Lookup(Hit hit, Result result) {
+    }
+
+    private Lookup lookup(final String query) {
         final String q = query == null ? "" : query.trim();
         final QueryKind kind = kind(q);
         if (kind == QueryKind.EMPTY) {
-            return new Result("", kind, false, false, null);
+            return new Lookup(null, new Result("", kind, false, false, null));
         }
         final Caller caller = callerSource.get();
-        final Card card = caller.isAuthenticated() ? match(q, kind, caller).map(this::cardOf).orElse(null) : null;
-        return new Result(q, kind, kind == QueryKind.STRIPE_CHARGE, kind == QueryKind.STRIPE_PAYMENT, card);
+        final Hit hit = caller.isAuthenticated() ? match(q, kind, caller).orElse(null) : null;
+        return new Lookup(hit, new Result(q, kind, kind == QueryKind.STRIPE_CHARGE, kind == QueryKind.STRIPE_PAYMENT,
+                hit == null ? null : cardOf(hit)));
     }
 
     /** A constant's name as the lowerCamel key segment the bundles hold: {@code STRIPE_PAYMENT} is stripePayment. */
-    static String camel(final String constant) {
-        final StringBuilder key = new StringBuilder();
-        for (final String part : constant.toLowerCase(Locale.ROOT).split("_")) {
-            key.append(key.isEmpty() ? part : Character.toUpperCase(part.charAt(0)) + part.substring(1));
-        }
-        return key.toString();
+    private static String segment(final Enum<?> constant) {
+        return PaymentMethods.lowerCamel(constant.name().toLowerCase(Locale.ROOT));
     }
 
     // ------------------------------------------------------------------ recent lookups (ids only, in the view)
@@ -288,13 +344,27 @@ public class PaymentLookup {
         if (UUID.matcher(q).matches()) {
             return QueryKind.PAYMENT_ID;
         }
-        if (PaymentRecorder.paymentIdOfRow(q) != null) {
+        if (paymentIdOfRow(q) != null) {
             return QueryKind.LEDGER_ROW;
         }
         if (PAYPAL.matcher(q).matches()) {
             return QueryKind.PAYPAL_ID;
         }
         return ORDER_NUMBER.matcher(q).matches() ? QueryKind.ORDER_NUMBER : QueryKind.OTHER;
+    }
+
+    /**
+     * The payment a ledger row id was written for: the recorder's rows ({@code PaymentRecorder.paymentIdOfRow}) and
+     * the Bill rows a recording writes beside them ({@link #BILL_ROW}); null for a row entered by hand. Here, not in
+     * the recorder: its other reader gives a payer's rows a link back to the payment, which a Bill row does not get.
+     */
+    static String paymentIdOfRow(final String txId) {
+        final String recorded = PaymentRecorder.paymentIdOfRow(txId);
+        if (recorded != null || txId == null) {
+            return recorded;
+        }
+        final Matcher bill = BILL_ROW.matcher(txId);
+        return bill.matches() ? bill.group(1) : null;
     }
 
     /** A matched payment and what matched. */
@@ -308,7 +378,7 @@ public class PaymentLookup {
      * number never hides the caller's own.
      */
     private Optional<Hit> match(final String q, final QueryKind kind, final Caller caller) {
-        final String pointId = kind == QueryKind.LEDGER_ROW ? PaymentRecorder.paymentIdOfRow(q) : q;
+        final String pointId = kind == QueryKind.LEDGER_ROW ? paymentIdOfRow(q) : q;
         final Optional<Payment> point = kind == QueryKind.PAYMENT_ID || kind == QueryKind.LEDGER_ROW
                 ? DAO.getInstance().getPayment(pointId).filter(payment -> mayView(caller, payment))
                 : Optional.empty();
@@ -343,22 +413,49 @@ public class PaymentLookup {
 
     /**
      * Whether the caller may see this payment: within the site's reach, and a site admin, the organization's
-     * payments admin, or (for a trip's payment) the trip's finance admin.
+     * payments admin, or (for a trip's payment) the finance admin of its trip or of any of its credits' trips.
      */
     static boolean mayView(final Caller caller, final Payment payment) {
         if (!caller.isAuthenticated() || !ListingScope.reachable(payment.getOrgId())) {
             return false;
         }
-        if (caller.isSiteAdmin()) {
-            return true;
-        }
+        return seesWhole(caller, payment) || !financeTrips(caller, payment).isEmpty();
+    }
+
+    /** Whether the caller sees every credit and row of the payment: a site admin or the organization's. */
+    private static boolean seesWhole(final Caller caller, final Payment payment) {
         final String orgId = payment.getOrgId();
-        if (orgId != null && !orgId.isBlank() && caller.has(PrivilegeCommands.PAYMENTS_ADMIN, orgId)) {
-            return true;
+        return caller.isSiteAdmin()
+                || orgId != null && !orgId.isBlank() && caller.has(PrivilegeCommands.PAYMENTS_ADMIN, orgId);
+    }
+
+    /**
+     * The payment's trips on which the caller holds {@code tripFinAdmin}: its own trip and each credit's
+     * ({@code Allocation.tripOr}). None for a store order's payment, which is on no trip.
+     */
+    private static Set<String> financeTrips(final Caller caller, final Payment payment) {
+        if (payment.hasOrder()) {
+            return Set.of();
         }
-        final String tripId = payment.getTripId();
-        return !payment.hasOrder() && tripId != null && !tripId.isBlank()
-                && caller.has(PrivilegeCommands.TRIP_FIN_ADMIN, tripId);
+        final Set<String> trips = new LinkedHashSet<>();
+        trips.add(payment.getTripId());
+        payment.getAllocations().forEach(allocation -> trips.add(allocation.tripOr(payment.getTripId())));
+        return trips.stream()
+                .filter(tripId -> tripId != null && !tripId.isBlank())
+                .filter(tripId -> caller.has(PrivilegeCommands.TRIP_FIN_ADMIN, tripId))
+                .collect(Collectors.toUnmodifiableSet());
+    }
+
+    /**
+     * Which trips' credits and rows this caller is shown: every trip (null) for {@link #seesWhole}, else the
+     * trips they hold {@code tripFinAdmin} on.
+     */
+    private static Set<String> shownTrips(final Caller caller, final Payment payment) {
+        return seesWhole(caller, payment) ? null : financeTrips(caller, payment);
+    }
+
+    private static boolean shows(final Set<String> shown, final String tripId) {
+        return shown == null || shown.contains(tripId);
     }
 
     private static boolean holdsTripFinAdminAnywhere(final Caller caller) {
@@ -372,14 +469,14 @@ public class PaymentLookup {
         final Payment payment = hit.payment();
         final Completion outcome = payments.staffOutcome(payment);
         final Caller caller = callerSource.get();
+        final Set<String> shown = shownTrips(caller, payment);
         // What Admin, Payments lists (it never lists a dry run).
-        final boolean open = !payment.isSandbox() && (payment.getStatus() == Payment.Status.CREATED
-                || payment.getStatus() == Payment.Status.CAPTURED);
+        final boolean open = !payment.isSandbox() && payment.isOpen();
         final Header header = new Header(payment.getPaymentId(), MoneyMath.formatCents(payment.getTotalChargedCents()),
                 chipKeyOf(outcome.getKind()), outcome.getChipSeverity(), modeOf(payment),
-                Text.get(KEY + "foundBy." + camel(hit.match().name())), open && caller.isSiteAdmin());
-        return new Card(header, whoOf(payment, caller), moneyOf(payment, outcome), refsOf(payment),
-                ledgerOf(payment), noticesOf(payment, outcome), outcome.getSteps());
+                Text.get(KEY + "foundBy." + segment(hit.match())), open && caller.isSiteAdmin());
+        return new Card(header, whoOf(payment, caller, shown), moneyOf(payment, outcome), refsOf(payment),
+                ledgerOf(payment, caller, shown), noticesOf(payment, outcome), outcome.getSteps());
     }
 
     /**
@@ -395,12 +492,18 @@ public class PaymentLookup {
         };
     }
 
-    /** A dry run, a payment on the processor's test keys, or a live one. */
+    /**
+     * A dry run, an offline payment (a check, cash, a comp, a free registration or store order: no processor, so no
+     * key set, and real money or none, never a test), a payment on the processor's test keys, or a live one.
+     */
     private static String modeOf(final Payment payment) {
         if (payment.isSandbox()) {
-            return "dryRun";
+            return MODE_DRY_RUN;
         }
-        return KeySet.of(payment, configOf(payment)).isTest() ? "testKeys" : "live";
+        if (payment.getProcessorType() == ProcessorType.OFFLINE) {
+            return MODE_OFFLINE;
+        }
+        return KeySet.of(payment, configOf(payment)).isTest() ? MODE_TEST_KEYS : MODE_LIVE;
     }
 
     private static PaymentProcessorConfig configOf(final Payment payment) {
@@ -411,17 +514,25 @@ public class PaymentLookup {
                 PaymentProcessorConfig.Id.from(payment.getProcessorConfigId()), Cached.YES).orElse(null);
     }
 
-    private Who whoOf(final Payment payment, final Caller caller) {
+    private Who whoOf(final Payment payment, final Caller caller, final Set<String> shown) {
         final Person payer = personOf(payment.getPayerId());
         final String email = payer == null || payer.getEmail() == null || payer.getEmail().isBlank()
                 || PrivacyView.of(caller.person(Cached.YES), payer, true).getEmail() != PrivacyView.State.SHOW
                 ? null : payer.getEmail();
         final List<Credit> credits = payment.getAllocations().stream()
+                .filter(allocation -> shows(shown, allocation.tripOr(payment.getTripId())))
                 .map(allocation -> new Credit(nameOf(allocation.getPersonId()),
                         MoneyMath.formatCents(allocation.getAmountCents())))
                 .toList();
         final String tripId = payment.hasOrder() ? null : payment.getTripId();
-        return new Who(nameOf(payer), email, payments.describe(payment), tripId, orgNameOf(payment), credits);
+        final String tripUrl = tripId != null && gate().seesMoney(tripId)
+                ? "/trip/tripTransactions.jsf?trip=" + tripId : null;
+        return new Who(nameOf(payer), email, payments.describe(payment), tripUrl, orgNameOf(payment), credits);
+    }
+
+    /** The money pages' gate for this lookup's caller: THE rule the linked pages admit by. */
+    private TripFinanceGate gate() {
+        return TripFinanceGate.forCaller(callerSource);
     }
 
     private Money moneyOf(final Payment payment, final Completion outcome) {
@@ -434,7 +545,7 @@ public class PaymentLookup {
                 MoneyMath.formatCents(payment.getDonationCents()),
                 MoneyMath.formatCents(payment.getDonationFeeCents()),
                 actual == null ? null : MoneyMath.formatCents(actual),
-                Text.get(KEY + "feesBy." + camel(payment.getFeesPaidBy().name())),
+                Text.get(KEY + "feesBy." + segment(payment.getFeesPaidBy())),
                 payment.getRefundedCents() > 0L ? MoneyMath.formatCents(payment.getRefundedCents()) : null,
                 method);
     }
@@ -452,11 +563,17 @@ public class PaymentLookup {
                 config == null ? null : config.getLabel(), stripeUrl);
     }
 
-    private Ledger ledgerOf(final Payment payment) {
+    private Ledger ledgerOf(final Payment payment, final Caller caller, final Set<String> shown) {
         final List<LedgerLine> lines = new ArrayList<>();
         final Locale locale = RequestContext.currentLocale();
-        for (final String txId : payment.getTxIds()) {
-            rowOf(payment, txId).ifPresent(row -> lines.add(lineOf(payment, row, locale)));
+        // Whether the transaction page admits this caller as a trip's staff, asked once per trip, not per row.
+        final Map<String, Boolean> staffOn = new HashMap<>();
+        for (final String txId : rowIdsOf(payment)) {
+            final String tripId = tripOfRow(payment, txId);
+            if (shows(shown, tripId)) {
+                rowOf(payment, txId).ifPresent(row -> lines.add(lineOf(row, tripId,
+                        linked(caller, staffOn, tripId, row), locale)));
+            }
         }
         final String none = payment.isSandbox() ? Text.get(KEY + "ledger.dryRun") : Text.get(KEY + "ledger.notYet");
         if (lines.isEmpty()) {
@@ -467,28 +584,91 @@ public class PaymentLookup {
     }
 
     /**
+     * The rows the payment's recording wrote: its own list, then the Bill rows written beside it, which the list
+     * does not hold (a registration's per person, a store order's and its refund's on the buyer).
+     */
+    private static List<String> rowIdsOf(final Payment payment) {
+        final Set<String> ids = new LinkedHashSet<>(payment.getTxIds());
+        if (payment.hasCheckout() && payment.getCheckout().getFinalizedAt() != null) {
+            payment.getCheckout().getRows().forEach(row -> ids.add(CheckoutCommands.billTxId(payment,
+                    row.getUserId())));
+        }
+        if (payment.hasOrder() && !payment.isSandbox()) {
+            ids.add(StoreOrders.billTxId(payment.getPaymentId()));
+            if (payment.getRefundedCents() > 0L) {
+                ids.add(StoreOrders.refundBillTxId(payment.getPaymentId()));
+            }
+        }
+        return List.copyOf(ids);
+    }
+
+    /**
      * The live row a payment wrote under {@code txId} (a row staff deleted since is left out, as the ledger does).
-     * A row is keyed by its person, which the payment's list does not hold, so each person the payment names is
-     * tried: the payer (refunds and donations), then each credited person (credits, and a shared group's member
-     * rows).
+     * A row is keyed by its person, which the payment's list does not hold, so the people the payment names are
+     * tried, the likeliest first ({@link #likeliestFirst}), stopping at the first that holds it: one read per row
+     * for every row the recorder named by its person, where trying the payer first cost a read per credited person.
      */
     private static Optional<Transaction> rowOf(final Payment payment, final String txId) {
-        final Set<Person.Id> people = new LinkedHashSet<>();
-        if (payment.getPayerId() != null) {
-            people.add(payment.getPayerId());
-        }
-        payment.getAllocations().forEach(allocation -> people.add(allocation.getPersonId()));
-        return people.stream()
+        return likeliestFirst(payment, txId).stream()
                 .map(person -> DAO.getInstance().getTransaction(person, txId, Cached.YES))
                 .flatMap(Optional::stream)
                 .filter(row -> row.getDeleted() == null)
                 .findFirst();
     }
 
-    private static LedgerLine lineOf(final Payment payment, final Transaction row, final Locale locale) {
-        final String tripId = tripOfRow(payment, row.getTxId());
-        final String url = "/trip/transaction.jsf?id=" + row.getUserId().getValue() + "&txId=" + row.getTxId()
-                + (tripId == null ? "" : "&trip=" + tripId);
+    /**
+     * Who holds {@code txId}, likeliest first: the person the id ends with ({@code -pay-{personId}},
+     * {@code -bill-{personId}}), the credited people of the row's trip, the payer (donations, refunds, a store
+     * order's Bill), then everyone else the payment names (a shared group's member rows written before their ids
+     * were deterministic carry no person).
+     */
+    private static List<Person.Id> likeliestFirst(final Payment payment, final String txId) {
+        final List<Person.Id> named = new ArrayList<>();
+        if (payment.getPayerId() != null) {
+            named.add(payment.getPayerId());
+        }
+        payment.getAllocations().forEach(allocation -> named.add(allocation.getPersonId()));
+        final String tripId = tripOfRow(payment, txId);
+        final Set<Person.Id> people = new LinkedHashSet<>();
+        named.stream().filter(person -> txId.endsWith("-" + person.getValue())).forEach(people::add);
+        payment.getAllocations().stream()
+                .filter(allocation -> Objects.equals(allocation.tripOr(payment.getTripId()), tripId))
+                .forEach(allocation -> people.add(allocation.getPersonId()));
+        people.addAll(named);
+        return List.copyOf(people);
+    }
+
+    /**
+     * Whether a ledger row links to the transaction page for this reader: only when that page would admit them, by
+     * its own rule (trip/transaction.xhtml). A site admin; the row's own person; or a finance admin of the row's
+     * trip ({@link #staffOpens}, asked once per trip through {@code staffOn}) for a row on that trip's books, the
+     * rule {@code TransactionsCommands.tripStaffMayOpen} applies (read from the cache: this only decides a link).
+     * Never linked for anyone else: the page would answer "not allowed".
+     */
+    private boolean linked(final Caller caller, final Map<String, Boolean> staffOn, final String tripId,
+            final Transaction row) {
+        return caller.isSiteAdmin() || row.getUserId().equals(caller.personId())
+                || tripId != null && staffOn.computeIfAbsent(tripId, this::staffOpens)
+                        && TripFinanceGate.onBooks(tripId, row, Cached.YES);
+    }
+
+    /**
+     * Whether the transaction page admits this caller as the trip's staff: its finance admin
+     * ({@link TripFinanceGate#canWriteLedgers}) whom the page's {@code ?trip=} resolves for, which that gate needs
+     * first ({@code TripCommands.getTripForUser} with the page's own privilege flag, the trip's finance viewer: so
+     * on the trip's roster, managing someone on it, or {@code tripFinView} on it).
+     */
+    private boolean staffOpens(final String tripId) {
+        final Caller caller = callerSource.get();
+        return gate().canWriteLedgers(tripId) && new TripCommands(() -> new OrgCommands(callerSource))
+                .getTripForUser(null, caller.personId(), caller.has(PrivilegeCommands.TRIP_FIN_VIEW, tripId),
+                        tripId) != null;
+    }
+
+    private static LedgerLine lineOf(final Transaction row, final String tripId, final boolean linked,
+            final Locale locale) {
+        final String url = !linked ? null : "/trip/transaction.jsf?id=" + row.getUserId().getValue() + "&txId="
+                + row.getTxId() + (tripId == null ? "" : "&trip=" + tripId);
         // The person's share: a Shared row (equal credits) holds the group's total.
         final Float share = SHARES.getUserAmount(row);
         final long cents = share == null ? 0L : Math.round(share * 100.0d);

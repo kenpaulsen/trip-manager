@@ -807,7 +807,8 @@ A transport failure of the PayPal capture answers `pending`, never `failed` (202
 later `complete` converges. `POST /api/payments/{paymentId}/method {type}` (2026-11; `type` is the processor's payment
 method type, `us_bank_account`, `klarna` or `card`) → `{paymentId, creditFeeCents, totalCents, totalFormatted, changed,
 pricedFor}`, or 409 `PAYMENT_METHOD_NOT_ALLOWED` (since 2026-12-12) for a type the payment's processor does not allow or
-does not know (the payer picks another; its `message` says so): re-prices a payer-pays Stripe payment for the picked
+does not know (the payer picks another; its `message` says so; "allow" is the list the payment started with, as at
+capture): re-prices a payer-pays Stripe payment for the picked
 method (the website's Payment Element calls it on its `change` event; since 2026-12 the apps call it on every pick in
 Stripe's FlowController, see "In-app checkout" below) and answers the current total either way; `pricedFor` = the one
 method the total is priced for (`us_bank_account`, or since 2026-12-12 a pay-later method: `klarna`, `affirm`,

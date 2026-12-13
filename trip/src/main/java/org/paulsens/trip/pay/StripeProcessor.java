@@ -77,25 +77,19 @@ public final class StripeProcessor implements PaymentProcessor {
     /** The method types a new intent may offer ({@link PricedMethod#allowedTypes}); null excludes nothing. */
     private final Set<String> allowedTypes;
 
-    public StripeProcessor(final String publishableKey, final String secretKey, final boolean testMode) {
-        this(publishableKey, secretKey, testMode, null, null);
-    }
-
-    /** Test seam: point the SDK at a local fake instead of api.stripe.com. */
-    StripeProcessor(final String publishableKey, final String secretKey, final boolean testMode,
-            final String baseUrl) {
-        this(publishableKey, secretKey, testMode, baseUrl, null);
-    }
-
     /**
      * A processor whose intents offer only {@code allowedTypes} (the config's method allow-list): every other type
-     * Stripe knows is excluded at creation ({@link #createOrder}).
+     * Stripe knows is excluded at creation ({@link #createOrder}). The one way in outside this package.
      */
     public static StripeProcessor allowing(final String publishableKey, final String secretKey,
             final boolean testMode, final Collection<String> allowedTypes) {
         return new StripeProcessor(publishableKey, secretKey, testMode, null, allowedTypes);
     }
 
+    /**
+     * The one constructor. {@code baseUrl} is the test seam (a local fake instead of api.stripe.com; null is
+     * Stripe's own); {@code allowedTypes} null excludes nothing.
+     */
     StripeProcessor(final String publishableKey, final String secretKey, final boolean testMode,
             final String baseUrl, final Collection<String> allowedTypes) {
         if (publishableKey == null || publishableKey.isBlank() || secretKey == null || secretKey.isBlank()) {
@@ -375,7 +369,7 @@ public final class StripeProcessor implements PaymentProcessor {
         try {
             CaptureResult result = verified(PaymentIntent.retrieve(orderRef, params,
                     options(secretKey, baseUrl, null)));
-            // A Link charge's fee is what the capture check judges it by (PaymentCommands.linkReason), and with
+            // A Link charge's fee is what the capture check judges it by (CaptureMethods.linkReason), and with
             // automatic_async capture Stripe may post it a moment after the charge succeeds: read again, briefly,
             // before the payer is told "not completed yet" and left to Stripe's webhook redelivery.
             for (int reread = 0; reread < LINK_FEE_REREADS && linkWithoutFee(result); reread++) {

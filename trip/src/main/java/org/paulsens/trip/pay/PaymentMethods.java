@@ -70,8 +70,11 @@ public final class PaymentMethods {
         return Text.has(key) ? Text.forLocale(locale, key) : null;
     }
 
-    /** {@code us_bank_account} as {@code usBankAccount}. */
-    private static String lowerCamel(final String code) {
+    /**
+     * {@code us_bank_account} as {@code usBankAccount}: a lower-case code as the lowerCamel bundle-key segment. The
+     * one converter for codes and constant names ({@code PaymentLookup} lower-cases an enum name first).
+     */
+    public static String lowerCamel(final String code) {
         final StringBuilder camel = new StringBuilder();
         for (final String part : code.split("_")) {
             camel.append(camel.isEmpty() ? part : Character.toUpperCase(part.charAt(0)) + part.substring(1));

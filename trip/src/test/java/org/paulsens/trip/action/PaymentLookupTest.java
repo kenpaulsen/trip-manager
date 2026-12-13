@@ -52,6 +52,9 @@ public class PaymentLookupTest {
     private Payment paypal;
     private Payment store;
     private Payment dryRun;
+    /** One charge for two trips of CFPW: the payer's credit on the demo trip, another person's on the second. */
+    private Payment twoTrips;
+    private Person onSecondTrip;
 
     @BeforeClass
     public void seed() throws IOException {
@@ -77,6 +80,14 @@ public class PaymentLookupTest {
         dryRun = row(ProcessorType.STRIPE, "pi_" + TestPeople.unique(), Payment.Status.RECORDED);
         dryRun.setSandbox(true);
         stored(dryRun);
+        onSecondTrip = TestPeople.savedPerson("lookuptwo");
+        twoTrips = row(ProcessorType.STRIPE, "pi_" + TestPeople.unique(), Payment.Status.RECORDED);
+        twoTrips.setAllocations(List.of(new Payment.Allocation(payer.getId(), 101L),
+                new Payment.Allocation(onSecondTrip.getId(), 202L, FakeData.FAKE2_TRIP_ID)));
+        twoTrips.setTotalChargedCents(303L);
+        twoTrips.setCaptureId(twoTrips.getOrderRef());
+        twoTrips.setTxIds(new PaymentRecorder().record(twoTrips, "CFPW", "Stripe").txIds());
+        stored(twoTrips);
     }
 
     // ------------------------------------------------------------------ what the lookup accepts
@@ -215,6 +226,27 @@ public class PaymentLookupTest {
         assertTrue(lookup.find("").blank());
     }
 
+    /**
+     * Out of reach is none in the audit trail too: another organization's payments admin, looking up a CFPW
+     * payment by its id and by its order number, writes the "none" line and never names the payment.
+     */
+    @Test
+    public void aPaymentOutOfReachIsAuditedAsNone() {
+        final AuditCommands audit = Mockito.mock(AuditCommands.class);
+        final Caller acme = caller(Person.Id.newInstance(), false,
+                grants(Map.of(PrivilegeCommands.PAYMENTS_ADMIN, FakeData.ACME_ORG_ID)));
+        final PaymentLookup lookup = new PaymentLookup(() -> acme, commands(acme, NO_PROCESSOR), audit);
+        assertFalse(lookup.find(recorded.getPaymentId()).found());
+        assertFalse(lookup.find(store.getOrder().getOrderNumber()).found());
+        Mockito.verify(audit).payment(ArgumentMatchers.eq("none"), ArgumentMatchers.eq(true),
+                ArgumentMatchers.eq("Payment lookup by PAYMENT_ID: none"), ArgumentMatchers.eq(acme.auditActor()));
+        Mockito.verify(audit).payment(ArgumentMatchers.eq("none"), ArgumentMatchers.eq(true),
+                ArgumentMatchers.eq("Payment lookup by ORDER_NUMBER: none"), ArgumentMatchers.eq(acme.auditActor()));
+        Mockito.verify(audit, Mockito.never()).payment(ArgumentMatchers.any(Payment.class),
+                ArgumentMatchers.anyBoolean(), ArgumentMatchers.any(), ArgumentMatchers.any());
+        Mockito.verifyNoMoreInteractions(audit);
+    }
+
     // ------------------------------------------------------------------ the card
 
     @Test
@@ -223,11 +255,13 @@ public class PaymentLookupTest {
         assertEquals(card.header().chipKey(), "pay.result.chip.received");
         assertEquals(card.header().chipSeverity(), "success");
         assertEquals(card.header().mode(), "testKeys", "CFPW's processor is in Sandbox: the test keys");
+        assertEquals(card.header().modeKey(), "pay.processors.step.testKeys");
+        assertEquals(card.header().modeSeverity(), "info");
         assertFalse(card.header().openHere(), "a recorded payment has nothing to finish");
         assertTrue(card.who().payerName().startsWith(payer.getPreferredName()), card.who().payerName());
         assertEquals(card.who().payerEmail(), payer.getEmail());
         assertEquals(card.who().paidFor(), trip().getTitle());
-        assertEquals(card.who().tripId(), FakeData.FAKE_TRIP_ID);
+        assertEquals(card.who().tripUrl(), "/trip/tripTransactions.jsf?trip=" + FakeData.FAKE_TRIP_ID);
         assertEquals(card.who().orgName(), "CFPW");
         assertEquals(card.who().credits().get(0).amount(), "$25.00");
         assertEquals(card.money().credit(), "$25.00");
@@ -268,6 +302,8 @@ public class PaymentLookupTest {
     public void aDryRunSaysNothingWasRecorded() {
         final PaymentLookup.Card card = lookupAs(siteAdmin()).resolve(dryRun.getOrderRef()).card();
         assertEquals(card.header().mode(), "dryRun");
+        assertEquals(card.header().modeKey(), "common.dryRun");
+        assertEquals(card.header().modeSeverity(), "info");
         assertEquals(card.header().chipKey(), "common.dryRun");
         assertEquals(card.ledger().count(), 0);
         assertEquals(card.ledger().emptyText(), "Dry run: nothing was recorded.");
@@ -314,7 +350,14 @@ public class PaymentLookupTest {
         assertEquals(lookup.resolve(stripe.getOrderRef()).card().refs().stripeUrl(),
                 "https://dashboard.stripe.com/payments/" + stripe.getOrderRef(), "live keys: no test/");
         assertNull(lookup.resolve(paypal.getOrderRef()).card().refs().stripeUrl(), "PayPal shows the ids only");
-        assertEquals(lookup.resolve(stripe.getOrderRef()).card().header().mode(), "live");
+        assertEquals(lookup.resolve(stripe.getOrderRef()).card().refs().orderRefKey(), "pay.lookup.stripePaymentId");
+        assertEquals(lookup.resolve(paypal.getOrderRef()).card().refs().orderRefKey(), "pay.lookup.paypalOrderId");
+        assertEquals(lookup.resolve(recorded.getOrderRef()).card().refs().orderRefKey(),
+                "pay.lookup.processorReference", "the fake's reference");
+        final PaymentLookup.Header live = lookup.resolve(stripe.getOrderRef()).card().header();
+        assertEquals(live.mode(), "live");
+        assertEquals(live.modeKey(), "pay.processors.step.liveKeys");
+        assertEquals(live.modeSeverity(), "", "real money: the quiet tag");
     }
 
     @Test
@@ -379,6 +422,100 @@ public class PaymentLookupTest {
             assertEquals(DAO.getInstance().getPaymentStored(payment.getPaymentId()).orElseThrow().content(), before,
                     payment.getStatus().name());
         }
+    }
+
+    // ------------------------------------------------------------------ a payment for two trips
+
+    /**
+     * The finance admin of the payment's own trip only: found, but only that trip's credit and row are on the card
+     * (the second trip's are left out, not masked); the header keeps the whole charge.
+     */
+    @Test
+    public void theFirstTripsFinanceAdminSeesOnlyTheFirstTripsCreditsAndRows() {
+        final PaymentLookup.Card card = twoTripCard(financeAdminOf(FakeData.FAKE_TRIP_ID), twoTrips.getPaymentId());
+        assertEquals(names(card), List.of(nameOf(payer)));
+        assertEquals(ledgerPeople(card), List.of(nameOf(payer)));
+    }
+
+    /**
+     * The finance admin of the second trip only finds the payment by the row it wrote on their trip's books (it was
+     * not found before: only the payment's own trip admitted), and sees only that trip's credit and row.
+     */
+    @Test
+    public void theSecondTripsFinanceAdminFindsItByTheirRowAndSeesOnlyTheirs() {
+        final String theirRow = twoTrips.getPaymentId() + "-t-" + FakeData.FAKE2_TRIP_ID + "-pay";
+        assertTrue(twoTrips.getTxIds().contains(theirRow), twoTrips.getTxIds().toString());
+        final PaymentLookup.Card card = twoTripCard(financeAdminOf(FakeData.FAKE2_TRIP_ID), theirRow);
+        assertEquals(names(card), List.of(nameOf(onSecondTrip)));
+        assertEquals(ledgerPeople(card), List.of(nameOf(onSecondTrip)));
+        assertNull(card.who().tripUrl(), "the first trip's ledger is not theirs to open");
+    }
+
+    /** The organization's payments admin sees every credit and row; neither page a link opens admits them. */
+    @Test
+    public void theOrganizationsPaymentsAdminSeesTheWholePaymentUnlinked() {
+        final Caller cfpw = caller(Person.Id.newInstance(), false,
+                grants(Map.of(PrivilegeCommands.PAYMENTS_ADMIN, FakeData.CFPW_ORG_ID)));
+        final PaymentLookup.Card card = twoTripCard(cfpw, twoTrips.getPaymentId());
+        assertEquals(names(card), List.of(nameOf(payer), nameOf(onSecondTrip)));
+        assertEquals(ledgerPeople(card), List.of(nameOf(payer), nameOf(onSecondTrip)));
+        assertNull(card.who().tripUrl(), "the trip ledger admits a finance viewer, not a payments admin");
+        assertTrue(card.ledger().lines().stream().allMatch(line -> line.url() == null),
+                "the transaction page admits a trip's finance admin, not a payments admin");
+    }
+
+    /**
+     * A finance admin's own trip's row links to the transaction page only where that page admits them for it: it
+     * must resolve the trip for them first, so a finance admin who is also its finance viewer gets the link, and one
+     * who is neither on the trip nor its finance viewer reads the name.
+     */
+    @Test
+    public void aTripsFinanceAdminGetsTheLinkOnlyWhereTheTransactionPageAdmitsThem() {
+        final Caller viewer = caller(Person.Id.newInstance(), false, grants(Map.of(
+                PrivilegeCommands.TRIP_FIN_ADMIN, FakeData.FAKE_TRIP_ID,
+                PrivilegeCommands.TRIP_FIN_VIEW, FakeData.FAKE_TRIP_ID)));
+        final PaymentLookup.Card card = twoTripCard(viewer, twoTrips.getPaymentId());
+        assertEquals(card.ledger().lines().get(0).url(), "/trip/transaction.jsf?id=" + payer.getId().getValue()
+                + "&txId=" + twoTrips.getPaymentId() + "-pay&trip=" + FakeData.FAKE_TRIP_ID);
+        assertEquals(card.who().tripUrl(), "/trip/tripTransactions.jsf?trip=" + FakeData.FAKE_TRIP_ID,
+                "the trip's finance viewer opens its ledger");
+        assertNull(twoTripCard(financeAdminOf(FakeData.FAKE_TRIP_ID), twoTrips.getPaymentId()).ledger().lines()
+                .get(0).url(), "the page does not resolve the trip for them");
+    }
+
+    /** The payer, looking their own payment up as its trip's finance admin, opens their own row as themself. */
+    @Test
+    public void aRowsOwnPersonGetsTheLink() {
+        final Caller self = caller(payer.getId(), false,
+                grants(Map.of(PrivilegeCommands.TRIP_FIN_ADMIN, FakeData.FAKE_TRIP_ID)));
+        assertNotNull(twoTripCard(self, twoTrips.getPaymentId()).ledger().lines().get(0).url());
+    }
+
+    /** The payment as {@code caller} finds it by {@code query}: the header and the money stay the whole charge. */
+    private PaymentLookup.Card twoTripCard(final Caller caller, final String query) {
+        final PaymentLookup.Card card = lookupAs(caller).resolve(query).card();
+        assertNotNull(card, query);
+        assertEquals(card.header().paymentId(), twoTrips.getPaymentId());
+        assertEquals(card.header().amount(), "$3.03");
+        assertEquals(card.money().credit(), "$3.03");
+        return card;
+    }
+
+    private static Caller financeAdminOf(final String tripId) {
+        return caller(Person.Id.newInstance(), false, grants(Map.of(PrivilegeCommands.TRIP_FIN_ADMIN, tripId)));
+    }
+
+    private static List<String> names(final PaymentLookup.Card card) {
+        return card.who().credits().stream().map(PaymentLookup.Credit::name).toList();
+    }
+
+    /** Whose ledger rows the card lists: the payer's is the first trip's, the other person's the second's. */
+    private static List<String> ledgerPeople(final PaymentLookup.Card card) {
+        return card.ledger().lines().stream().map(PaymentLookup.LedgerLine::person).toList();
+    }
+
+    private static String nameOf(final Person person) {
+        return (person.getPreferredName() + " " + person.getLast()).trim();
     }
 
     // ------------------------------------------------------------------ recent lookups

@@ -168,8 +168,7 @@ final class ProcessorKeyGuard {
         final String configId = config.getId().getValue();
         return DAO.getInstance().getAllPayments().stream()
                 .filter(p -> configId.equals(p.getProcessorConfigId()) && !p.isSandbox())
-                .filter(p -> p.getStatus() == Payment.Status.CREATED || p.getStatus() == Payment.Status.CAPTURED
-                        || p.getStatus() == Payment.Status.RECORDED)
+                .filter(p -> p.isOpen() || p.getStatus() == Payment.Status.RECORDED)
                 .filter(p -> p.getOrderRef() != null && !p.getOrderRef().isBlank())
                 .filter(p -> p.getProcessorType() == null || p.getProcessorType() == ProcessorType.STRIPE)
                 .filter(p -> KeySet.of(p, config) == set)

@@ -259,7 +259,7 @@ public class ProcessorSetupCommands {
     long openUnstampedPayments(final String configId) {
         return DAO.getInstance().getAllPayments().stream()
                 .filter(p -> configId.equals(p.getProcessorConfigId()) && p.getTestKeys() == null && !p.isSandbox())
-                .filter(p -> p.getStatus() == Payment.Status.CREATED || p.getStatus() == Payment.Status.CAPTURED)
+                .filter(Payment::isOpen)
                 .count();
     }
 
@@ -476,7 +476,7 @@ public class ProcessorSetupCommands {
     }
 
     /**
-     * The page's Save, on every step: {@link OrgCommands#saveProcessorConfigId}, then the pasted secrets under the id
+     * The page's Save, on every step: {@link OrgCommands#saveProcessorConfig}, then the pasted secrets under the id
      * it answers, so a NEW config gets the secrets pasted in the same Save. Answers the saved id, or null when the
      * Save was refused (growled). A Stripe secret key from another Stripe account while payments on its set are open
      * ({@link ProcessorKeyGuard}) is refused BEFORE anything is written: storing the config's other edits (its
@@ -496,8 +496,8 @@ public class ProcessorSetupCommands {
         if (refusal != null) {
             return refuseNull(refusal);
         }
-        final String savedId = orgs.saveProcessorConfigId(orgId, configId, label, typeName, null, enabled,
-                liveClientId, testClientId, feeBps, feeFixedCents, methods);
+        final String savedId = orgs.saveProcessorConfig(orgId, configId, new ProcessorForm(label, typeName, null,
+                enabled, liveClientId, testClientId, feeBps, feeFixedCents, methods));
         if (savedId != null && !fields.isEmpty()) {
             if (before == null) {
                 keys.stampNew(parseType(typeName), fields);
@@ -534,7 +534,7 @@ public class ProcessorSetupCommands {
 
     /**
      * Stores pasted secrets for a saved config: the payment secret, never DynamoDB (write-only from the page). Only
-     * after {@link OrgCommands#saveProcessorConfigId} accepted the caller and the config.
+     * after {@link OrgCommands#saveProcessorConfig} accepted the caller and the config.
      */
     private void storeSecrets(final String orgId, final String configId, final String label,
             final Map<String, String> fields) {

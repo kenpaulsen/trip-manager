@@ -290,7 +290,7 @@ config's PRIMARY set took test keys, which made the admin paste test keys twice 
   stamp is read by the old rule on the config's CURRENT mode, which is why Go live and the way back are refused
   while such a payment is CREATED or CAPTURED (`ProcessorSetupCommands.openUnstampedPayments`).
 - **The mode moves only through Go live and back** (`procSetup.goLive` / `useTestKeys`, audited). The page's Save
-  never sends it, and `OrgCommands.saveProcessorConfigId` applies a mode only when it CREATES a config (the page
+  never sends it, and `OrgCommands.saveProcessorConfig` applies a mode only when it CREATES a config (the page
   creates in Sandbox). Go live needs the live steps done, then runs Test on the live keys and, for Stripe, the live
   webhook endpoint check AT THE CLICK, switching only when both pass: no "tested" flag is stored, so none can go
   stale after a key rotation. The way back needs only a complete test set and runs no test.
@@ -794,31 +794,44 @@ excluded from balances and the reconciliation list.
 
 Staff looking at a payment in a processor's dashboard find it here with one box, Admin, "Find a payment"
 (`admin/paymentLookup.jsf`, `?q=` reproduces a lookup). The input is trimmed and may be: our payment id (Stripe's
-metadata `paymentId`; a point read), a ledger row id a payment wrote (`PaymentRecorder.paymentIdOfRow`, then a point
-read), or anything else, matched against every payment's `orderRef` (Stripe's `pi_...`, a PayPal order id),
+metadata `paymentId`; a point read), a ledger row id a payment wrote (the recorder's, `PaymentRecorder.paymentIdOfRow`,
+or a Bill row its recording wrote: a registration's `{paymentId}-bill-{personId}`, a store order's `{paymentId}-bill`
+and `-billrefund`; `PaymentLookup.paymentIdOfRow`, then a point read), or anything else, matched against every
+payment's `orderRef` (Stripe's `pi_...`, a PayPal order id),
 `captureId` and store order number. The match is a Java filter over a scan of the payments table, as the
 reconciliation list does: no processor call and no index (an `orderRef` index can come if the table grows). The shape
 of the input only picks the hint under the box and the audit's words; a Stripe charge id (`ch_`, `py_`) is never
 stored, so it gets the hint to paste the Payment ID instead.
 
-- **Access (owner's decision):** a site admin sees every payment, an organization's `paymentsAdmin` that
-  organization's, a `tripFinAdmin` the payments on that trip; a store order's payment (no trip) needs one of the
-  first two. Like every money read, only payments of organizations the request's site reaches ("Money is site-scoped
-  on read"). Access is checked before a match is chosen, and a payment out of reach answers EXACTLY like none, in
-  the page and in the audit trail: the lookup never confirms that a payment exists. The page gate admits a site
-  admin and anyone holding `paymentsAdmin` somewhere or `tripFinAdmin` on one of the site's 500 most recent trips
-  (there is no index of a person's trip grants, so an older trip's finance admin is refused the page).
+- **Access (owner's decisions):** a site admin sees every payment, an organization's `paymentsAdmin` that
+  organization's, a `tripFinAdmin` a payment on their trip: its own trip, or the trip of ANY of its credits (one charge
+  may pay several trips, `Payment.Allocation.tripId`); a store order's payment (no trip) needs one of the first two.
+  A `tripFinAdmin` who is neither a site admin nor the organization's `paymentsAdmin` is shown only the credits and
+  the ledger rows on trips where they hold `tripFinAdmin`: another trip's are left out entirely, not masked and not
+  counted (the Ledger tab's count is theirs). The header, the money and the references stay the payment's own. Like
+  every money read, only payments of organizations the request's site reaches ("Money is site-scoped on read").
+  Access is checked before a match is chosen, and a payment out of reach answers EXACTLY like none, in the page and
+  in the audit trail: the lookup never confirms that a payment exists. The page gate admits a site admin and anyone
+  holding `paymentsAdmin` somewhere or `tripFinAdmin` on one of the site's 500 most recent trips (there is no index
+  of a person's trip grants, so an older trip's finance admin is refused the page).
 - **Audit:** each lookup (Find, a recent row, the first visit with `?q=`) writes one PAYMENT record: the actor, the
   KIND of input (never the text typed) and the payment id (on that payment's organization's trail) or `none`.
   Re-rendering the same result writes nothing.
 - **Read-only:** `PaymentCommands.staffOutcome` gives the chip and timeline from the stored status alone (it never
   asks the processor and never changes the payment); a held payment reads the administrator's wording of its hold.
-- **What it shows:** amount, the result page's status chip, Dry run / Test keys / Live keys, and how it was found;
-  the payer (the email only where the payer's privacy shows it), what it paid for, the organization, the processor
-  and the method; problems (a hold, a bank to verify, a debit settling, a failure, a dry run); and tabs for the
-  credits, the money and fees, our ledger rows (each linked to the row on that trip's books), the references with
-  Copy and "View in Stripe" (`dashboard.stripe.com/` plus `test/` for test keys or a dry run, plus
-  `payments/{pi}`; PayPal shows the ids only), and the timeline.
+- **What it shows:** amount, the result page's status chip, Dry run / Test keys / Live keys / Offline payment (a check,
+  cash, a comp, a free registration or store order: no processor, so no key set), and how it was found; the payer
+  (the email only where the payer's privacy shows it), what it paid for, the organization, the processor and the
+  method; problems (a hold, a bank to verify, a debit settling, a failure, a dry run); and tabs for the credits, the
+  money and fees, our ledger rows with the Bill rows written beside them, the references with Copy and "View in
+  Stripe" (`dashboard.stripe.com/` plus `test/` for test keys or a dry run, plus `payments/{pi}`; PayPal shows the ids
+  only), and the timeline.
+- **Links only where the page admits the reader:** a ledger row links to the row on that trip's books only for a
+  reader `trip/transaction.jsf` admits: a site admin, the row's own person, or the trip's finance admin for a row on
+  its books (`TripFinanceGate.mayWriteRow`, the rule `tripStaffMayOpen` applies) whom the page's `?trip=` resolves
+  for (on the roster, managing someone on it, or `tripFinView` on it). "Paid for" links the trip's ledger only for a
+  reader `TripFinanceGate.seesMoney` admits. Anyone else, an organization's `paymentsAdmin` among them, reads plain
+  text instead of a link that lands on "not allowed".
 - **Not found** lists the likely reasons: a run on a local or development server (same Stripe sandbox, records
   on that server), another Stripe account, a payment outside the caller's reach, or a reference we do not keep.
 
@@ -924,15 +937,19 @@ Zeffy: a future record-only kind.
     with all of it, 2026-12-12: no 400, and an enabled Affirm gone); still to be verified: whether excluding `klarna`
     hides Klarna reached THROUGH Link (one account showed that tab with Klarna off, and such a charge reports its method
     as `link`, with Klarna only as Link's funding source).
-  - **At the pick**: `/method` refuses a type the config does not allow, or one the list does not know, with 409
+  - **At the pick**: `/method` refuses a type the payment was not offered, or one the list does not know, with 409
     `PAYMENT_METHOD_NOT_ALLOWED` ("This payment method isn't available; please choose another."); the page and the
-    apps keep Pay off and say so. No method named is the card, as it always was.
+    apps keep Pay off and say so. No method named is the card, as it always was. "Offered" is the capture's own
+    test (`CaptureMethods.offers`), so the pick never refuses what the capture would take, nor takes what it would
+    hold.
   - **At capture**: a charge whose method was not allowed, or the list does not know, is HELD (`heldMethodNotAllowed`)
     whoever covers fees, beside the price check below. "Allowed" is what the processor was told when the payment
-    STARTED (`Payment.allowedMethods`, kept at the start; a payment from before it is judged by the config): a bank
-    debit settles days later, and an admin turning the bank off meanwhile must not hold a debit that was offered. For
-    the same reason a debit the processor already accepted (settling, or waiting on its deposits) is not held for a
-    price changed on the processor page while it settles.
+    STARTED (`Payment.allowedMethodTypes`, kept at the start and stored as `allowedMethods`, the comma-joined string
+    it always was, which a rollback can still read; a payment from before it is judged by the config): a bank debit
+    settles days later, and an admin turning the bank off meanwhile must not hold a debit that was offered. For the
+    same reason a BANK DEBIT the processor already accepted (settling, or waiting on its deposits) is not held for a
+    price changed on the processor page while it settles; any other method completing such a payment is judged as it
+    pays.
 - **Method-aware re-pricing (2026-11 on the web, 2026-12 in the apps; the price table 2026-12-12)**: when the payer
   covers fees, the Payment Element's `change` event names the picked method and `trip-js/payElement.js` posts it to
   `POST /api/payments/{id}/method`, and the apps post every pick in FlowController's options sheet the same way;
@@ -953,7 +970,7 @@ Zeffy: a future record-only kind.
   offers Klarna through Link even where Klarna itself is off), and the charge then names only `link`: one organization's
   sandbox Klarna charge read `{"link": {"country": "US", "funding_source_group": "lfsg_004"}, "type": "link"}`, its
   PaymentMethod only `link`, at Klarna's fee ($0.38 on $1.34, one `stripe_fee` in `fee_details`). The group id is
-  undocumented and never read. So `PaymentCommands.linkReason` compares the fee the capture reports (`actualFeeCents`)
+  undocumented and never read. So `CaptureMethods.linkReason` compares the fee the capture reports (`actualFeeCents`)
   with what the stored total's method costs on the gross (`MoneyMath.processorFeeCents`): at a payer-pays card estimate
   a Link charge may cost no more than a card (a cent of rounding), and at a total priced for a method it must cost what
   that method does; either miss is HELD, as is a Link capture at a method's price with no fee to judge. Nothing is
@@ -962,7 +979,7 @@ Zeffy: a future record-only kind.
   a payer-pays card estimate is held too (accepted by the owner). With `automatic_async` capture Stripe may post the fee
   after the charge succeeds, so `StripeProcessor` reads such a charge up to twice more, 400 ms apart, and a Link capture
   still without one is not judged yet where the fee decides (a payer-pays total, or one priced for a method;
-  `PaymentCommands.awaitsLinkFee`): the payer reads "not completed yet" and the webhook's 503 has Stripe redeliver. An
+  `CaptureMethods.awaitsLinkFee`): the payer reads "not completed yet" and the webhook's 503 has Stripe redeliver. An
   organization that absorbs fees records it at once. The page's Klarna tab posts `klarna` to `/method`, so a payer-pays
   Klarna total is priced as Klarna before the charge says `link`. The local fake reports its Klarna the same way
   (`link`, Klarna's fee).

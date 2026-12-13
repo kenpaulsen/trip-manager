@@ -16,7 +16,8 @@ public record StatementDto(String orgId, String orgName, String state, long bala
 
     /**
      * One trip card. {@code payOffered} is when the card offers "Make a payment" (the trip is paid in the app, has
-     * an amount due, and that amount is not covered by a credit elsewhere: {@code TripGroup.payOffered}).
+     * an amount due or no rows yet, so an early payment is taken before the first charge, and that amount is not
+     * covered by a credit elsewhere: {@code TripGroup.payOffered}). Do not read a zero balance as "nothing to pay".
      */
     public record Trip(String tripId, String title, boolean assigned, boolean store, long balanceCents,
             boolean payableInApp, boolean coveredByCredit, boolean payOffered) {

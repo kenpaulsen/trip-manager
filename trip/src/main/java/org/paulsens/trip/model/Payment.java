@@ -4,6 +4,16 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.core.JsonGenerator;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.databind.DeserializationContext;
+import com.fasterxml.jackson.databind.JsonDeserializer;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.JsonSerializer;
+import com.fasterxml.jackson.databind.SerializerProvider;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import java.io.IOException;
 import java.io.Serial;
 import java.io.Serializable;
 import java.time.LocalDate;
@@ -96,14 +106,24 @@ public final class Payment implements Serializable {
      */
     private String pricedForMethod;
     /**
-     * The method types the processor was told to offer when the payment started (comma-joined, as
-     * {@code PricedMethod.allowedTypes} gives them); null for a payment from before 2026-12 or a processor that does
-     * not take the list. The capture judges a method against THIS, not the config as it is later: a bank debit
-     * settles days after it was offered, and an admin may change the list meanwhile. Set through the setter, like
-     * {@link #checkout}.
+     * The method types the processor was told to offer when the payment started, as
+     * {@code PricedMethod.allowedTypes} gives them; null for a payment from before 2026-12 or a processor that does
+     * not take the list. The pick and the capture judge a method against THIS, not the config as it is later: a bank
+     * debit settles days after it was offered, and an admin may change the list meanwhile. Set through the setter,
+     * like {@link #checkout}.
+     *
+     * <p>Stored as it always was, under {@code allowedMethods} as ONE comma-joined string
+     * ({@link MethodsSerializer}): a build from before the list existed reads that property as a String and would
+     * fail on a JSON array, which a rollback or the blue/green overlap would hit. Read from either shape
+     * ({@link MethodsDeserializer}). The Java name differs from the stored one on purpose: a session written before
+     * the change holds a String under {@code allowedMethods}, which a List field of that name could not take, while
+     * a renamed field just starts null.
      */
+    @JsonProperty("allowedMethods")
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    private String allowedMethods;
+    @JsonSerialize(using = MethodsSerializer.class)
+    @JsonDeserialize(using = MethodsDeserializer.class)
+    private List<String> allowedMethodTypes;
     /**
      * A store order waiting on this payment (docs/store.md): the exact order to write when it is recorded. Null
      * for every other payment; such a payment has an organization and NO trip. Set through the setter, like
@@ -227,6 +247,15 @@ public final class Payment implements Serializable {
         return order != null;
     }
 
+    /**
+     * Whether this payment is still in flight: started and not yet recorded, canceled or failed
+     * ({@link Status#isOpen}). Admin, Payments lists these (less the dry runs, which every caller filters itself).
+     */
+    @JsonIgnore
+    public boolean isOpen() {
+        return status != null && status.isOpen();
+    }
+
     /** Sum of the per-person credited amounts (fees and donation excluded). */
     @JsonIgnore
     public long getCreditTotalCents() {
@@ -256,7 +285,16 @@ public final class Payment implements Serializable {
     }
 
     public enum Status {
-        CREATED, CAPTURED, RECORDED, CANCELLED, FAILED
+        CREATED, CAPTURED, RECORDED, CANCELLED, FAILED;
+
+        /**
+         * Whether a payment in this status is still in flight: CREATED (the payer has not finished, or the money is
+         * on its way) or CAPTURED (money moved, the ledger write is owed). THE one spelling of "open": the
+         * reconciliation list, the lookup, the processor page's key guards and {@code PaymentDAO}'s index read.
+         */
+        public boolean isOpen() {
+            return this == CREATED || this == CAPTURED;
+        }
     }
 
     /** What a CREATED payment waits on (see {@link #waitingOn}). */
@@ -267,6 +305,35 @@ public final class Payment implements Serializable {
         SETTLING,
         /** The processor could not be asked; the next visit asks again. */
         CHECKING
+    }
+
+    /** {@link #allowedMethodTypes} as it is stored: one comma-joined string. */
+    public static final class MethodsSerializer extends JsonSerializer<List<String>> {
+        @Override
+        public void serialize(final List<String> types, final JsonGenerator out, final SerializerProvider provider)
+                throws IOException {
+            out.writeString(String.join(",", types));
+        }
+    }
+
+    /**
+     * {@link #allowedMethodTypes} from either stored shape: the comma-joined string every build writes, or a JSON
+     * array. A blank string is the empty list, as the old split-and-compare read it (nothing allowed). A JSON null
+     * never reaches it: Jackson answers null itself.
+     */
+    public static final class MethodsDeserializer extends JsonDeserializer<List<String>> {
+        @Override
+        public List<String> deserialize(final JsonParser in, final DeserializationContext context)
+                throws IOException {
+            final JsonNode node = in.getCodec().readTree(in);
+            final List<String> types = new ArrayList<>();
+            if (node.isArray()) {
+                node.forEach(type -> types.add(type.asText()));
+            } else if (!node.asText().isBlank()) {
+                types.addAll(List.of(node.asText().split(",")));
+            }
+            return types;
+        }
     }
 
     /**

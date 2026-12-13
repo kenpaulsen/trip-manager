@@ -91,7 +91,7 @@ public final class MoneyMath {
     /**
      * What the processor itself takes from a charge of {@code grossCents} at a method's price: the rate (half up), the
      * fixed part, then the cap. The capture's Link check compares it with the fee the processor reports
-     * ({@code PaymentCommands.wrongMethodReason}).
+     * ({@code CaptureMethods.wrongMethodReason}).
      */
     public static long processorFeeCents(final long grossCents, final int rateBps, final int fixedCents,
             final int capCents) {

@@ -11,7 +11,6 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -504,7 +503,7 @@ public class PaymentCommands {
         if (PricedMethod.appliesTo(config.getType())) {
             // Fixed now too: what the processor is told to offer is what the capture judges, however the
             // config's list changes while a debit settles.
-            payment.setAllowedMethods(String.join(",", PricedMethod.allowedTypes(config)));
+            payment.setAllowedMethodTypes(PricedMethod.allowedTypes(config));
         }
         try {
             DAO.getInstance().createPayment(payment);
@@ -970,21 +969,21 @@ public class PaymentCommands {
                 return Completion.of("failed", Text.get("feedback.paymentCommands.notCompletedNotCharged"));
             }
         }
-        if (awaitsLinkFee(payment, result, config)) {
+        if (CaptureMethods.awaitsLinkFee(payment, result, config)) {
             // Not judged yet, and nothing moved here: the payer reads "not completed yet" and the webhook's 503
             // has Stripe ask again once the fee is posted.
             return pendingOutcome(payment, PaymentProcessor.CaptureResult.pending(null), config, current);
         }
         applyCapture(payment, result);
         final boolean mismatch = result.grossCents() != payment.getTotalChargedCents();
-        final String wrongMethod = mismatch ? null : wrongMethodReason(payment, result, config);
+        final String wrongMethod = mismatch ? null : CaptureMethods.wrongMethodReason(payment, result, config);
         if (mismatch) {
             // Stored WITH the capture, in the same put: the hold has to outlive this request.
             payment.setHeldReason(mismatchReason(payment));
         } else if (wrongMethod != null) {
             payment.setHeldReason(wrongMethod);
         } else {
-            payment.setPaidBy(throughLink(payment));
+            payment.setPaidBy(CaptureMethods.throughLink(payment));
         }
         payment.setStatus(Payment.Status.CAPTURED);
         try {
@@ -1004,7 +1003,7 @@ public class PaymentCommands {
         if (wrongMethod != null) {
             audit.payment(payment, false, sandboxTag(payment) + "Captured, but " + wrongMethod
                     + "; NOT recorded (held for an administrator)", current.auditActor());
-            return heldOutcome(payment, door, heldMethodKey(payment, result, config));
+            return heldOutcome(payment, door, CaptureMethods.heldMethodKey(payment, result, config));
         }
         return null;
     }
@@ -1098,174 +1097,6 @@ public class PaymentCommands {
         payment.setWaitingSince(row.getWaitingSince());
         payment.setDepositsBy(depositsBy);
         return true;
-    }
-
-    /**
-     * Why a capture must be HELD because of the method that paid; null when it may be recorded. Three cases
-     * (docs/payments.md, "A method at another method's price is held at capture", "The method allow-list"):
-     * <ul>
-     * <li>The config takes methods in its own form ({@link PricedMethod#appliesTo}) and the one that paid is not
-     * on its list, or not allowed by it: the processor was told to exclude it, so its offering it anyway is a fault
-     * no price can follow. Held whoever covers fees.</li>
-     * <li>The total is priced for one method ({@code Payment.pricedForMethod}: a bank debit, a pay-later method) and
-     * another paid it: a card at the bank price, a card or a bank debit at the Klarna price. A capture that does
-     * not name its method is held too.</li>
-     * <li>The total is the card estimate, the payer covers fees, and a method with its own HIGHER price paid it (a
-     * pay-later method costs the organization more than a card). A bank debit at the card estimate is NOT held (it
-     * costs the organization less, and an app build from before 2026-12 never re-priced it), nor is anything priced
-     * when the organization absorbs fees, which is never re-priced.</li>
-     * </ul>
-     * This check is THE guard: the processor's exclusion and the pick's refusal keep a method away, and the page's
-     * word about the picked method is not proof of what pays. Held, never recorded: an administrator's Finish
-     * records it (the organization absorbs any difference) or the administrator refunds it (owner's decision
-     * 2026-12-09; until then it was recorded as paid and only audited).
-     */
-    private String wrongMethodReason(final Payment payment, final PaymentProcessor.CaptureResult result,
-            final PaymentProcessorConfig config) {
-        final String type = result.methodType();
-        if (notAllowed(type, payment, config)) {
-            return "paid with " + type + ", which this processor's payment methods do not allow: "
-                    + MoneyMath.formatCents(result.grossCents()) + " collected";
-        }
-        final String pricedFor = payment.getPricedForMethod();
-        final PricedMethod paid = PricedMethod.of(type);
-        if (paid == PricedMethod.LINK && config != null && PricedMethod.appliesTo(config.getType())) {
-            return linkReason(payment, result, config);
-        }
-        if (pricedFor == null ? !costsMoreThanCharged(payment, paid, config)
-                : paid != null && pricedFor.equals(paid.type())) {
-            return null;
-        }
-        final String method = (type == null) ? "a method the processor did not name" : type;
-        final String priced = "paid with " + method + " at the total priced for "
-                + (pricedFor == null ? "card" : pricedFor) + ": " + MoneyMath.formatCents(result.grossCents())
-                + " collected";
-        // A method the processor did not name is compared with the card estimate, the price nothing claims.
-        final PricedMethod compared = (type == null) ? PricedMethod.CARD : paid;
-        if (compared == null) {
-            return priced;
-        }
-        final long paidMethodTotal = methodTotal(payment, compared, config);
-        final long gap = paidMethodTotal - payment.getTotalChargedCents();
-        if (gap == 0) {
-            return priced + ", the same figure that method is charged";
-        }
-        return priced + ", " + MoneyMath.formatCents(Math.abs(gap)) + (gap < 0 ? " more than" : " less than")
-                + " the " + MoneyMath.formatCents(paidMethodTotal) + " that method is charged";
-    }
-
-    /**
-     * Why a Link capture must be HELD; null when it may be recorded. Link pays with whatever funds it (a saved card, a
-     * bank account, or a pay-later method such as Klarna, which Link offers on the payment form even when Klarna is
-     * off), and the charge then names only {@code link}: its {@code payment_method_details} carry no word of what
-     * funded it (Stripe sandbox, 2026-12-12: a Klarna-funded charge read {@code "type": "link"} with an undocumented
-     * funding-source group, at Klarna's fee). So a Link capture is judged by the fee the processor reports: at the
-     * card estimate it may cost no more than a card would (Klarna's higher fee is held, as Klarna at the card estimate
-     * is), and at a total priced for a method it must cost what that method does (a Link card paying a Klarna total,
-     * the payer overpaying, is held, as a card at that price is). Nothing is judged when the organization absorbs
-     * fees. Stripe's own capture waits for the fee ({@code StripeProcessor}); a capture that still has none is recorded
-     * at the card estimate and held at any other price. The owner's decision (2026-12-12), over taking Link at any
-     * price or turning Link off, accepting that a foreign card through Link at a payer-pays card estimate is held.
-     */
-    private static String linkReason(final Payment payment, final PaymentProcessor.CaptureResult result,
-            final PaymentProcessorConfig config) {
-        final String pricedFor = payment.getPricedForMethod();
-        if (pricedFor == null && !payment.isPayerPaysFee()) {
-            // The organization absorbs fees: nothing was priced for any method, so whatever funded Link is its cost,
-            // as for any method paying an absorbed total (costsMoreThanCharged).
-            return null;
-        }
-        final PricedMethod pricedAs = (pricedFor == null) ? PricedMethod.CARD : PricedMethod.of(pricedFor);
-        final String priced = "paid through link at the total priced for " + (pricedFor == null ? "card" : pricedFor)
-                + ": " + MoneyMath.formatCents(result.grossCents()) + " collected";
-        if (result.actualFeeCents().isEmpty() || pricedAs == null) {
-            return (pricedFor == null) ? null : priced + ", with no processor fee to tell what funded it";
-        }
-        final long fee = result.actualFeeCents().getAsLong();
-        final PricedMethod.MethodFee price = pricedAs.feeUnder(config);
-        final long expected = MoneyMath.processorFeeCents(result.grossCents(), price.bps(), price.fixedCents(),
-                price.capCents());
-        // A cent either way is rounding; above the card's fee at the card estimate is a costlier funding source.
-        if (pricedFor == null ? fee <= expected + 1 : Math.abs(fee - expected) <= 1) {
-            return null;
-        }
-        return priced + ", the processor's fee " + MoneyMath.formatCents(fee) + " where that method's is "
-                + MoneyMath.formatCents(expected);
-    }
-
-    /**
-     * Whether a Link capture must wait for the processor's fee before it is judged: a Link charge names no funding
-     * source, so its fee is what tells Klarna from a card ({@link #linkReason}), and with automatic_async capture
-     * Stripe may post the fee after the charge succeeds. Only where the fee decides: a payer-pays total, or one
-     * priced for a method. An organization that absorbs fees takes the charge whatever funded it, at once.
-     */
-    private static boolean awaitsLinkFee(final Payment payment, final PaymentProcessor.CaptureResult result,
-            final PaymentProcessorConfig config) {
-        return result.status() == PaymentProcessor.CaptureResult.Status.COMPLETED
-                && PricedMethod.LINK.type().equals(result.methodType()) && result.actualFeeCents().isEmpty()
-                && config != null && PricedMethod.appliesTo(config.getType())
-                && (payment.isPayerPaysFee() || payment.getPricedForMethod() != null);
-    }
-
-    /**
-     * What a recorded Link capture paid with: the method its total was priced for, through Link, once the fee check
-     * ({@link #linkReason}) matched that method's fee ("Klarna (via Link)" on the receipt); otherwise what the
-     * processor named.
-     */
-    private static Payment.PaidBy throughLink(final Payment payment) {
-        final Payment.PaidBy paidBy = payment.getPaidBy();
-        final String pricedFor = payment.getPricedForMethod();
-        if (paidBy == null || pricedFor == null || !PricedMethod.LINK.type().equals(paidBy.type())) {
-            return paidBy;
-        }
-        return new Payment.PaidBy(pricedFor, null, null, PricedMethod.LINK.type(), null);
-    }
-
-    /**
-     * Whether {@code type} paid where it may not: a config that takes methods in its own form, a capture that names
-     * its method, and a method missing from the list or turned off for this config.
-     */
-    private static boolean notAllowed(final String type, final Payment payment, final PaymentProcessorConfig config) {
-        if (type == null || config == null || !PricedMethod.appliesTo(config.getType())) {
-            return false;
-        }
-        final PricedMethod paid = PricedMethod.of(type);
-        if (paid == null) {
-            return true;
-        }
-        final String offered = payment.getAllowedMethods();
-        // The list the payment started with; an older payment, which kept none, is judged by the config.
-        return (offered == null) ? !paid.allowedBy(config)
-                : !Arrays.asList(offered.split(",")).contains(paid.type());
-    }
-
-    /** Whether a method with its own price paid a payer-pays card estimate that is less than that method costs. */
-    private static boolean costsMoreThanCharged(final Payment payment, final PricedMethod paid,
-            final PaymentProcessorConfig config) {
-        // A debit the processor accepted (settling, or waiting on its deposits) was offered at the price shown then;
-        // a price changed on the processor page while it settles does not make it the wrong method.
-        final boolean accepted = payment.getWaitingOn() == Payment.WaitingOn.SETTLING
-                || payment.getWaitingOn() == Payment.WaitingOn.VERIFY_BANK;
-        return !accepted && payment.isPayerPaysFee() && paid != null && paid.ownPrice() && config != null
-                && PricedMethod.appliesTo(config.getType())
-                && methodTotal(payment, paid, config) > payment.getTotalChargedCents();
-    }
-
-    /** What {@code payment} totals when its payer covers fees by {@code method}. */
-    private static long methodTotal(final Payment payment, final PricedMethod method,
-            final PaymentProcessorConfig config) {
-        return feesFor(config, payment.isPayerPaysFee(), payment.getCreditTotalCents(), payment.getDonationCents(),
-                method).totalCents();
-    }
-
-    /** The payer's words for a capture held by {@link #wrongMethodReason}. */
-    private static String heldMethodKey(final Payment payment, final PaymentProcessor.CaptureResult result,
-            final PaymentProcessorConfig config) {
-        if (notAllowed(result.methodType(), payment, config)) {
-            return "feedback.paymentCommands.heldMethodNotAllowed";
-        }
-        return PricedMethod.BANK.type().equals(payment.getPricedForMethod())
-                ? "feedback.paymentCommands.heldWrongMethod" : "feedback.paymentCommands.heldMethodPrice";
     }
 
     private Completion recordNow(final Payment payment, final Caller current) {
@@ -1903,7 +1734,7 @@ public class PaymentCommands {
      *
      * <p>The page's word about the method is not proof of what pays, so the payment remembers what its total is
      * priced for ({@code Payment.pricedForMethod}) and a method that pays another method's price, or one not
-     * allowed, is HELD at capture ({@link #wrongMethodReason}).
+     * allowed, is HELD at capture ({@link CaptureMethods#wrongMethodReason}).
      */
     public Reprice selectMethod(final String paymentId, final String methodType) {
         final Caller current = caller();
@@ -1920,7 +1751,7 @@ public class PaymentCommands {
         // No method named is the card, as it always was (a pick the page could not read).
         final PricedMethod method = (methodType == null || methodType.isBlank()) ? PricedMethod.CARD
                 : PricedMethod.of(methodType);
-        if (method == null || !method.allowedBy(config)) {
+        if (method == null || !CaptureMethods.offers(payment, method, config)) {
             return Reprice.refused(payment);
         }
         if (!payment.isPayerPaysFee()) {
@@ -2224,8 +2055,7 @@ public class PaymentCommands {
             return List.of();
         }
         return DAO.getInstance().getAllPayments().stream()
-                .filter(payment -> payment.getStatus() == Payment.Status.CREATED
-                        || payment.getStatus() == Payment.Status.CAPTURED)
+                .filter(Payment::isOpen)
                 .filter(payment -> !payment.isSandbox())
                 .filter(payment -> ListingScope.reachable(payment.getOrgId()))
                 .sorted(Comparator.comparing(Payment::getCreatedAt,

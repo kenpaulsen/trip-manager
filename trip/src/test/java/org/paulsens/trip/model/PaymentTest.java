@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import org.paulsens.trip.dynamo.DAO;
 import org.testng.annotations.Test;
 
 import static org.testng.Assert.assertEquals;
@@ -95,5 +96,40 @@ public class PaymentTest {
         assertEquals(payment.getCreditTotalCents(), 350L);
         assertTrue(payment.isPayerPaysFee());
         assertFalse(Payment.builder().build().isPayerPaysFee());
+    }
+
+    /**
+     * The started payment's method list is a list in Java and ONE comma-joined string where it is stored, as it was
+     * before it was a list: a row a build from before the list wrote reads back as the list, an array reads too,
+     * and a build from before the list could still read what this one writes.
+     */
+    @Test
+    public void theAllowedMethodsReadEitherShapeAndAreStoredJoined() throws Exception {
+        final ObjectMapper stored = DAO.createObjectMapper();
+        final Payment legacy = stored.readValue(
+                "{\"paymentId\":\"p-1\",\"allowedMethods\":\"card,link,us_bank_account\"}", Payment.class);
+        assertEquals(legacy.getAllowedMethodTypes(), List.of("card", "link", "us_bank_account"));
+        assertEquals(stored.readValue("{\"allowedMethods\":[\"card\",\"klarna\"]}", Payment.class)
+                .getAllowedMethodTypes(), List.of("card", "klarna"));
+        assertEquals(stored.readValue("{\"allowedMethods\":\"\"}", Payment.class).getAllowedMethodTypes(),
+                List.of(), "an empty list allows nothing, as the joined string did");
+        assertNull(stored.readValue("{\"paymentId\":\"p-2\"}", Payment.class).getAllowedMethodTypes(),
+                "a payment from before the list judges by the config");
+        assertNull(stored.readValue("{\"allowedMethods\":null}", Payment.class).getAllowedMethodTypes());
+        final String written = stored.writeValueAsString(legacy);
+        assertTrue(written.contains("\"allowedMethods\":\"card,link,us_bank_account\""), written);
+        assertFalse(written.contains("allowedMethodTypes"), written);
+        assertEquals(stored.readValue(written, Payment.class), legacy);
+    }
+
+    /** Open is THE in-flight test: CREATED and CAPTURED, and nothing else. */
+    @Test
+    public void onlyCreatedAndCapturedPaymentsAreOpen() throws Exception {
+        for (final Payment.Status status : Payment.Status.values()) {
+            final Payment payment = Payment.builder().status(status).build();
+            assertEquals(payment.isOpen(), status == Payment.Status.CREATED || status == Payment.Status.CAPTURED,
+                    status.name());
+        }
+        assertFalse(MAPPER.writeValueAsString(new Payment()).contains("\"open\""), "derived, never stored");
     }
 }

@@ -492,12 +492,15 @@ public class SerializationCompatibilityTest {
     }
 
     private static Payment payment() {
-        return Payment.builder().tripId("trip-rome").orgId("org-acme").payerId(ADA).processorConfigId("cfg-1")
-                .processorType(ProcessorType.PAYPAL).allocations(List.of(new Payment.Allocation(BOB, 47500L)))
-                .donationCents(100000L).feesPaidBy(FeesPaidBy.PAYER).creditFeeCents(7500L).donationFeeCents(5000L)
-                .totalChargedCents(250000L).sandbox(true).orderRef("ORDER-1").captureId("CAP-1")
-                .capturedGrossCents(250000L).actualFeeCents(12500L).status(Payment.Status.CAPTURED).createdAt(AT)
-                .capturedAt(AT.plusMinutes(5)).txIds(List.of("t1", "t2")).build();
+        final Payment payment = Payment.builder().tripId("trip-rome").orgId("org-acme").payerId(ADA)
+                .processorConfigId("cfg-1").processorType(ProcessorType.PAYPAL)
+                .allocations(List.of(new Payment.Allocation(BOB, 47500L))).donationCents(100000L)
+                .feesPaidBy(FeesPaidBy.PAYER).creditFeeCents(7500L).donationFeeCents(5000L).totalChargedCents(250000L)
+                .sandbox(true).orderRef("ORDER-1").captureId("CAP-1").capturedGrossCents(250000L)
+                .actualFeeCents(12500L).status(Payment.Status.CAPTURED).createdAt(AT).capturedAt(AT.plusMinutes(5))
+                .txIds(List.of("t1", "t2")).build();
+        payment.setAllowedMethodTypes(List.of("card", "us_bank_account"));
+        return payment;
     }
 
     private static TodoItem todoItem() {

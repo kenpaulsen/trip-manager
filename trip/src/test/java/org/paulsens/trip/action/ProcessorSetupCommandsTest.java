@@ -145,16 +145,16 @@ public class ProcessorSetupCommandsTest {
         assertNull(back.get("procMethodCap_klarna"), "a blank part shows blank: the default's placeholder");
         assertEquals(back.get("procMethodOn_us_bank_account"), false);
 
-        assertNotNull(orgs.saveProcessorConfigId(orgId, cfgId, "Acme Stripe", "STRIPE", null, true, "",
-                "pk_test_1", 0, 0));
+        assertNotNull(orgs.saveProcessorConfig(orgId, cfgId, new ProcessorForm("Acme Stripe", "STRIPE", null, true, "",
+                "pk_test_1", 0, 0, null)));
         assertTrue(PricedMethod.KLARNA.allowedBy(orgs.findProcessorConfig(orgId, cfgId)),
                 "untouched by a save sending none");
-        assertNotNull(orgs.saveProcessorConfigId(orgId, cfgId, "Acme Stripe", "STRIPE", null, true, "",
+        assertNotNull(orgs.saveProcessorConfig(orgId, cfgId, new ProcessorForm("Acme Stripe", "STRIPE", null, true, "",
                 "pk_test_1", 0, 0, Map.of("card", new PaymentProcessorConfig.MethodSetting(false, null, null, null),
                         "apple_pay", new PaymentProcessorConfig.MethodSetting(false, null, null, null),
                         "bogus", new PaymentProcessorConfig.MethodSetting(true, null, null, null),
                         "link", new PaymentProcessorConfig.MethodSetting(false, null, null, null),
-                        "cashapp", new PaymentProcessorConfig.MethodSetting(true, 999, null, null))));
+                        "cashapp", new PaymentProcessorConfig.MethodSetting(true, 999, null, null)))));
         final PaymentProcessorConfig handMade = orgs.findProcessorConfig(orgId, cfgId);
         assertEquals(handMade.getMethods(),
                 Map.of("cashapp", new PaymentProcessorConfig.MethodSetting(true, null, null, null)),
@@ -261,8 +261,8 @@ public class ProcessorSetupCommandsTest {
         final String orgId = orgWithAdmin(admin).getId().getValue();
         final ProcessorSetupCommands cmds = new ProcessorSetupCommands(() -> holdingNothing(admin));
         final OrgCommands orgs = new OrgCommands(() -> holdingNothing(admin));
-        final String cfgId = orgs.saveProcessorConfigId(orgId, null, "Live only", "PAYPAL", "LIVE", true,
-                "live_id", "", 0, 0);
+        final String cfgId = orgs.saveProcessorConfig(orgId, null,
+                new ProcessorForm("Live only", "PAYPAL", "LIVE", true, "live_id", "", 0, 0, null));
         assertEquals(mode(orgs, orgId, cfgId), PaymentProcessorConfig.ProcessorMode.LIVE,
                 "a script may create a config live; the page never does");
         assertFalse(cmds.useTestKeys(orgId, cfgId));
@@ -357,10 +357,10 @@ public class ProcessorSetupCommandsTest {
         final String orgId = orgWithAdmin(admin).getId().getValue();
         final ProcessorSetupCommands cmds = offline(admin);
         final OrgCommands orgs = new OrgCommands(() -> holdingNothing(admin));
-        final String on = orgs.saveProcessorConfigId(orgId, null, "Main PayPal", "PAYPAL", null, true, "live_id",
-                "sb_id", 0, 0);
-        final String off = orgs.saveProcessorConfigId(orgId, null, "Spare PayPal", "PAYPAL", null, false, "live_id",
-                "sb_id", 0, 0);
+        final String on = orgs.saveProcessorConfig(orgId, null,
+                new ProcessorForm("Main PayPal", "PAYPAL", null, true, "live_id", "sb_id", 0, 0, null));
+        final String off = orgs.saveProcessorConfig(orgId, null,
+                new ProcessorForm("Spare PayPal", "PAYPAL", null, false, "live_id", "sb_id", 0, 0, null));
         final Trip trip = Trip.builder().id("default-" + System.nanoTime()).build();
         trip.setOrgId(orgId);
         assertNull(cmds.defaultOf(orgId));
@@ -370,8 +370,8 @@ public class ProcessorSetupCommandsTest {
         assertFalse(cmds.setDefault(orgId, "no-such-config"));
         final Person otherAdmin = savedPerson();
         final String otherOrg = orgWithAdmin(otherAdmin).getId().getValue();
-        final String theirs = new OrgCommands(() -> holdingNothing(otherAdmin)).saveProcessorConfigId(otherOrg, null,
-                "Their PayPal", "PAYPAL", null, true, "live_id", "sb_id", 0, 0);
+        final String theirs = new OrgCommands(() -> holdingNothing(otherAdmin)).saveProcessorConfig(otherOrg, null,
+                new ProcessorForm("Their PayPal", "PAYPAL", null, true, "live_id", "sb_id", 0, 0, null));
         assertFalse(cmds.setDefault(orgId, theirs), "another organization's processor is not ours to pick");
         assertFalse(new ProcessorSetupCommands(() -> holdingNothing(savedPerson())).setDefault(orgId, on),
                 "an outsider cannot");
@@ -384,7 +384,8 @@ public class ProcessorSetupCommandsTest {
         trip.getPaymentConfig().setProcessorConfigId(off);
         assertEquals(orgs.effectivePaymentConfig(trip).getProcessorConfigId(), off, "a trip's own still wins");
 
-        orgs.saveProcessorConfigId(orgId, on, "Main PayPal", "PAYPAL", null, false, "live_id", "sb_id", 0, 0);
+        orgs.saveProcessorConfig(orgId, on,
+                new ProcessorForm("Main PayPal", "PAYPAL", null, false, "live_id", "sb_id", 0, 0, null));
         assertEquals(cmds.defaultOf(orgId), on, "turning the default off leaves it the default");
         assertFalse(inherited(cmds, orgs, trip).isEnabled(), "and the dialog can say it is off");
         assertTrue(cmds.setDefault(orgId, ""));
@@ -455,8 +456,8 @@ public class ProcessorSetupCommandsTest {
         final Person admin = savedPerson();
         final String orgId = orgWithAdmin(admin).getId().getValue();
         final ProcessorSetupCommands cmds = new ProcessorSetupCommands(() -> holdingNothing(admin));
-        final String cfgId = new OrgCommands(() -> holdingNothing(admin)).saveProcessorConfigId(orgId, null,
-                "Acme Stripe", "STRIPE", "LIVE", true, "pk_live_1", "pk_test_1", 250, 30);
+        final String cfgId = new OrgCommands(() -> holdingNothing(admin)).saveProcessorConfig(orgId, null,
+                new ProcessorForm("Acme Stripe", "STRIPE", "LIVE", true, "pk_live_1", "pk_test_1", 250, 30, null));
         assertNotNull(cfgId);
 
         final Map<String, Object> view = new HashMap<>();

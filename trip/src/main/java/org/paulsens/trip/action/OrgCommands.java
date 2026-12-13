@@ -2247,50 +2247,16 @@ public class OrgCommands {
     }
 
     /**
-     * Page-facing create/edit (blank configId = create). Field values are applied onto a FRESH read; the
-     * optimistic version surfaces lost admin races. Secrets never travel through here -- see
+     * Page-facing create/edit (blank configId = create), answering the saved config's id (null = refused, growled):
+     * the page needs the id of a config it has just CREATED, since the secrets it pastes in the same Save go to the
+     * secret store under that id, and the Stripe webhook URL it then shows contains it. Field values are applied onto
+     * a FRESH read; the optimistic version surfaces lost admin races. Secrets never travel through here -- see
      * {@link ProcessorSetupCommands#save}. A saved config keeps its type: its payments' orders are that processor's.
      */
-    public boolean saveProcessorConfig(final String orgId, final String configId, final String label,
-            final String typeName, final String modeName, final boolean enabled,
-            final String clientId, final String sandboxClientId, final int feeBps, final int feeFixedCents) {
-        return saveProcessorConfigId(orgId, configId, label, typeName, modeName, enabled, clientId,
-                sandboxClientId, feeBps, feeFixedCents) != null;
-    }
-
-    /**
-     * {@link #saveProcessorConfig} answering the saved config's id (null = refused, growled). The page needs
-     * the id of a config it has just CREATED: the secrets it pastes in the same Save go to the secret store
-     * under that id, and the Stripe webhook URL it then shows contains it.
-     */
-    public String saveProcessorConfigId(final String orgId, final String configId, final String label,
-            final String typeName, final String modeName, final boolean enabled,
-            final String clientId, final String sandboxClientId, final int feeBps, final int feeFixedCents) {
-        return saveProcessorConfigId(orgId, configId, label, typeName, modeName, enabled, clientId, sandboxClientId,
-                new FeeOverrides(feeBps, feeFixedCents, null));
-    }
-
-    /**
-     * {@link #saveProcessorConfigId} with the payment methods too (the processor page's Save): each method of
-     * {@link PricedMethod}'s list the page sends, allowed or not and its own price's overrides. The map REPLACES
-     * the stored one (a method it does not name keeps the list's defaults); null leaves the stored one alone.
-     */
-    public String saveProcessorConfigId(final String orgId, final String configId, final String label,
-            final String typeName, final String modeName, final boolean enabled,
-            final String clientId, final String sandboxClientId, final int feeBps, final int feeFixedCents,
-            final Map<String, PaymentProcessorConfig.MethodSetting> methods) {
-        return saveProcessorConfigId(orgId, configId, label, typeName, modeName, enabled, clientId, sandboxClientId,
-                new FeeOverrides(feeBps, feeFixedCents, methods));
-    }
-
-    /** A config's fee-estimate overrides as a Save sends them; null methods leave the stored ones alone. */
-    private record FeeOverrides(int feeBps, int feeFixedCents,
-            Map<String, PaymentProcessorConfig.MethodSetting> methods) {
-    }
-
-    private String saveProcessorConfigId(final String orgId, final String configId, final String label,
-            final String typeName, final String modeName, final boolean enabled,
-            final String clientId, final String sandboxClientId, final FeeOverrides fees) {
+    public String saveProcessorConfig(final String orgId, final String configId, final ProcessorForm form) {
+        final String label = form.label();
+        final String clientId = form.clientId();
+        final String sandboxClientId = form.sandboxClientId();
         final Caller current = caller();
         if (!canManageOrg(orgId)) {
             return failNull(Text.get("feedback.shared.notAllowed"), Text.get("feedback.orgCommands.payAdminOnly"));
@@ -2298,7 +2264,7 @@ public class OrgCommands {
         if (label == null || label.isBlank()) {
             return failNull(Text.get("feedback.orgCommands.labelRequired"), Text.get("feedback.orgCommands.giveLabel"));
         }
-        final ProcessorType type = parseType(typeName);
+        final ProcessorType type = parseType(form.typeName());
         if (type == null) {
             return failNull(Text.get("feedback.orgCommands.typeRequired"), Text.get("feedback.orgCommands.pickType"));
         }
@@ -2325,10 +2291,10 @@ public class OrgCommands {
         if (configId == null || configId.isBlank()) {
             // Only at creation: a saved config's mode moves only through Go live and back (ProcessorSetupCommands),
             // which test the keys first. The page creates with no mode, which is SANDBOX.
-            config.setMode("LIVE".equalsIgnoreCase(modeName)
+            config.setMode("LIVE".equalsIgnoreCase(form.modeName())
                     ? PaymentProcessorConfig.ProcessorMode.LIVE : PaymentProcessorConfig.ProcessorMode.SANDBOX);
         }
-        config.setEnabled(enabled);
+        config.setEnabled(form.enabled());
         if (type == ProcessorType.STRIPE && (clientId == null || clientId.isBlank())
                 && (sandboxClientId == null || sandboxClientId.isBlank())) {
             // The Payment Element and PaymentSheet cannot mount without one; PayPal's redirect never needed one.
@@ -2341,20 +2307,20 @@ public class OrgCommands {
         config.getPublicConfig().put("clientId", (clientId == null) ? "" : clientId.trim());
         config.getSandboxPublicConfig().put("clientId",
                 (sandboxClientId == null) ? "" : sandboxClientId.trim());
-        if (!PricedMethod.ratesBelowFull(fees.feeBps(), fees.methods())) {
+        if (!PricedMethod.ratesBelowFull(form.feeBps(), form.methods())) {
             return failNull(Text.get("feedback.orgCommands.feeRateTooHigh"),
                     Text.get("feedback.orgCommands.feeRateBelowFull"));
         }
-        config.setFeeBps(Math.max(0, fees.feeBps()));
-        config.setFeeFixedCents(Math.max(0, fees.feeFixedCents()));
-        if (fees.methods() != null) {
-            config.setMethods(knownMethods(fees.methods()));
+        config.setFeeBps(Math.max(0, form.feeBps()));
+        config.setFeeFixedCents(Math.max(0, form.feeFixedCents()));
+        if (form.methods() != null) {
+            config.setMethods(knownMethods(form.methods()));
         }
         if (!saveProcessorOrWarn(config)) {
             return null;
         }
         audit(current, findOrganization(orgId),
-                "Processor config '" + label + "' (" + type + ") saved; enabled=" + enabled);
+                "Processor config '" + label + "' (" + type + ") saved; enabled=" + form.enabled());
         return config.getId().getValue();
     }
 
