@@ -494,8 +494,8 @@ public class RegistrationsResource extends BaseResource {
         // Additive (2026-12): what POST /payments/quote tells the payments screen, for the checkout's own screen.
         final PaymentCommands payments = callerBoundPayments();
         result.put("sandboxAllowed", payments.isSandboxAllowed(trip));
-        result.put("processorLabel", payments.processorLabel(trip));
-        result.put("processorLive", payments.processorLive(trip));
+        result.put("processorLabel", quote.processorLabel());
+        result.put("processorLive", quote.processorLive());
         return ok(result);
     }
 

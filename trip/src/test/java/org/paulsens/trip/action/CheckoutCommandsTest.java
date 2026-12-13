@@ -74,6 +74,8 @@ public class CheckoutCommandsTest {
         assertTrue(quote.isReady(), quote.toString());
         assertEquals(quote.creditCents(), 22000L, "adult 150 + shirt 20, child capped at 50");
         assertTrue(quote.feeCents() > 0, "CFPW's seeded defaults are payer-pays");
+        assertEquals(quote.processorLabel(), "Test Processor", "the processor the quote resolved, for the footer");
+        assertFalse(quote.processorLive(), "CFPW's seeded processor is in SANDBOX mode");
         assertEquals(quote.totalCents(), quote.creditCents() + quote.feeCents());
         assertFalse(quote.isFree());
         assertEquals(quote.getTotal(), org.paulsens.trip.pay.MoneyMath.formatCents(quote.totalCents()));

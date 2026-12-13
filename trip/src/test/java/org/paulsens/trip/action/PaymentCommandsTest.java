@@ -1159,8 +1159,10 @@ public class PaymentCommandsTest {
     public void everyWaitingStateHasItsChipAndAction() {
         for (final String[] state : new String[][] {{"VERIFY_BANK", "verifyBank", "warning"},
                 {"SETTLING", "settling", "info"}, {"CHECKING", "checking", "info"}, {"HELD", "held", "info"}}) {
-            final PaymentCommands.OpenPayment open = new PaymentCommands.OpenPayment("p", "t", "Trip", "$1.00",
-                    null, "", state[0], false, "/trip/payment.jsf?trip=t&payment=p", List.of("Trip"), false);
+            final PaymentCommands.OpenPayment open = new PaymentCommands.OpenPayment("p", "t", "$1.00",
+                    null, "", state[0], false, "/trip/payment.jsf?trip=t&payment=p", List.of("Trip", "Day, two"),
+                    false);
+            assertEquals(open.tripTitles(), "Trip, Day, two", "the page's line is the list's, joined");
             assertEquals(open.kind(), state[1], "the apps' kind is the result's kind");
             assertEquals(open.chipKey(), "pay.result.chip." + state[1]);
             assertEquals(open.severity(), state[2]);

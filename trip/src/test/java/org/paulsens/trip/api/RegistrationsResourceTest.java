@@ -613,8 +613,13 @@ public class RegistrationsResourceTest extends ResourceTestSupport {
     }
 
     private static org.paulsens.trip.action.CheckoutCommands.Quote quoteOf(final long totalCents) {
+        return quoteOf(totalCents, "", false);
+    }
+
+    private static org.paulsens.trip.action.CheckoutCommands.Quote quoteOf(final long totalCents,
+            final String processorLabel, final boolean processorLive) {
         return new org.paulsens.trip.action.CheckoutCommands.Quote(List.of(), List.of(), totalCents, totalCents, 0L,
-                totalCents, true, null, null);
+                totalCents, true, null, null, processorLabel, processorLive);
     }
 
     @Test
@@ -683,6 +688,7 @@ public class RegistrationsResourceTest extends ResourceTestSupport {
     /**
      * On a trip that takes payments (CFPW's seeded fake, in SANDBOX mode) the quote names the processor for the
      * checkout screen's footer, says no real money moves, and offers the sandbox switch to a payments admin only.
+     * The processor comes from the checkout's own quote (resolved once there: CheckoutCommandsTest checks it).
      */
     @Test
     public void aQuoteOnATripThatTakesPaymentsNamesItsProcessor() {
@@ -694,7 +700,7 @@ public class RegistrationsResourceTest extends ResourceTestSupport {
         signedInAs(ME);
         final RegistrationsResource party = checkoutResource();
         Mockito.when(checkout.quote(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any()))
-                .thenReturn(quoteOf(15000L));
+                .thenReturn(quoteOf(15000L, "Test Processor", false));
 
         final Map<?, ?> traveler = (Map<?, ?>) party.quoteCheckout(tripId,
                 checkoutOf(null, null, buyer(ME, null, null, null, null))).getEntity();
@@ -705,7 +711,7 @@ public class RegistrationsResourceTest extends ResourceTestSupport {
         signedInAsSiteAdmin(ME);
         final RegistrationsResource asAdmin = checkoutResource();
         Mockito.when(checkout.quote(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any()))
-                .thenReturn(quoteOf(15000L));
+                .thenReturn(quoteOf(15000L, "Test Processor", false));
         final Map<?, ?> admin = (Map<?, ?>) asAdmin.quoteCheckout(tripId,
                 checkoutOf(null, null, buyer(ME, null, null, null, null))).getEntity();
         Assert.assertEquals(admin.get("sandboxAllowed"), Boolean.TRUE, "a site admin is a payments admin");

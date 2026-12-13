@@ -337,6 +337,7 @@ public class PaymentCommands {
         quote.donationFeeCents = fees.donationFeeCents();
         quote.totalCents = fees.totalCents();
         quote.processorLabel = (config == null) ? "" : displayNameOf(config);
+        quote.processorLive = isLive(config);
         return quote;
     }
 
@@ -1964,12 +1965,17 @@ public class PaymentCommands {
      * A payment of the caller's that is still in progress, for the Balance page's "Payments in progress" and the
      * payment page's notice: a request-scoped record (never a view's). {@code waitingOn} is the stored
      * {@link Payment.WaitingOn} name, or {@code HELD} for a captured payment an administrator must finish.
-     * {@code titles} are the trips one title each (the apps list them; {@code tripTitles} is the page's line), and
+     * {@code titles} are the trips one title each (the apps list them; {@link #tripTitles} is the page's line), and
      * {@code checkout} marks a registration checkout's payment.
      */
-    public record OpenPayment(String paymentId, String tripId, String tripTitles, String amountFormatted,
-            String startedAt, String startedText, String waitingOn, boolean sandbox, String url,
-            List<String> titles, boolean checkout) {
+    public record OpenPayment(String paymentId, String tripId, String amountFormatted, String startedAt,
+            String startedText, String waitingOn, boolean sandbox, String url, List<String> titles,
+            boolean checkout) {
+        /** The trips in one line, derived from {@code titles} so the two cannot disagree. */
+        public String tripTitles() {
+            return String.join(", ", titles);
+        }
+
         /** Whether the payer owes the next step (a bank account to verify): the row's action is then primary. */
         public boolean actionNeeded() {
             return "VERIFY_BANK".equals(waitingOn);
@@ -2049,7 +2055,7 @@ public class PaymentCommands {
         final PaymentResults.Facts facts = factsOf(payment);
         final ZonedDateTime started = payment.getCreatedAt() == null ? null
                 : payment.getCreatedAt().atZone(ZoneOffset.UTC);
-        return new OpenPayment(payment.getPaymentId(), payment.getTripId(), facts.tripTitles(),
+        return new OpenPayment(payment.getPaymentId(), payment.getTripId(),
                 MoneyMath.formatCents(payment.getTotalChargedCents()),
                 started == null ? null : started.toInstant().toString(),
                 started == null ? "" : PaymentResults.inWords(started, facts.zone(),
@@ -2299,15 +2305,6 @@ public class PaymentCommands {
         return isLive(processorConfigFor(trip));
     }
 
-    /**
-     * The processor a payment for this trip would use, as people read it (the quote's {@code processorLabel}, a
-     * payment screen's footer), or "" when the trip takes no payments.
-     */
-    public String processorLabel(final Trip trip) {
-        final PaymentProcessorConfig config = processorConfigFor(trip);
-        return config == null ? "" : displayNameOf(config);
-    }
-
     /** The one rule for "a payment through this config moves real money": a config in LIVE mode. Null: none. */
     static boolean isLive(final PaymentProcessorConfig config) {
         return config != null && config.getMode() == PaymentProcessorConfig.ProcessorMode.LIVE;
@@ -2447,7 +2444,7 @@ public class PaymentCommands {
                 + (received == null ? "" : ", " + received.format(RECEIVED_DATE));
     }
 
-    private static String displayNameOf(final PaymentProcessorConfig config) {
+    static String displayNameOf(final PaymentProcessorConfig config) {
         if (config == null || config.getType() == null) {
             return "the payment processor";
         }
@@ -2645,6 +2642,8 @@ public class PaymentCommands {
         private boolean payerPays;
         private boolean payable;
         private String processorLabel = "";
+        /** {@link #processorLive(Trip)} for the config this quote resolved, so a client needs no second read. */
+        private boolean processorLive;
 
         public String getCreditFeeFormatted() {
             return MoneyMath.formatCents(creditFeeCents);
@@ -2798,10 +2797,10 @@ public class PaymentCommands {
         private String amountFormatted;
         private String orgName;
         private String tripId;
-        private String tripTitles;
         /**
-         * The same trips one title each (2026-12, the apps' receipt): a title may hold a comma, so the joined line
-         * cannot be split back. Null in a stream written before the field existed; read it through the getter.
+         * The trips one title each (2026-12, the apps' receipt), and the ONE copy: the page's joined line is derived
+         * ({@link #getTripTitles}), since a title may hold a comma and the line cannot be split back. Null in a
+         * stream written before the field existed; read it through the getter.
          */
         private List<String> tripTitleList = List.of();
         /** A registration checkout's payment (docs/checkout.md): its result also says who it registered. */
@@ -2898,6 +2897,11 @@ public class PaymentCommands {
             return tripTitleList == null ? List.of() : tripTitleList;
         }
 
+        /** The trips in one line, as the page and the receipt print them. */
+        public String getTripTitles() {
+            return String.join(", ", getTripTitleList());
+        }
+
         void describe(final Payment payment, final String newHeadline, final String newBody, final String newNext,
                 final List<Step> newSteps) {
             this.paymentId = payment.getPaymentId();
@@ -2922,7 +2926,6 @@ public class PaymentCommands {
             this.amountFormatted = newAmount;
             this.orgName = newOrgName;
             this.tripTitleList = List.copyOf(newTripTitles);
-            this.tripTitles = String.join(", ", newTripTitles);
             this.processorName = newProcessorName;
             this.mailExpected = newMailExpected;
         }

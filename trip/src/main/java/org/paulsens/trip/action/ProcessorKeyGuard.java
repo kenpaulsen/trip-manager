@@ -97,21 +97,30 @@ final class ProcessorKeyGuard {
      * account's, and goes ahead. Only a payment whose key set is CERTAIN (stamped when it started) can prove another
      * account: an unstamped one is placed by the config's current mode, so a recorded payment from before Go live
      * may be the other set's, and the right account's key cannot see its intent either. Stamped payments are asked
-     * first, at most {@link #PROBES} in all.
+     * first, at most {@link #PROBES} in all. A missing intent on an unstamped payment is still Stripe's answer, so
+     * the refusal says the key cannot see the payments rather than "try again": a retry asks the same intents.
      */
     private String intentsDecide(final PaymentProcessorConfig config, final KeySet set, final String key,
             final List<Payment> through, final ProcessorPing.AccountRead read) {
         boolean anotherAccount = false;
+        boolean unseen = false;
         for (final Payment payment : probes(through)) {
             final ProcessorPing.IntentRead seen = ping.stripeIntent(key, payment.getOrderRef());
             if (seen == ProcessorPing.IntentRead.FOUND) {
                 return null;
             }
-            anotherAccount |= seen == ProcessorPing.IntentRead.MISSING && payment.getTestKeys() != null;
+            final boolean missing = seen == ProcessorPing.IntentRead.MISSING;
+            anotherAccount |= missing && payment.getTestKeys() != null;
+            unseen |= missing;
         }
-        return anotherAccount ? otherAccount(config, set, through.size())
-                : Text.get("feedback.processorSetup.accountUnconfirmed", through.size(),
-                        read.problem() == null ? Text.get("feedback.processorSetup.noAnswer") : read.problem());
+        if (anotherAccount) {
+            return otherAccount(config, set, through.size());
+        }
+        if (unseen) {
+            return Text.get("feedback.processorSetup.intentsUnseen", through.size());
+        }
+        return Text.get("feedback.processorSetup.accountUnconfirmed", through.size(),
+                read.problem() == null ? Text.get("feedback.processorSetup.noAnswer") : read.problem());
     }
 
     /** The payments whose intents are asked: stamped ones (certain of their set) first, at most {@link #PROBES}. */

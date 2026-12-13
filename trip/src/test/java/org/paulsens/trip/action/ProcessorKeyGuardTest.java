@@ -123,6 +123,10 @@ public class ProcessorKeyGuardTest {
                 status = account ? 200 : 404;
                 body = account ? account("acct_B") : NO_SUCH_INTENT;
             }
+            case "sk_test_c" -> {
+                status = account ? 200 : 500;
+                body = account ? account("acct_C") : BROKEN;
+            }
             default -> {
                 status = 500;
                 body = BROKEN;
@@ -217,18 +221,28 @@ public class ProcessorKeyGuardTest {
     /**
      * An unstamped recorded payment is placed by the config's CURRENT mode, so one from before Go live sits on the
      * live set though its intent is test-mode, which no live key can see. Its missing intent proves nothing: alone it
-     * leaves "could not confirm", never "another account", and a live payment the new key can see lets it through.
+     * leaves "cannot see", never "another account", and a live payment the new key can see lets it through. Stripe
+     * did answer, so the refusal never says "try again": a retry would ask the same intents.
      */
     @Test
     public void anUnstampedPaymentsMissingIntentProvesNothing() throws IOException {
         final PaymentProcessorConfig config = config(KeySet.LIVE, "sk_live_rolled", null);
         payment(config, p -> unstampedRecorded(p, "pi_testmode"));
-        final String unconfirmed = guard.check(config, liveKey("sk_live_a2"));
-        assertTrue(unconfirmed.contains("could not confirm"), unconfirmed);
+        final String unseen = guard.check(config, liveKey("sk_live_a2"));
+        assertTrue(unseen.contains("cannot see it at Stripe") && !unseen.contains("Try again"), unseen);
         payment(config, p -> unstampedRecorded(p, "pi_open"));
         assertNull(guard.check(config, liveKey("sk_live_a2")), "the live payment's intent proves the account");
-        assertTrue(guard.check(config, liveKey("sk_live_b")).contains("could not confirm"),
+        assertTrue(guard.check(config, liveKey("sk_live_b")).contains("cannot see them at Stripe"),
                 "B sees neither intent, and neither payment is certain of its set");
+    }
+
+    /** When Stripe names the new key's account but answers nothing about the intents, the refusal says so. */
+    @Test
+    public void noAnswerAboutTheIntentsIsSaidSo() throws IOException {
+        final PaymentProcessorConfig config = config("sk_test_rolled", null);
+        payment(config, p -> p.setTestKeys(true));
+        final String refusal = guard.check(config, testKey("sk_test_c"));
+        assertTrue(refusal.contains("could not confirm") && refusal.contains("did not answer"), refusal);
     }
 
     /** At most PROBES intents are read for one key, stamped payments first. */
@@ -239,7 +253,7 @@ public class ProcessorKeyGuardTest {
             payment(config, p -> p.setTestKeys(null));
         }
         intentReads.set(0);
-        assertTrue(guard.check(config, testKey("sk_test_b")).contains("could not confirm"));
+        assertTrue(guard.check(config, testKey("sk_test_b")).contains("cannot see them at Stripe"));
         assertEquals(intentReads.get(), ProcessorKeyGuard.PROBES);
         payment(config, p -> p.setTestKeys(true));
         assertTrue(guard.check(config, testKey("sk_test_b")).contains("different Stripe account"),

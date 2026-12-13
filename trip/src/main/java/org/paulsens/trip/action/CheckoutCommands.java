@@ -142,11 +142,12 @@ public class CheckoutCommands {
      * ({@code priceCents}, what the Bills will say), what is due now ({@code creditCents}: the prices, or the
      * deposits under a deposit policy), the processor fee when the payer pays it and the charge
      * ({@code totalCents}). Recomputed on every change; never stored. {@code depositCents} and
-     * {@code balanceDueOn} repeat the policy for the page's copy; null without a deposit.
+     * {@code balanceDueOn} repeat the policy for the page's copy; null without a deposit. {@code processorLabel}
+     * and {@code processorLive} describe the processor this quote resolved, so the REST quote reads it once.
      */
     public record Quote(List<PersonQuote> persons, List<CheckoutProblem> problems, long priceCents, long creditCents,
-            long feeCents, long totalCents, boolean payable, Long depositCents, LocalDate balanceDueOn)
-            implements Serializable {
+            long feeCents, long totalCents, boolean payable, Long depositCents, LocalDate balanceDueOn,
+            String processorLabel, boolean processorLive) implements Serializable {
         @Serial
         private static final long serialVersionUID = 1L;
 
@@ -213,7 +214,8 @@ public class CheckoutCommands {
         return new Quote(prepared.persons(), prepared.problems(), prepared.totalCents(), credits,
                 payerPays ? fees.creditFeeCents() : 0L, fees.totalCents(), config != null,
                 policy.isDeposit() ? policy.getDepositCents() : null,
-                policy.isDeposit() ? policy.getBalanceDueOn() : null);
+                policy.isDeposit() ? policy.getBalanceDueOn() : null,
+                config == null ? "" : PaymentCommands.displayNameOf(config), PaymentCommands.isLive(config));
     }
 
     /**

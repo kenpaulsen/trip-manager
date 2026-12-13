@@ -77,11 +77,6 @@ public final class PaymentResults {
         public Facts {
             titles = titles == null ? List.of() : List.copyOf(titles);
         }
-
-        /** The trips as the page and the receipt print them, in one line. */
-        public String tripTitles() {
-            return String.join(", ", titles);
-        }
     }
 
     /**

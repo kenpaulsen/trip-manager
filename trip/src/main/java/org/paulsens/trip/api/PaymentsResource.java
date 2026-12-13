@@ -122,7 +122,7 @@ public class PaymentsResource extends BaseResource {
         // The page's sandbox toggle is gated by paymentsAdmin@org; a client has no other way to learn it.
         result.put("sandboxAllowed", commands.isSandboxAllowed(trip));
         // Additive (2026-12): whether a payment moves real money, which words the dry-run switch.
-        result.put("processorLive", commands.processorLive(trip));
+        result.put("processorLive", quote.isProcessorLive());
         return ok(result);
     }
 
