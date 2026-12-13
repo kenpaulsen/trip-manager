@@ -242,6 +242,22 @@ public class PaymentCommandsTest {
         assertTrue(spied.processorLive(trip()));
     }
 
+    /** The quote carries the live flag of the config it resolved, so the REST quote reads no config again. */
+    @Test
+    public void aQuoteSaysWhetherItsProcessorIsLive() {
+        final PaymentCommands commands = commandsFor(savedPerson(), false);
+        final PaymentCommands.Quote sandbox = commands.quote(trip(), Map.of(), null);
+        assertTrue(sandbox.isPayable());
+        assertFalse(sandbox.isProcessorLive(), "the seeded processor is in Sandbox");
+        final PaymentCommands spied = Mockito.spy(commands);
+        Mockito.doReturn(PaymentProcessorConfig.builder().type(ProcessorType.STRIPE).enabled(true)
+                .mode(PaymentProcessorConfig.ProcessorMode.LIVE).build())
+                .when(spied).resolveConfig(ArgumentMatchers.any(), ArgumentMatchers.any());
+        final PaymentCommands.Quote live = spied.quote(trip(), Map.of(), null);
+        assertTrue(live.isProcessorLive(), "a LIVE processor moves real money");
+        assertEquals(live.getProcessorLabel(), ProcessorType.STRIPE.getLabel());
+    }
+
     // ------------------------------------------------------------------ cancel / failure / mismatch
 
     @Test

@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.function.UnaryOperator;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import org.paulsens.trip.audit.AuditActor;
@@ -17,6 +18,7 @@ import org.paulsens.trip.model.Concession;
 import org.paulsens.trip.model.DiscountCode;
 import org.paulsens.trip.model.OptionChoice;
 import org.paulsens.trip.model.Payment;
+import org.paulsens.trip.model.PaymentProcessorConfig;
 import org.paulsens.trip.model.PendingParty;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.ProcessorType;
@@ -220,6 +222,29 @@ public class CheckoutCommandsTest {
         assertEquals(adminFlow.checkout.recordOffline(trip, deposit, List.of(other), other.getId(), "CASH", null,
                 50.0, null, false).getStatus(), "recorded");
         assertEquals(txCmds.getBalance(other.getId()), -100.0, "the deposit in cash, $100 left");
+    }
+
+    /** Under a LIVE processor the quote says real money moves: the apps word their dry-run switch by it. */
+    @Test
+    public void aQuoteUnderALiveProcessorSaysSo() throws IOException {
+        final Trip trip = pricedTrip(true);
+        final Person me = savedPerson(LocalDate.of(1980, 1, 1));
+        final RegistrationDraft draft = new RegistrationDraft();
+        pick(draft, me, "full", null);
+        final Flow flow = flowFor(me, false, CheckoutCommandsTest::live);
+        final CheckoutCommands.Quote quote = flow.checkout.quote(trip, draft, List.of(me));
+        assertTrue(quote.payable());
+        assertTrue(quote.processorLive(), "a LIVE processor moves real money");
+        assertEquals(quote.processorLabel(), ProcessorType.STRIPE.getLabel());
+    }
+
+    /** {@code payments}, spied to answer an enabled LIVE Stripe config for any trip. */
+    private static PaymentCommands live(final PaymentCommands payments) {
+        final PaymentCommands spied = Mockito.spy(payments);
+        Mockito.doReturn(PaymentProcessorConfig.builder().type(ProcessorType.STRIPE).enabled(true)
+                .mode(PaymentProcessorConfig.ProcessorMode.LIVE).build())
+                .when(spied).processorConfigFor(ArgumentMatchers.any());
+        return spied;
     }
 
     /** The trip editor's property-sheet summary and the "no processor" warning. */
@@ -552,6 +577,11 @@ public class CheckoutCommandsTest {
     }
 
     private Flow flowFor(final Person person, final boolean admin) {
+        return flowFor(person, admin, UnaryOperator.identity());
+    }
+
+    /** {@link #flowFor} whose checkout reads its processor through {@code wrap}'s PaymentCommands (a spy). */
+    private Flow flowFor(final Person person, final boolean admin, final UnaryOperator<PaymentCommands> wrap) {
         final PrivilegeCommands privs = Mockito.mock(PrivilegeCommands.class);
         Mockito.when(privs.check(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any()))
                 .thenReturn(false);
@@ -566,9 +596,9 @@ public class CheckoutCommandsTest {
                 ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
                 ArgumentMatchers.any())).thenReturn(true);
         final CheckoutCommands[] checkout = new CheckoutCommands[1];
-        final PaymentCommands payments = new PaymentCommands(callerSource, new OrgCommands(callerSource),
+        final PaymentCommands payments = wrap.apply(new PaymentCommands(callerSource, new OrgCommands(callerSource),
                 new AuditCommands(), new PaymentRecorder(), PaymentProcessors::forConfig, () -> mailer,
-                () -> checkout[0]);
+                () -> checkout[0]));
         checkout[0] = new CheckoutCommands(callerSource, () -> payments, LocalDateTime::now);
         return new Flow(payments, checkout[0]);
     }

@@ -2315,7 +2315,8 @@ public class PaymentCommands {
         return resolveConfig(trip, orgs.effectivePaymentConfig(trip));
     }
 
-    private PaymentProcessorConfig resolveConfig(final Trip trip, final TripPaymentConfig effective) {
+    /** The enabled config {@code effective} names for this trip, or null. Package-private: the quote tests' seam. */
+    PaymentProcessorConfig resolveConfig(final Trip trip, final TripPaymentConfig effective) {
         if (trip == null || trip.getOrgId() == null || trip.getOrgId().isBlank()
                 || !effective.isPayable()) {
             return null;

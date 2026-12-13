@@ -97,13 +97,15 @@ final class ProcessorKeyGuard {
      * account's, and goes ahead. Only a payment whose key set is CERTAIN (stamped when it started) can prove another
      * account: an unstamped one is placed by the config's current mode, so a recorded payment from before Go live
      * may be the other set's, and the right account's key cannot see its intent either. Stamped payments are asked
-     * first, at most {@link #PROBES} in all. A missing intent on an unstamped payment is still Stripe's answer, so
-     * the refusal says the key cannot see the payments rather than "try again": a retry asks the same intents.
+     * first, at most {@link #PROBES} in all. When every probe was answered and one was missing, the refusal says the
+     * key cannot see the payments rather than "try again": a retry asks the same intents and gets the same answers.
+     * One unanswered probe keeps "try again", since a retry may read that intent.
      */
     private String intentsDecide(final PaymentProcessorConfig config, final KeySet set, final String key,
             final List<Payment> through, final ProcessorPing.AccountRead read) {
         boolean anotherAccount = false;
         boolean unseen = false;
+        boolean unanswered = false;
         for (final Payment payment : probes(through)) {
             final ProcessorPing.IntentRead seen = ping.stripeIntent(key, payment.getOrderRef());
             if (seen == ProcessorPing.IntentRead.FOUND) {
@@ -112,11 +114,12 @@ final class ProcessorKeyGuard {
             final boolean missing = seen == ProcessorPing.IntentRead.MISSING;
             anotherAccount |= missing && payment.getTestKeys() != null;
             unseen |= missing;
+            unanswered |= seen == ProcessorPing.IntentRead.UNKNOWN;
         }
         if (anotherAccount) {
             return otherAccount(config, set, through.size());
         }
-        if (unseen) {
+        if (unseen && !unanswered) {
             return Text.get("feedback.processorSetup.intentsUnseen", through.size());
         }
         return Text.get("feedback.processorSetup.accountUnconfirmed", through.size(),

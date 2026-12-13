@@ -116,8 +116,9 @@ public class ProcessorKeyGuardTest {
                 body = account ? NO_PERMISSION : intent();
             }
             case "sk_test_a", "sk_test_a2" -> {
-                status = 200;
-                body = account ? account("acct_A") : intent();
+                final boolean broken = exchange.getRequestURI().getPath().endsWith("/pi_unanswered");
+                status = broken ? 500 : 200;
+                body = account ? account("acct_A") : broken ? BROKEN : intent();
             }
             case "sk_test_b" -> {
                 status = account ? 200 : 404;
@@ -243,6 +244,19 @@ public class ProcessorKeyGuardTest {
         payment(config, p -> p.setTestKeys(true));
         final String refusal = guard.check(config, testKey("sk_test_c"));
         assertTrue(refusal.contains("could not confirm") && refusal.contains("did not answer"), refusal);
+    }
+
+    /**
+     * One intent Stripe did not answer keeps "try again": a retry may read it. Here an unstamped test-mode payment's
+     * intent is missing for the live key, and Stripe fails on the other payment's.
+     */
+    @Test
+    public void anUnansweredIntentKeepsTryAgain() throws IOException {
+        final PaymentProcessorConfig config = config(KeySet.LIVE, "sk_live_rolled", null);
+        payment(config, p -> unstampedRecorded(p, "pi_testmode"));
+        payment(config, p -> unstampedRecorded(p, "pi_unanswered"));
+        final String refusal = guard.check(config, liveKey("sk_live_a2"));
+        assertTrue(refusal.contains("could not confirm") && refusal.contains("Try again"), refusal);
     }
 
     /** At most PROBES intents are read for one key, stamped payments first. */
