@@ -697,6 +697,23 @@ public class PaymentCommands {
     }
 
     /**
+     * A payment's chip and timeline for STAFF (the payment lookup, {@link PaymentLookup}), read from its stored state
+     * alone: unlike every payer door it never asks the processor and never changes the payment, so looking a payment
+     * up cannot capture, record or cancel it. A held payment reads the administrator's wording of its hold.
+     */
+    Completion staffOutcome(final Payment payment) {
+        final Completion outcome = switch (payment.getStatus()) {
+            case RECORDED -> Completion.of(payment.isSandbox() ? "sandbox" : "recorded", null).recordedEarlier();
+            case CAPTURED -> isHeld(payment) ? heldOutcome(payment, Door.ADMIN)
+                    : Completion.of("pending", Text.get("feedback.paymentCommands.notCompletedYet"));
+            case CANCELLED -> Completion.of("cancelled", Text.get("feedback.paymentCommands.canceledNothingCharged"));
+            case FAILED -> Completion.of("failed", Text.get("feedback.paymentCommands.failedNothingCharged"));
+            case CREATED -> waitingOutcome(payment);
+        };
+        return PaymentResults.describe(outcome, payment, factsOf(payment)).paidWith(payment.getPaidBy());
+    }
+
+    /**
      * "Try again" from a result: gives up the payment if it is still open at the processor, quietly (no growl;
      * a payment that cannot be given up is simply left as it is), so an intent left waiting cannot be confirmed
      * later and charge twice. True when it was canceled.

@@ -790,6 +790,38 @@ Sandbox runs the SAME pipeline against the config's TEST key set (whatever the c
 no ledger rows, no mail, and the would-have-written rows render in the result panel. Sandbox payments are
 excluded from balances and the reconciliation list.
 
+## Finding a payment (2026-12; `action/PaymentLookup`, `#{paymentLookup}`)
+
+Staff looking at a payment in a processor's dashboard find it here with one box, Admin, "Find a payment"
+(`admin/paymentLookup.jsf`, `?q=` reproduces a lookup). The input is trimmed and may be: our payment id (Stripe's
+metadata `paymentId`; a point read), a ledger row id a payment wrote (`PaymentRecorder.paymentIdOfRow`, then a point
+read), or anything else, matched against every payment's `orderRef` (Stripe's `pi_...`, a PayPal order id),
+`captureId` and store order number. The match is a Java filter over a scan of the payments table, as the
+reconciliation list does: no processor call and no index (an `orderRef` index can come if the table grows). The shape
+of the input only picks the hint under the box and the audit's words; a Stripe charge id (`ch_`, `py_`) is never
+stored, so it gets the hint to paste the Payment ID instead.
+
+- **Access (owner's decision):** a site admin sees every payment, an organization's `paymentsAdmin` that
+  organization's, a `tripFinAdmin` the payments on that trip; a store order's payment (no trip) needs one of the
+  first two. Like every money read, only payments of organizations the request's site reaches ("Money is site-scoped
+  on read"). Access is checked before a match is chosen, and a payment out of reach answers EXACTLY like none, in
+  the page and in the audit trail: the lookup never confirms that a payment exists. The page gate admits a site
+  admin and anyone holding `paymentsAdmin` somewhere or `tripFinAdmin` on one of the site's 500 most recent trips
+  (there is no index of a person's trip grants, so an older trip's finance admin is refused the page).
+- **Audit:** each lookup (Find, a recent row, the first visit with `?q=`) writes one PAYMENT record: the actor, the
+  KIND of input (never the text typed) and the payment id (on that payment's organization's trail) or `none`.
+  Re-rendering the same result writes nothing.
+- **Read-only:** `PaymentCommands.staffOutcome` gives the chip and timeline from the stored status alone (it never
+  asks the processor and never changes the payment); a held payment reads the administrator's wording of its hold.
+- **What it shows:** amount, the result page's status chip, Dry run / Test keys / Live keys, and how it was found;
+  the payer (the email only where the payer's privacy shows it), what it paid for, the organization, the processor
+  and the method; problems (a hold, a bank to verify, a debit settling, a failure, a dry run); and tabs for the
+  credits, the money and fees, our ledger rows (each linked to the row on that trip's books), the references with
+  Copy and "View in Stripe" (`dashboard.stripe.com/` plus `test/` for test keys or a dry run, plus
+  `payments/{pi}`; PayPal shows the ids only), and the timeline.
+- **Not found** lists the likely reasons: a run on a local or development server (same Stripe sandbox, records
+  on that server), another Stripe account, a payment outside the caller's reach, or a reference we do not keep.
+
 ## Processors (`pay/`)
 
 `PaymentProcessor` SPI (createOrder → a redirect `approvalUrl` OR an inline client secret; capture → verified

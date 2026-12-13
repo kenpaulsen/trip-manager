@@ -46,7 +46,9 @@ tenancy rule on the org-site base domain, and `inboundRoutes`, which addresses a
 background, inline in local mode; reads the inbound sync's status row for the account's static forwarding names
 and for the Mail forwarding panel on `admin/organizations.xhtml`, whose Resync is `publishNow`; same doc),
 `payment` (PaymentCommands -- the whole payment
-flow in Java: quote/start/complete/cancel + reconciliation + paymentsAdmin sandbox; see `docs/payments.md`), `site`
+flow in Java: quote/start/complete/cancel + reconciliation + paymentsAdmin sandbox; see `docs/payments.md`),
+`paymentLookup` (PaymentLookup -- staff's read-only "Find a payment" by any reference, audited once per lookup;
+`docs/payments.md`, "Finding a payment"), `site`
 (SiteCommands -- the request's resolved `SiteContext`: shared /
 org / marketing host, its page key, org name, org-site URLs; the ONLY sanctioned window onto which site a request is for
 -- never copy its answers into session or view scope; see `docs/org-admin.md` "Organization sites"), `brand`
