@@ -2,6 +2,7 @@ package org.paulsens.trip.pay;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -323,6 +324,28 @@ public class PaymentRecorder {
         return shares;
     }
 
+    /**
+     * The payment's allocations as CREDITED: each entered amount less its share of the fee shortfall
+     * ({@code Payment.feeShortfallCents}), split as the credit rows split it (by trip, then by person), so what the
+     * receipt and the payment lookup list per person adds up to what the ledger holds. The allocations themselves,
+     * in their order, when nothing is short; a non-positive allocation is kept as entered.
+     */
+    public static List<Payment.Allocation> creditedAllocations(final Payment payment) {
+        if (payment.getCreditedCents() == payment.getCreditTotalCents()) {
+            return payment.getAllocations();
+        }
+        final Map<Payment.Allocation, Long> shortOf = new IdentityHashMap<>();
+        for (final TripPart part : tripParts(payment)) {
+            final long[] shorts = MoneyMath.apportion(part.shortCents(),
+                    part.credits().stream().mapToLong(Payment.Allocation::getAmountCents).toArray());
+            for (int i = 0; i < shorts.length; i++) {
+                shortOf.put(part.credits().get(i), shorts[i]);
+            }
+        }
+        return payment.getAllocations().stream().map(allocation -> new Payment.Allocation(allocation.getPersonId(),
+                allocation.getAmountCents() - shortOf.getOrDefault(allocation, 0L), allocation.getTripId())).toList();
+    }
+
     private static long sumOf(final List<Payment.Allocation> credits) {
         return credits.stream().mapToLong(Payment.Allocation::getAmountCents).sum();
     }
@@ -372,7 +395,8 @@ public class PaymentRecorder {
         final long fee = part.feeCents();
         final StringBuilder description = new StringBuilder(processorName)
                 .append(" (id #").append(payment.getCaptureId()).append(") Payment of ");
-        if (payment.isPayerPaysFee() && fee > 0) {
+        // A part with a shortfall names the fee even when its quoted share was nothing (a method priced at 0).
+        if (payment.isPayerPaysFee() && (fee > 0 || part.shortCents() > 0)) {
             // What was paid, less the fee the processor actually took on it: the quoted fee plus this part's share
             // of any shortfall, so the two figures still explain the row's amount.
             description.append(MoneyMath.formatCents(creditTotal + fee))

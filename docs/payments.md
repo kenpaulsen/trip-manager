@@ -699,19 +699,26 @@ complimentary credit if they want to cover that cost." It replaces holding such 
 LOWER than quoted credits the amounts entered (the owner's pick: never more than the base). An organization that
 covers fees is untouched: it absorbs whatever the processor takes, as always.
 
-- **The shortfall** (`CaptureMethods.shortfallCents`) is the actual fee over what the method the total was priced for
-  costs on the same gross (`Payment.pricedForMethod`, the card's estimate when none; `MoneyMath.processorFeeCents`
-  with the config's rates), a cent being rounding, capped at the credits. Measuring against the priced method's fee on
-  the WHOLE gross keeps a donation's fee share the organization's, as the money rules say: only a fee above the rate
-  shorts the credit. Card wallets and Link are card-priced. An international card (+1.5% at Stripe) now credits short.
-  Only processors that price methods (Stripe and the inline fake) and only a capture that reports its fee.
+- **The shortfall** (`CaptureMethods.shortfallCents`) is the actual fee over the fee the payment was QUOTED when it
+  was priced (`creditFeeCents` plus the organization's `donationFeeCents`, both stored by the pick), a cent being
+  rounding, capped at the credits. The quote, never the config read at capture: a rate an administrator changes while
+  a bank debit settles must not move what the payer agreed to (pre-push review, 2026-12-13). The donation's fee share
+  is inside the quote, so it stays the organization's: only a fee ABOVE the quote shorts the credit. Card wallets and
+  Link are card-priced. An international card (+1.5% at Stripe) now credits short. Only processors that price
+  methods (Stripe and the inline fake) and only a capture that reports its fee.
 - **Stored once, at capture** (`Payment.feeShortfallCents`, null for none), in the same conditional put as the capture,
   so every door and every re-record writes the same rows. `Payment.getCreditedCents()` is what the payment credits:
   refunds cap at it (`PaymentRecorder.refundLines`, the manual refund's limit), and the lookup's Money tab shows it.
 - **The rows** (`PaymentRecorder`): their shape (one shared group, one row, a row per person) and ids follow the
   amounts ENTERED, so a shortfall never changes which rows a payment writes; each trip part's shortfall comes off its
   credits in proportion (`MoneyMath.apportion`), and the description names the actual fee: "Stripe (id #...) Payment
-  of $103.30 (minus $6.30 Stripe fee, $3.00 more than quoted) to Acme".
+  of $103.30 (minus $6.30 Stripe fee, $3.00 more than quoted) to Acme", even for a part whose quoted fee was nothing
+  (a method priced at 0).
+- **Everything that names the credit says the credited amount**: the receipt mail lists each person's credited amount
+  (`PaymentRecorder.creditedAllocations`, split as the rows split it), names the fee the processor actually took
+  (`mail.payment.feeHigher`) and measures any balance still owing against `getCreditedCents()`; the payment lookup's
+  people list the same amounts; the audit trail's "Payment recorded:" line ends "; credited $97.00, $3.00 less than
+  entered: the processor's fee was $3.00 over the quote".
 - **The payer's words**: the received result says what went on the balance and why it is less
   (`feedback.paymentResult.received.shortBody`: "$97.00 is on your balance with Acme now, not $100.00: the
   payment method used cost $3.00 more to process than the $3.30 fee we estimated. This can happen when you switch
@@ -719,17 +726,22 @@ covers fees is untouched: it absorbs whatever the processor takes, as always.
 - **Waiting for the fee.** With `automatic_async` capture Stripe may post the fee a moment after the charge succeeds
   (the `charge.updated` bullet under "Stripe" below). `StripeProcessor.capture` reads a succeeded charge with no fee
   up to twice more, 400 ms apart; a payer-pays capture still without one is not recorded yet
-  (`CaptureMethods.awaitsFee`), and nothing moves: the payer's door answers `pending` with the result kind
+  (`CaptureMethods.awaitsFee`), and nothing moves but the waiting state: the row is noted `waitingOn` CHECKING (as the
+  Link wait was; a value of its own would break a rollback's read), so a payer who leaves before the fee is in finds
+  it under "Payments in progress" instead of paying the balance again; the payer's door answers `pending` with the
+  result kind
   `recording` ("Payment received. Thank you!", the balance step current, "usually within a minute";
   `PaymentResults.RECORDING`), and the webhook's door answers 503 so Stripe redelivers. The `charge.updated` that brings
   the fee completes it through the webhook's door, and so does the payer's result page: `WEB-INF/payResult.xhtml`
-  reloads a `recording` result up to five times, three seconds apart, and each load asks Stripe again. A hold (a gross
+  reloads a `recording` result up to five times, three seconds apart, and each load asks Stripe again; after that its
+  Check status does. A hold (a gross
   mismatch, a method outside the allow-list) never waits for a fee. An administrator's Finish records with what it
   has, as does an answer that the processor already captured: with no fee, the full credit. The apps read `recording`
   as a kind they do not know yet: they show the server's words.
 - **Tests**: `PaymentCommandsTest` (the shortfall at each price, the wait, the doors), `PaymentRecorderTest` (the rows
   and the refund cap), `PaymentResultsTest`, `StripeWebhookResourceTest`; the local fake's `?highFee=1` on
-  `trip/fakeCheckout.jsf` reports a fee $3.00 over its rate (`FakeProcessor.markHighFee`) for the webtests.
+  `trip/fakeCheckout.jsf` reports a fee $3.00 over its rate (`FakeProcessor.markHighFee`), and `?feeLater=1` answers
+  the order's next capture with no fee yet (`FakeProcessor.markFeeLater`), for the webtests.
 
 ## The flow (`action/PaymentCommands` -- Java-first, user-locked)
 

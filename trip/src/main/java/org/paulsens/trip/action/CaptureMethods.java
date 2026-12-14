@@ -42,14 +42,16 @@ final class CaptureMethods {
 
     /**
      * How much less than the entered amounts a capture credits (docs/payments.md, "A fee higher than quoted is the
-     * payer's"; the owner, 2026-12-13): when the payer covers fees, the processor's actual fee over what the method
-     * the total was priced for costs on the same gross ({@code Payment.pricedForMethod}, the card's estimate when
-     * none), a cent being rounding. Never more than the entered amounts, and never negative: a fee the same or LOWER
-     * than quoted credits the entered amounts (the organization keeps any saving). Zero when the organization covers
-     * fees (it absorbs whatever the processor takes), for a processor that does not price methods, and for a capture
-     * with no fee to judge (an answer the processor gave before posting its fee, which {@link #awaitsFee} sends
-     * round again on the payer's and the webhook's doors). The fee on a donation's part is the organization's as
-     * always: it is inside the priced method's fee on the gross, so only a fee ABOVE that rate shorts the credit.
+     * payer's"; the owner, 2026-12-13): when the payer covers fees, the processor's actual fee over the fee the
+     * payment was QUOTED when it was priced ({@code creditFeeCents} plus the organization's {@code donationFeeCents},
+     * both stored by the pick), a cent being rounding. The quote, not the config read now: a rate an administrator
+     * changes while a bank debit settles must not move what the payer agreed to. Never more than the entered
+     * amounts, and never negative: a fee the same or LOWER than quoted credits the entered amounts (the organization
+     * keeps any saving). Zero when the organization covers fees (it absorbs whatever the processor takes), for a
+     * processor that does not price methods, and for a capture with no fee to judge (an answer the processor gave
+     * before posting its fee, which {@link #awaitsFee} sends round again on the payer's and the webhook's doors).
+     * The fee on a donation's part is the organization's as always: it is inside the quote, so only a fee ABOVE the
+     * quote shorts the credit.
      */
     static long shortfallCents(final Payment payment, final PaymentProcessor.CaptureResult result,
             final PaymentProcessorConfig config) {
@@ -57,9 +59,8 @@ final class CaptureMethods {
                 || result.actualFeeCents().isEmpty()) {
             return 0L;
         }
-        final PricedMethod pricedAs = PricedMethod.of(payment.getPricedForMethod());
-        final long expected = feeOf(pricedAs == null ? PricedMethod.CARD : pricedAs, result.grossCents(), config);
-        final long over = result.actualFeeCents().getAsLong() - expected;
+        final long quoted = Math.max(0L, payment.getCreditFeeCents()) + Math.max(0L, payment.getDonationFeeCents());
+        final long over = result.actualFeeCents().getAsLong() - quoted;
         return over <= 1L ? 0L : Math.min(over, payment.getCreditTotalCents());
     }
 

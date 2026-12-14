@@ -35,6 +35,8 @@ public final class FakeProcessor implements PaymentProcessor {
     private static final Set<String> KLARNA_ORDERS = ConcurrentHashMap.newKeySet();
     /** The orders whose processor fee comes in $3.00 over the fake's rate (see {@link #markHighFee}). */
     private static final Set<String> HIGH_FEE_ORDERS = ConcurrentHashMap.newKeySet();
+    /** The orders whose next capture comes back with no fee yet (see {@link #markFeeLater}). */
+    private static final Set<String> FEE_LATER_ORDERS = ConcurrentHashMap.newKeySet();
     /** What a high-fee order's fee is over the rate: a foreign card's 1.5% on $200, near enough. */
     static final long HIGH_FEE_EXTRA_CENTS = 300L;
 
@@ -145,8 +147,10 @@ public final class FakeProcessor implements PaymentProcessor {
         final long fee = MoneyMath.processorFeeCents(order.cents(), price.bps(), price.fixedCents(),
                 price.capCents()) + (HIGH_FEE_ORDERS.contains(orderRef) ? HIGH_FEE_EXTRA_CENTS : 0L);
         final long gross = SHORT_CAPTURES.contains(orderRef) ? order.cents() - 1 : order.cents();
+        // A fee-later order answers its first capture as Stripe's automatic_async does before the fee is posted.
+        final OptionalLong posted = FEE_LATER_ORDERS.remove(orderRef) ? OptionalLong.empty() : OptionalLong.of(fee);
         return new CaptureResult(CaptureResult.Status.COMPLETED, "CAP-" + orderRef.substring(5),
-                gross, OptionalLong.of(fee), inline ? order.paidBy(orderRef) : null, null);
+                gross, posted, inline ? order.paidBy(orderRef) : null, null);
     }
 
     /**
@@ -214,6 +218,19 @@ public final class FakeProcessor implements PaymentProcessor {
             return false;
         }
         HIGH_FEE_ORDERS.add(orderRef);
+        return true;
+    }
+
+    /**
+     * "The fee comes a moment later": the order's NEXT capture succeeds with no fee, as Stripe's does when it posts
+     * the fee after the charge (automatic_async), and every capture after it carries the fee. So the payer's
+     * {@code recording} result, and its reload into "received", can be walked locally. False for an unknown order.
+     */
+    public static boolean markFeeLater(final String orderRef) {
+        if (orderRef == null || !ORDERS.containsKey(orderRef)) {
+            return false;
+        }
+        FEE_LATER_ORDERS.add(orderRef);
         return true;
     }
 

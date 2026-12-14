@@ -193,7 +193,8 @@ public class PaymentMailer {
 
     /**
      * " A balance of $300.00 remains on your trip account, due by March 1, 2027; pay it from the trip's Pay page."
-     * when the payment credited less than the party's prices (a deposit policy, or a partial offline payment); "".
+     * when the payment credited less than the party's prices (a deposit policy, a partial offline payment, or a
+     * processor fee over the quote that shortened the credit: {@code Payment.getCreditedCents()}); "".
      * The leading space joins it to the status sentence before it; a bundle value cannot keep one.
      */
     static String balanceNote(final Payment payment, final Trip trip, final List<Registration> rows,
@@ -201,7 +202,7 @@ public class PaymentMailer {
         final long prices = rows.stream()
                 .mapToLong(row -> row.getPriceBreakdown() == null ? 0L : row.getPriceBreakdown().getTotalCents())
                 .sum();
-        final long credited = payment.getAllocations().stream().mapToLong(Payment.Allocation::getAmountCents).sum();
+        final long credited = payment.getCreditedCents();
         if (credited >= prices) {
             return "";
         }
@@ -299,6 +300,13 @@ public class PaymentMailer {
 
     private static String feeNote(final Payment payment, final String orgName, final String processorName,
             final Locale locale) {
+        final long shortfall = payment.getCreditTotalCents() - payment.getCreditedCents();
+        if (payment.isPayerPaysFee() && shortfall > 0) {
+            // The fee the processor actually took on the trip portion: the quote plus what it took beyond it.
+            return Text.forLocale(locale, "mail.payment.feeHigher",
+                    MoneyMath.formatCents(payment.getCreditFeeCents() + shortfall), processorName,
+                    MoneyMath.formatCents(shortfall), MoneyMath.formatCents(payment.getCreditFeeCents()));
+        }
         if (payment.isPayerPaysFee() && payment.getCreditFeeCents() > 0) {
             return Text.forLocale(locale, "mail.payment.feeIncluded",
                     MoneyMath.formatCents(payment.getCreditFeeCents()), processorName);
@@ -309,12 +317,13 @@ public class PaymentMailer {
     }
 
     /**
-     * The per-person credited amounts as a pre-escaped HTML list (a Raw token). A payment for several trips
-     * (2026-12) lists each trip's title with its people's amounts under it, the payment's own trip first, so the
-     * payer sees what each amount went to; a payment for one trip is the flat list it always was.
+     * The per-person credited amounts as a pre-escaped HTML list (a Raw token): what each person's ledger row holds
+     * ({@link PaymentRecorder#creditedAllocations}), less any fee shortfall, not the amount entered. A payment for
+     * several trips (2026-12) lists each trip's title with its people's amounts under it, the payment's own trip
+     * first, so the payer sees what each amount went to; a payment for one trip is the flat list it always was.
      */
     private MailTemplates.Raw amountsBlock(final Payment payment) {
-        final List<Payment.Allocation> selected = payment.getAllocations().stream()
+        final List<Payment.Allocation> selected = PaymentRecorder.creditedAllocations(payment).stream()
                 .filter(allocation -> allocation.getAmountCents() > 0)
                 .toList();
         if (selected.isEmpty()) {

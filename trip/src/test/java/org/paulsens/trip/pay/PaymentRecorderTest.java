@@ -14,6 +14,7 @@ import org.testng.annotations.Test;
 
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertNull;
+import static org.testng.Assert.assertSame;
 import static org.testng.Assert.assertTrue;
 
 /**
@@ -168,6 +169,70 @@ public class PaymentRecorderTest {
         assertEquals(refund.amountCents(), -9700L, "what was credited, not the $100.00 entered");
         assertTrue(refund.description().contains("($97.00 of it had been credited to this account"),
                 refund.description());
+    }
+
+    /**
+     * A method priced at nothing with the payer covering fees: the quoted share is $0.00, yet the processor took
+     * $0.80, so the row says so rather than naming only the amount entered.
+     */
+    @Test
+    public void aShortfallOnAZeroQuotedFeeIsStillExplained() {
+        final Person.Id payer = person("Free");
+        final Payment payment = payment(payer, List.of(new Payment.Allocation(payer, 10000L)),
+                0L, FeesPaidBy.PAYER, 0L, 0L, 10000L);
+        payment.setFeeShortfallCents(80L);
+        final List<PaymentRecorder.Line> lines = recorder().computeLines(payment, "CFPW", "Stripe");
+        assertEquals(lines.get(0).amountCents(), 9920L);
+        assertEquals(lines.get(0).description(), "Stripe (id #123447384) Payment of $100.00 (minus $0.80 Stripe "
+                + "fee, $0.80 more than quoted) to CFPW");
+    }
+
+    /**
+     * A shortfall on a payment for several trips comes off each trip's credits in proportion, and so does a refund of
+     * it: each trip's credit and refund rows add up to what the payment credited, never to the amount entered.
+     * {@link PaymentRecorder#creditedAllocations} lists each person's part of it as the rows split it.
+     */
+    @Test
+    public void aShortfallOnSeveralTripsComesOffEachAndARefundTakesBackOnlyTheCredit() {
+        final Person.Id ken = person("Ken");
+        final Person.Id lucy = person("Lucy");
+        final String other = FakeData.FAKE2_TRIP_ID;
+        final Payment payment = payment(ken, List.of(
+                new Payment.Allocation(ken, 1000L),
+                new Payment.Allocation(ken, 50000L, other),
+                new Payment.Allocation(lucy, 50000L, other)),
+                0L, FeesPaidBy.PAYER, 3113L, 0L, 104113L);
+        payment.setFeeShortfallCents(303L);
+        assertEquals(payment.getCreditedCents(), 100697L);
+
+        final List<PaymentRecorder.Line> lines = recorder().computeLines(payment, "CFPW", "Stripe");
+        assertEquals(lines.stream().map(PaymentRecorder.Line::amountCents).toList(), List.of(997L, 99700L),
+                "$3.03 split $10 : $1,000 is 3 and 300 cents");
+        assertTrue(lines.get(0).description().contains("(minus $0.34 Stripe fee, $0.03 more than quoted)"),
+                lines.get(0).description());
+        assertTrue(lines.get(1).description().contains("(minus $33.82 Stripe fee, $3.00 more than quoted)"),
+                lines.get(1).description());
+        assertEquals(PaymentRecorder.creditedAllocations(payment).stream()
+                .map(Payment.Allocation::getAmountCents).toList(), List.of(997L, 49850L, 49850L));
+        assertEquals(PaymentRecorder.creditedAllocations(payment).get(1).getTripId(), other, "each keeps its trip");
+
+        payment.setCapturedGrossCents(104113L);
+        payment.setStatus(Payment.Status.RECORDED);
+        final PaymentRecorder recorder = recorder();
+        recorder.record(payment, "CFPW", "Stripe");
+        final List<PaymentRecorder.Line> refund = recorder.refundLines(payment, 104113L, "CFPW", "Stripe");
+        assertEquals(refund.stream().map(PaymentRecorder.Line::amountCents).toList(), List.of(-997L, -99700L),
+                "each trip gives back what it was credited");
+        assertEquals(refund.stream().mapToLong(PaymentRecorder.Line::amountCents).sum(), -payment.getCreditedCents());
+    }
+
+    /** With nothing short, the allocations are the payment's own, unchanged. */
+    @Test
+    public void creditedAllocationsAreTheEnteredOnesWhenNothingIsShort() {
+        final Person.Id payer = person("Whole");
+        final Payment payment = payment(payer, List.of(new Payment.Allocation(payer, 10000L)),
+                0L, FeesPaidBy.PAYER, 330L, 0L, 10330L);
+        assertSame(PaymentRecorder.creditedAllocations(payment), payment.getAllocations(), "the same list");
     }
 
     // ------------------------------------------------------------------ variants

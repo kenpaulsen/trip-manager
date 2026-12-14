@@ -66,6 +66,32 @@ public class PayMethodsTest {
 
     // ------------------------------------------------------------------ the rows
 
+    /**
+     * Step 2's ways back ({@code giveUp}): "back" once the payment was given up, or nothing of it is open any more;
+     * "stay" while it is still open and could not be given up (the processor is settling it or could not be asked,
+     * or it is someone else's), so the payer cannot start a second payment for the same balance; "result" when it
+     * went through after all.
+     */
+    @Test
+    public void givingUpAPaymentSaysWhereStepTwoGoes() {
+        assertEquals(giveUpWith(true, "CREATED"), "back", "canceled now");
+        assertEquals(giveUpWith(false, "CANCELLED"), "back", "already canceled");
+        assertEquals(giveUpWith(false, "FAILED"), "back", "already failed");
+        assertEquals(giveUpWith(false, "CREATED"), "stay", "open, and the processor would not let it go");
+        assertEquals(giveUpWith(false, null), "stay", "unknown, or another payer's: never a second payment");
+        assertEquals(giveUpWith(false, "RECORDED"), "result", "it went through after all");
+        assertEquals(giveUpWith(false, "CAPTURED"), "result", "captured, held or not, is shown as its result");
+    }
+
+    /** {@link PayMethods#giveUp} over a payments bean whose cancel answers {@code canceled} and state {@code state}. */
+    private static String giveUpWith(final boolean canceled, final String state) {
+        final PaymentCommands payments = Mockito.mock(PaymentCommands.class);
+        Mockito.when(payments.cancelPayment("p1")).thenReturn(canceled);
+        Mockito.when(payments.stateOf("p1")).thenReturn(state);
+        return new PayMethods(() -> payments, CheckoutCommands::new, StoreCheckoutCommands::new, StoreAccess::new)
+                .giveUp("p1");
+    }
+
     @Test
     public void theRowsAreTheAllowListBankFirstEachPricedByTheOneFeeRule() throws IOException {
         final Person payer = TestPeople.savedPerson("rows");
@@ -309,9 +335,11 @@ public class PayMethodsTest {
         final Payment stored = DAO.getInstance().getPayment(short20.paymentId()).orElseThrow();
         final PricedMethod.MethodFee bank = PricedMethod.BANK.feeUnder(inlineConfig());
         final long bankFee = MoneyMath.processorFeeCents(2017L, bank.bps(), bank.fixedCents(), bank.capCents());
+        // Measured against the fee the payment was quoted (stored when it was priced), not the rate on the gross.
+        final long quoted = stored.getCreditFeeCents() + stored.getDonationFeeCents();
         assertNull(stored.getHeldReason());
-        assertEquals(stored.getFeeShortfallCents(), Long.valueOf(card.getAsLong() - bankFee));
-        assertEquals(stored.getCreditedCents(), 2000L - (card.getAsLong() - bankFee));
+        assertEquals(stored.getFeeShortfallCents(), Long.valueOf(card.getAsLong() - quoted));
+        assertEquals(stored.getCreditedCents(), 2000L - (card.getAsLong() - quoted));
         assertEquals(stored.getPaidBy().type(), "link", "not the bank's fee, so not named the bank");
 
         final Captured byBank = captureLink(TestPeople.savedPerson("blink2"), FeesPaidBy.PAYER, "us_bank_account",

@@ -280,6 +280,20 @@ public class PaymentLookupTest {
         assertTrue(card.notices().isEmpty());
     }
 
+    /**
+     * A payment the processor's fee shortened lists each person's CREDITED amount, so the people add up to the
+     * credited total beside them, not to the amounts entered.
+     */
+    @Test
+    public void aShortCreditListsWhatEachPersonWasCredited() throws IOException {
+        final Payment payment = row(ProcessorType.STRIPE, "pi_" + TestPeople.unique(), Payment.Status.RECORDED);
+        payment.setAllocations(List.of(new Payment.Allocation(payer.getId(), 10000L)));
+        payment.setFeeShortfallCents(300L);
+        final PaymentLookup.Card card = lookupAs(siteAdmin()).resolve(stored(payment).getPaymentId()).card();
+        assertEquals(card.who().credits().get(0).amount(), "$97.00");
+        assertEquals(card.money().credit(), "$97.00");
+    }
+
     @Test
     public void aPayersPrivateEmailIsLeftOut() throws IOException {
         final Person shy = TestPeople.savedPerson("lookupshy");

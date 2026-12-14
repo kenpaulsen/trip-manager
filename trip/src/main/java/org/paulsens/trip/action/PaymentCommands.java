@@ -1041,7 +1041,10 @@ public class PaymentCommands {
             // It would be recorded, but the credit follows the processor's fee, which is not posted yet, and nothing
             // moved here: the payer reads that the payment was received and goes on the balance in a moment, and the
             // webhook's 503 has Stripe ask again once the fee is posted (charge.updated, or this event redelivered).
-            // A hold needs no fee, so it is never kept waiting for one.
+            // A hold needs no fee, so it is never kept waiting for one. Noted as CHECKING, as the Link wait was, so
+            // the payment is listed under "Payments in progress" (and the payer does not pay the balance again) if
+            // the fee is late; CHECKING rather than a value of its own so a rollback still reads the row.
+            noteWaiting(payment, Payment.WaitingOn.CHECKING, null);
             return Completion.of("pending", Text.get("feedback.paymentCommands.awaitingFee"))
                     .as(PaymentResults.RECORDING).withReference(payment);
         }
@@ -1240,11 +1243,23 @@ public class PaymentCommands {
                 + payment.getCaptureId() + "), " + result.txIds().size() + " ledger row(s)"
                 + (payment.getHeldReason() == null ? ""
                         : "; it was held (" + payment.getHeldReason() + ") and an administrator finished it")
-                + actualFeeNote(payment),
+                + actualFeeNote(payment) + shortfallNote(payment),
                 current.auditActor());
         return recordedOutcome(payment, sandboxTag(payment).isEmpty()
                 ? Text.get("feedback.paymentCommands.received")
                 : Text.get("feedback.paymentCommands.sandboxCompleted"));
+    }
+
+    /**
+     * "; credited $97.00, $3.00 less than entered: the processor's fee was $3.00 over the quote" for a payment the
+     * processor's fee shortened (docs/payments.md, "A fee higher than quoted is the payer's"), so the trail answers
+     * why a payment credits less than was entered; "" otherwise.
+     */
+    private static String shortfallNote(final Payment payment) {
+        final long shortfall = payment.getCreditTotalCents() - payment.getCreditedCents();
+        return shortfall <= 0L ? "" : "; credited " + MoneyMath.formatCents(payment.getCreditedCents()) + ", "
+                + MoneyMath.formatCents(shortfall) + " less than entered: the processor's fee was "
+                + MoneyMath.formatCents(shortfall) + " over the quote";
     }
 
     /**
@@ -2164,6 +2179,11 @@ public class PaymentCommands {
     /** LOCAL ONLY: the fake checkout's "high fee": the fake order's fee comes in $3.00 over its rate. */
     public boolean fakeMarkHighFee(final String orderRef) {
         return LocalMode.isLocal() && FakeProcessor.markHighFee(orderRef);
+    }
+
+    /** LOCAL ONLY: the fake checkout's "fee later": the fake order's next capture comes back with no fee yet. */
+    public boolean fakeMarkFeeLater(final String orderRef) {
+        return LocalMode.isLocal() && FakeProcessor.markFeeLater(orderRef);
     }
 
     /** LOCAL ONLY: the fake checkout's "capture short" -- the fake order's capture comes back one cent short (HELD). */

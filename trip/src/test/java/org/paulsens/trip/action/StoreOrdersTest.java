@@ -17,6 +17,7 @@ import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
+import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.ProcessorType;
@@ -26,6 +27,7 @@ import org.paulsens.trip.model.store.OrderStatus;
 import org.paulsens.trip.model.store.StoreOrder;
 import org.paulsens.trip.pay.Bills;
 import org.paulsens.trip.pay.FakeProcessor;
+import org.paulsens.trip.pay.MoneyMath;
 import org.paulsens.trip.pay.PaymentProcessor;
 import org.paulsens.trip.pay.PaymentProcessors;
 import org.paulsens.trip.pay.PaymentRecorder;
@@ -644,6 +646,28 @@ public class StoreOrdersTest {
         assertEquals(sale.payment(paid).getRefundedCents(), 4200L);
         assertEquals(sale.orderOf(paid).getRefundedCents(), 4200L);
         assertEquals(txCmds.getBalance(buyer.getId()), 0.0, 1e-9);
+    }
+
+    /**
+     * A hand-entered refund takes back no more than the payment CREDITED ({@code Payment.getCreditedCents()}): a
+     * payment a fee shortfall shortened (never a store's today, whose fees the organization covers, but the limit
+     * reads the one figure every refund does) refuses the entered total and takes what was credited.
+     */
+    @Test
+    public void aHandEnteredRefundIsLimitedToWhatThePaymentCredited() throws IOException {
+        final StoreFlow sale = StoreFlow.of(TestPeople.savedPerson("manualshort"));
+        final String paid = sale.buyGolden();
+        final Payment payment = sale.payment(paid);
+        payment.setFeeShortfallCents(500L);
+        assertTrue(DAO.getInstance().transitionPayment(payment, Payment.Status.RECORDED));
+        final long credited = sale.payment(paid).getCreditedCents();
+        final PaymentCommands.Completion tooMuch = sale.payments().recordManualRefund(paid, CFPW, 0L,
+                credited + 1L, null);
+        assertEquals(tooMuch.getStatus(), "refused");
+        assertEquals(tooMuch.getMessage(), Text.get("feedback.paymentCommands.refundTooMuch",
+                MoneyMath.formatCents(credited)));
+        assertEquals(sale.payments().recordManualRefund(paid, CFPW, 0L, credited, null).getStatus(), "refunded");
+        assertFalse(sale.payments().acceptsManualRefund(paid, CFPW), "nothing credited is left");
     }
 
     // ------------------------------------------------------------------ the hooks' own edges

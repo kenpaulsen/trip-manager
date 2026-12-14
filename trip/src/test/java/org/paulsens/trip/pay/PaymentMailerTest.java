@@ -270,6 +270,40 @@ public class PaymentMailerTest {
                 "Paid with Klarna.", "alone when there is no fee sentence");
     }
 
+    /**
+     * A payment the processor's fee shortened (docs/payments.md, "A fee higher than quoted is the payer's") says on
+     * its receipt what it actually credited: each person's credited amount, the fee actually taken and by how much
+     * it was over the estimate, and the balance the short credit leaves owing on a registration.
+     */
+    @Test
+    public void aShortCreditIsWhatTheReceiptLists() {
+        final Person joe = person("Joe", "joe@example.com");
+        final Person ann = person("Ann", "ann@example.com");
+        final Map<org.paulsens.trip.model.Person.Id, Person> people = Map.of(joe.getId(), joe, ann.getId(), ann);
+        final PaymentMailer mailer = new PaymentMailer(Mockito.mock(MailCommands.class), people::get);
+        final Payment payment = payment(joe);
+        payment.setAllocations(List.of(new Payment.Allocation(joe.getId(), 10000L),
+                new Payment.Allocation(ann.getId(), 20000L)));
+        payment.setFeeShortfallCents(300L);
+        final Map<String, Object> values = mailer.values(payment, trip(), TripPaymentConfig.builder().build(), joe,
+                "CFPW", "Stripe");
+        assertEquals(((MailTemplates.Raw) values.get("amountsBlock")).html(),
+                "<ul><li>Joe Tester: $99.00</li><li>Ann Tester: $198.00</li></ul>",
+                "what each ledger row holds, the $3.00 split by the credits");
+        assertEquals(values.get("feeNote"), "The Stripe fee on the trip portion was $78.00, $3.00 more than the "
+                + "$75.00 estimated in your total, so $3.00 less was credited.");
+
+        // A registration paid in full as entered still owes what the shortfall took.
+        payment.setCheckout(new org.paulsens.trip.model.PendingParty("party", joe.getId(), List.of(
+                row(joe, org.paulsens.trip.model.Registration.Status.CONFIRMED, null, 10000L, null),
+                row(ann, org.paulsens.trip.model.Registration.Status.CONFIRMED, null, 20000L, null)), null, null));
+        assertEquals(PaymentMailer.balanceNote(payment, null, payment.getCheckout().getRows(), Locale.ENGLISH),
+                " A balance of $3.00 remains on your trip account; pay it from the trip's Pay page.");
+        payment.setFeeShortfallCents(null);
+        assertEquals(PaymentMailer.balanceNote(payment, null, payment.getCheckout().getRows(), Locale.ENGLISH), "",
+                "paid in full without one");
+    }
+
     /** A payment for several trips lists each trip's title with its amounts, the payment's own trip first. */
     @Test
     public void aPaymentForSeveralTripsListsTheAmountsByTrip() {

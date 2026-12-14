@@ -1427,17 +1427,18 @@ public class PaymentCommandsTest {
     public void aCardThatPaysABankPricedTotalIsRecordedLessTheFeeOverTheBanks() {
         final Person payer = savedPerson();
         final long cardFee = feeOn(PricedMethod.CARD, 2017L);
-        final long shortfall = cardFee - feeOn(PricedMethod.BANK, 2017L);
         final PaymentProcessor processor = Mockito.mock(PaymentProcessor.class);
         Mockito.when(processor.createOrder(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
                 ArgumentMatchers.any())).thenReturn(PaymentProcessor.CreatedOrder.inline("pi_card", "pk", "sec"));
         Mockito.when(processor.reprice("pi_card", 2017L)).thenReturn(PaymentProcessor.Repriced.REPRICED);
         Mockito.when(processor.capture("pi_card")).thenReturn(new PaymentProcessor.CaptureResult(
                 PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_card", 2017L, OptionalLong.of(cardFee), "card"));
-        final PaymentCommands commands = commandsFor(payer, false, (config, sandbox) -> processor);
+        final AuditCommands audit = Mockito.spy(new AuditCommands());
+        final PaymentCommands commands = commandsFor(payer, false, false, (config, sandbox) -> processor, audit);
         final String paymentId = commands.startPayment(inlineTrip(), Map.of(payer.getId().getValue(), "20"), null,
                 false, "http://localhost/trip/payment.jsf").getPaymentId();
         assertTrue(commands.selectMethod(paymentId, "us_bank_account").changed());
+        final long shortfall = cardFee - quotedFee(paymentId);
 
         final PaymentCommands.Completion paid = commands.completePayment(paymentId, null);
         assertEquals(paid.getStatus(), "recorded");
@@ -1455,6 +1456,36 @@ public class PaymentCommandsTest {
         assertEquals(paid.getBody(), Text.get("feedback.paymentResult.received.shortBody",
                 paid.getOrgName(), MoneyMath.formatCents(2000L - shortfall), MoneyMath.formatCents(shortfall),
                 "$0.17", "$20.00"), "the payer is told why the credit is less");
+        Mockito.verify(audit).payment(ArgumentMatchers.any(Payment.class), ArgumentMatchers.eq(true),
+                ArgumentMatchers.argThat(line -> line.startsWith("Payment recorded: ") && line.endsWith("; credited "
+                        + MoneyMath.formatCents(2000L - shortfall) + ", " + MoneyMath.formatCents(shortfall)
+                        + " less than entered: the processor's fee was " + MoneyMath.formatCents(shortfall)
+                        + " over the quote")), ArgumentMatchers.any());
+    }
+
+    /** A shortfall is judged by the stored QUOTE, never a rate an administrator changed before the capture. */
+    @Test
+    public void aRateChangedAfterThePickNeverMovesTheQuoteAFeeIsJudgedBy() throws IOException {
+        final Person payer = savedPerson();
+        final Waiting atQuote = pickedTheBank(payer, "pi_drift1", 17L);
+        final Waiting overQuote = pickedTheBank(payer, "pi_drift2", 17L + 50L);
+        withInlineMethods(Map.of("us_bank_account", new PaymentProcessorConfig.MethodSetting(null, 10, 0, 0)),
+                () -> assertEquals(List.of(atQuote.complete().getStatus(), overQuote.complete().getStatus()),
+                        List.of("recorded", "recorded")));
+        assertNull(DAO.getInstance().getPayment(atQuote.paymentId()).orElseThrow().getFeeShortfallCents());
+        assertEquals(DAO.getInstance().getPayment(overQuote.paymentId()).orElseThrow().getFeeShortfallCents(),
+                Long.valueOf(50L), "only what the fee took beyond the quote");
+    }
+
+    /** A $20.00 payment picked at the bank's price, whose capture posts {@code fee} on the bank total. */
+    private Waiting pickedTheBank(final Person payer, final String intent, final long fee) {
+        final PaymentCommands commands = commandsFor(payer, false,
+                (cfg, sandbox) -> inlineProcessor(intent, 2017L, OptionalLong.of(fee), "us_bank_account"));
+        final String paymentId = commands.startPayment(inlineTrip(), Map.of(payer.getId().getValue(), "20"), null,
+                false, "http://localhost/trip/payment.jsf").getPaymentId();
+        assertTrue(commands.selectMethod(paymentId, "us_bank_account").changed());
+        assertEquals(quotedFee(paymentId), 17L, "the bank's quote on $20.00");
+        return new Waiting(commands, paymentId);
     }
 
     /**
@@ -1482,7 +1513,7 @@ public class PaymentCommandsTest {
         commands.selectMethod(viaWebhook, "us_bank_account");
         assertEquals(commands.completeFromWebhook(viaWebhook).getStatus(), "recorded");
         assertEquals(DAO.getInstance().getPayment(viaWebhook).orElseThrow().getFeeShortfallCents(),
-                Long.valueOf(cardFee - feeOn(PricedMethod.BANK, 2017L)));
+                Long.valueOf(cardFee - quotedFee(viaWebhook)));
 
         final String viaAdmin = commands.startPayment(inlineTrip(), Map.of(payer.getId().getValue(), "20"), null,
                 false, "http://localhost/trip/payment.jsf").getPaymentId();
@@ -1503,7 +1534,7 @@ public class PaymentCommandsTest {
                 OptionalLong.of(feeOn(PricedMethod.CARD, 2017L)));
         assertEquals(anon.outcome().getStatus(), "recorded");
         assertEquals(DAO.getInstance().getPayment(anon.paymentId()).orElseThrow().getFeeShortfallCents(),
-                Long.valueOf(feeOn(PricedMethod.CARD, 2017L) - feeOn(PricedMethod.BANK, 2017L)));
+                Long.valueOf(feeOn(PricedMethod.CARD, 2017L) - quotedFee(anon.paymentId())));
     }
 
     /**
@@ -1522,6 +1553,9 @@ public class PaymentCommandsTest {
         assertEquals(waiting.getStatus(), Payment.Status.CREATED);
         assertNull(waiting.getCaptureId(), "nothing applied");
         assertTrue(txCmds.getTransactions(payer.getId()).isEmpty());
+        assertEquals(waiting.getWaitingOn(), Payment.WaitingOn.CHECKING);
+        assertTrue(commandsFor(payer, false).openPaymentsOf(inlineTrip().getOrgId()).stream()
+                .anyMatch(open -> open.paymentId().equals(early.paymentId())), "listed under Payments in progress");
     }
 
     /**
@@ -1692,7 +1726,7 @@ public class PaymentCommandsTest {
         final Captured atCard = capture(payer, "pi_a3", null, 2124L, "affirm");
         assertEquals(atCard.outcome().getStatus(), "recorded");
         assertEquals(DAO.getInstance().getPayment(atCard.paymentId()).orElseThrow().getFeeShortfallCents(),
-                Long.valueOf(feeOn(PricedMethod.AFFIRM, 2124L) - feeOn(PricedMethod.CARD, 2124L)));
+                Long.valueOf(feeOn(PricedMethod.AFFIRM, 2124L) - quotedFee(atCard.paymentId())));
     }
 
     /**
@@ -1784,11 +1818,11 @@ public class PaymentCommandsTest {
         final Captured klarnaAtCard = capture(payer, "pi_k3", null, 2124L, "klarna");
         assertEquals(klarnaAtCard.outcome().getStatus(), "recorded");
         assertEquals(DAO.getInstance().getPayment(klarnaAtCard.paymentId()).orElseThrow().getFeeShortfallCents(),
-                Long.valueOf(feeOn(PricedMethod.KLARNA, 2124L) - feeOn(PricedMethod.CARD, 2124L)));
+                Long.valueOf(feeOn(PricedMethod.KLARNA, 2124L) - quotedFee(klarnaAtCard.paymentId())));
         final Captured klarnaAtBank = capture(payer, "pi_k4", "us_bank_account", 2017L, "klarna");
         assertEquals(klarnaAtBank.outcome().getStatus(), "recorded");
         assertEquals(DAO.getInstance().getPayment(klarnaAtBank.paymentId()).orElseThrow().getFeeShortfallCents(),
-                Long.valueOf(feeOn(PricedMethod.KLARNA, 2017L) - feeOn(PricedMethod.BANK, 2017L)));
+                Long.valueOf(feeOn(PricedMethod.KLARNA, 2017L) - quotedFee(klarnaAtBank.paymentId())));
     }
 
     /**
@@ -1836,7 +1870,7 @@ public class PaymentCommandsTest {
         final Captured klarnaAtCard = capture(payer, "pi_l2", null, 2124L, "link", OptionalLong.of(157L));
         assertEquals(klarnaAtCard.outcome().getStatus(), "recorded", "never held for its fee");
         assertEquals(DAO.getInstance().getPayment(klarnaAtCard.paymentId()).orElseThrow().getFeeShortfallCents(),
-                Long.valueOf(157L - 123L), "Klarna's fee over the card's comes off the credit");
+                Long.valueOf(157L - quotedFee(klarnaAtCard.paymentId())), "Klarna's fee over the quote comes off");
         final Captured card = capture(payer, "pi_l3", null, 2124L, "link", OptionalLong.of(123L));
         assertEquals(card.outcome().getStatus(), "recorded", "round(2124 x 3.49%) + 49 = 123");
         assertEquals(DAO.getInstance().getPayment(card.paymentId()).orElseThrow().getPaidBy().type(), "link");
@@ -1909,7 +1943,7 @@ public class PaymentCommandsTest {
             final Waiting klarna = waiting("pi_wait_" + waitingOn, "klarna", waitingOn);
             assertEquals(klarna.complete().getStatus(), "recorded", waitingOn.name());
             assertEquals(DAO.getInstance().getPayment(klarna.paymentId()).orElseThrow().getFeeShortfallCents(),
-                    Long.valueOf(feeOn(PricedMethod.KLARNA, 2124L) - feeOn(PricedMethod.CARD, 2124L)));
+                    Long.valueOf(feeOn(PricedMethod.KLARNA, 2124L) - quotedFee(klarna.paymentId())));
         }
     }
 
@@ -1954,6 +1988,12 @@ public class PaymentCommandsTest {
         final PricedMethod method = PricedMethod.of(paidWith);
         return OptionalLong.of(feeOn(method == null || method == PricedMethod.LINK ? PricedMethod.CARD : method,
                 gross));
+    }
+
+    /** The fee a stored payment was QUOTED when priced (credits' plus donation's): what a shortfall is judged by. */
+    private static long quotedFee(final String paymentId) {
+        final Payment payment = DAO.getInstance().getPayment(paymentId).orElseThrow();
+        return payment.getCreditFeeCents() + payment.getDonationFeeCents();
     }
 
     /** What {@code method} costs on {@code gross} under the inline config. */

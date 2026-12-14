@@ -527,7 +527,8 @@ public class PaymentLookup {
         final String email = payer == null || payer.getEmail() == null || payer.getEmail().isBlank()
                 || PrivacyView.of(caller.person(Cached.YES), payer, true).getEmail() != PrivacyView.State.SHOW
                 ? null : payer.getEmail();
-        final List<Credit> credits = payment.getAllocations().stream()
+        // As credited, so the people's amounts add up to the credited total beside them (a fee shortfall).
+        final List<Credit> credits = PaymentRecorder.creditedAllocations(payment).stream()
                 .filter(allocation -> shown.test(allocation.tripOr(payment.getTripId())))
                 .map(allocation -> new Credit(nameOf(allocation.getPersonId()),
                         MoneyMath.formatCents(allocation.getAmountCents())))
