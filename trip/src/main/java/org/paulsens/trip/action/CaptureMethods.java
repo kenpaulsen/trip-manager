@@ -55,7 +55,7 @@ final class CaptureMethods {
      */
     static long shortfallCents(final Payment payment, final PaymentProcessor.CaptureResult result,
             final PaymentProcessorConfig config) {
-        if (!payment.isPayerPaysFee() || config == null || !PricedMethod.appliesTo(config.getType())
+        if (!payerPaysFeeOf(payment, result) || config == null || !PricedMethod.appliesTo(config.getType())
                 || result.actualFeeCents().isEmpty()) {
             return 0L;
         }
@@ -83,8 +83,19 @@ final class CaptureMethods {
     static boolean awaitsFee(final Payment payment, final PaymentProcessor.CaptureResult result,
             final PaymentProcessorConfig config) {
         return result.status() == PaymentProcessor.CaptureResult.Status.COMPLETED
-                && result.actualFeeCents().isEmpty() && payment.isPayerPaysFee()
+                && result.actualFeeCents().isEmpty() && payerPaysFeeOf(payment, result)
                 && config != null && PricedMethod.appliesTo(config.getType());
+    }
+
+    /**
+     * Whether the payer covers the fee of what PAID, not of what the total was priced for: on a trip that covers the
+     * bank fee only a real bank debit gets that cover, so a card, Link or pay-later method paying a bank-priced total
+     * (an app whose intent was not narrowed) keeps its own fee, credited short by what it cost over the quote (the
+     * review of 2026-12-14). A capture that does not say what paid is judged by the pick.
+     */
+    private static boolean payerPaysFeeOf(final Payment payment, final PaymentProcessor.CaptureResult result) {
+        final PricedMethod paid = (result.paidBy() == null) ? null : PricedMethod.of(result.paidBy().type());
+        return payment.isPayerPaysFeeFor((paid == null) ? payment.getPricedForMethod() : paid.pricedFor());
     }
 
     /**

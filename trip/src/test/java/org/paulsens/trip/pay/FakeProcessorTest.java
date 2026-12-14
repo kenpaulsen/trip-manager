@@ -206,6 +206,12 @@ public class FakeProcessorTest {
         assertEquals(fake.capture(klarna).actualFeeCents().getAsLong(), 159L, "round(2160 x 5.99%) + 30");
         assertEquals(fake.capture(card).paidBy(), new Payment.PaidBy("card", "visa", "4242", null, null));
         assertEquals(fake.capture(card).actualFeeCents().getAsLong(), 124L, "round(2160 x 3.49%) + 49");
+        final String link = fake.createOrder(payment, "desc", "http://r", "http://c").orderRef();
+        assertTrue(FakeProcessor.markLink(link));
+        assertFalse(FakeProcessor.markLink("FAKE-unknown"));
+        assertFalse(FakeProcessor.markLink(null));
+        assertEquals(fake.capture(link).paidBy(), Payment.PaidBy.ofType("link"), "Link's own button");
+        assertEquals(fake.capture(link).actualFeeCents().getAsLong(), 124L, "a card through Link: the card's fee");
         assertTrue(FakeProcessor.markAsync(card));
         assertEquals(FakeProcessor.settle(card), payment.getPaymentId());
         assertEquals(fake.capture(card).paidBy(),

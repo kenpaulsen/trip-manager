@@ -819,9 +819,10 @@ method the total is priced for (`us_bank_account`, or since 2026-12-12 a pay-lat
 `pricedFor`); `creditFeeCents` is the fee the PAYER pays on top (since 2026-12-14): 0 when the organization covers it,
 which includes a bank debit on a trip whose Payment Settings have the organization cover the bank account fee
 (`bankFeeCovered`), so the total is then the amount alone. A method that pays another method's price, or one the
-processor does not allow, is held at capture and `complete` answers `mismatch` (a card at the bank or the Klarna price; Klarna at the card price when the payer pays the
-fee), so the page keeps Pay off while the pick disagrees with `pricedFor` (`methodLocked` was dropped 2026-12-09; no app
-read it); 404 for a payment the caller may not act on (its payer, a site admin, and for a checkout the trip's
+processor does not allow, is held at capture and `complete` answers `mismatch` (a card at the bank or the Klarna
+price; Klarna at the card price when the payer pays the fee), so the page keeps Pay off while the pick disagrees with
+`pricedFor` (`methodLocked` was dropped 2026-12-09; no app read it); 404 for a payment the caller may not act on (its
+payer, a site admin, and for a checkout the trip's
 registration admins). `POST /api/webhooks/stripe/{configId}` is Stripe's, not a client's: no session, authenticated by
 the `Stripe-Signature` header; it takes the four `payment_intent.*` events plus `charge.refunded` /
 `charge.refund.updated` (a dashboard refund becomes a ledger row) and `charge.updated` (the processor's fee, posted

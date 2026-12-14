@@ -34,6 +34,8 @@ public final class FakeProcessor implements PaymentProcessor {
     private static final Set<String> REFUSED_CANCELS = ConcurrentHashMap.newKeySet();
     /** The orders paid "with Klarna" (see {@link #markKlarna}). */
     private static final Set<String> KLARNA_ORDERS = ConcurrentHashMap.newKeySet();
+    /** The orders paid with Link's own button (see {@link #markLink}). */
+    private static final Set<String> LINK_ORDERS = ConcurrentHashMap.newKeySet();
     /** The orders whose processor fee comes in $3.00 over the fake's rate (see {@link #markHighFee}). */
     private static final Set<String> HIGH_FEE_ORDERS = ConcurrentHashMap.newKeySet();
     /** The orders whose next capture comes back with no fee yet (see {@link #markFeeLater}). */
@@ -65,7 +67,8 @@ public final class FakeProcessor implements PaymentProcessor {
             if (bank) {
                 return new Payment.PaidBy(BANK, null, "6789", null, "STRIPE TEST BANK");
             }
-            return KLARNA_ORDERS.contains(orderRef) ? Payment.PaidBy.ofType(PricedMethod.LINK.type())
+            return KLARNA_ORDERS.contains(orderRef) || LINK_ORDERS.contains(orderRef)
+                    ? Payment.PaidBy.ofType(PricedMethod.LINK.type())
                     : new Payment.PaidBy("card", "visa", "4242", null, null);
         }
     }
@@ -196,6 +199,18 @@ public final class FakeProcessor implements PaymentProcessor {
             return false;
         }
         ORDERS.put(orderRef, order.with(true, order.refundedCents(), false));
+        return true;
+    }
+
+    /**
+     * "Pay with Link": the order's capture reports {@code link} at the card's fee, as Stripe reports a payment made
+     * with the Express Checkout Element's Link button (a card through Link). Answers false for an unknown order.
+     */
+    public static boolean markLink(final String orderRef) {
+        if (orderRef == null || !ORDERS.containsKey(orderRef)) {
+            return false;
+        }
+        LINK_ORDERS.add(orderRef);
         return true;
     }
 

@@ -70,6 +70,12 @@ public class PayMethodsTest {
         FakeData.addFakeData();
     }
 
+    /** The fake checkout's Link switch marks only a known fake order (local mode, as the whole suite runs). */
+    @Test
+    public void theFakeLinkSwitchMarksOnlyAKnownOrder() {
+        assertFalse(new PayMethods().fakeMarkLink("FAKE-unknown"));
+    }
+
     // ------------------------------------------------------------------ the rows
 
     /**
@@ -491,7 +497,7 @@ public class PayMethodsTest {
      * on the fee), and a Link charge funded by a costlier card shorts nothing either: the organization covers it.
      */
     @Test
-    public void aCoveredBankDebitIsCreditedWholeWhateverItsFee() throws IOException {
+    public void onlyARealBankDebitGetsTheCoveredBankFee() throws IOException {
         final Captured byBank = captureLink(TestPeople.savedPerson("cbank"), FeesPaidBy.PAYER, Boolean.TRUE,
                 "us_bank_account", 2000L, OptionalLong.of(16L), "us_bank_account");
         assertEquals(byBank.outcome().getStatus(), "recorded", byBank.outcome().getMessage());
@@ -499,12 +505,14 @@ public class PayMethodsTest {
         assertNull(bank.getFeeShortfallCents());
         assertEquals(bank.getCreditedCents(), 2000L);
 
-        final Captured byCard = captureLink(TestPeople.savedPerson("ccard"), FeesPaidBy.PAYER, Boolean.TRUE,
+        final long quoted = DAO.getInstance().getPayment(byBank.paymentId()).orElseThrow().getCreditFeeCents();
+        // A card here is held (the bank pick's allow-list), so Link stands for any method that is not a bank debit.
+        final Captured byLink = captureLink(TestPeople.savedPerson("clink"), FeesPaidBy.PAYER, Boolean.TRUE,
                 "us_bank_account", 2000L, cardFee(2000L), "link");
-        assertEquals(byCard.outcome().getStatus(), "recorded", byCard.outcome().getMessage());
-        final Payment link = DAO.getInstance().getPayment(byCard.paymentId()).orElseThrow();
-        assertNull(link.getFeeShortfallCents(), "the organization covers the bank pick's fee, whatever funded it");
-        assertEquals(link.getCreditedCents(), 2000L);
+        assertEquals(byLink.outcome().getStatus(), "recorded", byLink.outcome().getMessage());
+        final Payment link = DAO.getInstance().getPayment(byLink.paymentId()).orElseThrow();
+        assertEquals(link.getFeeShortfallCents(), Long.valueOf(cardFee(2000L).getAsLong() - quoted),
+                "Link paying a covered bank total keeps its own fee, over the bank quote");
 
         final Captured noFee = captureLink(TestPeople.savedPerson("cnofee"), FeesPaidBy.PAYER, Boolean.TRUE,
                 "us_bank_account", 2000L, OptionalLong.empty(), "us_bank_account");

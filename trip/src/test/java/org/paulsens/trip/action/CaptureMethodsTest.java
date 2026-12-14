@@ -52,24 +52,31 @@ public class CaptureMethodsTest {
 
     /**
      * A bank debit the trip covers the fee of (the owner, 2026-12-14): the payer was quoted no fee, so whatever the
-     * processor takes, the organization's, never shorts the credit; nor does it wait for the fee. A card pick on the
-     * same payment is the payer's fee again.
+     * processor takes, the organization's, never shorts the credit; nor does it wait for the fee. The cover follows
+     * what PAID (the review of 2026-12-14): anything else paying the bank-priced total keeps its own fee.
      */
     @Test
-    public void aCoveredBankDebitShortsNothingAndWaitsForNoFee() {
+    public void onlyACoveredBankDebitShortsNothingAndWaitsForNoFee() {
         final Payment payment = Payment.builder().feesPaidBy(FeesPaidBy.PAYER)
                 .allocations(List.of(new Payment.Allocation(Person.Id.newInstance(), 2000L)))
                 .creditFeeCents(17L).build();
         payment.setBankFeeCovered(Boolean.TRUE);
         payment.setPricedForMethod("us_bank_account");
-        assertEquals(CaptureMethods.shortfallCents(payment, fee(90L), PRICES_METHODS), 0L,
-                "a card through Link at the bank's price: the organization's fee");
-        assertFalse(CaptureMethods.awaitsFee(payment, new PaymentProcessor.CaptureResult(
-                PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_cap", 2000L, OptionalLong.empty(), "link"),
-                PRICES_METHODS), "nothing it credits depends on the fee");
-        payment.setPricedForMethod(null);
+        assertEquals(CaptureMethods.shortfallCents(payment, paidBy("us_bank_account", OptionalLong.of(90L)),
+                PRICES_METHODS), 0L, "a bank debit: the organization's fee");
+        assertFalse(CaptureMethods.awaitsFee(payment, paidBy("us_bank_account", OptionalLong.empty()),
+                PRICES_METHODS), "nothing a bank debit credits depends on the fee");
+        assertEquals(CaptureMethods.shortfallCents(payment, paidBy("link", OptionalLong.of(90L)), PRICES_METHODS),
+                73L, "Link at the bank's price: its fee over the quote is the payer's");
+        assertTrue(CaptureMethods.awaitsFee(payment, paidBy("link", OptionalLong.empty()), PRICES_METHODS),
+                "Link's credit follows its fee");
         assertEquals(CaptureMethods.shortfallCents(payment, fee(90L), PRICES_METHODS), 73L,
-                "the card's fee is the payer's");
+                "a card's fee is the payer's");
+    }
+
+    private static PaymentProcessor.CaptureResult paidBy(final String type, final OptionalLong feeCents) {
+        return new PaymentProcessor.CaptureResult(PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_cap", 2000L,
+                feeCents, type);
     }
 
     /**

@@ -9,6 +9,7 @@ import java.util.Objects;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
+import org.paulsens.trip.dynamo.LocalMode;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.FeesPaidBy;
 import org.paulsens.trip.model.Payment;
@@ -269,6 +270,15 @@ public class PayMethods {
             return "back";
         }
         return state == null || Payment.Status.CREATED.name().equals(state) ? "stay" : "result";
+    }
+
+    /**
+     * LOCAL ONLY: the fake checkout's {@code ?link=1}, the stand-in for paying with Link's own button: the fake
+     * order's capture then reports {@code link}, as Stripe's does. Here, not beside the other fake switches, because
+     * PaymentCommands is at the size cap.
+     */
+    public boolean fakeMarkLink(final String orderRef) {
+        return LocalMode.isLocal() && FakeProcessor.markLink(orderRef);
     }
 
     /**
