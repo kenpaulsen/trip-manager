@@ -31,6 +31,7 @@ import org.paulsens.trip.model.RegistrationDraft;
 import org.paulsens.trip.model.RegistrationOption;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripKind;
+import org.paulsens.trip.pay.FakeProcessor;
 import org.paulsens.trip.pay.MoneyMath;
 import org.paulsens.trip.pay.PaymentMailer;
 import org.paulsens.trip.pay.PaymentProcessor;
@@ -74,6 +75,11 @@ public class PayMethodsTest {
     @Test
     public void theFakeLinkSwitchMarksOnlyAKnownOrder() {
         assertFalse(new PayMethods().fakeMarkLink("FAKE-unknown"));
+        final FakeProcessor fake = new FakeProcessor(true);
+        final String order = fake.createOrder(Payment.builder().payerId(Person.Id.newInstance())
+                .totalChargedCents(2000L).build(), "desc", "http://r", "http://c").orderRef();
+        assertTrue(new PayMethods().fakeMarkLink(order));
+        assertEquals(fake.capture(order).paidBy(), Payment.PaidBy.ofType("link"), "its capture names Link");
     }
 
     // ------------------------------------------------------------------ the rows
@@ -493,8 +499,9 @@ public class PayMethodsTest {
     }
 
     /**
-     * A covered bank debit's capture: recorded whole, at once (no fee to wait for, since nothing it credits depends
-     * on the fee), and a Link charge funded by a costlier card shorts nothing either: the organization covers it.
+     * A trip that covers the bank fee (the owner, 2026-12-14): a bank debit is credited whole whatever its fee, and
+     * only a real bank debit gets that cover (the review of 2026-12-14): Link paying the bank-priced total keeps its
+     * own fee, credited short by what it cost over the bank quote.
      */
     @Test
     public void onlyARealBankDebitGetsTheCoveredBankFee() throws IOException {

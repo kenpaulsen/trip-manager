@@ -98,6 +98,24 @@ public class PaymentResultsTest {
                 + "$100.00: the payment method used cost $3.00 more"), shortCredit.getBody());
     }
 
+    /**
+     * A bank total the trip covers the fee of, paid some other way: the payer was quoted no fee, so the body says
+     * the cover is the bank's only, never a fee "we estimated".
+     */
+    @Test
+    public void aCoveredBankTotalPaidAnotherWaySaysTheCoverIsTheBanks() {
+        final Payment payment = payment();
+        payment.setAllocations(List.of(new Payment.Allocation(payment.getPayerId(), 2_000L)));
+        payment.setFeesPaidBy(FeesPaidBy.PAYER);
+        payment.setBankFeeCovered(Boolean.TRUE);
+        payment.setPricedForMethod("us_bank_account");
+        payment.setCreditFeeCents(17L);
+        payment.setFeeShortfallCents(72L);
+        assertEquals(describe(Completion.of("recorded", null), payment, true).getBody(),
+                Text.get("feedback.paymentResult.received.shortCoveredBody", "Center for Peace West", "$19.28",
+                        "$0.72", "$20.00"));
+    }
+
     @Test
     public void theBareStatusesMapToKinds() {
         assertEquals(PaymentResults.kindOf("recorded"), PaymentResults.RECEIVED);

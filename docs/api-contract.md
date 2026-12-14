@@ -818,9 +818,10 @@ method the total is priced for (`us_bank_account`, or since 2026-12-12 a pay-lat
 `afterpay_clearpay`, `zip`), null for the card estimate (a refused re-price answers `changed` false and the old
 `pricedFor`); `creditFeeCents` is the fee the PAYER pays on top (since 2026-12-14): 0 when the organization covers it,
 which includes a bank debit on a trip whose Payment Settings have the organization cover the bank account fee
-(`bankFeeCovered`), so the total is then the amount alone. A method that pays another method's price, or one the
-processor does not allow, is held at capture and `complete` answers `mismatch` (a card at the bank or the Klarna
-price; Klarna at the card price when the payer pays the fee), so the page keeps Pay off while the pick disagrees with
+(`bankFeeCovered`), so the total is then the amount alone. Only a method outside the list the payment started with, or a
+gross mismatch, is held at capture (`complete` answers `mismatch`); any other method is recorded, the credit short by
+its fee over the quote (docs/payments.md, "A fee higher than quoted is the payer's"), which on a `bankFeeCovered` trip
+includes any method but a bank debit paying a bank-priced total. So the page keeps Pay off while the pick disagrees with
 `pricedFor` (`methodLocked` was dropped 2026-12-09; no app read it); 404 for a payment the caller may not act on (its
 payer, a site admin, and for a checkout the trip's
 registration admins). `POST /api/webhooks/stripe/{configId}` is Stripe's, not a client's: no session, authenticated by

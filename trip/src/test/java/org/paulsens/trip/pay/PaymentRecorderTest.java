@@ -127,6 +127,24 @@ public class PaymentRecorderTest {
                 + "fee, $3.00 more than quoted) to CFPW");
     }
 
+    /**
+     * A bank total the trip covers the fee of, paid some other way (CaptureMethods): the row takes the shortfall off
+     * the amount entered and says the cover was the bank account's, never "covered the fee".
+     */
+    @Test
+    public void aCoveredBankTotalPaidAnotherWaySaysSoOnTheRow() {
+        final Person.Id payer = person("Covered");
+        final Payment payment = payment(payer, List.of(new Payment.Allocation(payer, 2000L)),
+                0L, FeesPaidBy.PAYER, 17L, 0L, 2000L);
+        payment.setBankFeeCovered(Boolean.TRUE);
+        payment.setPricedForMethod("us_bank_account");
+        payment.setFeeShortfallCents(72L);
+        final List<PaymentRecorder.Line> lines = recorder().computeLines(payment, "CFPW", "Stripe");
+        assertEquals(lines.get(0).amountCents(), 1928L);
+        assertEquals(lines.get(0).description(), "Stripe (id #123447384) Payment of $20.00 (minus $0.72 Stripe fee: "
+                + "not paid from the bank account whose fee CFPW covers) to CFPW");
+    }
+
     /** Equal credits stay ONE shared row with the same id, its amount carrying the whole shortfall. */
     @Test
     public void aShortfallKeepsEqualCreditsOneSharedRow() {

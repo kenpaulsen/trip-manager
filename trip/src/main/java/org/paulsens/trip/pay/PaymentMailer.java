@@ -301,6 +301,10 @@ public class PaymentMailer {
     private static String feeNote(final Payment payment, final String orgName, final String processorName,
             final Locale locale) {
         final long shortfall = payment.getCreditTotalCents() - payment.getCreditedCents();
+        if (payment.isCoveredBankPaidOtherwise() && shortfall > 0) {
+            return Text.forLocale(locale, "mail.payment.feeNotCovered", orgName, processorName,
+                    MoneyMath.formatCents(shortfall));
+        }
         if (payment.isPayerPaysFee() && shortfall > 0) {
             // The fee the processor actually took on the trip portion: the quote plus what it took beyond it.
             return Text.forLocale(locale, "mail.payment.feeHigher",

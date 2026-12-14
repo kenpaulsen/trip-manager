@@ -293,6 +293,15 @@ public class PaymentMailerTest {
         assertEquals(values.get("feeNote"), "The Stripe fee on the trip portion was $78.00, $3.00 more than the "
                 + "$75.00 estimated in your total, so $3.00 less was credited.");
 
+        // A bank total the trip covers the fee of, paid some other way: no fee was quoted, so no "estimated" one.
+        final Payment covered = payment(joe);
+        covered.setBankFeeCovered(Boolean.TRUE);
+        covered.setPricedForMethod("us_bank_account");
+        covered.setFeeShortfallCents(72L);
+        assertEquals(mailer.values(covered, trip(), TripPaymentConfig.builder().build(), joe, "CFPW", "Stripe")
+                .get("feeNote"), "CFPW covers only the fee of a payment from a bank account: this payment was made "
+                + "another way, and its Stripe fee was $0.72 more, so $0.72 less was credited.");
+
         // A registration paid in full as entered still owes what the shortfall took.
         payment.setCheckout(new org.paulsens.trip.model.PendingParty("party", joe.getId(), List.of(
                 row(joe, org.paulsens.trip.model.Registration.Status.CONFIRMED, null, 10000L, null),

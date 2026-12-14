@@ -306,6 +306,16 @@ public final class Payment implements Serializable {
     }
 
     /**
+     * A bank debit's total the trip covers the fee of, paid some other way and so credited short
+     * ({@code CaptureMethods.payerPaysFeeOf}): the ledger row, the receipt and the result say so in their own words,
+     * since the payer was quoted no fee at all.
+     */
+    @JsonIgnore
+    public boolean isCoveredBankPaidOtherwise() {
+        return !isPayerPaysFee() && feeShortfallCents != null && feeShortfallCents > 0;
+    }
+
+    /**
      * Whether the payer covers the fee of a total priced for {@code pricedFor} (a {@link #pricedForMethod} value):
      * when fees are the payer's, except a bank debit's on a payment whose trip covers that one.
      */

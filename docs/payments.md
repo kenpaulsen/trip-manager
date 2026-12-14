@@ -673,22 +673,22 @@ Express Checkout Element (Link available, no wallet, unless a webtest sets `wind
 
 ## The organization covers the bank fee (2026-12-14; the owner's request)
 
-A trip whose payer covers fees may still make a bank debit free to the payer: `TripPaymentConfig.bankFeeCovered`
-(the trip's Payment Settings, "Bank account fee: Organization covers it"; it overlays like every other setting and
-means something only when `feesPaidBy` is `PAYER`: `isBankFeeWaived()`). It is fixed on each payment as it starts
+A trip whose payer covers fees may still make a bank debit free to the payer: `TripPaymentConfig.bankFeeCovered` (the
+trip's Payment Settings, "Bank account fee: Organization covers it"; it overlays like every other setting and means
+something only when `feesPaidBy` is `PAYER`: `isBankFeeWaived()`). It is fixed on each payment as it starts
 (`Payment.bankFeeCovered`, set by `PaymentCommands.newPayment`), like `feesPaidBy`, so a later settings change never
-re-prices a payment in flight. Who covers a fee is then per method: `Payment.isPayerPaysFeeFor(pricedFor)` is false
-for a total priced for `us_bank_account` on such a payment, and `isPayerPaysFee()` reads the payment's own
+re-prices a payment in flight. Who covers a fee is then per method: `Payment.isPayerPaysFeeFor(pricedFor)` is false for
+a total priced for `us_bank_account` on such a payment, and `isPayerPaysFee()` reads the payment's own
 `pricedForMethod`. Everything downstream already asks `isPayerPaysFee()`, so a bank debit on such a trip takes the
-organization-pays paths: no fee on step 1's bank row ("No fee"), no fee in the total, the organization's Stripe fee
-on the ledger, and no shortfall at capture. At capture the cover follows what PAID (`CaptureMethods.payerPaysFeeOf`,
-the review of 2026-12-14): only a real bank debit gets it, so a card, Link or pay-later method paying a bank-priced
-total (an app whose intent was not narrowed) keeps its own fee and is credited short by what it cost over the bank
-quote. The web pick and the apps' `/method` (`selectMethod`) both price by
-`isPayerPaysFeeFor`, so an app payer switching from the bank back to a card gets the card's fee back. Trips paid
-together (`paidTogether`) must agree on it as on `feesPaidBy`. Before this there was no way to do it: a second
-processor config with a 0% bank override would have shown $0, but the payer's credit then came up short by Stripe's
-actual bank fee.
+organization-pays paths: no fee on step 1's bank row ("No fee"), no fee in the total, the organization's Stripe fee on
+the ledger, and no shortfall at capture. At capture the cover follows what PAID (`CaptureMethods.payerPaysFeeOf`, the
+review of 2026-12-14): only a real bank debit gets it, so a card, Link or pay-later method paying a bank-priced total
+(an app whose intent was not narrowed) keeps its own fee and is credited short by what it cost over the bank quote; the
+ledger row, the receipt and the result say so in words of their own (`Payment.isCoveredBankPaidOtherwise`), since that
+payer was quoted no fee. The web pick and the apps' `/method` (`selectMethod`) both price by `isPayerPaysFeeFor`, so an
+app payer switching from the bank back to a card gets the card's fee back. Trips paid together (`paidTogether`) must
+agree on it as on `feesPaidBy`. Before this there was no way to do it: a second processor config with a 0% bank override
+would have shown $0, but the payer's credit then came up short by Stripe's actual bank fee.
 
 ## A fee higher than quoted is the payer's (2026-12-13; the owner's decision)
 

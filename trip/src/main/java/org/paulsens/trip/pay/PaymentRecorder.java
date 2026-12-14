@@ -407,6 +407,10 @@ public class PaymentRecorder {
                         .append(" more than quoted");
             }
             description.append(')');
+        } else if (payment.isCoveredBankPaidOtherwise() && part.shortCents() > 0) {
+            description.append(MoneyMath.formatCents(creditTotal)).append(" (minus ")
+                    .append(MoneyMath.formatCents(part.shortCents())).append(' ').append(processorName)
+                    .append(" fee: not paid from the bank account whose fee ").append(orgName).append(" covers)");
         } else {
             description.append(MoneyMath.formatCents(creditTotal));
             if (fee > 0) {

@@ -218,6 +218,10 @@ public final class PaymentResults {
         if (shortfall <= 0L) {
             return text("received.body", facts.orgName());
         }
+        if (payment.isCoveredBankPaidOtherwise()) {
+            return text("received.shortCoveredBody", facts.orgName(), MoneyMath.formatCents(payment.getCreditedCents()),
+                    MoneyMath.formatCents(shortfall), MoneyMath.formatCents(payment.getCreditTotalCents()));
+        }
         return text("received.shortBody", facts.orgName(), MoneyMath.formatCents(payment.getCreditedCents()),
                 MoneyMath.formatCents(shortfall), MoneyMath.formatCents(payment.getCreditFeeCents()),
                 MoneyMath.formatCents(payment.getCreditTotalCents()));
