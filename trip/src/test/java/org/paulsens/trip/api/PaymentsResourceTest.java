@@ -68,7 +68,10 @@ public class PaymentsResourceTest extends ResourceTestSupport {
         assertError(resource.method("x", null, new PaymentsResource.MethodRequest("card")), 403, ApiErrors.CSRF);
     }
 
-    /** The page's method pick: a bank debit re-prices a payer-pays total; a stranger's payment is 404. */
+    /**
+     * The page's method pick: a bank debit re-prices a payer-pays total; a method not priced yet is refused; a
+     * stranger's payment is 404.
+     */
     @Test
     public void pickingAMethodRePricesTheInlinePayment() {
         final Person payer = savedPerson();
@@ -100,7 +103,7 @@ public class PaymentsResourceTest extends ResourceTestSupport {
                 new PaymentsResource.MethodRequest("klarna")).getEntity();
         Assert.assertEquals(klarna.get("totalCents"), 2160L, "Klarna's own rate, 5.99% + $0.30");
         Assert.assertEquals(klarna.get("pricedFor"), "klarna", "the apps keep any other method off this total");
-        assertError(resource.method(paymentId, CSRF_OK, new PaymentsResource.MethodRequest("affirm")), 409,
+        assertError(resource.method(paymentId, CSRF_OK, new PaymentsResource.MethodRequest("cashapp")), 409,
                 ApiErrors.PAYMENT_METHOD_NOT_ALLOWED);
 
         assertError(resource.method("no-such-payment", CSRF_OK, new PaymentsResource.MethodRequest("card")), 404,
@@ -271,10 +274,11 @@ public class PaymentsResourceTest extends ResourceTestSupport {
         Assert.assertEquals(startBody.get("publishableKey"), "pk_fake");
         Assert.assertTrue(((String) startBody.get("clientSecret")).startsWith("FAKE-"));
         Assert.assertNotNull(startBody.get("paymentId"));
-        Assert.assertEquals(startBody.get("allowedMethods"),
-                List.of("card", "apple_pay", "google_pay", "link", "us_bank_account", "klarna"),
-                "the inline fake allows Klarna too; a card's wallets are named");
-        Assert.assertEquals(startBody.get("ownPricedMethods"), List.of("us_bank_account", "klarna"));
+        Assert.assertEquals(startBody.get("allowedMethods"), List.of("card", "apple_pay", "google_pay", "link",
+                "us_bank_account", "affirm", "klarna", "afterpay_clearpay", "zip"),
+                "every priced method (Stripe's dashboard decides what is shown); a card's wallets are named");
+        Assert.assertEquals(startBody.get("ownPricedMethods"), List.of("us_bank_account", "affirm", "klarna",
+                "afterpay_clearpay", "zip"));
 
         final Response completed = resource.complete((String) startBody.get("paymentId"), CSRF_OK,
                 new PaymentsResource.CompleteRequest(null));

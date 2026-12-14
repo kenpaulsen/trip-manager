@@ -2325,9 +2325,10 @@ public class OrgCommands {
     }
 
     /**
-     * The settings worth storing: a method of {@link PricedMethod}'s list (a name it does not know is dropped, so
-     * a hand-made request cannot store one), never the card (it is always on and costs the card estimate), only
-     * the on-or-off of a card-priced method, and nothing that only repeats the defaults.
+     * The settings worth storing: the price overrides of a method of {@link PricedMethod}'s list with a price of
+     * its own (a name it does not know is dropped, so a hand-made request cannot store one; a card-priced method
+     * costs the card estimate), and nothing that only repeats the defaults. No on-or-off is stored: the
+     * organization's Stripe dashboard decides which methods are offered.
      */
     private static Map<String, PaymentProcessorConfig.MethodSetting> knownMethods(
             final Map<String, PaymentProcessorConfig.MethodSetting> methods) {
@@ -2339,11 +2340,11 @@ public class OrgCommands {
     private static void keepKnown(final Map<String, PaymentProcessorConfig.MethodSetting> kept, final String type,
             final PaymentProcessorConfig.MethodSetting setting) {
         final PricedMethod method = PricedMethod.of(type);
-        if (method == null || !method.type().equals(type) || !method.optional() || setting == null) {
+        if (method == null || !method.type().equals(type) || !method.ownPrice() || setting == null) {
             return;
         }
-        final PaymentProcessorConfig.MethodSetting stored = method.ownPrice() ? setting
-                : new PaymentProcessorConfig.MethodSetting(setting.allowed(), null, null, null);
+        final PaymentProcessorConfig.MethodSetting stored = new PaymentProcessorConfig.MethodSetting(null,
+                setting.feeBps(), setting.feeFixedCents(), setting.feeCapCents());
         if (!stored.isEmpty()) {
             kept.put(type, stored);
         }

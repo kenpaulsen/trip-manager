@@ -109,7 +109,8 @@ localGuide, facilitators, flyerUrl, nonHostedTripUrl (a write that CHANGES eithe
 unless `nonHostedTripUrl` is an absolute http(s) URL and `flyerUrl` is one or a path on the site; an unchanged stored
 value is never judged), nonHostedRegNumber, regOptions[{id, shortDesc, longDesc, show, type, required?, choices?[{id,
 label, priceCents?, capacity?, attestationText?, days?, enabled?}]}] (see "Registration questions" below), people[ids],
-tripEvents[], paymentConfig{processorConfigId, feesPaidBy (ORGANIZATION|PAYER), donationEnabled, donationLabel,
+tripEvents[], paymentConfig{processorConfigId, feesPaidBy (ORGANIZATION|PAYER), bankFeeCovered (2026-12-14: true has
+the organization cover a bank debit's fee when the payer covers the others), donationEnabled, donationLabel,
 confirmationTemplateId, mailFrom, replyTo, bcc, extraTokens{}} (2026-11: the trip's OWN payment settings, the trip rung
 of the ladder in `docs/payments.md`; absent from lists; on `POST`/`PUT` an absent field is left alone and `""` clears it
 back to inherit; `processorConfigId` must name one of the trip's organization's configurations, else 400
@@ -815,8 +816,10 @@ method (the website's Payment Element calls it on its `change` event; since 2026
 Stripe's FlowController, see "In-app checkout" below) and answers the current total either way; `pricedFor` = the one
 method the total is priced for (`us_bank_account`, or since 2026-12-12 a pay-later method: `klarna`, `affirm`,
 `afterpay_clearpay`, `zip`), null for the card estimate (a refused re-price answers `changed` false and the old
-`pricedFor`). A method that pays another method's price, or one the processor does not allow, is held at capture and
-`complete` answers `mismatch` (a card at the bank or the Klarna price; Klarna at the card price when the payer pays the
+`pricedFor`); `creditFeeCents` is the fee the PAYER pays on top (since 2026-12-14): 0 when the organization covers it,
+which includes a bank debit on a trip whose Payment Settings have the organization cover the bank account fee
+(`bankFeeCovered`), so the total is then the amount alone. A method that pays another method's price, or one the
+processor does not allow, is held at capture and `complete` answers `mismatch` (a card at the bank or the Klarna price; Klarna at the card price when the payer pays the
 fee), so the page keeps Pay off while the pick disagrees with `pricedFor` (`methodLocked` was dropped 2026-12-09; no app
 read it); 404 for a payment the caller may not act on (its payer, a site admin, and for a checkout the trip's
 registration admins). `POST /api/webhooks/stripe/{configId}` is Stripe's, not a client's: no session, authenticated by

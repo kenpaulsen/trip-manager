@@ -1590,7 +1590,7 @@ public class PaymentCommandsTest {
     /** A config's Klarna override prices the pick, as its card override prices the quote. */
     @Test
     public void aConfigsKlarnaOverrideIsWhatAKlarnaPickCosts() throws IOException {
-        withInlineMethods(Map.of("klarna", new PaymentProcessorConfig.MethodSetting(true, 500, 50, null)),
+        withInlineMethods(Map.of("klarna", new PaymentProcessorConfig.MethodSetting(null, 500, 50, null)),
                 this::klarnaPricedAtTheOverride);
     }
 
@@ -1627,16 +1627,17 @@ public class PaymentCommandsTest {
     }
 
     /**
-     * The allow-list at the pick: a method the config does not allow (Affirm, off by default), one this build does
-     * not know is REFUSED and nothing moves; a card wallet is the card, as is no method named.
+     * The allow-list at the pick: a method the app does not price yet (Cash App Pay, Amazon Pay) or one this build
+     * does not know is REFUSED and nothing moves; a card wallet is the card, as is no method named; a pay-later
+     * method is priced, so it is taken (Stripe's dashboard alone decides whether the form offers it).
      */
     @Test
-    public void aMethodTheConfigDoesNotAllowIsRefusedAtThePick() throws IOException {
+    public void aMethodNotPricedIsRefusedAtThePick() throws IOException {
         final Person payer = savedPerson();
         final PaymentCommands commands = commandsFor(payer, false);
         final String paymentId = commands.startPayment(inlineTrip(), Map.of(payer.getId().getValue(), "20"), null,
                 false, "http://localhost/trip/payment.jsf").getPaymentId();
-        for (final String refused : new String[] {"affirm", "wechat_pay"}) {
+        for (final String refused : new String[] {"cashapp", "amazon_pay", "wechat_pay"}) {
             final PaymentCommands.Reprice answer = commands.selectMethod(paymentId, refused);
             assertFalse(answer.allowed(), refused + " is refused");
             assertFalse(answer.changed());
@@ -1647,6 +1648,9 @@ public class PaymentCommandsTest {
         assertNull(wallet.pricedForMethod());
         assertEquals(commands.selectMethod(paymentId, "link").totalCents(), 2124L, "Link is card-priced");
         assertTrue(commands.selectMethod(paymentId, " ").allowed(), "no method named is the card");
+        final PaymentCommands.Reprice affirm = commands.selectMethod(paymentId, "affirm");
+        assertTrue(affirm.allowed(), "no switch of ours: priced, so taken");
+        assertEquals(affirm.totalCents(), 2160L, "ceil(2030 / 0.94)");
 
         // The refusal comes before the absorbed-fees answer: an organization that pays the fee still refuses.
         final Payment orgPays = Payment.builder()
@@ -1656,65 +1660,43 @@ public class PaymentCommandsTest {
                 .feesPaidBy(FeesPaidBy.ORGANIZATION).creditFeeCents(119L).totalChargedCents(2000L)
                 .orderRef("pi_orgpick").createdAt(java.time.LocalDateTime.now()).build();
         DAO.getInstance().createPayment(orgPays);
-        assertFalse(commands.selectMethod(orgPays.getPaymentId(), "affirm").allowed(), "refused when the org pays");
+        assertFalse(commands.selectMethod(orgPays.getPaymentId(), "cashapp").allowed(), "refused when the org pays");
         assertTrue(commands.selectMethod(orgPays.getPaymentId(), "card").allowed());
     }
 
     /**
-     * A bank debit offered when the payment started is judged by what was offered then: the bank turned off while
-     * it settles (an admin, days later) does not hold it at capture. The payment keeps the list it started with.
-     */
-    @Test
-    public void aDebitOfferedBeforeTheBankWasTurnedOffIsRecorded() throws IOException {
-        final Person payer = savedPerson();
-        final PaymentProcessor processor = Mockito.mock(PaymentProcessor.class);
-        Mockito.when(processor.createOrder(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
-                ArgumentMatchers.any())).thenReturn(PaymentProcessor.CreatedOrder.inline("pi_off", "pk", "sec"));
-        Mockito.when(processor.capture("pi_off")).thenReturn(new PaymentProcessor.CaptureResult(
-                PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_off", 2124L, NO_EXTRA_FEE,
-                "us_bank_account"));
-        final PaymentCommands commands = commandsFor(payer, false, (cfg, sandbox) -> processor);
-        final String paymentId = commands.startPayment(inlineTrip(), Map.of(payer.getId().getValue(), "20"), null,
-                false, "http://localhost/trip/payment.jsf").getPaymentId();
-        assertTrue(DAO.getInstance().getPayment(paymentId).orElseThrow().getAllowedMethodTypes()
-                .contains("us_bank_account"), "the list the processor was told is kept on the payment");
-        withInlineMethods(Map.of("us_bank_account", new PaymentProcessorConfig.MethodSetting(false, null, null,
-                null)), () -> assertEquals(commands.completePayment(paymentId, null).getStatus(), "recorded",
-                        "offered when it started"));
-    }
-
-    /**
-     * The pick judges a method by the list the payment started with, as the capture does: the bank turned off after
-     * the start is still taken at the pick, and Affirm turned on after it is still refused.
+     * The pick judges a method by the list the payment started with, as the capture does (one without Affirm refuses
+     * it); an older payment that kept no list takes every priced method and refuses an unpriced one.
      */
     @Test
     public void thePickJudgesAMethodByTheListThePaymentStartedWith() throws IOException {
         final Waiting started = waiting("pi_picklist", "us_bank_account", null);
-        withInlineMethods(Map.of("us_bank_account", new PaymentProcessorConfig.MethodSetting(false, null, null, null),
-                "affirm", new PaymentProcessorConfig.MethodSetting(true, null, null, null)),
-                () -> picksAgainstTheStartList(started));
-    }
-
-    private static void picksAgainstTheStartList(final Waiting started) {
+        storeAllowed(started.paymentId(), List.of("card", "apple_pay", "google_pay", "link", "us_bank_account"));
         assertTrue(started.commands().selectMethod(started.paymentId(), "us_bank_account").allowed(),
                 "offered when it started");
         assertFalse(started.commands().selectMethod(started.paymentId(), "affirm").allowed(),
                 "not offered when it started");
+
+        final Waiting older = waiting("pi_picknone", "us_bank_account", null);
+        storeAllowed(older.paymentId(), null);
+        assertTrue(older.commands().selectMethod(older.paymentId(), "affirm").allowed(), "priced");
+        assertFalse(older.commands().selectMethod(older.paymentId(), "cashapp").allowed(), "not priced yet");
+    }
+
+    /** Stands in for a payment that started with {@code allowed} as its method list (null: an older one, none). */
+    private static void storeAllowed(final String paymentId, final List<String> allowed) throws IOException {
+        final Payment payment = DAO.getInstance().getPayment(paymentId).orElseThrow();
+        payment.setAllowedMethodTypes(allowed);
+        DAO.getInstance().transitionPayment(payment, Payment.Status.CREATED);
     }
 
     /**
-     * Affirm turned on: priced at Stripe's Standard rate (6% + $0.30) and paying its own total in full; paying the
-     * card estimate instead, its higher fee comes off the credit (the owner, 2026-12-13), and paying Klarna's total
-     * at a fee a cent of rounding away from Klarna's credits the whole amount.
+     * Affirm, priced at Stripe's Standard rate (6% + $0.30), pays its own total in full; paying the card estimate
+     * instead, its higher fee comes off the credit (the owner, 2026-12-13), and paying Klarna's total at a fee a cent
+     * of rounding away from Klarna's credits the whole amount.
      */
     @Test
-    public void aPayLaterMethodTurnedOnIsPricedAndAnyOtherTotalItPaysCreditsLess() throws IOException {
-        withInlineMethods(Map.of("affirm", new PaymentProcessorConfig.MethodSetting(true, null, null, null),
-                "klarna", new PaymentProcessorConfig.MethodSetting(true, null, null, null)),
-                this::affirmCreditsByItsFee);
-    }
-
-    private void affirmCreditsByItsFee() {
+    public void aPayLaterMethodIsPricedAndAnyOtherTotalItPaysCreditsLess() {
         final Person payer = savedPerson();
         final Captured affirm = capture(payer, "pi_a1", "affirm", 2160L, "affirm");
         assertEquals(affirm.outcome().getStatus(), "recorded", "ceil(2030 / 0.94) = 2160");
@@ -1730,28 +1712,27 @@ public class PaymentCommandsTest {
     }
 
     /**
-     * The allow-list at capture: a method the config does not allow, or one this build does not know, is HELD
-     * whatever the total, in words that say the organization does not take it; when the organization absorbs fees
-     * too.
+     * The allow-list at capture: a method not priced yet, unknown, or missing from the payment's own list is HELD
+     * whatever the total, in words that say the organization does not take it; when it absorbs fees too.
      */
     @Test
-    public void aMethodTheConfigDoesNotAllowIsHeldAtCapture() throws IOException {
+    public void aMethodNotAllowedIsHeldAtCapture() throws IOException {
         final Person payer = savedPerson();
-        final Captured affirm = capture(payer, "pi_n1", null, 2124L, "affirm");
-        assertEquals(affirm.outcome().getStatus(), "mismatch");
-        assertEquals(affirm.outcome().getMessage(), Text.get("feedback.paymentCommands.heldMethodNotAllowed"));
-        assertEquals(DAO.getInstance().getPayment(affirm.paymentId()).orElseThrow().getHeldReason(),
-                "paid with affirm, which this processor's payment methods do not allow: $21.24 collected");
+        final Captured cashApp = capture(payer, "pi_n1", null, 2124L, "cashapp");
+        assertEquals(cashApp.outcome().getStatus(), "mismatch");
+        assertEquals(cashApp.outcome().getMessage(), Text.get("feedback.paymentCommands.heldMethodNotAllowed"));
+        assertEquals(DAO.getInstance().getPayment(cashApp.paymentId()).orElseThrow().getHeldReason(),
+                "paid with cashapp, which this processor's payment methods do not allow: $21.24 collected");
         assertEquals(capture(payer, "pi_n2", null, 2124L, "wechat_pay").outcome().getMessage(),
                 Text.get("feedback.paymentCommands.heldMethodNotAllowed"), "a method this build does not know");
-        withInlineMethods(Map.of("us_bank_account", new PaymentProcessorConfig.MethodSetting(false, null, null,
-                null)), () -> assertEquals(capture(payer, "pi_n3", null, 2124L, "us_bank_account").outcome()
-                        .getMessage(), Text.get("feedback.paymentCommands.heldMethodNotAllowed"),
-                        "the bank debit turned off"));
+        final Waiting cardOnly = waiting("pi_n3", "us_bank_account", null);
+        storeAllowed(cardOnly.paymentId(), PricedMethod.CARD.pickedNames());
+        assertEquals(cardOnly.complete().getMessage(), Text.get("feedback.paymentCommands.heldMethodNotAllowed"),
+                "a bank debit on a payment narrowed to the card");
 
         final PaymentProcessor processor = Mockito.mock(PaymentProcessor.class);
         Mockito.when(processor.capture("pi_orgoff")).thenReturn(new PaymentProcessor.CaptureResult(
-                PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_orgoff", 2000L, OptionalLong.empty(), "affirm"));
+                PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_orgoff", 2000L, OptionalLong.empty(), "cashapp"));
         final Payment orgPays = Payment.builder()
                 .tripId(FakeData.FAKE2_TRIP_ID).orgId(FakeData.CFPW_ORG_ID).payerId(payer.getId())
                 .processorConfigId(FakeData.CFPW_INLINE_PROCESSOR_ID).processorType(ProcessorType.FAKE)
@@ -2765,6 +2746,25 @@ public class PaymentCommandsTest {
     }
 
     // ------------------------------------------------------------------ per-trip amounts (2026-12)
+
+    /** One charge is under one fee rule: a trip that covers the bank fee is paid apart from one that does not. */
+    @Test
+    public void aTripCoveringTheBankFeeIsPaidApart() throws IOException {
+        final Person payer = savedPerson();
+        final String[] ids = {cfpwTrip("Fee rule same"), cfpwTrip("Fee rule waived"), cfpwTrip("Fee rule page")};
+        for (int at = 0; at < ids.length; at++) {
+            final Trip trip = DAO.getInstance().getTrip(ids[at], Cached.NO).orElseThrow();
+            trip.getPaymentConfig().setProcessorConfigId(FakeData.CFPW_INLINE_PROCESSOR_ID);
+            trip.getPaymentConfig().setFeesPaidBy(FeesPaidBy.PAYER);
+            trip.getPaymentConfig().setBankFeeCovered(at == 1 ? Boolean.TRUE : null);
+            assertTrue(DAO.getInstance().saveTrip(trip));
+            owe(payer, ids[at], -50f);
+        }
+        final PaymentCommands.PayForm form = commandsFor(payer, false).payForm(DAO.getInstance()
+                .getTrip(ids[2], Cached.NO).orElseThrow(), List.of(payer.getId().getValue()));
+        assertEquals(form.lines().stream().map(line -> line.trip().tripId()).toList(), List.of(ids[2], ids[0]));
+        assertTrue(form.othersApart(), "the waived trip is due but paid on its own page");
+    }
 
     /**
      * The owner's rule: the page asks one amount per trip with a balance due, and one charge records each amount on

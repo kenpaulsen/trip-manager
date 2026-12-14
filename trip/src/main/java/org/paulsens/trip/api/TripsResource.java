@@ -1035,6 +1035,9 @@ public class TripsResource extends BaseResource {
         if (config.feesPaidBy() != null) {
             target.setFeesPaidBy(config.feesPaidBy().isBlank() ? null : FeesPaidBy.valueOf(config.feesPaidBy().trim()));
         }
+        if (config.bankFeeCovered() != null) {
+            target.setBankFeeCovered(config.bankFeeCovered());
+        }
         if (config.donationEnabled() != null) {
             target.setDonationEnabled(config.donationEnabled());
         }

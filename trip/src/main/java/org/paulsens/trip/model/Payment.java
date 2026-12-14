@@ -48,6 +48,8 @@ import org.paulsens.trip.util.Util;
 public final class Payment implements Serializable {
     @Serial
     private static final long serialVersionUID = 1L; // Pinned: SerializationCompatibilityTest says when to bump.
+    /** A bank debit's method type, as {@code PricedMethod.BANK} names it (the model does not reach into pay/). */
+    private static final String BANK_DEBIT = "us_bank_account";
 
     private String paymentId;
     private String tripId;
@@ -105,6 +107,12 @@ public final class Payment implements Serializable {
      * Set through the setter, like {@link #checkout}.
      */
     private String pricedForMethod;
+    /**
+     * TRUE when the trip had the organization cover a bank debit's fee (TripPaymentConfig.bankFeeCovered) as the
+     * payment started: a total priced for a bank debit is then the organization's to cover, whoever covers the
+     * others ({@link #isPayerPaysFeeFor}). Fixed at the start, like {@link #feesPaidBy}. Set through the setter.
+     */
+    private Boolean bankFeeCovered;
     /**
      * The method types the processor was told to offer when the payment started, as
      * {@code PricedMethod.allowedTypes} gives them; null for a payment from before 2026-12 or a processor that does
@@ -294,7 +302,15 @@ public final class Payment implements Serializable {
 
     @JsonIgnore
     public boolean isPayerPaysFee() {
-        return feesPaidBy == FeesPaidBy.PAYER;
+        return isPayerPaysFeeFor(pricedForMethod);
+    }
+
+    /**
+     * Whether the payer covers the fee of a total priced for {@code pricedFor} (a {@link #pricedForMethod} value):
+     * when fees are the payer's, except a bank debit's on a payment whose trip covers that one.
+     */
+    public boolean isPayerPaysFeeFor(final String pricedFor) {
+        return feesPaidBy == FeesPaidBy.PAYER && !(Boolean.TRUE.equals(bankFeeCovered) && BANK_DEBIT.equals(pricedFor));
     }
 
     /**

@@ -50,8 +50,6 @@ import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedExce
 @Named("procSetup")
 @ApplicationScoped
 public class ProcessorSetupCommands {
-    /** The view keys of one payment method's editing values, each followed by the method's type. */
-    static final String METHOD_ON = "procMethodOn_";
     static final String METHOD_BPS = "procMethodBps_";
     static final String METHOD_FIXED = "procMethodFixed_";
     static final String METHOD_CAP = "procMethodCap_";
@@ -360,25 +358,25 @@ public class ProcessorSetupCommands {
     }
 
     /**
-     * One row of the processor page's Payment methods: the method's type (its view keys' suffix), its name, whether
-     * it has a price of its own, and that price's defaults as the fields' placeholders (no cap: blank).
+     * One row of the processor page's method prices: the method's type (its view keys' suffix), its name, and its
+     * price's defaults as the fields' placeholders (no cap: blank). Which methods a payer is offered is the
+     * organization's Stripe dashboard alone (docs/payments.md, "Step 1 lists Stripe's methods"), so a row has no
+     * on-or-off switch: only a method with a price of its own has a row, for its fee overrides.
      */
-    public record MethodRow(String type, String name, boolean ownPrice, String bpsHint, String fixedHint,
-            String capHint) {
+    public record MethodRow(String type, String name, String bpsHint, String fixedHint, String capHint) {
     }
 
-    /** The rows of the processor page's Payment methods, in the list's order; the card is not one (always on). */
+    /** The rows of the processor page's method prices, in the list's order: every method with a price of its own. */
     public List<MethodRow> getMethodRows() {
-        return Arrays.stream(PricedMethod.values()).filter(PricedMethod::optional).map(ProcessorSetupCommands::rowOf)
+        return Arrays.stream(PricedMethod.values()).filter(PricedMethod::ownPrice).map(ProcessorSetupCommands::rowOf)
                 .toList();
     }
 
     private static MethodRow rowOf(final PricedMethod method) {
         final String name = PaymentMethods.methodName(method.type(), RequestContext.currentLocale());
         final PricedMethod.MethodFee fee = method.defaultFee();
-        return new MethodRow(method.type(), name == null ? method.type() : name, method.ownPrice(),
-                fee == null ? "" : String.valueOf(fee.bps()), fee == null ? "" : String.valueOf(fee.fixedCents()),
-                fee == null || fee.capCents() == 0 ? "" : String.valueOf(fee.capCents()));
+        return new MethodRow(method.type(), name == null ? method.type() : name, String.valueOf(fee.bps()),
+                String.valueOf(fee.fixedCents()), fee.capCents() == 0 ? "" : String.valueOf(fee.capCents()));
     }
 
     /** Whether a config of this type (the page's type name) takes the method list: the page shows it only then. */
@@ -400,7 +398,7 @@ public class ProcessorSetupCommands {
         values.put("procFeeBps", none ? null : config.getFeeBps());
         values.put("procFeeFixed", none ? null : config.getFeeFixedCents());
         for (final PricedMethod method : PricedMethod.values()) {
-            if (method.optional()) {
+            if (method.ownPrice()) {
                 putMethod(values, method, config);
             }
         }
@@ -408,32 +406,27 @@ public class ProcessorSetupCommands {
     }
 
     /**
-     * One method's editing values, scalars keyed by its type: on or off as the config has it (its default when the
-     * config says nothing), and its own price's STORED overrides only, so a blank field shows the default (the
-     * page's placeholder) and keeps following it.
+     * One method's editing values, scalars keyed by its type: its own price's STORED overrides only, so a blank
+     * field shows the default (the page's placeholder) and keeps following it.
      */
     private static void putMethod(final Map<String, Object> values, final PricedMethod method,
             final PaymentProcessorConfig config) {
         final PaymentProcessorConfig.MethodSetting setting = (config == null) ? null
                 : config.getMethods().get(method.type());
-        values.put(METHOD_ON + method.type(), method.allowedBy(config));
-        if (method.ownPrice()) {
-            values.put(METHOD_BPS + method.type(), setting == null ? null : setting.feeBps());
-            values.put(METHOD_FIXED + method.type(), setting == null ? null : setting.feeFixedCents());
-            values.put(METHOD_CAP + method.type(), setting == null ? null : setting.feeCapCents());
-        }
+        values.put(METHOD_BPS + method.type(), setting == null ? null : setting.feeBps());
+        values.put(METHOD_FIXED + method.type(), setting == null ? null : setting.feeFixedCents());
+        values.put(METHOD_CAP + method.type(), setting == null ? null : setting.feeCapCents());
     }
 
     /**
-     * The payment methods as the page's Save sends them, read back from the view's scalars ({@link #viewValues}):
-     * on or off only where it differs from the method's default (so a default the list changes later still
-     * reaches the config), and each price part the admin typed (blank keeps the default). The card is not here:
-     * it is always on.
+     * The method prices as the page's Save sends them, read back from the view's scalars ({@link #viewValues}):
+     * each price part the admin typed (blank keeps the default). A card-priced method is not here: it costs the
+     * card estimate.
      */
     public static Map<String, PaymentProcessorConfig.MethodSetting> methodsFrom(final Map<String, Object> view) {
         final Map<String, PaymentProcessorConfig.MethodSetting> methods = new LinkedHashMap<>();
         for (final PricedMethod method : PricedMethod.values()) {
-            if (method.optional()) {
+            if (method.ownPrice()) {
                 methods.put(method.type(), settingFrom(view, method));
             }
         }
@@ -447,11 +440,8 @@ public class ProcessorSetupCommands {
 
     private static PaymentProcessorConfig.MethodSetting settingFrom(final Map<String, Object> view,
             final PricedMethod method) {
-        final Object on = view.get(METHOD_ON + method.type());
-        final boolean allowed = (on == null) ? method.allowedByDefault() : Boolean.parseBoolean(on.toString());
-        return new PaymentProcessorConfig.MethodSetting(allowed == method.allowedByDefault() ? null : allowed,
-                cents(view.get(METHOD_BPS + method.type())), cents(view.get(METHOD_FIXED + method.type())),
-                cents(view.get(METHOD_CAP + method.type())));
+        return new PaymentProcessorConfig.MethodSetting(null, cents(view.get(METHOD_BPS + method.type())),
+                cents(view.get(METHOD_FIXED + method.type())), cents(view.get(METHOD_CAP + method.type())));
     }
 
     /** A typed whole number, or null for a blank or unreadable field (the default then stands). */

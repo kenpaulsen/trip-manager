@@ -358,6 +358,12 @@ public class PayPalProcessorTest {
         assertEquals(bare.cancel("REF"), PaymentProcessor.OrderState.OPEN);
         assertTrue(bare.refundedCents("REF").isEmpty());
         assertEquals(bare.reprice("REF", 100L), PaymentProcessor.Repriced.UNSUPPORTED);
+        assertEquals(bare.narrow("REF", 100L, List.of("card")), PaymentProcessor.Repriced.UNSUPPORTED,
+                "a processor with no step 1 cannot narrow its order");
+        assertNull(PaymentProcessor.CreatedOrder.inline("REF", "pk", "secret", null).inline().scriptUrl(),
+                "null: the page's local fake");
+        assertNull(PaymentProcessor.CreatedOrder.inline("REF", "pk", "secret").inline().offeredTypes(),
+                "an order whose processor did not say what it offers");
         assertEquals(bare.type().getLabel(), "Zeffy");
         assertFalse(bare.createOrder(payment(), "d", "http://r", "http://c").isInline());
         assertTrue(PaymentProcessor.CreatedOrder.inline("REF", "pk", "secret").isInline());

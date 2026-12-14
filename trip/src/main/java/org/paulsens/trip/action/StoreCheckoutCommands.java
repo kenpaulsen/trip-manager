@@ -42,7 +42,6 @@ import org.paulsens.trip.model.store.StoreProduct;
 import org.paulsens.trip.model.store.StoreSettings;
 import org.paulsens.trip.model.store.StoreVariant;
 import org.paulsens.trip.pay.MoneyMath;
-import org.paulsens.trip.pay.PricedMethod;
 import org.paulsens.trip.store.CartLine;
 import org.paulsens.trip.store.Quote;
 import org.paulsens.trip.store.QuoteLine;
@@ -179,24 +178,13 @@ public class StoreCheckoutCommands {
      */
     public PaymentCommands.Start begin(final String orgId, final String pickupId, final long expectedTotalCents,
             final boolean accepted, final boolean sandbox, final String pageUrl) {
-        return begin(orgId, pickupId, expectedTotalCents, accepted, sandbox, pageUrl, null);
-    }
-
-    /** {@link #begin} for the method the buyer chose in step 1 ({@link PayMethods}; null: every allowed method). */
-    PaymentCommands.Start begin(final String orgId, final String pickupId, final long expectedTotalCents,
-            final boolean accepted, final boolean sandbox, final String pageUrl, final PricedMethod method) {
         final HttpServletRequest request = pageRequest();
         final OrderAcceptance acceptance = !accepted ? null : acceptanceFor(orgId,
                 request == null ? null : request.getRemoteAddr(),
                 request == null ? null : request.getHeader("User-Agent"));
         final StartOutcome outcome = startOutcome(orgId, StoreCartCookies.lines(orgId), pickupId,
-                expectedTotalCents, acceptance, sandbox, pageUrl, method);
+                expectedTotalCents, acceptance, sandbox, pageUrl);
         return refusedSaid(outcome);
-    }
-
-    /** Whether step 1 ("How you pay", {@link PayMethods}) comes before this store's payment: its processor's form. */
-    boolean picksInForm(final String orgId) {
-        return PayMethods.picksInForm(access.processorConfig(orgId));
     }
 
     /**
@@ -254,8 +242,7 @@ public class StoreCheckoutCommands {
     public PaymentCommands.Start start(final String orgId, final List<CartLine> lines, final String pickupId,
             final long expectedTotalCents, final OrderAcceptance acceptance, final boolean sandbox,
             final String pageUrl) {
-        return refusedSaid(startOutcome(orgId, lines, pickupId, expectedTotalCents, acceptance, sandbox, pageUrl,
-                null));
+        return refusedSaid(startOutcome(orgId, lines, pickupId, expectedTotalCents, acceptance, sandbox, pageUrl));
     }
 
     /** The outcome's start, after saying why not when it was refused for a reason of its own. */
@@ -280,13 +267,6 @@ public class StoreCheckoutCommands {
     public StartOutcome startOutcome(final String orgId, final List<CartLine> lines, final String pickupId,
             final long expectedTotalCents, final OrderAcceptance acceptance, final boolean sandbox,
             final String pageUrl) {
-        return startOutcome(orgId, lines, pickupId, expectedTotalCents, acceptance, sandbox, pageUrl, null);
-    }
-
-    /** {@link #startOutcome} for a chosen method (the page's step 1); the REST door chooses none. */
-    StartOutcome startOutcome(final String orgId, final List<CartLine> lines, final String pickupId,
-            final long expectedTotalCents, final OrderAcceptance acceptance, final boolean sandbox,
-            final String pageUrl, final PricedMethod method) {
         final Person buyer = callerSource.get().person(Cached.NO);
         if (buyer == null) {
             return StartOutcome.refused(Refusal.NOT_SIGNED_IN, Text.get("feedback.storeCheckout.signInToPay"));
@@ -328,8 +308,7 @@ public class StoreCheckoutCommands {
         final PaymentCommands payments = paymentSource.get();
         final PaymentCommands.Start start = quote.totalCents() == 0L ? payments.recordFree(payment, buyer)
                 : payments.startPrepared(payment, fresh.config(), buyer, returnBase(pageUrl, payment),
-                        "Store order " + payment.getOrder().getOrderNumber() + " - " + fresh.org().getName(),
-                        method);
+                        "Store order " + payment.getOrder().getOrderNumber() + " - " + fresh.org().getName());
         if (start == null) {
             // No processor order, or no payment row at all: give the hold back. A failed order creation already
             // did through the pipeline's givenUp, and releasing twice changes nothing (the inventory contract).

@@ -1,6 +1,8 @@
 package org.paulsens.trip.pay;
 
 import java.time.LocalDate;
+import java.util.Collection;
+import java.util.List;
 import java.util.OptionalLong;
 import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.ProcessorType;
@@ -90,6 +92,17 @@ public interface PaymentProcessor {
         return Repriced.UNSUPPORTED;
     }
 
+    /**
+     * The web pages' pick on step 1 (docs/payments.md, "Step 1 lists Stripe's methods"; the owner, 2026-12-14):
+     * the order re-priced to {@code cents} AND narrowed to {@code keepTypes}, every other method the processor could
+     * offer excluded, so step 2's form shows only the method picked. A later pick narrows again from scratch (the
+     * exclusions are replaced, never added to), so going back to step 1 needs nothing undone. Same answers and
+     * throws as {@link #reprice}.
+     */
+    default Repriced narrow(final String orderRef, final long cents, final Collection<String> keepTypes) {
+        return Repriced.UNSUPPORTED;
+    }
+
     /** What a {@link #reprice} did. */
     enum Repriced {
         /** This kind of processor cannot re-price an order. */
@@ -124,6 +137,13 @@ public interface PaymentProcessor {
             return new CreatedOrder(orderRef, null, new Inline(publishableKey, clientSecret, scriptUrl));
         }
 
+        /** An inline order and the method types the processor says it offers for it ({@link Inline#offeredTypes}). */
+        public static CreatedOrder inline(final String orderRef, final String publishableKey,
+                final String clientSecret, final String scriptUrl, final List<String> offeredTypes) {
+            return new CreatedOrder(orderRef, null,
+                    new Inline(publishableKey, clientSecret, scriptUrl, offeredTypes));
+        }
+
         public boolean isInline() {
             return inline != null;
         }
@@ -132,10 +152,17 @@ public interface PaymentProcessor {
          * What an in-page / in-app payment UI needs: the account's publishable key, the intent's client
          * secret, and the browser script that mounts the form. Neither key is a secret in the API-key sense
          * (both are designed to reach the browser), but the client secret is still per-payment and must only
-         * go to the payer who started it.
+         * go to the payer who started it. {@code offeredTypes} is what the processor says it offers for the order
+         * (Stripe's computed {@code payment_method_types}: the methods on in the organization's dashboard that this
+         * amount and currency allow, less the ones excluded), null when it did not say.
          */
-        public record Inline(String publishableKey, String clientSecret, String scriptUrl) {
+        public record Inline(String publishableKey, String clientSecret, String scriptUrl, List<String> offeredTypes) {
             public static final String STRIPE_JS = "https://js.stripe.com/v3/";
+
+            /** An order whose processor did not say what it offers. */
+            public Inline(final String publishableKey, final String clientSecret, final String scriptUrl) {
+                this(publishableKey, clientSecret, scriptUrl, null);
+            }
         }
     }
 
@@ -246,31 +273,6 @@ public interface PaymentProcessor {
 
         public ProcessorException(final String message, final Throwable cause) {
             super(message, cause);
-        }
-    }
-
-    /**
-     * The payment was started for ONE method (the web pages' step 1) and the processor will not present that method
-     * for it: the organization turned it off at the processor, or the amount is outside the method's range (Affirm
-     * under $35). The order ({@link #orderRef}) was released; the page keeps the payer on step 1 with words of its
-     * own, naming the method ({@link #type}).
-     */
-    class MethodNotOffered extends ProcessorException {
-        private final String type;
-        private final String orderRef;
-
-        public MethodNotOffered(final String type, final String orderRef) {
-            super("The processor does not offer " + type + " for this payment.");
-            this.type = type;
-            this.orderRef = orderRef;
-        }
-
-        public String type() {
-            return type;
-        }
-
-        public String orderRef() {
-            return orderRef;
         }
     }
 }

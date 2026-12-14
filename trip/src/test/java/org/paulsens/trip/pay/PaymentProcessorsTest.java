@@ -76,14 +76,17 @@ public class PaymentProcessorsTest {
         assertTrue(live instanceof StripeProcessor);
         assertTrue(live == PaymentProcessors.forConfig(config, false), "memoized per config/version/sandbox");
         assertTrue(live != PaymentProcessors.forConfig(config, true), "the sandbox toggle builds on the test keys");
-        assertTrue(excluded(live).contains("affirm"), "built with the config's allow-list: pay-later off by default");
-        assertFalse(excluded(live).contains("us_bank_account"), "the bank debit on by default");
+        // Stripe's dashboard alone decides what is offered: only the methods not priced yet are excluded.
+        assertTrue(excluded(live).containsAll(List.of("amazon_pay", "cashapp")), "hidden until priced");
+        assertFalse(excluded(live).contains("affirm"), "priced, so the dashboard decides");
+        assertFalse(excluded(live).contains("us_bank_account"));
         final PaymentProcessorConfig noBank = config(ProcessorType.STRIPE);
         noBank.getPublicConfig().put("clientId", "pk_live_9");
         noBank.setMethods(new HashMap<>(Map.of("us_bank_account",
                 new PaymentProcessorConfig.MethodSetting(false, null, null, null))));
         assertTrue(ProcessorSecrets.getInstance().put(noBank.getId().getValue(), Map.of("clientSecret", "sk_live_9")));
-        assertTrue(excluded(PaymentProcessors.forConfig(noBank, false)).contains("us_bank_account"));
+        assertFalse(excluded(PaymentProcessors.forConfig(noBank, false)).contains("us_bank_account"),
+                "an older config's stored switch is not read");
 
         final PaymentProcessorConfig mixed = config(ProcessorType.STRIPE);
         mixed.getSandboxPublicConfig().put("clientId", "pk_test_2");

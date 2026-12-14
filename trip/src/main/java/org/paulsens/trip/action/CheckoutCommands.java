@@ -291,32 +291,6 @@ public class CheckoutCommands {
      */
     public Started start(final Trip trip, final RegistrationDraft draft, final List<Person> party,
             final Person.Id payerId, final boolean sandbox, final String pageUrl) {
-        return start(trip, draft, party, payerId, sandbox, pageUrl, null);
-    }
-
-    /**
-     * Whether the page should ask how the party pays ("How you pay", {@link PayMethods}) before anything starts;
-     * false when {@link #start} should run as it is instead (a processor that takes no picks in its own form, a
-     * party that owes nothing, or any refusal, which the start then growls). The documents ticked in the draft are
-     * agreed here, as the start does (consent stands either way).
-     */
-    boolean choosesFirst(final Trip trip, final RegistrationDraft draft, final List<Person> party,
-            final Person.Id payerId, final boolean sandbox) {
-        final PaymentCommands payments = paymentSource.get();
-        final PaymentProcessorConfig config = trip == null ? null : payments.processorConfigFor(trip);
-        if (!PayMethods.picksInForm(config) || payerOf(trip, payerId) == null
-                || (sandbox && !payments.isSandboxAllowed(trip))) {
-            return false;
-        }
-        applyWaiverAgreements(trip, draft);
-        final Prepared prepared = prepare(trip, draft, party, true);
-        return prepared.problems().isEmpty() && !prepared.rows().isEmpty() && prepared.totalCents() > 0
-                && prepared.persons().stream().allMatch(person -> person.problems().isEmpty());
-    }
-
-    /** {@link #start} for the method the payer chose in step 1 ({@link PayMethods}; null: every allowed method). */
-    Started start(final Trip trip, final RegistrationDraft draft, final List<Person> party,
-            final Person.Id payerId, final boolean sandbox, final String pageUrl, final PricedMethod method) {
         final Person payer = payerOf(trip, payerId);
         if (payer == null) {
             return refuse(Text.get("feedback.checkoutCommands.cannotRegisterParty"));
@@ -345,7 +319,7 @@ public class CheckoutCommands {
                 sandbox);
         payment.setCheckout(prepared.party(payment.getPaymentId()));
         final PaymentCommands.Start start = payments.startPrepared(trip, payment, config, payer, pageUrl,
-                "Registration - " + trip.getTitle(), method);
+                "Registration - " + trip.getTitle());
         return start == null ? null : new Started(start, null);
     }
 

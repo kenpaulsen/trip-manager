@@ -803,11 +803,12 @@ public class TripsResourceTest extends ResourceTestSupport {
         Assert.assertTrue(org.paulsens.trip.dynamo.DAO.getInstance().savePaymentProcessorConfig(config));
 
         final TripDto body = paymentBody(new org.paulsens.trip.api.dto.TripPaymentConfigDto(
-                config.getId().getValue(), "PAYER", Boolean.TRUE, "Help a traveler", null, null, "reply@org.example",
-                null, Map.of("officePhone", "555-1212")));
+                config.getId().getValue(), "PAYER", Boolean.TRUE, Boolean.TRUE, "Help a traveler", null, null,
+                "reply@org.example", null, Map.of("officePhone", "555-1212")));
         assertOk(resource.update(TRIP_ID, CSRF_OK, body));
         Assert.assertEquals(existing.getPaymentConfig().getProcessorConfigId(), config.getId().getValue());
         Assert.assertEquals(existing.getPaymentConfig().getFeesPaidBy(), org.paulsens.trip.model.FeesPaidBy.PAYER);
+        Assert.assertEquals(existing.getPaymentConfig().getBankFeeCovered(), Boolean.TRUE);
         Assert.assertEquals(existing.getPaymentConfig().getDonationEnabled(), Boolean.TRUE);
         Assert.assertEquals(existing.getPaymentConfig().getReplyTo(), "reply@org.example");
         Assert.assertEquals(existing.getPaymentConfig().getExtraTokens().get("officePhone"), "555-1212");
@@ -815,24 +816,28 @@ public class TripsResourceTest extends ResourceTestSupport {
 
         // "" clears back to inherit; absent fields stay as they were.
         assertOk(resource.update(TRIP_ID, CSRF_OK, paymentBody(new org.paulsens.trip.api.dto.TripPaymentConfigDto(
-                "", "", null, null, null, null, null, null, null))));
+                "", "", null, null, null, null, null, null, null, null))));
         Assert.assertNull(existing.getPaymentConfig().getProcessorConfigId());
         Assert.assertNull(existing.getPaymentConfig().getFeesPaidBy());
         Assert.assertEquals(existing.getPaymentConfig().getDonationEnabled(), Boolean.TRUE, "left alone");
+        Assert.assertEquals(existing.getPaymentConfig().getBankFeeCovered(), Boolean.TRUE, "left alone too");
+        assertOk(resource.update(TRIP_ID, CSRF_OK, paymentBody(new org.paulsens.trip.api.dto.TripPaymentConfigDto(
+                null, null, Boolean.FALSE, null, null, null, null, null, null, null))));
+        Assert.assertEquals(existing.getPaymentConfig().getBankFeeCovered(), Boolean.FALSE);
 
         // Tenancy: another organization's processor (or a made-up id) is refused before anything changes.
         assertError(resource.update(TRIP_ID, CSRF_OK, paymentBody(new org.paulsens.trip.api.dto.TripPaymentConfigDto(
-                "someone-elses-config", null, null, null, null, null, null, null, null))), 400,
+                "someone-elses-config", null, null, null, null, null, null, null, null, null))), 400,
                 ApiErrors.VALIDATION_FAILED);
         assertError(resource.update(TRIP_ID, CSRF_OK, paymentBody(new org.paulsens.trip.api.dto.TripPaymentConfigDto(
-                null, "SPLIT", null, null, null, null, null, null, null))), 400, ApiErrors.VALIDATION_FAILED);
+                null, "SPLIT", null, null, null, null, null, null, null, null))), 400, ApiErrors.VALIDATION_FAILED);
         // A From on a domain this trip's org may not send from (another tenant's custom domain) is refused too;
         // a shared domain is fine.
         assertError(resource.update(TRIP_ID, CSRF_OK, paymentBody(new org.paulsens.trip.api.dto.TripPaymentConfigDto(
-                null, null, null, null, null, "x@centerforpeacewest.com", null, null, null))), 400,
+                null, null, null, null, null, null, "x@centerforpeacewest.com", null, null, null))), 400,
                 ApiErrors.VALIDATION_FAILED);
         assertOk(resource.update(TRIP_ID, CSRF_OK, paymentBody(new org.paulsens.trip.api.dto.TripPaymentConfigDto(
-                null, null, null, null, null, "Org <no-reply@unitetrip.com>", null, null, null))));
+                null, null, null, null, null, null, "Org <no-reply@unitetrip.com>", null, null, null))));
         Assert.assertEquals(existing.getPaymentConfig().getMailFrom(), "Org <no-reply@unitetrip.com>");
         Assert.assertNull(existing.getPaymentConfig().getProcessorConfigId());
 
@@ -854,7 +859,7 @@ public class TripsResourceTest extends ResourceTestSupport {
         final TripDto body = new TripDto(null, "Rome 2027", null, null, false, null, null, null, null, orgId, null,
                 null, null, null, null, null, null, null, null, null, null, null,
                 new org.paulsens.trip.api.dto.TripPaymentConfigDto("not-ours", null, null, null, null, null, null,
-                        null, null));
+                        null, null, null));
         assertError(resource.create(CSRF_OK, body), 400, ApiErrors.VALIDATION_FAILED);
         Mockito.verify(trips, Mockito.never()).saveTrip(ArgumentMatchers.any(), ArgumentMatchers.any());
     }
@@ -1325,7 +1330,7 @@ public class TripsResourceTest extends ResourceTestSupport {
         final String awaysProcessor = processorOf(away);
         final TripDto moveWithNewProcessor = new TripDto(null, null, null, null, false, null, null, null, null,
                 away, null, null, null, null, null, null, null, null, null, null, null, null,
-                new TripPaymentConfigDto(awaysProcessor, null, null, null, null, null, null, null, null));
+                new TripPaymentConfigDto(awaysProcessor, null, null, null, null, null, null, null, null, null));
         assertOk(resource.update(tripId, CSRF_OK, moveWithNewProcessor));
         Assert.assertEquals(existing.getOrgId(), away);
         Assert.assertEquals(existing.getPaymentConfig().getProcessorConfigId(), awaysProcessor);
@@ -1381,11 +1386,11 @@ public class TripsResourceTest extends ResourceTestSupport {
 
         final TripDto echo = new TripDto(null, "Renamed", null, null, false, null, null, null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null, null,
-                new TripPaymentConfigDto(null, null, null, null, null, " Old <no-reply@centerforpeacewest.com> ",
+                new TripPaymentConfigDto(null, null, null, null, null, null, " Old <no-reply@centerforpeacewest.com> ",
                         null, null, null));
         assertOk(resource.update(tripId, CSRF_OK, echo));
         Assert.assertEquals(existing.getTitle(), "Renamed", "the title edit is not lost to the stored From");
-        assertError(resource.update(tripId, CSRF_OK, paymentBody(new TripPaymentConfigDto(null, null, null, null,
+        assertError(resource.update(tripId, CSRF_OK, paymentBody(new TripPaymentConfigDto(null, null, null, null, null,
                 null, "New <no-reply@centerforpeacewest.com>", null, null, null))), 400, ApiErrors.VALIDATION_FAILED);
         Assert.assertEquals(existing.getPaymentConfig().getMailFrom(), "Old <no-reply@centerforpeacewest.com>");
 
@@ -1393,14 +1398,15 @@ public class TripsResourceTest extends ResourceTestSupport {
         Mockito.when(trips.createTrip()).thenReturn(trip("new-from-trip", ME));
         final TripDto create = new TripDto(null, "Rome 2027", null, null, false, null, null, null, null, orgId, null,
                 null, null, null, null, null, null, null, null, null, null, null,
-                new TripPaymentConfigDto(null, null, null, null, null, "x@centerforpeacewest.com", null, null, null));
+                new TripPaymentConfigDto(null, null, null, null, null, null, "x@centerforpeacewest.com", null, null,
+                        null));
         assertError(resource.create(CSRF_OK, create), 400, ApiErrors.VALIDATION_FAILED);
     }
 
     private static TripDto moveWithFrom(final String orgId, final String mailFrom) {
         return new TripDto(null, null, null, null, false, null, null, null, null, orgId, null, null, null, null,
                 null, null, null, null, null, null, null, null,
-                new TripPaymentConfigDto(null, null, null, null, null, mailFrom, null, null, null));
+                new TripPaymentConfigDto(null, null, null, null, null, null, mailFrom, null, null, null));
     }
 
     /**
@@ -1419,7 +1425,7 @@ public class TripsResourceTest extends ResourceTestSupport {
         existing.getPaymentConfig().setBcc("office@org.example");
         tripExists(existing);
         Mockito.when(trips.saveTrip(ArgumentMatchers.eq(existing), ArgumentMatchers.any())).thenReturn(true);
-        final TripDto hijack = paymentBody(new TripPaymentConfigDto(null, "PAYER", null, null, null, null, null,
+        final TripDto hijack = paymentBody(new TripPaymentConfigDto(null, "PAYER", null, null, null, null, null, null,
                 "me@example.net", null));
 
         assertError(as(manager).update(tripId, CSRF_OK, hijack), 403, ApiErrors.FORBIDDEN);
@@ -1431,9 +1437,9 @@ public class TripsResourceTest extends ResourceTestSupport {
 
         // An unchanged value is not a payment write: a body echoing the stored settings, or an empty
         // paymentConfig, saves the rest of the trip as before.
-        assertOk(as(manager).update(tripId, CSRF_OK, paymentBody(new TripPaymentConfigDto(null, "ORGANIZATION",
+        assertOk(as(manager).update(tripId, CSRF_OK, paymentBody(new TripPaymentConfigDto(null, "ORGANIZATION", null,
                 null, null, null, null, null, "office@org.example", Map.of()))));
-        assertOk(as(manager).update(tripId, CSRF_OK, paymentBody(new TripPaymentConfigDto(null, null, null, null,
+        assertOk(as(manager).update(tripId, CSRF_OK, paymentBody(new TripPaymentConfigDto(null, null, null, null, null,
                 null, null, null, null, null))));
 
         // With paymentsAdmin on the trip's organization the same body goes through, and reads back.
@@ -1453,10 +1459,10 @@ public class TripsResourceTest extends ResourceTestSupport {
         Mockito.when(trips.saveTrip(ArgumentMatchers.any(), ArgumentMatchers.any())).thenReturn(true);
         final TripDto withBcc = new TripDto(null, "Rome 2027", null, null, false, null, null, null, null, orgId,
                 null, null, null, null, null, null, null, null, null, null, null, null,
-                new TripPaymentConfigDto(null, null, null, null, null, null, null, "me@example.net", null));
+                new TripPaymentConfigDto(null, null, null, null, null, null, null, null, "me@example.net", null));
         final TripDto withNothingSet = new TripDto(null, "Rome 2027", null, null, false, null, null, null, null,
                 orgId, null, null, null, null, null, null, null, null, null, null, null, null,
-                new TripPaymentConfigDto(null, null, null, null, null, null, null, null, null));
+                new TripPaymentConfigDto(null, null, null, null, null, null, null, null, null, null));
 
         assertError(as(creator).create(CSRF_OK, withBcc), 403, ApiErrors.FORBIDDEN);
         Mockito.verify(trips, Mockito.never()).saveTrip(ArgumentMatchers.any(), ArgumentMatchers.any());

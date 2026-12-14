@@ -24,6 +24,11 @@ public final class TripPaymentConfig implements Serializable {
 
     private String processorConfigId;
     private FeesPaidBy feesPaidBy;
+    /**
+     * TRUE: when the payer covers fees, the organization still covers a US bank debit's (docs/payments.md, "The
+     * organization covers the bank fee"; the owner, 2026-12-14), so a bank account costs the payer nothing extra.
+     */
+    private Boolean bankFeeCovered;
     private Boolean donationEnabled;
     private String donationLabel;
     /** A {@code TemplateKind.MAIL} template id; its NAME doubles as the subject line. */
@@ -39,6 +44,7 @@ public final class TripPaymentConfig implements Serializable {
     public TripPaymentConfig(
             @JsonProperty("processorConfigId") final String processorConfigId,
             @JsonProperty("feesPaidBy") final FeesPaidBy feesPaidBy,
+            @JsonProperty("bankFeeCovered") final Boolean bankFeeCovered,
             @JsonProperty("donationEnabled") final Boolean donationEnabled,
             @JsonProperty("donationLabel") final String donationLabel,
             @JsonProperty("confirmationTemplateId") final String confirmationTemplateId,
@@ -48,6 +54,7 @@ public final class TripPaymentConfig implements Serializable {
             @JsonProperty("extraTokens") final Map<String, String> extraTokens) {
         this.processorConfigId = Util.trimToNull(processorConfigId);
         this.feesPaidBy = feesPaidBy;
+        this.bankFeeCovered = bankFeeCovered;
         this.donationEnabled = donationEnabled;
         this.donationLabel = Util.trimToNull(donationLabel);
         this.confirmationTemplateId = Util.trimToNull(confirmationTemplateId);
@@ -58,7 +65,7 @@ public final class TripPaymentConfig implements Serializable {
     }
 
     public TripPaymentConfig() {
-        this(null, null, null, null, null, null, null, null, null);
+        this(null, null, null, null, null, null, null, null, null, null);
     }
 
     /** True only when fully resolved AND a processor is actually configured -- the "payments on" test. */
@@ -73,6 +80,12 @@ public final class TripPaymentConfig implements Serializable {
         return Boolean.TRUE.equals(donationEnabled);
     }
 
+    /** Whether a payer who covers fees pays no fee on a bank debit: only when the payer covers fees at all. */
+    @JsonIgnore
+    public boolean isBankFeeWaived() {
+        return feesPaidBy == FeesPaidBy.PAYER && Boolean.TRUE.equals(bankFeeCovered);
+    }
+
     /**
      * Field-by-field overlay: this config's non-null fields win; nulls fall through to {@code next}.
      * The extraTokens maps MERGE (this rung's keys win). Both inputs are left untouched.
@@ -84,6 +97,7 @@ public final class TripPaymentConfig implements Serializable {
         return TripPaymentConfig.builder()
                 .processorConfigId(firstNonNull(processorConfigId, base.processorConfigId))
                 .feesPaidBy(feesPaidBy != null ? feesPaidBy : base.feesPaidBy)
+                .bankFeeCovered(bankFeeCovered != null ? bankFeeCovered : base.bankFeeCovered)
                 .donationEnabled(donationEnabled != null ? donationEnabled : base.donationEnabled)
                 .donationLabel(firstNonNull(donationLabel, base.donationLabel))
                 .confirmationTemplateId(firstNonNull(confirmationTemplateId, base.confirmationTemplateId))

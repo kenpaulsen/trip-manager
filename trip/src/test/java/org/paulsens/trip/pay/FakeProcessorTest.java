@@ -1,5 +1,6 @@
 package org.paulsens.trip.pay;
 
+import java.util.List;
 import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.ProcessorType;
@@ -7,6 +8,7 @@ import org.testng.annotations.Test;
 
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
+import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertTrue;
 
 public class FakeProcessorTest {
@@ -47,6 +49,33 @@ public class FakeProcessorTest {
         assertEquals(costly.grossCents(), usual.grossCents(), "the same amount collected");
         assertEquals(costly.actualFeeCents().getAsLong(),
                 usual.actualFeeCents().getAsLong() + FakeProcessor.HIGH_FEE_EXTRA_CENTS);
+    }
+
+    /**
+     * What the inline fake offers, as Stripe's computed list would: its stand-in dashboard (card, Link, the bank
+     * debit, Affirm, Klarna) within what the payment may be paid by; the redirect fake says nothing. Step 1's pick
+     * re-prices the order (the form learns what it offers from the client secret, not the order).
+     */
+    @Test
+    public void theInlineFakeOffersItsDashboardAndAPickRepricesTheOrder() {
+        final FakeProcessor fake = new FakeProcessor(true);
+        final Payment payment = Payment.builder().payerId(Person.Id.newInstance()).totalChargedCents(2124L).build();
+        payment.setAllowedMethodTypes(PricedMethod.allowedTypes());
+        final PaymentProcessor.CreatedOrder order = fake.createOrder(payment, "desc", "http://r", "http://c");
+        assertEquals(order.inline().offeredTypes(), List.of("card", "link", "us_bank_account", "affirm", "klarna"));
+        final Payment older = Payment.builder().payerId(Person.Id.newInstance()).totalChargedCents(2124L).build();
+        assertEquals(fake.createOrder(older, "desc", "http://r", "http://c").inline().offeredTypes(),
+                List.of("card", "link", "us_bank_account", "affirm", "klarna"), "no list: the dashboard");
+        final Payment bank = Payment.builder().payerId(Person.Id.newInstance()).totalChargedCents(2017L).build();
+        bank.setAllowedMethodTypes(PricedMethod.BANK.pickedNames());
+        assertEquals(fake.createOrder(bank, "desc", "http://r", "http://c").inline().offeredTypes(),
+                List.of("link", "us_bank_account"), "within the payment's own list");
+        assertNull(new FakeProcessor().createOrder(payment, "desc", "http://r", "http://c").inline(),
+                "the redirect fake has no inline form, so says nothing");
+
+        assertEquals(fake.narrow(order.orderRef(), 2017L, List.of("us_bank_account")),
+                PaymentProcessor.Repriced.REPRICED);
+        assertEquals(fake.capture(order.orderRef()).grossCents(), 2017L, "the pick's total is what it collects");
     }
 
     @Test

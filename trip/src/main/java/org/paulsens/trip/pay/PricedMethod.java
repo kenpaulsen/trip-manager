@@ -18,11 +18,11 @@ import org.paulsens.trip.model.ProcessorType;
  * Pay) pays the config's card estimate. A method with a PRICE OF ITS OWN (a US bank debit, the pay-later methods)
  * carries Stripe's US standard rate as its default (stripe.com/pricing/local-payment-methods, read 2026-12-12),
  * overridable per config like the card rate; a payer-pays total is re-priced at it when the payer picks it, and
- * {@code Payment.pricedForMethod} stores its {@link #type()}. Which methods a config allows is the config's
- * ({@link MethodSetting#allowed()}), each method's default otherwise: the card family and the bank debit on,
- * pay-later off until the organization turns it on. A card and Link are always allowed: Link is not a type Stripe
- * lets an intent exclude, so a switch for it would only refuse the picks and hold the charges of a method the form
- * keeps offering.
+ * {@code Payment.pricedForMethod} stores its {@link #type()}. WHICH methods a payer is offered is the
+ * organization's Stripe dashboard alone (the owner, 2026-12-14; docs/payments.md, "Step 1 lists Stripe's methods"):
+ * every method this list prices is allowed, and only the ones it cannot price yet (Amazon Pay, Cash App Pay: "hide
+ * until priced") are excluded from the intent. There is no per-method switch of our own any more; the stored
+ * {@link MethodSetting#allowed()} of older configs is no longer read.
  */
 public enum PricedMethod {
     /** A card; Apple Pay and Google Pay are cards to the processor (a wallet on the charge). Always allowed. */
@@ -32,16 +32,16 @@ public enum PricedMethod {
     /** A US bank debit (ACH): 0.8%, no fixed part, at most $5.00. */
     BANK("us_bank_account", new MethodFee(80, 0, 500), true),
     /** Affirm: 6% + $0.30 (Stripe's Standard rate; its Enhanced rate is 7.99% + $0.30, an override). */
-    AFFIRM("affirm", new MethodFee(600, 30, 0), false),
+    AFFIRM("affirm", new MethodFee(600, 30, 0), true),
     /** Klarna: 5.99% + $0.30. */
-    KLARNA("klarna", new MethodFee(599, 30, 0), false),
+    KLARNA("klarna", new MethodFee(599, 30, 0), true),
     /** Afterpay (Clearpay outside the US): 6% + $0.30. */
-    AFTERPAY_CLEARPAY("afterpay_clearpay", new MethodFee(600, 30, 0), false),
+    AFTERPAY_CLEARPAY("afterpay_clearpay", new MethodFee(600, 30, 0), true),
     /** Zip: 4.5% + $0.30. */
-    ZIP("zip", new MethodFee(450, 30, 0), false),
-    /** Amazon Pay: card-priced. */
+    ZIP("zip", new MethodFee(450, 30, 0), true),
+    /** Amazon Pay: not priced yet (the owner's "hide until priced"), so always excluded. */
     AMAZON_PAY("amazon_pay", null, false),
-    /** Cash App Pay: card-priced. */
+    /** Cash App Pay: not priced yet, so always excluded. */
     CASHAPP("cashapp", null, false);
 
     /**
@@ -52,12 +52,12 @@ public enum PricedMethod {
 
     private final String type;
     private final MethodFee ownFee;
-    private final boolean allowedByDefault;
+    private final boolean priced;
 
-    PricedMethod(final String type, final MethodFee ownFee, final boolean allowedByDefault) {
+    PricedMethod(final String type, final MethodFee ownFee, final boolean priced) {
         this.type = type;
         this.ownFee = ownFee;
-        this.allowedByDefault = allowedByDefault;
+        this.priced = priced;
     }
 
     /** A rate in basis points, a fixed part in cents and a cap on the fee in cents (0 = none). */
@@ -84,17 +84,12 @@ public enum PricedMethod {
         return ownFee;
     }
 
-    /** Whether a config that says nothing about this method allows it. */
-    public boolean allowedByDefault() {
-        return allowedByDefault;
-    }
-
     /**
-     * Whether an organization may turn this method off: a card never (every wallet rides on it), nor Link, which
-     * Stripe's intent cannot exclude (no {@code link} among its excludable types), so the form would still offer it.
+     * Whether the app knows this method's price, so a payer may be offered it (the dashboard permitting): every
+     * method but the ones not priced yet. A card and Link always are.
      */
-    public boolean optional() {
-        return this != CARD && this != LINK;
+    public boolean priced() {
+        return priced;
     }
 
     /**
@@ -121,21 +116,12 @@ public enum PricedMethod {
         return type != null && type.pricesMethods();
     }
 
-    /** Whether {@code config} lets a payer pay by this method: its own say, else the method's default. */
-    public boolean allowedBy(final PaymentProcessorConfig config) {
-        if (!optional()) {
-            return true;
-        }
-        final MethodSetting setting = settingOf(config);
-        return (setting == null || setting.allowed() == null) ? allowedByDefault : setting.allowed();
-    }
-
     /**
-     * The types {@code config} allows, in this list's order, each card wallet named after the card: every name a
-     * pick may report, so the page and the apps check a pick against it as it is.
+     * The types a payment may be paid by (every priced method), in this list's order, each card wallet named after
+     * the card: every name a pick may report, so the page and the apps check a pick against it as it is.
      */
-    public static List<String> allowedTypes(final PaymentProcessorConfig config) {
-        return Arrays.stream(values()).filter(method -> method.allowedBy(config)).flatMap(PricedMethod::namesOf)
+    public static List<String> allowedTypes() {
+        return Arrays.stream(values()).filter(PricedMethod::priced).flatMap(PricedMethod::namesOf)
                 .toList();
     }
 
@@ -162,18 +148,6 @@ public enum PricedMethod {
     }
 
     /**
-     * The methods a payer chooses between BEFORE a payment starts (the web pages' step 1, docs/payments.md, "Choosing
-     * the method before the payment starts"), in its order: the bank debit first, then the card (with its wallets),
-     * then every other method {@code config} allows, in this list's order. Link is never one: it pays inside another
-     * method's form, and the web form hides it.
-     */
-    public static List<PricedMethod> choosable(final PaymentProcessorConfig config) {
-        return Stream.concat(Stream.of(BANK, CARD), Arrays.stream(values())
-                .filter(method -> method != BANK && method != CARD && method != LINK))
-                .filter(method -> method.allowedBy(config)).toList();
-    }
-
-    /**
      * The method {@code payment} was started for ({@code Payment.startedForMethod}, set when the payer chose on step
      * 1); null for a payment started for every allowed method (the apps, an older caller), or a stored type this
      * list does not name exactly.
@@ -185,8 +159,8 @@ public enum PricedMethod {
     }
 
     /** The allowed types with a price of their own: the methods a payer-pays total follows. */
-    public static List<String> ownPricedTypes(final PaymentProcessorConfig config) {
-        return Arrays.stream(values()).filter(method -> method.ownPrice() && method.allowedBy(config))
+    public static List<String> ownPricedTypes() {
+        return Arrays.stream(values()).filter(method -> method.ownPrice() && method.priced())
                 .map(PricedMethod::type).toList();
     }
 

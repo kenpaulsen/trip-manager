@@ -634,11 +634,11 @@ StartOutcome startOutcome(...same arguments as start...)   // start, answering W
   answer "not found" for a payment that is not this organization's, not an order's or not this caller's, an
   administrator's included: an admin finishes a payment on the reconciliation page.
 - `Start` and `Completion` are the payment page's own types, so `WEB-INF/payInlineStep.xhtml` and
-  `payElement.js` are reused as the payment page uses them. For an inline processor the checkout first asks how the
-  buyer pays (`WEB-INF/payMethodStep.xhtml`, `PayMethods.storeChooses` / `forStore`; every row is the order's total,
-  since the organization keeps the fee), then `PayMethods.startStore` runs `begin` for the picked method alone (the
-  8-argument `startOutcome`), with the terms tick carried from "Continue to payment" as one view scalar
-  (`docs/payments.md`, "Choosing the method before the payment starts").
+  `payElement.js` are reused as the payment page uses them. For an inline processor "Continue to payment" runs
+  `begin` (the terms tick recorded there), then asks how the buyer pays (`WEB-INF/payMethodStep.xhtml`,
+  `PayMethods.choices`: the methods Stripe offers for the order's payment, every row the order's total, since the
+  organization keeps the fee), and `PayMethods.pick` narrows the payment to the picked method (`docs/payments.md`,
+  "Step 1 lists Stripe's methods").
 
 ### `StoreOrders` (`#{storeOrders}`): orders, ledger rows and refunds
 

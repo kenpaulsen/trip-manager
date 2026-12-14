@@ -1,6 +1,7 @@
 package org.paulsens.trip.action;
 
 import java.util.List;
+import java.util.Map;
 import java.util.OptionalLong;
 import org.paulsens.trip.model.FeesPaidBy;
 import org.paulsens.trip.model.Payment;
@@ -8,9 +9,12 @@ import org.paulsens.trip.model.PaymentProcessorConfig;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.ProcessorType;
 import org.paulsens.trip.pay.PaymentProcessor;
+import org.paulsens.trip.pay.PricedMethod;
 import org.testng.annotations.Test;
 
 import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
+import static org.testng.Assert.assertTrue;
 
 /**
  * {@link CaptureMethods#shortfallCents} alone (docs/payments.md, "A fee higher than quoted is the payer's"); the
@@ -44,6 +48,47 @@ public class CaptureMethodsTest {
         payment.setFeesPaidBy(FeesPaidBy.ORGANIZATION);
         assertEquals(CaptureMethods.shortfallCents(payment, fee(6810L), PRICES_METHODS), 0L,
                 "the organization absorbs whatever the processor takes");
+    }
+
+    /**
+     * A bank debit the trip covers the fee of (the owner, 2026-12-14): the payer was quoted no fee, so whatever the
+     * processor takes, the organization's, never shorts the credit; nor does it wait for the fee. A card pick on the
+     * same payment is the payer's fee again.
+     */
+    @Test
+    public void aCoveredBankDebitShortsNothingAndWaitsForNoFee() {
+        final Payment payment = Payment.builder().feesPaidBy(FeesPaidBy.PAYER)
+                .allocations(List.of(new Payment.Allocation(Person.Id.newInstance(), 2000L)))
+                .creditFeeCents(17L).build();
+        payment.setBankFeeCovered(Boolean.TRUE);
+        payment.setPricedForMethod("us_bank_account");
+        assertEquals(CaptureMethods.shortfallCents(payment, fee(90L), PRICES_METHODS), 0L,
+                "a card through Link at the bank's price: the organization's fee");
+        assertFalse(CaptureMethods.awaitsFee(payment, new PaymentProcessor.CaptureResult(
+                PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_cap", 2000L, OptionalLong.empty(), "link"),
+                PRICES_METHODS), "nothing it credits depends on the fee");
+        payment.setPricedForMethod(null);
+        assertEquals(CaptureMethods.shortfallCents(payment, fee(90L), PRICES_METHODS), 73L,
+                "the card's fee is the payer's");
+    }
+
+    /**
+     * Stripe's dashboard alone decides what is offered (the owner, 2026-12-14): an older payment that kept no list is
+     * judged by whether the method is priced, and a switch an older config still stores ("off") is never read.
+     */
+    @Test
+    public void anOlderPaymentIsJudgedByThePriceListNeverAStoredSwitch() {
+        final PaymentProcessorConfig bankOff = PaymentProcessorConfig.builder().type(ProcessorType.STRIPE)
+                .methods(Map.of("us_bank_account", new PaymentProcessorConfig.MethodSetting(false, null, null, null)))
+                .build();
+        final Payment older = Payment.builder().feesPaidBy(FeesPaidBy.PAYER).build();
+        assertTrue(CaptureMethods.offers(older, PricedMethod.BANK, bankOff), "the stored switch is not read");
+        assertTrue(CaptureMethods.offers(older, PricedMethod.AFFIRM, bankOff), "priced");
+        assertFalse(CaptureMethods.offers(older, PricedMethod.CASHAPP, bankOff), "not priced yet");
+        assertFalse(CaptureMethods.notAllowed("us_bank_account", older, bankOff));
+        assertTrue(CaptureMethods.notAllowed("amazon_pay", older, bankOff));
+        older.setAllowedMethodTypes(PricedMethod.CARD.pickedNames());
+        assertFalse(CaptureMethods.offers(older, PricedMethod.BANK, bankOff), "a payment's own list wins");
     }
 
     private static PaymentProcessor.CaptureResult fee(final long feeCents) {

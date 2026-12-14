@@ -121,13 +121,14 @@ final class CaptureMethods {
 
     /**
      * Whether {@code payment} may be paid with {@code method}: by the list the payment started with, or, for an
-     * older payment that kept none, by the config. The pick ({@code PaymentCommands.selectMethod}) and the capture
-     * ({@link #notAllowed}) both ask this, so a method offered when the payment started is not refused at the pick
-     * after an administrator turns it off, while the capture would still take it.
+     * older payment that kept none, whether the method is priced at all. The pick
+     * ({@code PaymentCommands.selectMethod}) and the capture ({@link #notAllowed}) both ask this, so a method
+     * offered when the payment started is not refused at the pick after an administrator turns it off, while the
+     * capture would still take it.
      */
     static boolean offers(final Payment payment, final PricedMethod method, final PaymentProcessorConfig config) {
         final List<String> offered = payment.getAllowedMethodTypes();
-        return (offered == null) ? method.allowedBy(config) : offered.contains(method.type());
+        return (offered == null) ? method.priced() : offered.contains(method.type());
     }
 
     /** The payer's words for a capture held by {@link #wrongMethodReason}: a method the processor may not take. */

@@ -122,6 +122,35 @@ public class PaymentTest {
         assertEquals(stored.readValue(written, Payment.class), legacy);
     }
 
+    /**
+     * Who covers a total's fee: the payer when fees are the payer's, except a bank debit's on a payment whose trip
+     * covers that one (the owner, 2026-12-14); {@code isPayerPaysFee} asks it for what the total is priced for.
+     */
+    @Test
+    public void aCoveredBankDebitIsTheOnlyTotalWhoseFeeThePayerDoesNotCover() throws Exception {
+        final Payment payment = Payment.builder().feesPaidBy(FeesPaidBy.PAYER).build();
+        assertTrue(payment.isPayerPaysFeeFor("us_bank_account"), "no waiver: the bank's fee is the payer's");
+        payment.setBankFeeCovered(Boolean.TRUE);
+        assertFalse(payment.isPayerPaysFeeFor("us_bank_account"));
+        assertTrue(payment.isPayerPaysFeeFor(null), "the card estimate");
+        assertTrue(payment.isPayerPaysFeeFor("klarna"));
+        assertTrue(payment.isPayerPaysFee(), "priced for the card until a pick");
+        payment.setPricedForMethod("us_bank_account");
+        assertFalse(payment.isPayerPaysFee());
+        payment.setBankFeeCovered(Boolean.FALSE);
+        assertTrue(payment.isPayerPaysFee(), "only TRUE waives");
+        payment.setBankFeeCovered(Boolean.TRUE);
+        payment.setFeesPaidBy(FeesPaidBy.ORGANIZATION);
+        assertFalse(payment.isPayerPaysFeeFor(null), "the organization covers every fee");
+        assertFalse(payment.isPayerPaysFeeFor("card"));
+
+        final ObjectMapper stored = DAO.createObjectMapper();
+        final Payment back = stored.readValue(stored.writeValueAsString(payment), Payment.class);
+        assertEquals(back.getBankFeeCovered(), Boolean.TRUE, "kept from the start, like who covers fees");
+        assertNull(stored.readValue(stored.writeValueAsString(new Payment()), Payment.class).getBankFeeCovered(),
+                "an older row reads as no waiver");
+    }
+
     /** Open is THE in-flight test: CREATED and CAPTURED, and nothing else. */
     @Test
     public void onlyCreatedAndCapturedPaymentsAreOpen() throws Exception {

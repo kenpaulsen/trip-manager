@@ -1,7 +1,6 @@
 package org.paulsens.trip.action;
 
 import java.io.IOException;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -80,20 +79,20 @@ public class ProcessorSetupCommandsTest {
     }
 
     /**
-     * The page's Payment methods: one row per optional method in the list's order (the card is always on, so not a
-     * row), named in the reader's language, its own price's defaults as the placeholders and no cap left blank; the
-     * fold shows only for a processor type that prices methods.
+     * The page's method prices: one row per method with a price of its own, in the list's order (a card-priced
+     * method costs the card estimate and Stripe's dashboard alone turns methods on, so neither has a row), named in
+     * the reader's language, its own price's defaults as the placeholders and no cap left blank; the fold shows only
+     * for a processor type that prices methods.
      */
     @Test
-    public void thePaymentMethodRowsFollowTheListAndOnlyStripeShowsThem() {
+    public void theMethodPriceRowsAreTheOwnPricedMethodsAndOnlyStripeShowsThem() {
         final ProcessorSetupCommands cmds = offline(savedPerson());
         final List<ProcessorSetupCommands.MethodRow> rows = cmds.getMethodRows();
         assertEquals(rows.stream().map(ProcessorSetupCommands.MethodRow::type).toList(),
-                Arrays.stream(PricedMethod.values()).filter(PricedMethod::optional).map(PricedMethod::type).toList());
-        assertTrue(rows.stream().noneMatch(row -> "link".equals(row.type())), "no switch for Link: Stripe keeps it");
-        assertEquals(rows.get(0), new ProcessorSetupCommands.MethodRow("us_bank_account", "Bank account", true, "80",
-                "0", "500"));
-        assertTrue(rows.contains(new ProcessorSetupCommands.MethodRow("klarna", "Klarna", true, "599", "30", "")),
+                List.of("us_bank_account", "affirm", "klarna", "afterpay_clearpay", "zip"));
+        assertEquals(rows.get(0), new ProcessorSetupCommands.MethodRow("us_bank_account", "Bank account", "80", "0",
+                "500"));
+        assertTrue(rows.contains(new ProcessorSetupCommands.MethodRow("klarna", "Klarna", "599", "30", "")),
                 "no cap: blank");
         assertTrue(cmds.pricesMethods("STRIPE"));
         assertTrue(cmds.pricesMethods("FAKE"));
@@ -102,65 +101,64 @@ public class ProcessorSetupCommandsTest {
     }
 
     /**
-     * The payment methods (S7) ride the page's Save as view scalars: on or off only where it differs from the
-     * default, each price part the admin typed; they come back into the page's values, and a save through the older
-     * OrgCommands signature, which sends none, leaves them as they were.
+     * The method prices (S7) ride the page's Save as view scalars, each price part the admin typed; they come back
+     * into the page's values, and a save through the older OrgCommands signature, which sends none, leaves them as
+     * they were. No on-or-off is read or stored any more: an old {@code procMethodOn_} value is ignored, and a
+     * hand-made request's switch is dropped.
      */
     @Test
-    public void thePaymentMethodsAreSavedFromTheViewAndLoadBack() throws IOException {
+    public void theMethodPricesAreSavedFromTheViewAndLoadBack() throws IOException {
         final Person admin = savedPerson();
         final String orgId = orgWithAdmin(admin).getId().getValue();
         final ProcessorSetupCommands cmds = offline(admin);
         final OrgCommands orgs = new OrgCommands(() -> holdingNothing(admin));
         final Map<String, Object> view = new HashMap<>(ProcessorSetupCommands.viewValues(null));
-        assertEquals(view.get("procMethodOn_us_bank_account"), true, "a new config: the bank debit on");
-        assertEquals(view.get("procMethodOn_klarna"), false, "and pay-later off");
+        assertTrue(view.keySet().stream().noneMatch(key -> key.startsWith("procMethodOn_")), "no switch at all");
+        assertTrue(view.containsKey("procMethodBps_us_bank_account"));
+        assertNull(view.get("procMethodBps_us_bank_account"), "a new config: the default's placeholder");
         assertFalse(view.containsKey("procMethodBps_link"), "a card-priced method has no price of its own");
-        view.put("procMethodOn_klarna", "true");
+        view.put("procMethodOn_us_bank_account", false);
         view.put("procMethodBps_klarna", "650");
         view.put("procMethodFixed_klarna", " 40 ");
         view.put("procMethodCap_klarna", "");
-        view.put("procMethodOn_us_bank_account", false);
         view.put("procMethodBps_affirm", "abc");
         view.put("procMethodFixed_affirm", -5);
         assertNull(cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "pk_test_1", 0, 0,
-                Map.of("klarna", new PaymentProcessorConfig.MethodSetting(true, 10_000, null, null)), null, null, null,
+                Map.of("klarna", new PaymentProcessorConfig.MethodSetting(null, 10_000, null, null)), null, null, null,
                 null), "a method's rate of 100% is refused: the gross-up cannot take it");
         assertNull(cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "pk_test_1", 10_000, 0, null, null,
                 null, null, null), "and so is the card's");
         final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "pk_test_1", 0, 0,
                 ProcessorSetupCommands.methodsFrom(view), null, null, null, null);
         final PaymentProcessorConfig saved = orgs.findProcessorConfig(orgId, cfgId);
-        assertEquals(saved.getMethods().keySet(), Set.of("klarna", "us_bank_account", "affirm"),
-                "only what differs from the defaults is stored");
-        assertTrue(PricedMethod.KLARNA.allowedBy(saved));
-        assertFalse(PricedMethod.BANK.allowedBy(saved));
-        assertTrue(PricedMethod.LINK.allowedBy(saved), "a default stands");
+        assertEquals(saved.getMethods().keySet(), Set.of("klarna", "affirm"),
+                "only a price that differs from the default is stored; the bank's old switch is not");
+        assertTrue(saved.getMethods().values().stream().allMatch(setting -> setting.allowed() == null));
         assertEquals(PricedMethod.KLARNA.feeUnder(saved), new PricedMethod.MethodFee(650, 40, 0));
         assertEquals(PricedMethod.AFFIRM.feeUnder(saved), new PricedMethod.MethodFee(600, 0, 0),
                 "an unreadable rate keeps the default, a negative part is zero");
         final Map<String, Object> back = ProcessorSetupCommands.viewValues(saved);
-        assertEquals(back.get("procMethodOn_klarna"), true);
         assertEquals(back.get("procMethodBps_klarna"), 650);
+        assertEquals(back.get("procMethodFixed_klarna"), 40);
         assertNull(back.get("procMethodCap_klarna"), "a blank part shows blank: the default's placeholder");
-        assertEquals(back.get("procMethodOn_us_bank_account"), false);
+        assertNull(back.get("procMethodBps_us_bank_account"));
 
         assertNotNull(orgs.saveProcessorConfig(orgId, cfgId, new ProcessorForm("Acme Stripe", "STRIPE", null, true, "",
                 "pk_test_1", 0, 0, null)));
-        assertTrue(PricedMethod.KLARNA.allowedBy(orgs.findProcessorConfig(orgId, cfgId)),
-                "untouched by a save sending none");
+        assertEquals(PricedMethod.KLARNA.feeUnder(orgs.findProcessorConfig(orgId, cfgId)),
+                new PricedMethod.MethodFee(650, 40, 0), "untouched by a save sending none");
         assertNotNull(orgs.saveProcessorConfig(orgId, cfgId, new ProcessorForm("Acme Stripe", "STRIPE", null, true, "",
-                "pk_test_1", 0, 0, Map.of("card", new PaymentProcessorConfig.MethodSetting(false, null, null, null),
+                "pk_test_1", 0, 0, Map.of("card", new PaymentProcessorConfig.MethodSetting(false, 999, null, null),
                         "apple_pay", new PaymentProcessorConfig.MethodSetting(false, null, null, null),
                         "bogus", new PaymentProcessorConfig.MethodSetting(true, null, null, null),
                         "link", new PaymentProcessorConfig.MethodSetting(false, null, null, null),
-                        "cashapp", new PaymentProcessorConfig.MethodSetting(true, 999, null, null)))));
-        final PaymentProcessorConfig handMade = orgs.findProcessorConfig(orgId, cfgId);
-        assertEquals(handMade.getMethods(),
-                Map.of("cashapp", new PaymentProcessorConfig.MethodSetting(true, null, null, null)),
-                "a card and Link stay on, an alias or unknown name is dropped, a card-priced method keeps on/off only");
-        assertTrue(PricedMethod.LINK.allowedBy(handMade), "Link cannot be turned off: Stripe would still offer it");
-        assertTrue(PricedMethod.CARD.allowedBy(handMade));
+                        "cashapp", new PaymentProcessorConfig.MethodSetting(true, 999, null, null),
+                        "us_bank_account", new PaymentProcessorConfig.MethodSetting(false, null, null, null),
+                        "zip", new PaymentProcessorConfig.MethodSetting(false, 500, null, null)))));
+        assertEquals(orgs.findProcessorConfig(orgId, cfgId).getMethods(),
+                Map.of("zip", new PaymentProcessorConfig.MethodSetting(null, 500, null, null)),
+                "only an own-priced method's price is kept, its switch dropped; a card-priced, alias or unknown name "
+                        + "and a bare switch store nothing");
     }
 
     /**

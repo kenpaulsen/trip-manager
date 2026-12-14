@@ -2,6 +2,7 @@ package org.paulsens.trip.pay;
 
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
@@ -73,6 +74,8 @@ public final class FakeProcessor implements PaymentProcessor {
     static final String SECRET_MARK = "_secret_";
     /** Stripe's name for a US bank debit: the one method the fake's bank pricing is for. */
     private static final String BANK = "us_bank_account";
+    /** The methods the inline fake's stand-in dashboard has on ({@link #offeredFor}), in Stripe's order. */
+    private static final List<String> DASHBOARD = List.of("card", "link", BANK, "affirm", "klarna");
     /** The fake's stand-in for Stripe's hosted verification page (the token is appended). */
     private static final String VERIFY_PAGE = "/trip/fakeCheckout.jsf?verifyBank=1&token=";
 
@@ -104,7 +107,8 @@ public final class FakeProcessor implements PaymentProcessor {
         ORDERS.put(orderRef, new Order(payment.getTotalChargedCents(), payment.getPaymentId()));
         if (inline) {
             // The order ref doubles as the "client secret"; null script = the page's own fake Stripe.js.
-            return CreatedOrder.inline(orderRef, "pk_fake", clientSecretOf(orderRef, payment), null);
+            return CreatedOrder.inline(orderRef, "pk_fake", clientSecretOf(orderRef, payment), null,
+                    offeredFor(payment));
         }
         // The fake checkout page carries the real return/cancel URLs through as query params.
         final String url = "/trip/fakeCheckout.jsf?token=" + orderRef
@@ -114,13 +118,13 @@ public final class FakeProcessor implements PaymentProcessor {
     }
 
     /**
-     * The inline fake's client secret: its order ref, and for a payment started for ONE method (the web pages' step
-     * 1, docs/payments.md, "Choosing the method before the payment starts") {@code _secret_} and the types its
+     * The inline fake's client secret: its order ref, and for a payment narrowed to ONE method (the web pages' step
+     * 1, docs/payments.md, "Step 1 lists Stripe's methods") {@code _secret_} and the types its
      * intent offers, comma-joined, as Stripe's secret is the intent's id and more. It is how fakeStripe.js learns
      * what Stripe learns from the intent, and draws only those methods. Any other payment's secret is its order ref
      * alone, and the fake form offers everything it always did.
      */
-    static String clientSecretOf(final String orderRef, final Payment payment) {
+    public static String clientSecretOf(final String orderRef, final Payment payment) {
         final List<String> offered = payment.getAllowedMethodTypes();
         return PricedMethod.startedFor(payment) == null ? orderRef
                 : orderRef + SECRET_MARK + String.join(",", offered);
@@ -316,6 +320,25 @@ public final class FakeProcessor implements PaymentProcessor {
     public OptionalLong refundedCents(final String orderRef) {
         final Order order = (orderRef == null) ? null : ORDERS.get(orderRef);
         return (order == null) ? OptionalLong.empty() : OptionalLong.of(order.refundedCents());
+    }
+
+    /**
+     * What the inline fake "offers" for a payment, as Stripe's computed list would: its stand-in for an
+     * organization's dashboard ({@link #DASHBOARD}: card, Link, the bank debit, Affirm, Klarna) within what the
+     * payment may be paid by, the wallets riding on the card as they do at Stripe.
+     */
+    static List<String> offeredFor(final Payment payment) {
+        final List<String> allowed = payment.getAllowedMethodTypes();
+        return DASHBOARD.stream().filter(type -> allowed == null || allowed.contains(type)).toList();
+    }
+
+    /**
+     * Step 1's pick: the order re-priced; what it offers is the page's (the client secret,
+     * {@link #clientSecretOf}).
+     */
+    @Override
+    public Repriced narrow(final String orderRef, final long cents, final Collection<String> keepTypes) {
+        return reprice(orderRef, cents);
     }
 
     /**

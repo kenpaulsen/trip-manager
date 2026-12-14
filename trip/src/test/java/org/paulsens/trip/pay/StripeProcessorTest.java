@@ -10,6 +10,7 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
@@ -32,7 +33,6 @@ import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertThrows;
 import static org.testng.Assert.assertTrue;
-import static org.testng.Assert.expectThrows;
 
 /**
  * Drives the REAL Stripe SDK against a local fake of api.stripe.com (the SDK's base URL is a per-request
@@ -266,44 +266,66 @@ public class StripeProcessorTest {
     }
 
     /**
-     * Step 1 lists what the allow-list allows; Stripe's computed {@code payment_method_types} says what this intent
-     * will present (the dashboard, the amount's range). A payment started for the bank whose intent came back without
-     * it (ACH off at the organization's account; Link alone does not count) is canceled at Stripe and refused, naming
-     * the method; a card start on the same answer starts, and an answer with no list starts as before.
+     * Step 1's rows are what Stripe says the intent offers (docs/payments.md, "Step 1 lists Stripe's methods"): the
+     * created order carries the intent's computed {@code payment_method_types} as they came, and none when Stripe
+     * said nothing. Nothing is canceled or refused at the start any more: what is not offered is simply not a row.
      */
     @Test
-    public void aMethodTheIntentWillNotPresentIsCanceledAndRefused() {
+    public void theCreatedOrderCarriesWhatTheIntentOffers() {
         routes.put("/v1/payment_intents", new Canned(200, "{\"id\":\"pi_n\",\"object\":\"payment_intent\","
                 + "\"client_secret\":\"pi_n_secret_x\",\"status\":\"requires_payment_method\","
-                + "\"payment_method_types\":[\"card\",\"link\"]}"));
-        routes.put("/v1/payment_intents/pi_n/cancel", new Canned(200, intent("pi_n", "canceled", 0L, "usd") + "}"));
-        final Payment bank = payment();
-        bank.setAllowedMethodTypes(PricedMethod.BANK.pickedNames());
-        bank.setStartedForMethod("us_bank_account");
-        final PaymentProcessor.MethodNotOffered refused = expectThrows(PaymentProcessor.MethodNotOffered.class,
-                () -> processor().createOrder(bank, "d", "http://r", "http://c"));
-        assertEquals(refused.type(), "us_bank_account");
-        assertEquals(refused.orderRef(), "pi_n");
-        final Seen cancel = lastSeen();
-        assertEquals(cancel.method(), "POST");
-        assertTrue(cancel.path().endsWith("/v1/payment_intents/pi_n/cancel"), "released at Stripe: " + cancel);
-
-        final Payment card = payment();
-        card.setAllowedMethodTypes(PricedMethod.CARD.pickedNames());
-        card.setStartedForMethod("card");
-        assertEquals(processor().createOrder(card, "d", "http://r", "http://c").orderRef(), "pi_n");
+                + "\"payment_method_types\":[\"card\",\"link\",\"us_bank_account\"]}"));
+        final PaymentProcessor.CreatedOrder offered = processor().createOrder(payment(), "d", "http://r", "http://c");
+        assertEquals(offered.orderRef(), "pi_n");
+        assertEquals(offered.inline().offeredTypes(), List.of("card", "link", "us_bank_account"));
+        assertEquals(offered.inline().scriptUrl(), PaymentProcessor.CreatedOrder.Inline.STRIPE_JS);
+        assertEquals(lastSeen().method(), "POST", "created, and nothing canceled after");
 
         routes.put("/v1/payment_intents", new Canned(200, "{\"id\":\"pi_o\",\"object\":\"payment_intent\","
                 + "\"client_secret\":\"pi_o_secret_x\",\"status\":\"requires_payment_method\"}"));
-        assertEquals(processor().createOrder(bank, "d", "http://r", "http://c").orderRef(), "pi_o",
-                "no computed list: nothing to judge by");
+        final PaymentProcessor.CreatedOrder silent = processor().createOrder(payment(), "d", "http://r", "http://c");
+        assertTrue(silent.inline().offeredTypes() == null || silent.inline().offeredTypes().isEmpty(),
+                "Stripe said nothing: " + silent.inline().offeredTypes());
+    }
 
-        // A cancel Stripe refuses still refuses the start: the intent is never shown, so it can take no money.
-        routes.remove("/v1/payment_intents/pi_n/cancel");
-        routes.put("/v1/payment_intents", new Canned(200, "{\"id\":\"pi_n\",\"object\":\"payment_intent\","
-                + "\"client_secret\":\"pi_n_secret_x\",\"payment_method_types\":[\"card\"]}"));
-        assertThrows(PaymentProcessor.MethodNotOffered.class,
-                () -> processor().createOrder(bank, "d", "http://r", "http://c"));
+    /**
+     * Step 1's pick at Stripe: the amount AND every type Stripe lets an intent exclude other than the ones kept, so
+     * the form offers only the pick. Each pick sends the whole list again (Stripe REPLACES it on an update), so a
+     * second pick after going back un-excludes the first; a plain re-price still sends the amount alone.
+     */
+    @Test
+    public void narrowingSendsTheAmountAndExcludesEveryTypeNotKept() {
+        routes.put("/v1/payment_intents/pi_open", new Canned(200,
+                intent("pi_open", "requires_payment_method", 0L, "usd") + "}"));
+        assertEquals(processor().narrow("pi_open", 2017L, List.of("us_bank_account")),
+                PaymentProcessor.Repriced.REPRICED);
+        final Seen bank = lastSeen();
+        assertEquals(bank.method(), "POST");
+        assertTrue(bank.path().endsWith("/v1/payment_intents/pi_open"));
+        assertTrue(bank.form().startsWith("amount=2017"), bank.form());
+        final List<String> excluded = excludedIn(bank.form());
+        assertFalse(excluded.contains("us_bank_account"), "the pick is kept: " + excluded);
+        assertTrue(excluded.containsAll(List.of("card", "klarna", "affirm", "cashapp")), excluded.toString());
+        assertFalse(excluded.contains("link"), "Stripe cannot exclude Link: " + excluded);
+
+        assertEquals(processor().narrow("pi_open", 2124L, List.of("card")), PaymentProcessor.Repriced.REPRICED);
+        final List<String> card = excludedIn(lastSeen().form());
+        assertFalse(card.contains("card"), card.toString());
+        assertTrue(card.contains("us_bank_account"), "the first pick's method is excluded now: " + card);
+        assertEquals(card.size(), excluded.size(), "the whole list, replaced, never added to");
+
+        assertEquals(processor().narrow("pi_open", 2124L, null), PaymentProcessor.Repriced.REPRICED);
+        assertTrue(excludedIn(lastSeen().form()).contains("card"), "keeping nothing excludes everything excludable");
+        assertThrows(PaymentProcessor.ProcessorException.class,
+                () -> processor().narrow("pi_open", 0L, List.of("card")));
+        assertThrows(PaymentProcessor.ProcessorException.class,
+                () -> processor().narrow("pi_missing", 5L, List.of("card")));
+    }
+
+    /** The values of an update's {@code excluded_payment_method_types[n]} fields, in the order sent. */
+    private static List<String> excludedIn(final String form) {
+        return Arrays.stream(form.split("&")).filter(field -> field.startsWith("excluded_payment_method_types"))
+                .map(field -> field.substring(field.indexOf('=') + 1)).toList();
     }
 
     @Test

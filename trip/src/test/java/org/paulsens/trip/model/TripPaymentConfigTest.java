@@ -68,4 +68,27 @@ public class TripPaymentConfigTest {
         assertEquals(trip.overlayOn(null).getFeesPaidBy(), FeesPaidBy.PAYER,
                 "Overlaying on nothing keeps the config");
     }
+
+    /**
+     * The trip covering a bank debit's fee (the owner, 2026-12-14) overlays like every other setting, and waives
+     * the bank's fee only where the payer covers fees at all: with the organization covering every fee there is
+     * nothing to waive.
+     */
+    @Test
+    public void theBankFeeWaiverOverlaysAndAppliesOnlyWhenThePayerCoversFees() throws Exception {
+        final TripPaymentConfig org = TripPaymentConfig.builder().feesPaidBy(FeesPaidBy.PAYER)
+                .bankFeeCovered(true).build();
+        assertTrue(org.isBankFeeWaived());
+        assertTrue(new TripPaymentConfig().overlayOn(org).isBankFeeWaived(), "a trip saying nothing inherits it");
+        final TripPaymentConfig tripOff = TripPaymentConfig.builder().bankFeeCovered(false).build();
+        assertFalse(tripOff.overlayOn(org).isBankFeeWaived(), "the trip's own FALSE wins");
+        assertEquals(tripOff.overlayOn(org).getBankFeeCovered(), Boolean.FALSE);
+        assertFalse(TripPaymentConfig.builder().feesPaidBy(FeesPaidBy.ORGANIZATION).build().overlayOn(org)
+                .isBankFeeWaived(), "the organization covers every fee: nothing to waive");
+        assertFalse(TripPaymentConfig.builder().bankFeeCovered(true).build().isBankFeeWaived(),
+                "no one said the payer covers fees");
+        assertFalse(TripPaymentConfig.builder().feesPaidBy(FeesPaidBy.PAYER).build().isBankFeeWaived());
+        assertEquals(MAPPER.readValue(MAPPER.writeValueAsString(org), TripPaymentConfig.class), org);
+        assertFalse(MAPPER.writeValueAsString(org).contains("bankFeeWaived"), "derived, never stored");
+    }
 }

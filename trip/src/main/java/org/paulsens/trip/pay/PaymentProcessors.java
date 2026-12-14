@@ -56,8 +56,7 @@ public final class PaymentProcessors {
             // on a Stripe config (the key-change guard) without reaching Stripe.
             return new FakeProcessor(true);
         }
-        return StripeProcessor.allowing(set.publicId(config), secret, set.isTest(),
-                PricedMethod.allowedTypes(config));
+        return StripeProcessor.allowing(set.publicId(config), secret, set.isTest(), PricedMethod.allowedTypes());
     }
 
     private static PaymentProcessor buildPayPal(final PaymentProcessorConfig config, final KeySet set) {

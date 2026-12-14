@@ -609,85 +609,83 @@ setter: never rebuild a payment through the builder without copying it) and **no
   OWN organization's address, no site fallback. `StoreMailer` blind-copies the buyer's confirmation and the
   failed-payment notice to it; the store's own `notifyEmails` get a separate staff notice.
 
-## Choosing the method before the payment starts (2026-12-13; the owner's "Two steps")
+## Step 1 lists Stripe's methods (2026-12-14; the owner's design)
 
-**Why.** The web pages used to start an inline (Stripe) payment with every allowed method and mount the Payment
-Element as an accordion, re-pricing a payer-pays total through `/method` as the payer switched. Two things broke it in
-production. Stripe's Link takes the form over (a payer had to say "don't use Link" to see the other methods), and Link
-re-offers, as `link`, methods the organization turned off: a CFPW payer picked Klarna (off, so excluded from the
-intent) and was shown "Klarna, powered by Link", which the page then saw as a card-priced `link`. And on one
-organization's account a Bank pick was reported as a card-priced method, so nine `/method` calls all answered
-"unchanged" and the fee stayed at the card rate.
+**Why.** The first "Two steps" (2026-12-13) chose the method before anything started, from OUR allow-list, and
+guessed the wallets from the browser. Both guesses were wrong in production: desktop Chrome showed no wallet rows,
+step 1 offered a bank row the organization's Stripe dashboard did not have on, and a card pick showed Link's saved bank
+account on the card's step. The owner: ask Stripe for the payment methods, let the payer pick, and charge for the pick.
+With Klarna off inside Link (the setup guide's step 5) there is no pricing ambiguity left, so Stripe's own list drives
+the choice. Every Stripe behavior below was checked against real Stripe test mode before it was built.
 
-**The flow (web pages only).** Step 1, "How you pay" (`../medjugorje/webapp/WEB-INF/payMethodStep.xhtml`), comes
-BEFORE anything starts: a stepper ("1 How you pay, 2 Pay"), "Paying $X to {org}" with the host's go-back button beside
-it, and one radio row per method with its own total (and its fee, unless the organization covers fees). The rows are
-`action/PayMethods` (`#{payMethods}`): `PricedMethod.choosable(config)` (the bank debit first, then the card, then
-every other allowed method; Link is never a row), each priced by `PaymentCommands.feesFor`, so the figure a row shows
-is the figure its payment charges. The bank row carries "Lowest fee" when its total is strictly the lowest (never for
-a tie, so never when the organization covers fees). Continue starts the payment FOR the picked method
-(`PayMethods.startTrip` / `startCheckout` / `startStore`, through `PaymentCommands.startPrepared` with the method):
+**The flow (web pages only).** The host's Pay ("Pay and register", "Continue to payment") STARTS the payment as the
+apps do, for every priced method, and Stripe answers which of them it offers for it: the intent's computed
+`payment_method_types` (the dashboard's methods, each method's own limits such as Affirm's amount range, less the
+excluded types), carried by `CreatedOrder.Inline.offeredTypes` to `PaymentCommands.Start.offeredTypes`.
+`PayMethods.park` parks it in the view (`payOffered`) and answers the host's next `payMode`: `choose` (step 1) when
+the processor said what it offers, `inline` (straight to the form, the old single form) when it did not.
 
-- the payment is priced for it (`feesFor(..., method)`), and `pricedForMethod` is `method.pricedFor()` whoever covers
-  fees: **the price follows the pick, whatever the processor later reports**; `startedForMethod` stores the pick;
-- `allowedMethodTypes` is `PricedMethod.pickedNames()`: that method's names (a card's with `apple_pay` and
-  `google_pay`) PLUS `link` on every method, because Stripe delivers a card, a bank debit and Klarna through Link,
-  reports each as `link`, and cannot exclude Link from an intent;
-- the intent EXCLUDES every other excludable type (`StripeProcessor.excludedTypes(payment)` reads the payment's own
-  list; `card` IS excludable, so the bank's intent offers no card), keeping `automatic_payment_methods` and never
-  pinning `payment_method_types`;
-- a method the config does not offer on step 1 (Link, a method turned off, an unknown type) is refused before
-  anything is saved;
-- a method the PROCESSOR will not present for this payment is refused after the intent is created (2026-12-13).
-  Step 1 lists the config's allow-list, which knows nothing of the organization's Stripe dashboard (ACH Direct Debit
-  off) or of a method's amount range (Affirm from $35), so the bank row could lead to an empty form. Stripe filters
-  both into the intent's computed `payment_method_types`, and `StripeProcessor.createOrder` reads that list instead
-  of repeating Stripe's rules: when it lacks the picked type (Link does not count), the intent is canceled and
-  `PaymentProcessor.MethodNotOffered` fails the payment (keeping the intent id, so Stripe's cancel event matches it
-  and changes nothing). The payer stays on step 1 with "Bank account is not available for this payment. Choose
-  another way to pay" (`feedback.payMethods.notOffered`). A response with no list starts as before.
+Step 1 (`../medjugorje/webapp/WEB-INF/payMethodStep.xhtml`, `PayMethods.choices(viewScope)`) has one row per offered
+method the app prices, each with its mark, its own total and its fee (unless the organization covers fees): the bank
+debit, the card, then the EXPRESS rows Apple Pay, Google Pay (at the card's figures) and Link (the card's price, a row
+of its own, the owner's decision), then the others by total. "Lowest fee" marks a strictly lowest total only. Express
+rows are drawn hidden; `payMethodStep.js` asks Stripe's Express Checkout Element, mounted out of sight for the
+organization's account and the payment's amount (Stripe's deferred mode, not the started payment, which a pick may
+already have narrowed: coming back from Affirm, Stripe reported no Link for it), which ones this browser can use (its
+`ready` event's `availablePaymentMethods`; a hidden mount still reports, verified 2026-12-14) and shows those: the
+page never guesses from the browser. Amazon Pay and Cash App Pay are never
+rows: not priced yet, they are excluded from every intent ("hide until priced").
 
-Step 2 (`WEB-INF/payInlineStep.xhtml`) shows the stepper, whose "1 How you pay" is a button back, then "Paying $X to
-{org}" with the host's go-back beside it as on step 1 (since 2026-12-13; it was beside Pay), then "Paying by {method},
-fee $X" with a "Change" button (its accessible name "Change how you pay"); both give the started payment up exactly as
-the host's own go-back does and show step 1 again with the pick kept. Then the processor's form for that method alone,
-and Pay. The page NEVER re-prices such a payment (`payElement.js` gets no re-price URL), and `selectMethod` answers it
-unchanged too (`PricedMethod.startedFor`, which reads `Payment.startedForMethod`, the pick stored at the start; never
-inferred from the list, which a card-only config shares with an app's payment). **Link shows on the card's step
-only** (`wallets.link` "auto" there, "never" on every other). From the first Two Steps release until the same day it
-was hidden on every step, because Link re-offered Klarna with Klarna off; the cause turned out to be Link's own
-advanced settings in the Stripe dashboard, which the setup guide's step 5 now tells an organization to turn off
-(found by the owner, 2026-12-13). Whatever a Link charge costs over the card's price comes off the payer's credit like
-any other method's ("A fee higher than quoted is the payer's" below); nothing is held for it.
+Continue calls `PayMethods.pick`: the type must be in the offered list, then `PaymentCommands.pickMethod` prices the
+payment for it (`PayMethods.priceFor`: `pricedForMethod`, the fees under who covers THIS method's fee,
+`startedForMethod`, and `allowedMethodTypes` = `PricedMethod.pickedNames()`) and NARROWS the order at the processor
+(`PaymentProcessor.narrow`: Stripe updates the amount and `excluded_payment_method_types` to every excludable type
+but the kept ones, REPLACING the list, so a later pick narrows afresh). Kept: the method itself; for the card, its
+wallets and Link, `card` (Stripe takes Link only beside a card, and cannot exclude it). A refused narrow leaves the
+payer on step 1 with `feedback.payMethods.notChanged`.
 
-**Card wallets are rows of their own (the owner's "Our list + wallets", 2026-12-13).** Step 1 hid Apple Pay and Google
-Pay inside the card's row, so a phone payer never saw them until step 2. `PayMethods.choices` now follows the card's
-row with one row per card wallet (`apple_pay`, `google_pay`; `Choice.wallet`), at the card's fee and total, never
-"Lowest fee". The server draws both hidden and `payMethodStep.js` shows a wallet's row only on a device that has it:
-step 1 runs before Stripe.js loads (nothing has started, so there is no key), so it asks the browser, Apple Pay where
-Safari's `ApplePaySession.canMakePayments()` says so, Google Pay on Android where the Payment Request API exists. A
-wallet's pick starts a CARD payment (`PayMethods.methodOf`: priced, offered and stored as `card`); the page keeps the
-wallet's name in `payMethodPick`, and step 2 opens Stripe's form on it (`paymentMethodOrder` with the wallet first and
-the card after it), so a device that turns out not to have the wallet pays by card at the same total.
+Step 2 (`WEB-INF/payInlineStep.xhtml`, `payElement.js`) has two shapes. An EXPRESS pick pays with the Express
+Checkout Element showing that one method's button (Stripe's Payment Element refuses Link without the card:
+"please pass both 'link' and 'card'", verified 2026-12-14); its `confirm` event confirms, and Pay is hidden. Any other
+pick uses the Payment Element, which offers only that method (the intent is narrowed), with every wallet and Link set
+"never": a card's step is a card form and nothing else. Step 2's "1 How you pay" and "Change" return to step 1 on the
+SAME payment (`PayMethods.reopen`: `back` while it is CREATED, else the host's result), and a new pick narrows it again.
+Every other way off (Change amounts, Change registration, Back), on step 1 as on step 2, gives the payment up
+(`PayMethods.giveUp`, the store's `storeCheckout.cancel`). The page never re-prices a picked payment, and `selectMethod`
+answers it unchanged (`PricedMethod.startedFor`).
 
-The three hosts: `trip/payment.xhtml` (after the amounts), `trip/joinTrip.xhtml` (after "Pay and register", once
-`CheckoutCommands.choosesFirst` finds the party would start; a free party, a refusal and a redirect processor start as
-before) and `store/checkout.xhtml` (after "Continue to payment"; every row is the order's total, the organization
-keeps the fee, and the terms tick is carried to the start as one view scalar). A processor that takes the method on its
-own pages (PayPal, the redirect fake, offline) gets no step 1: `PayMethods.picksInForm` is Stripe, or the fake with
-`inline`. The view holds scalars only: `payMode` `choose`, `payMethodPick`, `payMethodFee` beside the existing pay*
-scalars, every one of which but the mode and the pick is written by `PayMethods.park(viewScope, start)` (one list for
-both of a host's paths into step 2; the fee rides on `PaymentCommands.Start`, so a registration admin paying for a
-traveler sees it too); the rows are requestScope.
+**The processor page has no method switches any more.** Which methods payers see is the organization's Stripe
+dashboard alone (the owner, 2026-12-14): `PricedMethod.priced()` replaces the per-config on/off, stored
+`MethodSetting.allowed` values are no longer read, and the processor page keeps only the fee overrides of the methods
+with a price of their own. Klarna and Affirm therefore show wherever the dashboard has them on, organization-pays
+included (accepted by the owner).
 
-**The apps and every older caller are unchanged.** `POST /api/payments` (and `party/checkout`, the store's REST
-start) names no method: every allowed method, the card estimate, re-priced through `/method` as before. Neither the
-API contract nor `/method` changed. Tests: `PayMethodsTest` (the rows, each row's payment, the app-style start, the
-refusals, Link at capture), `StripeProcessorTest.aPaymentStartedForOneMethodExcludesEveryOtherTheCardIncluded`,
-`PricedMethodTest`, and the webtests `PaymentPagePwIT`, `CheckoutInlinePwIT`, `StoreCheckoutPwIT`. The local fake
-honors the narrowing: its client secret names the methods a one-method intent offers
-(`FakeProcessor.clientSecretOf`), and `fakeStripe.js` draws only those (a webtest asks for a leak with
-`window.fakeStripeLeak`).
+**The apps and the REST starts are unchanged** apart from that: `POST /api/payments` names no method, gets every
+priced method, the card estimate, and re-prices through `/method`. The three hosts: `trip/payment.xhtml`,
+`trip/joinTrip.xhtml` (a free party and a refusal as before) and `store/checkout.xhtml` (every row the order's total;
+the terms tick is recorded at the start). A processor that takes the method on its own pages (PayPal, the redirect
+fake, offline) says nothing about what it offers and gets no step 1. The local fake stands in for Stripe:
+`FakeProcessor.offeredFor` (its stand-in dashboard: card, Link, the bank debit, Affirm, Klarna), a client secret that
+names a picked payment's methods (`clientSecretOf`, refreshed into the view by the pick), and `fakeStripe.js`'s
+Express Checkout Element (Link available, no wallet, unless a webtest sets `window.fakeStripeWallets`). Tests:
+`PayMethodsTest`, `PricedMethodTest`, `StripeProcessorTest`, and the webtests `PaymentPagePwIT`,
+`CheckoutInlinePwIT`, `StoreCheckoutPwIT`.
+
+## The organization covers the bank fee (2026-12-14; the owner's request)
+
+A trip whose payer covers fees may still make a bank debit free to the payer: `TripPaymentConfig.bankFeeCovered`
+(the trip's Payment Settings, "Bank account fee: Organization covers it"; it overlays like every other setting and
+means something only when `feesPaidBy` is `PAYER`: `isBankFeeWaived()`). It is fixed on each payment as it starts
+(`Payment.bankFeeCovered`, set by `PaymentCommands.newPayment`), like `feesPaidBy`, so a later settings change never
+re-prices a payment in flight. Who covers a fee is then per method: `Payment.isPayerPaysFeeFor(pricedFor)` is false
+for a total priced for `us_bank_account` on such a payment, and `isPayerPaysFee()` reads the payment's own
+`pricedForMethod`. Everything downstream already asks `isPayerPaysFee()`, so a bank debit on such a trip takes the
+organization-pays paths: no fee on step 1's bank row ("No fee"), no fee in the total, the organization's Stripe fee
+on the ledger, and no shortfall at capture. The web pick and the apps' `/method` (`selectMethod`) both price by
+`isPayerPaysFeeFor`, so an app payer switching from the bank back to a card gets the card's fee back. Trips paid
+together (`paidTogether`) must agree on it as on `feesPaidBy`. Before this there was no way to do it: a second
+processor config with a 0% bank override would have shown $0, but the payer's credit then came up short by Stripe's
+actual bank fee.
 
 ## A fee higher than quoted is the payer's (2026-12-13; the owner's decision)
 
@@ -1092,10 +1090,10 @@ Zeffy: a future record-only kind.
   Standard rate; Enhanced is 7.99% + $0.30, an override; both from a summarized read of the pricing page, so the
   override is the safeguard), `afterpay_clearpay` 6% + $0.30, `zip` 4.5% + $0.30. The
   international (+1.5%) and currency-conversion (+1%) surcharges are not modeled (US payers, USD); some businesses
-  get a temporary 2.9% + $0.30 on Klarna and Affirm, which is what the override is for. Allowed by default: the
-  card, Link and the bank debit; pay-later, Amazon Pay and Cash App Pay stay off until the organization turns them
-  on (the processor page); neither a card nor Link can be turned off (Link is not an excludable type, so a switch
-  would only refuse and hold a method the form keeps offering; a stored Link setting is dropped on save). A rate
+  get a temporary 2.9% + $0.30 on Klarna and Affirm, which is what the override is for. Which methods are offered
+  is the organization's Stripe dashboard alone since 2026-12-14 ("Step 1 lists Stripe's methods"): every method
+  here is allowed but Amazon Pay and Cash App Pay, not priced yet (`PricedMethod.priced()`), and the processor page
+  stores only price overrides (an older config's on/off is no longer read). A rate
   of 100% or more (10000 basis points) is refused on save, the card's or a method's: the gross-up divides by what is
   left (a stored one keeps the method's default rather than throw inside a capture). Enforced in three places:
   - **At Stripe**: the intent EXCLUDES every type Stripe knows (stripe-java's `ExcludedPaymentMethodType`) that the
@@ -1110,7 +1108,7 @@ Zeffy: a future record-only kind.
     powered by Link" with Klarna off, so the web pages hid Link for a day. The cause (found by the owner, 2026-12-13):
     the dashboard's Link entry has advanced settings that turn Klarna on INSIDE Link by themselves, apart from the
     Klarna method's own switch; the setup guide (step 5) now says to turn it off there, and Link shows again on the
-    card's step ("Choosing the method before the payment starts" above).
+    card's step (until 2026-12-14, when Link became a step-1 row of its own: "Step 1 lists Stripe's methods" above).
   - **At the pick**: `/method` refuses a type the payment was not offered, or one the list does not know, with 409
     `PAYMENT_METHOD_NOT_ALLOWED` ("This payment method isn't available; please choose another."); the page and the
     apps keep Pay off and say so. No method named is the card, as it always was. "Offered" is the capture's own
@@ -1125,8 +1123,8 @@ Zeffy: a future record-only kind.
     price changed on the processor page while it settles; any other method completing such a payment is judged as it
     pays.
 - **Method-aware re-pricing (2026-11 on the web until 2026-12-13, 2026-12 in the apps; the price table 2026-12-12)**:
-  THE WEB PAGES NO LONGER RE-PRICE: they ask how the payer pays before the payment starts and price it for that
-  method once ("Choosing the method before the payment starts" above); what follows is the apps' path, and any
+  THE WEB PAGES NO LONGER RE-PRICE: they price the payment once, for the method picked on step 1 ("Step 1 lists
+  Stripe's methods" above); what follows is the apps' path, and any
   caller's that starts with no method. When the payer covers fees, the apps post every pick in FlowController's
   options sheet to `POST /api/payments/{id}/method` (as the web's Payment Element `change` event once did, through
   `trip-js/payElement.js`, whose code for it stays for a start with no method);
@@ -1174,8 +1172,8 @@ Zeffy: a future record-only kind.
   admins what to turn on), and our code would have to repeat Stripe's currency and amount filtering (Affirm,
   for one, shows only between $35 and $30,000). The allow-list (above) EXCLUDES instead, which leaves both
   to Stripe; the remaining gap needs a race or deliberate tampering, and the money is still caught at capture.
-  Step 1 (2026-12-13) still repeats none of that filtering: it reads what Stripe computed for the created intent
-  ("Choosing the method before the payment starts" above).
+  Step 1 repeats none of that filtering: its rows ARE what Stripe computed for the created intent ("Step 1 lists
+  Stripe's methods" above).
 - **Wallets**: "Register this site for wallets" (`OrgCommands.registerPaymentDomain`, Stripe's
   PaymentMethodDomain API) once per host per org account; `WellKnownServlet` serves Stripe's
   `apple-developer-merchantid-domain-association` on every host. The iOS app's Apple Pay certificate is per
