@@ -30,6 +30,7 @@ import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.PaymentProcessorConfig;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.ProcessorType;
+import org.paulsens.trip.pay.Captures;
 import org.paulsens.trip.pay.KeySet;
 import org.paulsens.trip.pay.PaymentMailer;
 import org.paulsens.trip.pay.PaymentProcessor;
@@ -176,7 +177,7 @@ public class StripeWebhookResourceTest extends ResourceTestSupport {
     @Test
     public void aSucceededEventRecordsThePaymentOnceAndRedeliveryIsANoOp() throws IOException {
         final Payment payment = created("pi_ok", false);
-        Mockito.when(stripe.capture("pi_ok")).thenReturn(new PaymentProcessor.CaptureResult(
+        Mockito.when(Captures.of(stripe, "pi_ok")).thenReturn(new PaymentProcessor.CaptureResult(
                 PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_ok", payment.getTotalChargedCents(),
                 OptionalLong.of(175L)));
         final String body = succeeded(payment, "pi_ok");
@@ -195,13 +196,13 @@ public class StripeWebhookResourceTest extends ResourceTestSupport {
         Mockito.verify(mailer, Mockito.times(1)).sendConfirmation(ArgumentMatchers.any(), ArgumentMatchers.any(),
                 ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
                 ArgumentMatchers.any());
-        Mockito.verify(stripe, Mockito.times(1)).capture("pi_ok");
+        Captures.of(Mockito.verify(stripe, Mockito.times(1)), "pi_ok");
     }
 
     @Test
     public void aSucceededEventWeCannotVerifyAsksStripeToRetry() throws IOException {
         final Payment payment = created("pi_down", false);
-        Mockito.when(stripe.capture("pi_down")).thenReturn(PaymentProcessor.CaptureResult.pending(null));
+        Mockito.when(Captures.of(stripe, "pi_down")).thenReturn(PaymentProcessor.CaptureResult.pending(null));
         final String body = succeeded(payment, "pi_down");
         final Response response = post(configId(), sign(body, LIVE_SECRET), body);
         Assert.assertEquals(response.getStatus(), 503, "non-2xx = Stripe redelivers");
@@ -306,7 +307,7 @@ public class StripeWebhookResourceTest extends ResourceTestSupport {
     @Test
     public void aSandboxPaymentIsFinishedByTheTestEndpointsSecret() throws IOException {
         final Payment payment = created("pi_sb", true);
-        Mockito.when(stripe.capture("pi_sb")).thenReturn(new PaymentProcessor.CaptureResult(
+        Mockito.when(Captures.of(stripe, "pi_sb")).thenReturn(new PaymentProcessor.CaptureResult(
                 PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_sb", payment.getTotalChargedCents(),
                 OptionalLong.empty()));
         final String body = event(StripeWebhookResource.SUCCEEDED,
@@ -325,7 +326,7 @@ public class StripeWebhookResourceTest extends ResourceTestSupport {
         final Payment payment = created("pi_tk", false);
         payment.setTestKeys(true);
         DAO.getInstance().transitionPayment(payment, Payment.Status.CREATED);
-        Mockito.when(stripe.capture("pi_tk")).thenReturn(new PaymentProcessor.CaptureResult(
+        Mockito.when(Captures.of(stripe, "pi_tk")).thenReturn(new PaymentProcessor.CaptureResult(
                 PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_tk", payment.getTotalChargedCents(),
                 OptionalLong.empty()));
         final String body = event(StripeWebhookResource.SUCCEEDED,
@@ -353,7 +354,7 @@ public class StripeWebhookResourceTest extends ResourceTestSupport {
         final Payment payment = created("pi_both", false);
         payment.setTestKeys(true);
         DAO.getInstance().transitionPayment(payment, Payment.Status.CREATED);
-        Mockito.when(stripe.capture("pi_both")).thenReturn(new PaymentProcessor.CaptureResult(
+        Mockito.when(Captures.of(stripe, "pi_both")).thenReturn(new PaymentProcessor.CaptureResult(
                 PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_both", payment.getTotalChargedCents(),
                 OptionalLong.empty()));
 
@@ -458,7 +459,7 @@ public class StripeWebhookResourceTest extends ResourceTestSupport {
         Assert.assertEquals(DAO.getInstance().getPayment(payment.getPaymentId()).orElseThrow().getActualFeeCents(),
                 Long.valueOf(175L));
         Mockito.verify(stripe, Mockito.times(1)).feeCents("pi_fee");
-        Mockito.verify(stripe, Mockito.never()).capture(ArgumentMatchers.anyString());
+        Captures.any(Mockito.verify(stripe, Mockito.never()));
     }
 
     /** A held payment gets its fee too, and stays held: only an administrator's Finish releases it. */
@@ -545,7 +546,7 @@ public class StripeWebhookResourceTest extends ResourceTestSupport {
         final Payment waiting = created("pi_waiting", false);
         waiting.setFeesPaidBy(FeesPaidBy.PAYER);
         DAO.getInstance().transitionPayment(waiting, Payment.Status.CREATED);
-        Mockito.when(stripe.capture("pi_waiting")).thenReturn(new PaymentProcessor.CaptureResult(
+        Mockito.when(Captures.of(stripe, "pi_waiting")).thenReturn(new PaymentProcessor.CaptureResult(
                 PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_waiting", 5000L, OptionalLong.empty(), "card"));
         final String fee = event(StripeWebhookResource.CHARGE_UPDATED, feeCharge("ch_w", "pi_waiting",
                 waiting.getPaymentId(), "succeeded", "card", "\"txn_12\""), true);
@@ -553,7 +554,7 @@ public class StripeWebhookResourceTest extends ResourceTestSupport {
         Assert.assertEquals(DAO.getInstance().getPayment(waiting.getPaymentId()).orElseThrow().getStatus(),
                 Payment.Status.CREATED, "nothing moved");
 
-        Mockito.when(stripe.capture("pi_waiting")).thenReturn(new PaymentProcessor.CaptureResult(
+        Mockito.when(Captures.of(stripe, "pi_waiting")).thenReturn(new PaymentProcessor.CaptureResult(
                 PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_waiting", 5000L, OptionalLong.of(175L), "card"));
         Assert.assertEquals(post(configId(), sign(fee, LIVE_SECRET), fee).getStatus(), 200);
         final Payment recorded = DAO.getInstance().getPayment(waiting.getPaymentId()).orElseThrow();
@@ -628,7 +629,7 @@ public class StripeWebhookResourceTest extends ResourceTestSupport {
         final Payment payment = created("pi_link", false);
         payment.setFeesPaidBy(FeesPaidBy.PAYER);
         DAO.getInstance().transitionPayment(payment, Payment.Status.CREATED);
-        Mockito.when(stripe.capture("pi_link")).thenReturn(new PaymentProcessor.CaptureResult(
+        Mockito.when(Captures.of(stripe, "pi_link")).thenReturn(new PaymentProcessor.CaptureResult(
                 PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_link", payment.getTotalChargedCents(),
                 OptionalLong.empty(), "link"));
         final String succeeded = succeeded(payment, "pi_link");
@@ -638,7 +639,7 @@ public class StripeWebhookResourceTest extends ResourceTestSupport {
                 Payment.Status.CREATED);
 
         // The card's own fee on $50.00 (2.9% + $0.30): Link funded by a card, at the card estimate.
-        Mockito.when(stripe.capture("pi_link")).thenReturn(new PaymentProcessor.CaptureResult(
+        Mockito.when(Captures.of(stripe, "pi_link")).thenReturn(new PaymentProcessor.CaptureResult(
                 PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_link", payment.getTotalChargedCents(),
                 OptionalLong.of(175L), "link"));
         final String body = event(StripeWebhookResource.CHARGE_UPDATED,

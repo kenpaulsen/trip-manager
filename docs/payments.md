@@ -687,7 +687,10 @@ account's DEFAULT payment method configuration (`GET /v1/payment_method_configur
 method's `available`), the one our intents use since they name none, on the key set a start would use
 (`KeySet.forStart`, so the payment page's dry-run toggle re-renders the totals). The answer is kept on the processor
 instance for five minutes (one built per config version and key set, so a saved config reads afresh), a failure for a
-minute. It cannot know a method's per-amount limits (Affirm's minimum), which only the started intent applies, so the
+minute, and the read gives up after 2 s to connect and 3 s to read, with no retries. The pages never wait for it (the
+owner, 2026-12-14: an outside call must not hold up a public page): they render the card's figures, and a
+`p:remoteCommand` fired by each render of the totals asks for the range and re-renders the fee line and the total's
+label. It cannot know a method's per-amount limits (Affirm's minimum), which only the started intent applies, so the
 high end may be a method step 1 does not then list. When Stripe cannot be read (an outage, a restricted key without
 the permission) the figures are the card's and both lines say "(when paid with card)". The apps' `/quote` does not
 ask: it would call Stripe on every amount change. The store has no fee line, so no range. Tests: `PayFeeRangeTest`,

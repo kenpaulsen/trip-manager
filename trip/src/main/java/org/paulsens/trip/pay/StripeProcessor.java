@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.Payment;
@@ -94,6 +95,9 @@ public final class StripeProcessor implements PaymentProcessor {
     private static final long ENABLED_TTL_NANOS = TimeUnit.MINUTES.toNanos(5);
     /** How long a FAILED read is kept, so an outage or a key without the permission costs one call a minute. */
     private static final long ENABLED_RETRY_NANOS = TimeUnit.MINUTES.toNanos(1);
+    /** The enabled-methods read's limits ({@link #enabledReadOptions}): a slow Stripe answers the card's figures. */
+    private static final int ENABLED_CONNECT_MILLIS = 2_000;
+    private static final int ENABLED_READ_MILLIS = 3_000;
 
     /** The enabled types read at {@code readAt} ({@link System#nanoTime}); null types: the read failed. */
     private record EnabledRead(List<String> types, long readAt) {
@@ -411,6 +415,16 @@ public final class StripeProcessor implements PaymentProcessor {
 
     @Override
     public CaptureResult capture(final String orderRef) {
+        return capture(orderRef, true);
+    }
+
+    /**
+     * {@inheritDoc} Only a payment that waits for its fee ({@code waitForFee}: the payer covers fees, so its credit
+     * follows the charge's fee, {@code CaptureMethods.shortfallCents}) reads again for a fee not yet posted; an
+     * organization-pays payment is recorded at once and its fee read later, so it costs no pauses.
+     */
+    @Override
+    public CaptureResult capture(final String orderRef, final boolean waitForFee) {
         final PaymentIntentRetrieveParams params = PaymentIntentRetrieveParams.builder()
                 .addExpand("latest_charge.balance_transaction")
                 .build();
@@ -420,7 +434,7 @@ public final class StripeProcessor implements PaymentProcessor {
             // A payer-pays credit follows the charge's fee (CaptureMethods.shortfallCents), and with
             // automatic_async capture Stripe may post it a moment after the charge succeeds: read again, briefly,
             // before the payer is told it goes on the balance in a moment and left to Stripe's webhook.
-            for (int reread = 0; reread < FEE_REREADS && succeededWithoutFee(result); reread++) {
+            for (int reread = 0; waitForFee && reread < FEE_REREADS && succeededWithoutFee(result); reread++) {
                 pause(FEE_PAUSE_MILLIS);
                 result = verified(PaymentIntent.retrieve(orderRef, params, options(secretKey, baseUrl, null)));
             }
@@ -441,7 +455,7 @@ public final class StripeProcessor implements PaymentProcessor {
         }
     }
 
-    /** How many more times a Link capture with no fee yet is read, and how long apart (about a second in all). */
+    /** How many more times a capture waiting for its fee is read while none is posted, and how far apart. */
     private static final int FEE_REREADS = 2;
     private static final long FEE_PAUSE_MILLIS = 400L;
 
@@ -663,7 +677,7 @@ public final class StripeProcessor implements PaymentProcessor {
     private List<String> readEnabledTypes() {
         try {
             return PaymentMethodConfiguration.list(PaymentMethodConfigurationListParams.builder().setLimit(100L)
-                    .build(), options(secretKey, baseUrl, null)).getData().stream()
+                    .build(), enabledReadOptions()).getData().stream()
                     .filter(config -> Boolean.TRUE.equals(config.getIsDefault()))
                     .findFirst().map(StripeProcessor::availableTypes).orElse(null);
         } catch (final StripeException | RuntimeException ex) {
@@ -672,26 +686,50 @@ public final class StripeProcessor implements PaymentProcessor {
         }
     }
 
-    /** The priced methods (each by its own name, the card's wallets riding on it) a configuration has available. */
-    static List<String> availableTypes(final PaymentMethodConfiguration config) {
-        return PricedMethod.pricedTypes().stream()
-                .filter(type -> Boolean.TRUE.equals(availableOf(config, type))).toList();
+    /**
+     * The enabled-methods read's own limits: it serves a page the payer is looking at, so it fails fast into the
+     * card's figures rather than waiting out the SDK's defaults (30 s to connect, 80 s to read, with retries).
+     */
+    private RequestOptions enabledReadOptions() {
+        final RequestOptions.RequestOptionsBuilder builder = RequestOptions.builder().setApiKey(secretKey)
+                .setConnectTimeout(ENABLED_CONNECT_MILLIS).setReadTimeout(ENABLED_READ_MILLIS)
+                .setMaxNetworkRetries(0);
+        if (baseUrl != null) {
+            builder.setBaseUrl(baseUrl);
+        }
+        return builder.build();
     }
 
-    /** A configuration's {@code available} for one priced method; null when it says nothing of it. */
-    private static Boolean availableOf(final PaymentMethodConfiguration config, final String type) {
-        return switch (type) {
-            case "card" -> config.getCard() == null ? null : config.getCard().getAvailable();
-            case "link" -> config.getLink() == null ? null : config.getLink().getAvailable();
-            case "us_bank_account" -> config.getUsBankAccount() == null ? null
-                    : config.getUsBankAccount().getAvailable();
-            case "affirm" -> config.getAffirm() == null ? null : config.getAffirm().getAvailable();
-            case "klarna" -> config.getKlarna() == null ? null : config.getKlarna().getAvailable();
-            case "afterpay_clearpay" -> config.getAfterpayClearpay() == null ? null
-                    : config.getAfterpayClearpay().getAvailable();
-            case "zip" -> config.getZip() == null ? null : config.getZip().getAvailable();
-            default -> null;
+    /** The priced methods (each by its own name, the card's wallets riding on it) a configuration has available. */
+    static List<String> availableTypes(final PaymentMethodConfiguration config) {
+        return Arrays.stream(PricedMethod.values()).filter(PricedMethod::priced)
+                .filter(method -> Boolean.TRUE.equals(availableOf(config, method)))
+                .map(PricedMethod::type).toList();
+    }
+
+    /**
+     * A configuration's {@code available} for one method; null when it says nothing of it. An exhaustive switch,
+     * so a method added to {@link PricedMethod} does not compile until it is mapped here.
+     */
+    private static Boolean availableOf(final PaymentMethodConfiguration config, final PricedMethod method) {
+        return switch (method) {
+            case CARD -> availableOrNull(config.getCard(), PaymentMethodConfiguration.Card::getAvailable);
+            case LINK -> availableOrNull(config.getLink(), PaymentMethodConfiguration.Link::getAvailable);
+            case BANK -> availableOrNull(config.getUsBankAccount(),
+                    PaymentMethodConfiguration.UsBankAccount::getAvailable);
+            case AFFIRM -> availableOrNull(config.getAffirm(), PaymentMethodConfiguration.Affirm::getAvailable);
+            case KLARNA -> availableOrNull(config.getKlarna(), PaymentMethodConfiguration.Klarna::getAvailable);
+            case AFTERPAY_CLEARPAY -> availableOrNull(config.getAfterpayClearpay(),
+                    PaymentMethodConfiguration.AfterpayClearpay::getAvailable);
+            case ZIP -> availableOrNull(config.getZip(), PaymentMethodConfiguration.Zip::getAvailable);
+            case AMAZON_PAY -> availableOrNull(config.getAmazonPay(),
+                    PaymentMethodConfiguration.AmazonPay::getAvailable);
+            case CASHAPP -> availableOrNull(config.getCashapp(), PaymentMethodConfiguration.Cashapp::getAvailable);
         };
+    }
+
+    private static <T> Boolean availableOrNull(final T method, final Function<T, Boolean> available) {
+        return (method == null) ? null : available.apply(method);
     }
 
     /**

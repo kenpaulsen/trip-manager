@@ -38,6 +38,10 @@ public class PayMethods {
     /** The view keys step 1 and step 2 share ({@link #park}): the started payment and what the processor offers. */
     static final String PAYMENT_ID = "payPaymentId";
     static final String OFFERED = "payOffered";
+    /** Each method's mark file ({@link Choice#markFile}); a method missing here has none. */
+    private static final Map<String, String> MARKS = Map.of("card", "card.svg", "us_bank_account",
+            "us_bank_account.svg", "apple_pay", "apple_pay.svg", "google_pay", "google_pay.svg", "klarna",
+            "klarna.svg", "affirm", "affirm.png");
 
     private final Supplier<PaymentCommands> paymentSource;
 
@@ -75,6 +79,15 @@ public class PayMethods {
         /** Whether this row shows "No fee": fees are shown, and this method's is covered (a bank debit's, say). */
         public boolean noFee() {
             return showsFee && feeCents == 0;
+        }
+
+        /**
+         * The row's mark, a file under the site's {@code images/paymarks}: our card and bank drawings and the
+         * official files of the brands that publish one (Affirm's a PNG). Null for a method with none (Link): the
+         * page draws a plain wallet icon.
+         */
+        public String markFile() {
+            return MARKS.get(type);
         }
     }
 

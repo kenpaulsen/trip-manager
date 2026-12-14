@@ -11,6 +11,7 @@ import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.Organization;
+import org.paulsens.trip.model.PaymentProcessorConfig;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.util.RandomData;
 import org.testng.Assert;
@@ -50,6 +51,22 @@ public class OrgEditAuditTest {
                 "an unreadable config is named by its id");
         Assert.assertEquals(OrgEditAudit.message(after, before),
                 "Organization 'Holy Redeemer Parish' edited; default processor cleared");
+    }
+
+    /** A processor save names the prices it changed, and says nothing of prices it left alone. */
+    @Test
+    public void aProcessorSaveNamesThePricesItChanged() {
+        final PaymentProcessorConfig config = PaymentProcessorConfig.builder().feeBps(290).feeFixedCents(30)
+                .methods(Map.of("klarna", new PaymentProcessorConfig.MethodSetting(null, 599, 30, null))).build();
+        final String before = OrgEditAudit.prices(config);
+        Assert.assertEquals(before, "card 290 bps + 30c, klarna 599 bps + 30c");
+        Assert.assertEquals(OrgEditAudit.priceChange(before, OrgEditAudit.prices(config)), "");
+        config.setFeeBps(0);
+        Assert.assertEquals(OrgEditAudit.priceChange(before, OrgEditAudit.prices(config)),
+                "; prices card 290 bps + 30c, klarna 599 bps + 30c -> card 0 bps + 30c, klarna 599 bps + 30c");
+        config.setMethods(Map.of("us_bank_account", new PaymentProcessorConfig.MethodSetting(null, null, null, 300)));
+        Assert.assertEquals(OrgEditAudit.prices(config),
+                "card 0 bps + 30c, us_bank_account default + default, cap 300c", "an unset part is the default");
     }
 
     @Test

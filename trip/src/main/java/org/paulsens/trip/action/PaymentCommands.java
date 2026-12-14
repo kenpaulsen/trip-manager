@@ -943,7 +943,8 @@ public class PaymentCommands {
             return null;
         }
         try {
-            return processorOf(configOf(payment), payment).capture(payment.getOrderRef());
+            return processorOf(configOf(payment), payment).capture(payment.getOrderRef(),
+                    payment.getFeesPaidBy() == FeesPaidBy.PAYER);
         } catch (final RuntimeException ex) {
             log.warn("The processor could not be asked about payment {}: {}", payment.getPaymentId(),
                     ex.getMessage());
@@ -979,7 +980,8 @@ public class PaymentCommands {
             return Completion.of("failed", ex.getMessage());
         }
         final String orderRef = (payment.getOrderRef() != null) ? payment.getOrderRef() : token;
-        final PaymentProcessor.CaptureResult result = processor.capture(orderRef);
+        final PaymentProcessor.CaptureResult result = processor.capture(orderRef,
+                payment.getFeesPaidBy() == FeesPaidBy.PAYER);
         switch (result.status()) {
             case COMPLETED, ALREADY_CAPTURED -> { }
             case PENDING -> {
@@ -1212,7 +1214,7 @@ public class PaymentCommands {
      * why a payment credits less than was entered; "" otherwise.
      */
     private static String shortfallNote(final Payment payment) {
-        final long shortfall = payment.getCreditTotalCents() - payment.getCreditedCents();
+        final long shortfall = payment.getCreditShortCents();
         return shortfall <= 0L ? "" : "; credited " + MoneyMath.formatCents(payment.getCreditedCents()) + ", "
                 + MoneyMath.formatCents(shortfall) + " less than entered: the processor's fee was "
                 + MoneyMath.formatCents(shortfall) + " over the quote";

@@ -294,7 +294,7 @@ public class PaymentRecorder {
         final long[] fees = credits.length == 0 ? credits
                 : MoneyMath.apportion(Math.max(0L, payment.getCreditFeeCents()), credits);
         final long[] shorts = credits.length == 0 ? credits
-                : MoneyMath.apportion(payment.getCreditTotalCents() - payment.getCreditedCents(), credits);
+                : MoneyMath.apportion(payment.getCreditShortCents(), credits);
         final List<TripPart> parts = new ArrayList<>();
         for (int i = 0; i < groups.size(); i++) {
             final boolean isOwn = i == 0 && !own.isEmpty();

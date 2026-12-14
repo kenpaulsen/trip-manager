@@ -214,7 +214,7 @@ public final class PaymentResults {
      * by how much less than the amounts entered (docs/payments.md, "A fee higher than quoted is the payer's").
      */
     private static String receivedBody(final Payment payment, final Facts facts) {
-        final long shortfall = payment.getCreditTotalCents() - payment.getCreditedCents();
+        final long shortfall = payment.getCreditShortCents();
         if (shortfall <= 0L) {
             return text("received.body", facts.orgName());
         }

@@ -3,6 +3,7 @@ package org.paulsens.trip.action;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.function.Function;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
@@ -71,6 +72,33 @@ final class OrgEditAudit {
     private static String configLabel(final Organization.Id orgId, final String configId) {
         return DAO.getInstance().getPaymentProcessorConfig(orgId, PaymentProcessorConfig.Id.from(configId), Cached.YES)
                 .map(PaymentProcessorConfig::getLabel).orElse(configId);
+    }
+
+    /**
+     * A processor config's prices as the audit names them: its card estimate and each method override it stores
+     * (0 and an absent part mean the default). {@link #priceChange} compares two of these.
+     */
+    static String prices(final PaymentProcessorConfig config) {
+        final StringBuilder out = new StringBuilder("card ").append(config.getFeeBps()).append(" bps + ")
+                .append(config.getFeeFixedCents()).append('c');
+        new TreeMap<>(config.getMethods()).forEach((type, setting) -> out.append(", ").append(type).append(' ')
+                .append(methodPrice(setting)));
+        return out.toString();
+    }
+
+    /** An override's parts; an unset one is the method's default, and a cap is named only when set. */
+    private static String methodPrice(final PaymentProcessorConfig.MethodSetting setting) {
+        return part(setting.feeBps(), " bps") + " + " + part(setting.feeFixedCents(), "c")
+                + (setting.feeCapCents() == null ? "" : ", cap " + setting.feeCapCents() + "c");
+    }
+
+    private static String part(final Integer value, final String unit) {
+        return (value == null) ? "default" : value + unit;
+    }
+
+    /** "; prices <before> -> <after>" when a save changed them (the review of 2026-12-14), else nothing. */
+    static String priceChange(final String before, final String after) {
+        return before.equals(after) ? "" : "; prices " + before + " -> " + after;
     }
 
     /** Appends {@code label} and each org in {@code now} but not {@code before}, by name (its id if unreadable). */

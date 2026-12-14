@@ -33,6 +33,15 @@ public interface PaymentProcessor {
     CaptureResult capture(String orderRef);
 
     /**
+     * {@link #capture(String)} for a payment that does or does not wait for its fee ({@code waitForFee}: the payer
+     * covers fees, so the credit follows the processor's fee). A processor that posts its fee with the charge
+     * answers the same either way, the default.
+     */
+    default CaptureResult capture(final String orderRef, final boolean waitForFee) {
+        return capture(orderRef);
+    }
+
+    /**
      * Gives up an order the payer walked away from (page Cancel, "Change amounts", the admin's Abandon), and
      * answers where the order stands afterwards. The caller marks its row CANCELLED only on
      * {@link OrderState#OPEN}: the processor released the order, or never held anything for it. Every other

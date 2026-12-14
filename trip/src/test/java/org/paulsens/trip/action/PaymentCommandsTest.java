@@ -31,6 +31,7 @@ import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripPaymentConfig;
 import org.paulsens.trip.model.store.PendingOrder;
+import org.paulsens.trip.pay.Captures;
 import org.paulsens.trip.pay.FakeProcessor;
 import org.paulsens.trip.pay.MoneyMath;
 import org.paulsens.trip.pay.PaymentMailer;
@@ -288,7 +289,7 @@ public class PaymentCommandsTest {
         Mockito.when(broken.createOrder(started.capture(), ArgumentMatchers.any(),
                         ArgumentMatchers.any(), ArgumentMatchers.any()))
                 .thenReturn(new PaymentProcessor.CreatedOrder("REF-1", "http://processor/approve"));
-        Mockito.when(broken.capture(ArgumentMatchers.any()))
+        Mockito.when(Captures.any(broken))
                 .thenReturn(PaymentProcessor.CaptureResult.failed());
         final PaymentCommands commands = commandsFor(payer, false, (config, sandbox) -> broken);
 
@@ -310,7 +311,7 @@ public class PaymentCommandsTest {
         Mockito.when(lying.createOrder(started.capture(), ArgumentMatchers.any(),
                         ArgumentMatchers.any(), ArgumentMatchers.any()))
                 .thenReturn(new PaymentProcessor.CreatedOrder("REF-2", "http://processor/approve"));
-        Mockito.when(lying.capture(ArgumentMatchers.any())).thenReturn(new PaymentProcessor.CaptureResult(
+        Mockito.when(Captures.any(lying)).thenReturn(new PaymentProcessor.CaptureResult(
                 PaymentProcessor.CaptureResult.Status.COMPLETED, "CAP-X", 123L, OptionalLong.empty()));
         final PaymentCommands commands = commandsFor(payer, false, (config, sandbox) -> lying);
 
@@ -457,7 +458,7 @@ public class PaymentCommandsTest {
         Mockito.when(pending.createOrder(started.capture(), ArgumentMatchers.any(), ArgumentMatchers.any(),
                         ArgumentMatchers.any()))
                 .thenReturn(new PaymentProcessor.CreatedOrder("REF-4", "http://processor/approve"));
-        Mockito.when(pending.capture(ArgumentMatchers.any())).thenReturn(
+        Mockito.when(Captures.any(pending)).thenReturn(
                 new PaymentProcessor.CaptureResult(PaymentProcessor.CaptureResult.Status.PENDING, null, 0L,
                         OptionalLong.empty()));
         final PaymentCommands commands = commandsFor(payer, false, (config, sandbox) -> pending);
@@ -921,21 +922,21 @@ public class PaymentCommandsTest {
         final String paymentId = started.getValue().getPaymentId();
         final String orgId = trip().getOrgId();
 
-        Mockito.when(processor.capture(ArgumentMatchers.any()))
+        Mockito.when(Captures.any(processor))
                 .thenReturn(PaymentProcessor.CaptureResult.pending(null));
         assertEquals(commands.completePayment(paymentId, null).getKind(), PaymentResults.CHECKING);
         assertEquals(waitingOf(paymentId), Payment.WaitingOn.CHECKING, "could not be asked: listed as checking");
         assertEquals(listedState(commands, orgId, paymentId), "CHECKING");
 
-        Mockito.when(processor.capture(ArgumentMatchers.any())).thenReturn(PaymentProcessor.CaptureResult.waiting(
+        Mockito.when(Captures.any(processor)).thenReturn(PaymentProcessor.CaptureResult.waiting(
                 PaymentProcessor.NextStep.verifyBank("https://verify", null, "descriptor_code")));
         assertEquals(commands.completePayment(paymentId, null).getKind(), PaymentResults.VERIFY_BANK);
-        Mockito.when(processor.capture(ArgumentMatchers.any()))
+        Mockito.when(Captures.any(processor))
                 .thenReturn(PaymentProcessor.CaptureResult.pending(null));
         commands.completePayment(paymentId, null);
         assertEquals(waitingOf(paymentId), Payment.WaitingOn.VERIFY_BANK, "checking never replaces a known state");
 
-        Mockito.when(processor.capture(ArgumentMatchers.any())).thenReturn(PaymentProcessor.CaptureResult.waiting(
+        Mockito.when(Captures.any(processor)).thenReturn(PaymentProcessor.CaptureResult.waiting(
                 PaymentProcessor.NextStep.declined("Your bank declined it.")));
         assertEquals(commands.completePayment(paymentId, null).getKind(), PaymentResults.DECLINED);
         final Payment cleared = DAO.getInstance().getPayment(paymentId).orElseThrow();
@@ -944,10 +945,10 @@ public class PaymentCommandsTest {
         assertNull(listedState(commands, orgId, paymentId), "and it is no longer listed");
 
         commands.completePayment(paymentId, null);
-        Mockito.when(processor.capture(ArgumentMatchers.any()))
+        Mockito.when(Captures.any(processor))
                 .thenReturn(PaymentProcessor.CaptureResult.pending(null));
         commands.completePayment(paymentId, null);
-        Mockito.when(processor.capture(ArgumentMatchers.any()))
+        Mockito.when(Captures.any(processor))
                 .thenReturn(PaymentProcessor.CaptureResult.waiting(PaymentProcessor.NextStep.unfinished()));
         assertEquals(commands.completePayment(paymentId, null).getKind(), PaymentResults.UNFINISHED);
         assertNull(waitingOf(paymentId), "unfinished clears it the same way");
@@ -961,7 +962,7 @@ public class PaymentCommandsTest {
         final PaymentProcessor processor = Mockito.mock(PaymentProcessor.class);
         Mockito.when(processor.createOrder(started.capture(), ArgumentMatchers.any(), ArgumentMatchers.any(),
                 ArgumentMatchers.any())).thenReturn(PaymentProcessor.CreatedOrder.inline("pi_h", "pk", "sec"));
-        Mockito.when(processor.capture(ArgumentMatchers.any())).thenReturn(new PaymentProcessor.CaptureResult(
+        Mockito.when(Captures.any(processor)).thenReturn(new PaymentProcessor.CaptureResult(
                 PaymentProcessor.CaptureResult.Status.COMPLETED, "CAP-held", 123L, OptionalLong.empty()));
         final PaymentCommands commands = commandsFor(payer, false, (config, sandbox) -> processor);
         commands.startPayment(trip(), Map.of(payer.getId().getValue(), "13"), null, false, "http://localhost/pay");
@@ -993,7 +994,7 @@ public class PaymentCommandsTest {
         final String paymentId = started.getValue().getPaymentId();
 
         final PaymentCommands.Completion unknown = commands.returnFromCancel(paymentId);
-        Mockito.verify(processor, Mockito.never()).capture(ArgumentMatchers.any());
+        Captures.any(Mockito.verify(processor, Mockito.never()));
         assertEquals(unknown.getStatus(), "pending");
         assertEquals(unknown.getKind(), PaymentResults.CHECKING);
         assertEquals(unknown.getCancelRefused(), Text.get("feedback.paymentCommands.cancelUnreachable"));
@@ -1002,7 +1003,7 @@ public class PaymentCommandsTest {
         Mockito.when(processor.cancel("ORDER-c")).thenReturn(PaymentProcessor.OrderState.SETTLING);
         final PaymentCommands.Completion settling = commands.returnFromCancel(paymentId);
         assertEquals(settling.getCancelRefused(), Text.get("feedback.paymentCommands.alreadySettling"));
-        Mockito.verify(processor, Mockito.never()).capture(ArgumentMatchers.any());
+        Captures.any(Mockito.verify(processor, Mockito.never()));
 
         Mockito.when(processor.cancel("ORDER-c")).thenReturn(PaymentProcessor.OrderState.OPEN);
         final PaymentCommands.Completion canceled = commands.returnFromCancel(paymentId);
@@ -1010,7 +1011,7 @@ public class PaymentCommandsTest {
         assertNull(canceled.getCancelRefused());
         assertEquals(commands.returnFromCancel(paymentId).getKind(), PaymentResults.CANCELED,
                 "a second return reads the stored state");
-        Mockito.verify(processor, Mockito.never()).capture(ArgumentMatchers.any());
+        Captures.any(Mockito.verify(processor, Mockito.never()));
     }
 
     /** A cancel return for a payment the processor already has: recorded instead, and the page says why. */
@@ -1025,7 +1026,7 @@ public class PaymentCommandsTest {
         final PaymentCommands commands = commandsFor(payer, false, (config, sandbox) -> processor);
         commands.startPayment(trip(), Map.of(payer.getId().getValue(), "15"), null, false, "http://localhost/pay");
         final Payment payment = started.getValue();
-        Mockito.when(processor.capture(ArgumentMatchers.any())).thenReturn(new PaymentProcessor.CaptureResult(
+        Mockito.when(Captures.any(processor)).thenReturn(new PaymentProcessor.CaptureResult(
                 PaymentProcessor.CaptureResult.Status.COMPLETED, "CAP-p",
                 DAO.getInstance().getPayment(payment.getPaymentId()).orElseThrow().getTotalChargedCents(),
                 NO_EXTRA_FEE));
@@ -1056,7 +1057,7 @@ public class PaymentCommandsTest {
         final PaymentCommands.Completion recorded = commands.returnFromCancel(paymentId);
         assertEquals(recorded.getKind(), PaymentResults.RECEIVED);
         assertEquals(recorded.getCancelRefused(), Text.get("feedback.paymentCommands.recordedInsteadOfCanceled"));
-        Mockito.verify(processor, Mockito.never()).capture(ArgumentMatchers.any());
+        Captures.any(Mockito.verify(processor, Mockito.never()));
 
         commands.startPayment(trip(), Map.of(payer.getId().getValue(), "17"), null, false, "http://localhost/pay");
         final String other = started.getValue().getPaymentId();
@@ -1089,7 +1090,7 @@ public class PaymentCommandsTest {
         Mockito.when(processor.createOrder(started.capture(), ArgumentMatchers.any(), ArgumentMatchers.any(),
                 ArgumentMatchers.any())).thenReturn(PaymentProcessor.CreatedOrder.inline("pi_q", "pk", "sec"));
         Mockito.when(processor.cancel("pi_q")).thenReturn(PaymentProcessor.OrderState.PAID);
-        Mockito.when(processor.capture(ArgumentMatchers.any()))
+        Mockito.when(Captures.any(processor))
                 .thenReturn(PaymentProcessor.CaptureResult.pending(null));
         final PaymentCommands commands = commandsFor(payer, false, (config, sandbox) -> processor);
         commands.startPayment(trip(), Map.of(payer.getId().getValue(), "18"), null, false, "http://localhost/pay");
@@ -1320,7 +1321,7 @@ public class PaymentCommandsTest {
         final String paymentId = commands.startPayment(trip(), Map.of(payer.getId().getValue(), "10"), null,
                 false, "http://localhost/pay").getPaymentId();
         final long total = started.getValue().getTotalChargedCents();
-        Mockito.when(processor.capture("pi_paid")).thenReturn(new PaymentProcessor.CaptureResult(
+        Mockito.when(Captures.of(processor, "pi_paid")).thenReturn(new PaymentProcessor.CaptureResult(
                 PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_paid", total, NO_EXTRA_FEE));
 
         assertFalse(commands.cancelPayment(paymentId), "not canceled");
@@ -1388,16 +1389,16 @@ public class PaymentCommandsTest {
                 false, "http://localhost/pay").getPaymentId();
         assertTrue(commands.cancelFromWebhook(paymentId));
 
-        Mockito.when(processor.capture("pi_late")).thenReturn(PaymentProcessor.CaptureResult.pending(null));
+        Mockito.when(Captures.of(processor, "pi_late")).thenReturn(PaymentProcessor.CaptureResult.pending(null));
         assertEquals(commands.completeFromWebhook(paymentId).getStatus(), "pending", "unreachable or throttled");
-        Mockito.when(processor.capture("pi_late")).thenThrow(new IllegalStateException("no processor"));
+        Mockito.when(Captures.of(processor, "pi_late")).thenThrow(new IllegalStateException("no processor"));
         assertEquals(commands.completeFromWebhook(paymentId).getStatus(), "pending", "could not be asked at all");
         assertEquals(DAO.getInstance().getPayment(paymentId).orElseThrow().getStatus(), Payment.Status.CANCELLED,
                 "nothing changes until the processor confirms");
 
         // A definite "not paid" is the one answer that leaves it given up.
-        Mockito.doReturn(new PaymentProcessor.CaptureResult(PaymentProcessor.CaptureResult.Status.FAILED,
-                "pi_late", 0L, OptionalLong.empty())).when(processor).capture("pi_late");
+        Captures.of(Mockito.doReturn(new PaymentProcessor.CaptureResult(PaymentProcessor.CaptureResult.Status.FAILED,
+                "pi_late", 0L, OptionalLong.empty())).when(processor), "pi_late");
         assertEquals(commands.completeFromWebhook(paymentId).getStatus(), "cancelled");
     }
 
@@ -1431,7 +1432,7 @@ public class PaymentCommandsTest {
         Mockito.when(processor.createOrder(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
                 ArgumentMatchers.any())).thenReturn(PaymentProcessor.CreatedOrder.inline("pi_card", "pk", "sec"));
         Mockito.when(processor.reprice("pi_card", 2017L)).thenReturn(PaymentProcessor.Repriced.REPRICED);
-        Mockito.when(processor.capture("pi_card")).thenReturn(new PaymentProcessor.CaptureResult(
+        Mockito.when(Captures.of(processor, "pi_card")).thenReturn(new PaymentProcessor.CaptureResult(
                 PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_card", 2017L, OptionalLong.of(cardFee), "card"));
         final AuditCommands audit = Mockito.spy(new AuditCommands());
         final PaymentCommands commands = commandsFor(payer, false, false, (config, sandbox) -> processor, audit);
@@ -1502,9 +1503,9 @@ public class PaymentCommandsTest {
                         PaymentProcessor.CreatedOrder.inline("pi_door2", "pk", "sec"));
         Mockito.when(processor.reprice(ArgumentMatchers.anyString(), ArgumentMatchers.anyLong()))
                 .thenReturn(PaymentProcessor.Repriced.REPRICED);
-        Mockito.when(processor.capture("pi_door")).thenReturn(new PaymentProcessor.CaptureResult(
+        Mockito.when(Captures.of(processor, "pi_door")).thenReturn(new PaymentProcessor.CaptureResult(
                 PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_door", 2017L, OptionalLong.of(cardFee), "card"));
-        Mockito.when(processor.capture("pi_door2")).thenReturn(new PaymentProcessor.CaptureResult(
+        Mockito.when(Captures.of(processor, "pi_door2")).thenReturn(new PaymentProcessor.CaptureResult(
                 PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_door2", 2017L, OptionalLong.empty(), "card"));
         final PaymentCommands commands = commandsFor(payer, false, (config, sandbox) -> processor);
 
@@ -1731,7 +1732,7 @@ public class PaymentCommandsTest {
                 "a bank debit on a payment narrowed to the card");
 
         final PaymentProcessor processor = Mockito.mock(PaymentProcessor.class);
-        Mockito.when(processor.capture("pi_orgoff")).thenReturn(new PaymentProcessor.CaptureResult(
+        Mockito.when(Captures.of(processor, "pi_orgoff")).thenReturn(new PaymentProcessor.CaptureResult(
                 PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_orgoff", 2000L, OptionalLong.empty(), "cashapp"));
         final Payment orgPays = Payment.builder()
                 .tripId(FakeData.FAKE2_TRIP_ID).orgId(FakeData.CFPW_ORG_ID).payerId(payer.getId())
@@ -1817,7 +1818,7 @@ public class PaymentCommandsTest {
         assertEquals(capture(payer, "pi_r2", null, 2124L, "us_bank_account").outcome().getStatus(), "recorded");
 
         final PaymentProcessor processor = Mockito.mock(PaymentProcessor.class);
-        Mockito.when(processor.capture("pi_orgpays")).thenReturn(new PaymentProcessor.CaptureResult(
+        Mockito.when(Captures.of(processor, "pi_orgpays")).thenReturn(new PaymentProcessor.CaptureResult(
                 PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_orgpays", 2000L, OptionalLong.empty(), "klarna"));
         final Payment orgPays = Payment.builder()
                 .tripId(FakeData.FAKE2_TRIP_ID).orgId(FakeData.CFPW_ORG_ID).payerId(payer.getId())
@@ -1875,7 +1876,7 @@ public class PaymentCommandsTest {
     public void aLinkCaptureOnAnAbsorbedFeeIsRecordedWhateverItsFee() throws IOException {
         final Person payer = savedPerson();
         final PaymentProcessor processor = Mockito.mock(PaymentProcessor.class);
-        Mockito.when(processor.capture("pi_orglink")).thenReturn(new PaymentProcessor.CaptureResult(
+        Mockito.when(Captures.of(processor, "pi_orglink")).thenReturn(new PaymentProcessor.CaptureResult(
                 PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_orglink", 2000L, OptionalLong.of(150L), "link"));
         final Payment orgPays = Payment.builder()
                 .tripId(FakeData.FAKE2_TRIP_ID).orgId(FakeData.CFPW_ORG_ID).payerId(payer.getId())
@@ -1889,7 +1890,7 @@ public class PaymentCommandsTest {
                 "Klarna's fee through Link on an absorbed total is the organization's cost, not a hold");
 
         // Nor does it wait for a fee it never reads: recorded on the first read, with none posted yet.
-        Mockito.when(processor.capture("pi_orglink2")).thenReturn(new PaymentProcessor.CaptureResult(
+        Mockito.when(Captures.of(processor, "pi_orglink2")).thenReturn(new PaymentProcessor.CaptureResult(
                 PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_orglink2", 2000L, OptionalLong.empty(), "link"));
         final Payment noFee = Payment.builder()
                 .tripId(FakeData.FAKE2_TRIP_ID).orgId(FakeData.CFPW_ORG_ID).payerId(payer.getId())
@@ -2009,7 +2010,7 @@ public class PaymentCommandsTest {
                 ArgumentMatchers.any())).thenReturn(PaymentProcessor.CreatedOrder.inline(intent, "pk", "sec"));
         Mockito.when(processor.reprice(ArgumentMatchers.eq(intent), ArgumentMatchers.anyLong()))
                 .thenReturn(PaymentProcessor.Repriced.REPRICED);
-        Mockito.when(processor.capture(intent)).thenReturn(new PaymentProcessor.CaptureResult(
+        Mockito.when(Captures.of(processor, intent)).thenReturn(new PaymentProcessor.CaptureResult(
                 PaymentProcessor.CaptureResult.Status.COMPLETED, intent, gross, fee, paidWith));
         return processor;
     }
@@ -2025,7 +2026,7 @@ public class PaymentCommandsTest {
         final PaymentProcessor processor = Mockito.mock(PaymentProcessor.class);
         Mockito.when(processor.createOrder(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
                 ArgumentMatchers.any())).thenReturn(PaymentProcessor.CreatedOrder.inline("pi_est", "pk", "sec"));
-        Mockito.when(processor.capture("pi_est")).thenReturn(new PaymentProcessor.CaptureResult(
+        Mockito.when(Captures.of(processor, "pi_est")).thenReturn(new PaymentProcessor.CaptureResult(
                 PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_est", 2124L, OptionalLong.of(feeOn(
                         PricedMethod.CARD, 2124L)), "card"));
         final PaymentCommands commands = commandsFor(payer, false, (config, sandbox) -> processor);
@@ -2044,7 +2045,7 @@ public class PaymentCommandsTest {
         Mockito.when(processor.createOrder(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
                 ArgumentMatchers.any())).thenReturn(PaymentProcessor.CreatedOrder.inline("pi_ach", "pk", "sec"));
         Mockito.when(processor.reprice("pi_ach", 2017L)).thenReturn(PaymentProcessor.Repriced.REPRICED);
-        Mockito.when(processor.capture("pi_ach")).thenReturn(new PaymentProcessor.CaptureResult(
+        Mockito.when(Captures.of(processor, "pi_ach")).thenReturn(new PaymentProcessor.CaptureResult(
                 PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_ach", 2017L, OptionalLong.of(feeOn(
                         PricedMethod.BANK, 2017L)), "us_bank_account"));
         final AuditCommands audit = Mockito.spy(new AuditCommands());
@@ -2679,7 +2680,7 @@ public class PaymentCommandsTest {
         // A capture the processor fails.
         final Payment declined = startedOrder(payer, buyer, "0004-DDDD");
         final PaymentProcessor failing = Mockito.mock(PaymentProcessor.class);
-        Mockito.when(failing.capture(ArgumentMatchers.any())).thenReturn(PaymentProcessor.CaptureResult.failed());
+        Mockito.when(Captures.any(failing)).thenReturn(PaymentProcessor.CaptureResult.failed());
         final PaymentCommands atCapture = commandsFor(buyer, false, false, (config, sandbox) -> failing,
                 new AuditCommands(), hooks);
         assertEquals(atCapture.completePayment(declined.getPaymentId(), null).getStatus(), "failed");

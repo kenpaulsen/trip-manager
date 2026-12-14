@@ -17,6 +17,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
+import java.util.stream.Collectors;
 import org.paulsens.trip.action.TenancyFixtures;
 import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.Person;
@@ -367,6 +368,22 @@ public class StripeProcessorTest {
                 "no expanded charge = fee unknown, not zero");
     }
 
+    /**
+     * A succeeded charge with no fee yet is read again, briefly, only for a payment that waits for its fee (the payer
+     * covers fees); an organization-pays capture is answered from the one read.
+     */
+    @Test
+    public void onlyAPaymentThatWaitsForItsFeeReadsAgainForIt() {
+        routes.put("/v1/payment_intents/pi_wait", new Canned(200, intent("pi_wait", "succeeded", 100L, "usd")
+                + "}"));
+        final int before = seenCount();
+        assertTrue(processor().capture("pi_wait", false).actualFeeCents().isEmpty());
+        assertEquals(seenCount() - before, 1, "one read, no pauses");
+        final int waited = seenCount();
+        assertTrue(processor().capture("pi_wait", true).actualFeeCents().isEmpty());
+        assertEquals(seenCount() - waited, 3, "the read and its two re-reads");
+    }
+
     @Test
     public void processingIsTheSettlingPendingAndTheFormStatesArePlainPending() {
         routes.put("/v1/payment_intents/pi_bank", new Canned(200, intent("pi_bank", "processing", 0L, "usd")
@@ -550,6 +567,20 @@ public class StripeProcessorTest {
                 + "{\"id\":\"pmc_child\",\"object\":\"payment_method_configuration\",\"is_default\":false,"
                 + "\"card\":{\"available\":true}}],\"has_more\":false}"));
         assertNull(processor().enabledTypes(), "no default configuration says nothing");
+    }
+
+    /** Every priced method is mapped to its own entry of the configuration, and only priced ones are answered. */
+    @Test
+    public void everyPricedMethodIsReadFromItsOwnEntry() {
+        final List<String> priced = Arrays.stream(PricedMethod.values()).filter(PricedMethod::priced)
+                .map(PricedMethod::type).toList();
+        final String entries = Arrays.stream(PricedMethod.values())
+                .map(method -> "\"" + method.type() + "\":{\"available\":true}")
+                .collect(Collectors.joining(","));
+        routes.put("/v1/payment_method_configurations", new Canned(200, "{\"object\":\"list\",\"data\":["
+                + "{\"id\":\"pmc_1\",\"object\":\"payment_method_configuration\",\"is_default\":true,"
+                + entries + "}],\"has_more\":false}"));
+        assertEquals(processor().enabledTypes(), priced, "Amazon Pay and Cash App Pay are not priced");
     }
 
     @Test

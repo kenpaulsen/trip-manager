@@ -31,6 +31,7 @@ import org.paulsens.trip.model.RegistrationDraft;
 import org.paulsens.trip.model.RegistrationOption;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripKind;
+import org.paulsens.trip.pay.Captures;
 import org.paulsens.trip.pay.FakeProcessor;
 import org.paulsens.trip.pay.MoneyMath;
 import org.paulsens.trip.pay.PaymentMailer;
@@ -176,6 +177,19 @@ public class PayMethodsTest {
         assertEquals(rows.get(1).totalCents(), 10413L);
         assertFalse(rows.get(1).noFee());
         assertEquals(rows.get(5).feeCents(), 670L, "and Klarna's");
+    }
+
+    /** Each row names its mark once, for the page's one image; a method with no published mark has none. */
+    @Test
+    public void eachRowNamesItsMarkFile() {
+        final Map<String, String> marks = new HashMap<>();
+        PayMethods.choices(payment(FeesPaidBy.PAYER, null), inlineConfig(), DASHBOARD)
+                .forEach(row -> marks.put(row.type(), String.valueOf(row.markFile())));
+        assertEquals(marks.get("card"), "card.svg");
+        assertEquals(marks.get("us_bank_account"), "us_bank_account.svg");
+        assertEquals(marks.get("klarna"), "klarna.svg");
+        assertEquals(marks.get("affirm"), "affirm.png", "Affirm publishes no SVG");
+        assertEquals(marks.get("link"), "null", "Link has no official file: the page's plain icon");
     }
 
     // ------------------------------------------------------------------ the start and the park
@@ -611,7 +625,7 @@ public class PayMethodsTest {
             final String type, final long gross, final OptionalLong fee, final String paidWith) throws IOException {
         final String intent = "pi_link_" + RandomData.genAlpha(8);
         final PaymentProcessor processor = offering(intent);
-        Mockito.when(processor.capture(intent)).thenReturn(new PaymentProcessor.CaptureResult(
+        Mockito.when(Captures.of(processor, intent)).thenReturn(new PaymentProcessor.CaptureResult(
                 PaymentProcessor.CaptureResult.Status.COMPLETED, intent, gross, fee, paidWith));
         final PaymentCommands payments = paymentsFor(payer, (cfg, sandbox) -> processor);
         final PayMethods methods = methodsFor(payments);

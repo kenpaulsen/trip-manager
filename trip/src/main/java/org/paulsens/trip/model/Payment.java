@@ -300,6 +300,15 @@ public final class Payment implements Serializable {
         return Math.max(0L, getCreditTotalCents() - shortfall);
     }
 
+    /**
+     * How much less this payment credits than its entered amounts ({@link #getCreditedCents}): the ONE figure the
+     * ledger, the receipt, the result and the audit note name as the fee over the quote, never re-derived.
+     */
+    @JsonIgnore
+    public long getCreditShortCents() {
+        return getCreditTotalCents() - getCreditedCents();
+    }
+
     @JsonIgnore
     public boolean isPayerPaysFee() {
         return isPayerPaysFeeFor(pricedForMethod);

@@ -2286,6 +2286,7 @@ public class OrgCommands {
                         Text.get("feedback.orgCommands.newProcessorForType"));
             }
         }
+        final String pricesBefore = OrgEditAudit.prices(config);
         config.setLabel(label);
         config.setType(type);
         if (configId == null || configId.isBlank()) {
@@ -2319,8 +2320,8 @@ public class OrgCommands {
         if (!saveProcessorOrWarn(config)) {
             return null;
         }
-        audit(current, findOrganization(orgId),
-                "Processor config '" + label + "' (" + type + ") saved; enabled=" + form.enabled());
+        audit(current, findOrganization(orgId), "Processor config '" + label + "' (" + type + ") saved; enabled="
+                + form.enabled() + OrgEditAudit.priceChange(pricesBefore, OrgEditAudit.prices(config)));
         return config.getId().getValue();
     }
 

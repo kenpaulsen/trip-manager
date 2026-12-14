@@ -3,6 +3,7 @@ package org.paulsens.trip.action;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Named;
 import java.util.List;
+import java.util.LongSummaryStatistics;
 import java.util.Objects;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -98,23 +99,31 @@ public class PayFeeRange {
      * decides the key set a start would use, as the test and live dashboards may differ ({@link KeySet#forStart}).
      */
     public Range forTrip(final Trip trip, final long creditCents, final long donationCents, final boolean sandbox) {
-        final TripPaymentConfig effective = (trip == null) ? null : effectiveOf.apply(trip);
-        final PaymentProcessorConfig config = (trip == null) ? null : configOf.apply(trip);
+        if (trip == null) {
+            return NONE;
+        }
+        final TripPaymentConfig effective = effectiveOf.apply(trip);
+        final PaymentProcessorConfig config = configOf.apply(trip);
         if (effective == null || config == null || effective.getFeesPaidBy() != FeesPaidBy.PAYER
                 || !PricedMethod.appliesTo(config.getType())) {
             return NONE;
         }
         final List<String> enabled = enabledTypes(config, sandbox);
-        final List<PricedMethod> methods = Stream.concat(Stream.of(PricedMethod.CARD),
-                (enabled == null ? List.<String>of() : enabled).stream().map(PricedMethod::of))
-                .filter(Objects::nonNull).filter(PricedMethod::priced).distinct().toList();
-        final List<PaymentCommands.Fees> fees = methods.stream()
+        final List<PaymentCommands.Fees> fees = methodsPriced(enabled).stream()
                 .map(method -> payersFees(config, effective, creditCents, donationCents, method)).toList();
-        return new Range(fees.stream().mapToLong(PaymentCommands.Fees::creditFeeCents).min().orElse(0L),
-                fees.stream().mapToLong(PaymentCommands.Fees::creditFeeCents).max().orElse(0L),
-                fees.stream().mapToLong(PaymentCommands.Fees::donationFeeCents).min().orElse(0L),
-                fees.stream().mapToLong(PaymentCommands.Fees::donationFeeCents).max().orElse(0L),
+        final LongSummaryStatistics credit = fees.stream().mapToLong(PaymentCommands.Fees::creditFeeCents)
+                .summaryStatistics();
+        final LongSummaryStatistics donation = fees.stream().mapToLong(PaymentCommands.Fees::donationFeeCents)
+                .summaryStatistics();
+        return new Range(credit.getMin(), credit.getMax(), donation.getMin(), donation.getMax(),
                 enabled == null && config.getType() == ProcessorType.STRIPE);
+    }
+
+    /** The card, always, and every priced method among {@code enabled} (null: none said), each once. */
+    private static List<PricedMethod> methodsPriced(final List<String> enabled) {
+        final Stream<String> named = (enabled == null) ? Stream.empty() : enabled.stream();
+        return Stream.concat(Stream.of(PricedMethod.CARD), named.map(PricedMethod::of))
+                .filter(Objects::nonNull).filter(PricedMethod::priced).distinct().toList();
     }
 
     /** The account's enabled methods on the set a start would use; null when it does not say or cannot be built. */
