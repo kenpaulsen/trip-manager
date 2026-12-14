@@ -13,6 +13,8 @@ import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.Config;
 import org.paulsens.trip.model.Organization;
+import org.paulsens.trip.model.PaymentProcessorConfig;
+import org.paulsens.trip.model.PaymentProcessorConfig.MethodSetting;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.SettingDef;
 import org.paulsens.trip.pay.KeySet;
@@ -684,6 +686,61 @@ public class OrgCommandsTest {
         assertNull(cmds.findProcessorConfig(acme.getId().getValue(), cfgId));
         assertFalse(admin().deleteProcessorConfig(acme.getId().getValue(), cfgId),
                 "Deleting a missing config is refused, not silently OK");
+    }
+
+    /**
+     * The processor save's audit line, through the REAL save (OrgEditAudit, review of 0ad8a98c F3 and F5): a save
+     * that changes no price names none, even when it drops a legacy entry that held only an on-or-off switch; the
+     * switch it cleared is named on its own; a changed price is named before and after.
+     */
+    @Test
+    public void aProcessorSaveAuditsChangedPricesAndClearedSwitches() throws IOException {
+        final Person acmeAdmin = savedPerson();
+        final Organization acme = orgWithAdmin(acmeAdmin);
+        final String orgId = acme.getId().getValue();
+        final List<String> audited = new ArrayList<>();
+        final OrgCommands cmds = recordingFor(acmeAdmin, audited);
+        final Map<String, MethodSetting> klarna599 = Map.of("klarna", new MethodSetting(null, 599, 30, null));
+        final String cfgId = cmds.saveProcessorConfig(orgId, null,
+                new ProcessorForm("Audited", "FAKE", "SANDBOX", true, null, null, 290, 30, klarna599));
+        assertNotNull(cfgId);
+
+        // A row stored under the old per-config allow-list: Affirm switched off, with no price of its own.
+        final PaymentProcessorConfig legacy = dao.getPaymentProcessorConfig(acme.getId(),
+                PaymentProcessorConfig.Id.from(cfgId), Cached.NO).orElseThrow();
+        legacy.setMethods(Map.of("klarna", new MethodSetting(null, 599, 30, null),
+                "affirm", new MethodSetting(false, null, null, null)));
+        assertTrue(dao.savePaymentProcessorConfig(legacy));
+        audited.clear();
+
+        assertNotNull(cmds.saveProcessorConfig(orgId, cfgId,
+                new ProcessorForm("Relabeled", "FAKE", "SANDBOX", true, null, null, 290, 30, klarna599)));
+        assertEquals(audited, List.of("Processor config 'Relabeled' (FAKE) saved; enabled=true"
+                + "; method switches cleared: affirm off"), "same prices: no price summary, the switch apart");
+        assertNull(dao.getPaymentProcessorConfig(acme.getId(), PaymentProcessorConfig.Id.from(cfgId), Cached.NO)
+                .orElseThrow().getMethods().get("affirm"), "the save dropped it");
+
+        assertNotNull(cmds.saveProcessorConfig(orgId, cfgId, new ProcessorForm("Relabeled", "FAKE", "SANDBOX", true,
+                null, null, 300, 30, Map.of("klarna", new MethodSetting(null, 650, 30, null)))));
+        assertEquals(audited.get(1), "Processor config 'Relabeled' (FAKE) saved; enabled=true; prices card 290 bps"
+                + " + 30c, klarna 599 bps + 30c -> card 300 bps + 30c, klarna 650 bps + 30c");
+
+        assertNotNull(cmds.saveProcessorConfig(orgId, cfgId, new ProcessorForm("Relabeled", "FAKE", "SANDBOX", false,
+                null, null, 300, 30, Map.of("klarna", new MethodSetting(null, 650, 30, null)))));
+        assertEquals(audited.get(2), "Processor config 'Relabeled' (FAKE) saved; enabled=false",
+                "unchanged prices say nothing");
+    }
+
+    /** {@link #commandsFor}, recording each audit row's message in {@code audited} (the row is still written). */
+    private static OrgCommands recordingFor(final Person person, final List<String> audited) {
+        return new OrgCommands(() -> new Caller(person.getId(), false,
+                new AuditActor(person.getEmail(), person.getId().getValue()), grantsNothing())) {
+            @Override
+            void audit(final Caller current, final Organization about, final String message) {
+                audited.add(message);
+                super.audit(current, about, message);
+            }
+        };
     }
 
     // ------------------------------------------------------------------ payment config ladder

@@ -5,6 +5,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.Organization;
@@ -75,15 +76,42 @@ final class OrgEditAudit {
     }
 
     /**
+     * What a processor save's audit compares, read off the config before the save: its prices and its stored
+     * on-or-off switches, each as the audit names them.
+     */
+    record ProcessorState(String prices, String switches) {
+        static ProcessorState of(final PaymentProcessorConfig config) {
+            return new ProcessorState(OrgEditAudit.prices(config), OrgEditAudit.switches(config));
+        }
+    }
+
+    /**
+     * What a processor save changed, for its audit row: "; prices <before> -> <after>" when the prices moved, then
+     * the method switches it cleared; nothing when neither moved.
+     */
+    static String processorChange(final ProcessorState before, final PaymentProcessorConfig after) {
+        return priceChange(before.prices(), prices(after)) + switchChange(before.switches(), switches(after));
+    }
+
+    /**
      * A processor config's prices as the audit names them: its card estimate and each method override it stores
-     * (0 and an absent part mean the default). {@link #priceChange} compares two of these.
+     * (0 and an absent part mean the default). An entry with no price part is left out: it holds only a legacy
+     * on-or-off switch, which {@link #switches} names, and the save drops it, so naming it here would read as a
+     * price change. {@link #priceChange} compares two of these.
      */
     static String prices(final PaymentProcessorConfig config) {
         final StringBuilder out = new StringBuilder("card ").append(config.getFeeBps()).append(" bps + ")
                 .append(config.getFeeFixedCents()).append('c');
-        new TreeMap<>(config.getMethods()).forEach((type, setting) -> out.append(", ").append(type).append(' ')
-                .append(methodPrice(setting)));
+        new TreeMap<>(config.getMethods()).forEach((type, setting) -> out.append(priced(type, setting)));
         return out.toString();
+    }
+
+    private static String priced(final String type, final PaymentProcessorConfig.MethodSetting setting) {
+        return (setting == null || !hasPrice(setting)) ? "" : ", " + type + ' ' + methodPrice(setting);
+    }
+
+    private static boolean hasPrice(final PaymentProcessorConfig.MethodSetting setting) {
+        return setting.feeBps() != null || setting.feeFixedCents() != null || setting.feeCapCents() != null;
     }
 
     /** An override's parts; an unset one is the method's default, and a cap is named only when set. */
@@ -99,6 +127,30 @@ final class OrgEditAudit {
     /** "; prices <before> -> <after>" when a save changed them (the review of 2026-12-14), else nothing. */
     static String priceChange(final String before, final String after) {
         return before.equals(after) ? "" : "; prices " + before + " -> " + after;
+    }
+
+    /**
+     * The on-or-off switches a config stores, as "klarna off, affirm on" ("" when none). Since 2026-12-14 the
+     * organization's Stripe dashboard alone decides which methods show and no save stores a switch, so the only
+     * change a save can make is clearing one a row kept from the old per-config allow-list.
+     */
+    static String switches(final PaymentProcessorConfig config) {
+        return new TreeMap<>(config.getMethods()).entrySet().stream()
+                .filter(entry -> entry.getValue() != null && entry.getValue().allowed() != null)
+                .map(entry -> entry.getKey() + (entry.getValue().allowed() ? " on" : " off"))
+                .collect(Collectors.joining(", "));
+    }
+
+    /**
+     * "; method switches cleared: klarna off" when a save dropped the stored switches, kept apart from the price
+     * summary; any other change (which no page or API makes today) is named as before and after.
+     */
+    private static String switchChange(final String before, final String after) {
+        if (before.equals(after)) {
+            return "";
+        }
+        return after.isEmpty() ? "; method switches cleared: " + before
+                : "; method switches " + (before.isEmpty() ? "none" : before) + " -> " + after;
     }
 
     /** Appends {@code label} and each org in {@code now} but not {@code before}, by name (its id if unreadable). */

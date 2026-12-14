@@ -1,5 +1,7 @@
 package org.paulsens.trip.pay;
 
+import com.stripe.net.BearerTokenAuthenticator;
+import com.stripe.net.RequestOptions;
 import com.stripe.param.PaymentIntentCreateParams;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -581,6 +583,23 @@ public class StripeProcessorTest {
                 + "{\"id\":\"pmc_1\",\"object\":\"payment_method_configuration\",\"is_default\":true,"
                 + entries + "}],\"has_more\":false}"));
         assertEquals(processor().enabledTypes(), priced, "Amazon Pay and Cash App Pay are not priced");
+    }
+
+    /**
+     * The enabled-methods read is keyed and aimed like every other request (the shared builder) and differs only in
+     * its three limits: it fails fast into the card's figures instead of waiting out the SDK's defaults.
+     */
+    @Test
+    public void theEnabledMethodsReadSharesTheKeyAndBaseUrlAndFailsFast() {
+        final RequestOptions options = processor().enabledReadOptions();
+        assertEquals(((BearerTokenAuthenticator) options.getAuthenticator()).getApiKey(), SK);
+        assertEquals(options.getBaseUrl(), baseUrl);
+        assertEquals(options.getConnectTimeout(), Integer.valueOf(2_000));
+        assertEquals(options.getReadTimeout(), Integer.valueOf(3_000));
+        assertEquals(options.getMaxNetworkRetries(), Integer.valueOf(0));
+        assertNull(options.getIdempotencyKey(), "a read needs none");
+        assertNull(new StripeProcessor(PK, SK, true, null, null).enabledReadOptions().getBaseUrl(),
+                "no base URL set means the SDK's own, api.stripe.com");
     }
 
     @Test

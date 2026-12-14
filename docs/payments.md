@@ -1155,7 +1155,7 @@ Zeffy: a future record-only kind.
   Stripe's methods" above); what follows is the apps' path, and any
   caller's that starts with no method. When the payer covers fees, the apps post every pick in FlowController's
   options sheet to `POST /api/payments/{id}/method` (as the web's Payment Element `change` event once did, through
-  `trip-js/payElement.js`, whose code for it stays for a start with no method);
+  `trip-js/payElement.js`; that code was removed 2026-12-14, since every web start now carries its pick);
   `PaymentCommands.selectMethod` recomputes the gross-up at the pick's price under the config
   (`PricedMethod.creditFeeCents`: `MoneyMath.creditFeeCents` with the method's rate and fixed part, then its cap,
   `MoneyMath.cappedFeeCents`), re-prices the PaymentIntent (`PaymentProcessor.reprice`, the amount only) and only
@@ -1187,9 +1187,9 @@ Zeffy: a future record-only kind.
   HELD for an administrator's Finish or refund (`heldWrongMethod`, `heldMethodPrice`; a fee the same or lower was
   recorded from the morning of 2026-12-13). Now such a capture is recorded and the payer's credit is short by the
   difference, so nothing waits on an administrator. Still HELD: a capture whose gross differs from the total, and a
-  method outside the allow-list (`heldMethodNotAllowed`: a fault at the processor, not a price). The page still keeps
-  Pay disabled while a re-priced pick disagrees with the answer's `pricedFor` (`payElement.js`,
-  `methodTotalOtherPick`), and so do the apps (`MethodPrice.agrees`).
+  method outside the allow-list (`heldMethodNotAllowed`: a fault at the processor, not a price). The apps keep Pay
+  disabled while a re-priced pick disagrees with the answer's `pricedFor` (`MethodPrice.agrees`); the web page, which
+  no longer re-prices, dropped its copy of that check (`payElement.js`, 2026-12-14).
   **History:** from 2026-11-12 the re-price also narrowed the intent to `us_bank_account`
   (`allowed_payment_method_types`) so Stripe would refuse a card, and the capture check only recorded the
   payment and audited the shortfall. Sandbox testing on 2026-12-09 showed Stripe refuses that parameter with

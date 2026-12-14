@@ -69,6 +69,35 @@ public class OrgEditAuditTest {
                 "card 0 bps + 30c, us_bank_account default + default, cap 300c", "an unset part is the default");
     }
 
+    /**
+     * An entry with no price part holds only a legacy on-or-off switch: it is no price, so a save that drops it
+     * names no price change, and the switch it cleared is named apart from the prices.
+     */
+    @Test
+    public void aLegacySwitchIsNoPriceAndItsClearingIsNamedApart() {
+        final PaymentProcessorConfig config = PaymentProcessorConfig.builder().feeBps(290).feeFixedCents(30)
+                .methods(Map.of("klarna", new PaymentProcessorConfig.MethodSetting(false, null, null, null),
+                        "affirm", new PaymentProcessorConfig.MethodSetting(true, 600, 30, null))).build();
+        Assert.assertEquals(OrgEditAudit.prices(config), "card 290 bps + 30c, affirm 600 bps + 30c");
+        Assert.assertEquals(OrgEditAudit.switches(config), "affirm on, klarna off");
+        final OrgEditAudit.ProcessorState before = OrgEditAudit.ProcessorState.of(config);
+        Assert.assertEquals(OrgEditAudit.processorChange(before, config), "", "nothing moved");
+
+        config.setMethods(Map.of("affirm", new PaymentProcessorConfig.MethodSetting(null, 600, 30, null)));
+        Assert.assertEquals(OrgEditAudit.processorChange(before, config),
+                "; method switches cleared: affirm on, klarna off", "same prices: only the switches are named");
+
+        config.setFeeBps(300);
+        Assert.assertEquals(OrgEditAudit.processorChange(before, config),
+                "; prices card 290 bps + 30c, affirm 600 bps + 30c -> card 300 bps + 30c, affirm 600 bps + 30c"
+                        + "; method switches cleared: affirm on, klarna off");
+
+        final OrgEditAudit.ProcessorState none = OrgEditAudit.ProcessorState.of(config);
+        config.setMethods(Map.of("affirm", new PaymentProcessorConfig.MethodSetting(true, 600, 30, null)));
+        Assert.assertEquals(OrgEditAudit.processorChange(none, config), "; method switches none -> affirm on",
+                "a switch set (which no page or API does today) is named too");
+    }
+
     @Test
     public void turningSharedSitesOffOrOnIsNamedWithItsDirection() {
         final String off = OrgEditAudit.message(org(null), org(Boolean.FALSE));

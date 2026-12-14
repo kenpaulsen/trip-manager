@@ -314,14 +314,24 @@ public final class StripeProcessor implements PaymentProcessor {
 
     private static RequestOptions options(final String secretKey, final String baseUrl,
             final String idempotencyKey) {
-        final RequestOptions.RequestOptionsBuilder builder = RequestOptions.builder().setApiKey(secretKey);
-        if (baseUrl != null) {
-            builder.setBaseUrl(baseUrl);
-        }
+        final RequestOptions.RequestOptionsBuilder builder = builder(secretKey, baseUrl);
         if (idempotencyKey != null) {
             builder.setIdempotencyKey(idempotencyKey);
         }
         return builder.build();
+    }
+
+    /**
+     * Every request's keying and aim: the account's secret key, and the base URL when one is set (a test's stub
+     * server). Shared by {@link #options} and {@link #enabledReadOptions}, so a change to how requests are keyed or
+     * aimed reaches both.
+     */
+    private static RequestOptions.RequestOptionsBuilder builder(final String secretKey, final String baseUrl) {
+        final RequestOptions.RequestOptionsBuilder builder = RequestOptions.builder().setApiKey(secretKey);
+        if (baseUrl != null) {
+            builder.setBaseUrl(baseUrl);
+        }
+        return builder;
     }
 
     @Override
@@ -690,14 +700,9 @@ public final class StripeProcessor implements PaymentProcessor {
      * The enabled-methods read's own limits: it serves a page the payer is looking at, so it fails fast into the
      * card's figures rather than waiting out the SDK's defaults (30 s to connect, 80 s to read, with retries).
      */
-    private RequestOptions enabledReadOptions() {
-        final RequestOptions.RequestOptionsBuilder builder = RequestOptions.builder().setApiKey(secretKey)
-                .setConnectTimeout(ENABLED_CONNECT_MILLIS).setReadTimeout(ENABLED_READ_MILLIS)
-                .setMaxNetworkRetries(0);
-        if (baseUrl != null) {
-            builder.setBaseUrl(baseUrl);
-        }
-        return builder.build();
+    RequestOptions enabledReadOptions() {
+        return builder(secretKey, baseUrl).setConnectTimeout(ENABLED_CONNECT_MILLIS)
+                .setReadTimeout(ENABLED_READ_MILLIS).setMaxNetworkRetries(0).build();
     }
 
     /** The priced methods (each by its own name, the card's wallets riding on it) a configuration has available. */
