@@ -94,7 +94,8 @@ public class PaymentResultsTest {
         final Completion shortCredit = describe(Completion.of("recorded", null), payment, true);
         assertEquals(shortCredit.getBody(), Text.get("feedback.paymentResult.received.shortBody",
                 "Center for Peace West", "$97.00", "$3.00", "$3.30", "$100.00"));
-        assertTrue(shortCredit.getBody().contains("$97.00 was credited instead of $100.00"), shortCredit.getBody());
+        assertTrue(shortCredit.getBody().startsWith("$97.00 is on your balance with Center for Peace West now, not "
+                + "$100.00: the payment method used cost $3.00 more"), shortCredit.getBody());
     }
 
     @Test

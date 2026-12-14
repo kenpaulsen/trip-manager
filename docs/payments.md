@@ -713,9 +713,9 @@ covers fees is untouched: it absorbs whatever the processor takes, as always.
   credits in proportion (`MoneyMath.apportion`), and the description names the actual fee: "Stripe (id #...) Payment
   of $103.30 (minus $6.30 Stripe fee, $3.00 more than quoted) to Acme".
 - **The payer's words**: the received result says what went on the balance and why it is less
-  (`feedback.paymentResult.received.shortBody`: "$97.00 is on your balance with Acme now. The processing fee for this
-  payment was $3.00 more than the $3.30 fee in your total, so $97.00 was credited instead of $100.00. Questions?
-  Contact Acme.").
+  (`feedback.paymentResult.received.shortBody`: "$97.00 is on your balance with Acme now, not $100.00: the
+  payment method used cost $3.00 more to process than the $3.30 fee we estimated. This can happen when you switch
+  payment methods, or for other unforeseen reasons. Questions? Contact Acme.").
 - **Waiting for the fee.** With `automatic_async` capture Stripe may post the fee a moment after the charge succeeds
   (the `charge.updated` bullet under "Stripe" below). `StripeProcessor.capture` reads a succeeded charge with no fee
   up to twice more, 400 ms apart; a payer-pays capture still without one is not recorded yet
