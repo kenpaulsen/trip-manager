@@ -15,12 +15,15 @@ import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.action.CheckoutCommands;
 import org.paulsens.trip.action.ConfigCommands;
 import org.paulsens.trip.action.LedgerCommands;
 import org.paulsens.trip.action.PayPageCommands;
 import org.paulsens.trip.action.PaymentCommands;
+import org.paulsens.trip.action.PaymentStatement;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.LocalMode;
@@ -257,7 +260,53 @@ public class PaymentsResource extends BaseResource {
         if ("notfound".equals(outcome.getStatus())) {
             return error(404, ApiErrors.NOT_FOUND, outcome.getMessage());
         }
-        return ok(resultBody(outcome, registeredBy(outcome)));
+        return ok(withStatement(resultBody(outcome, registeredBy(outcome)), outcome));
+    }
+
+    /**
+     * Adds the itemized statement the result page shows ({@code PaymentStatement}; docs/api-contract.md, "In-app
+     * checkout") to a described outcome's body: the credits, the donation, the fee, the total, any refund, who paid
+     * when the caller did not, the references, and for staff the Stripe dashboard and lookup links. Additive
+     * (2026-12-14); absent for an outcome that was not described, null when the caller may not see the payment.
+     */
+    private Map<String, Object> withStatement(final Map<String, Object> result,
+            final PaymentCommands.Completion outcome) {
+        if (outcome.getHeadline() != null) {
+            result.put("statement", statementRow(new PaymentStatement(this::caller).of(outcome.getPaymentId())));
+        }
+        return result;
+    }
+
+    private Map<String, Object> statementRow(final PaymentStatement.Statement statement) {
+        if (statement == null) {
+            return null;
+        }
+        final Map<String, Object> row = new LinkedHashMap<>();
+        row.put("lines", statement.lines().stream().map(PaymentsResource::statementLine).toList());
+        row.put("donation", statement.donation());
+        row.put("fee", statement.fee());
+        row.put("feeNote", statement.feeNote());
+        row.put("total", statement.total());
+        row.put("refunded", statement.refunded());
+        row.put("paidBy", statement.paidBy());
+        row.put("references", Stream.of(statement.orderRef(), statement.captureRef(), statement.ours())
+                .filter(Objects::nonNull).map(PaymentsResource::referenceRow).toList());
+        row.put("stripeUrl", statement.stripeUrl());
+        row.put("lookupUrl", statement.lookupUrl() == null ? null : absoluteUrl(statement.lookupUrl()));
+        return row;
+    }
+
+    private static Map<String, Object> statementLine(final PaymentStatement.Line line) {
+        final Map<String, Object> row = new LinkedHashMap<>();
+        row.put("name", line.name());
+        row.put("trip", line.trip());
+        row.put("amount", line.amount());
+        row.put("you", line.you());
+        return row;
+    }
+
+    private static Map<String, Object> referenceRow(final PaymentStatement.Ref ref) {
+        return Map.of("kind", ref.kind(), "value", ref.value());
     }
 
     /** Whom a checkout payment's outcome registered, read fresh; empty for every other payment. */
@@ -448,7 +497,7 @@ public class PaymentsResource extends BaseResource {
             // As complete answers it: nothing of the caller's is open under that id.
             return error(404, ApiErrors.NOT_FOUND, Text.get("api.payments.unknownPayment"));
         }
-        final Map<String, Object> result = resultBody(outcome, registeredBy(outcome));
+        final Map<String, Object> result = withStatement(resultBody(outcome, registeredBy(outcome)), outcome);
         result.put("cancelled", "cancelled".equals(outcome.getStatus()) && outcome.getCancelRefused() == null);
         result.put("state", commands.stateOf(paymentId));
         return ok(result);

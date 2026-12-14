@@ -153,6 +153,31 @@ public class PaymentResultsTest {
                 "the capture when the record time is missing");
     }
 
+    /**
+     * The timeline's "Paid" step carries when the processor took the money (owner, 2026-12-14), as a moment for the
+     * reader's clock; a payment with no capture time keeps a plain step.
+     */
+    @Test
+    public void thePaidStepSaysWhenTheMoneyWasTaken() {
+        final Payment payment = payment();
+        payment.setCapturedAt(LocalDateTime.of(2026, 12, 11, 5, 34));
+        payment.setRecordedAt(LocalDateTime.of(2026, 12, 11, 5, 35));
+        for (final String kind : List.of(PaymentResults.RECEIVED, PaymentResults.HELD, PaymentResults.RECORDING)) {
+            final PaymentCommands.Step paid = describe(Completion.of("recorded", null).as(kind), payment, true)
+                    .getSteps().get(1);
+            assertEquals(paid.label(), "Paid", kind);
+            assertEquals(paid.detail(), "Dec 10, 2026 9:34 PM PST", kind);
+            assertEquals(paid.at(), "2026-12-11T05:34:00Z", kind);
+        }
+        payment.setRefundedCents(100L);
+        assertEquals(describe(Completion.of("recorded", null), payment, true).getSteps().get(1).at(),
+                "2026-12-11T05:34:00Z", "a refunded payment's too");
+        payment.setCapturedAt(null);
+        final PaymentCommands.Step plain = describe(Completion.of("recorded", null), payment, true).getSteps().get(1);
+        assertNull(plain.detail(), "no capture time: a plain step");
+        assertNull(plain.at());
+    }
+
     @Test
     public void anEmailIsPromisedOnlyWhenOneGoesOut() {
         assertEquals(describe(Completion.of("recorded", null), payment(), true).getNext(),

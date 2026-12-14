@@ -431,6 +431,7 @@ public class PaymentsResourceTest extends ResourceTestSupport {
             Assert.assertTrue(steps.stream().anyMatch(step -> String.valueOf(step.get("at")).endsWith("Z")),
                     "a step that names a moment carries it as an instant: " + steps);
             Assert.assertEquals(steps.get(0).keySet(), java.util.Set.of("label", "detail", "state", "at"));
+            assertStatement(outcome, paymentId);
 
             Assert.assertEquals(entity(resource.complete(paymentId, CSRF_OK, null)).get("recordedBefore"), true,
                     "a second visit: the receipt went out the first time");
@@ -661,6 +662,27 @@ public class PaymentsResourceTest extends ResourceTestSupport {
         Assert.assertEquals(org.paulsens.trip.site.SiteUrls.pageUrlForTrip(trip, "/trip/pay.jsf?trip=" + trip.getId(),
                 false, path -> "https://api.example.org" + path, new ConfigCommands()),
                 "https://" + slug + ".unitetrip.com/trip/pay.jsf?trip=" + trip.getId());
+    }
+
+    /**
+     * The result's itemized statement (additive, 2026-12-14; docs/api-contract.md): the payer's own credit, the fee,
+     * the total, the references in order (the fake's order id, then ours), and no staff links for a payer.
+     */
+    @SuppressWarnings("unchecked")
+    private static void assertStatement(final Map<String, Object> outcome, final String paymentId) {
+        final Map<String, Object> statement = (Map<String, Object>) outcome.get("statement");
+        Assert.assertNotNull(statement, "a described outcome carries its statement: " + outcome);
+        final List<Map<String, Object>> lines = (List<Map<String, Object>>) statement.get("lines");
+        Assert.assertEquals(lines.size(), 1);
+        Assert.assertEquals(lines.get(0).get("amount"), "$40.00");
+        Assert.assertEquals(lines.get(0).get("you"), true);
+        Assert.assertEquals(statement.get("total"), outcome.get("amountFormatted"));
+        Assert.assertNotNull(statement.get("fee"));
+        Assert.assertNotNull(statement.get("feeNote"));
+        final List<Map<String, Object>> refs = (List<Map<String, Object>>) statement.get("references");
+        Assert.assertEquals(refs.get(refs.size() - 1), Map.of("kind", "ourPaymentId", "value", paymentId));
+        Assert.assertNull(statement.get("stripeUrl"), "a payer gets no staff links");
+        Assert.assertNull(statement.get("lookupUrl"));
     }
 
     /** The body as a map. */

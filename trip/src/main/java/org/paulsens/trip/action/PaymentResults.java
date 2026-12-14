@@ -144,7 +144,8 @@ public final class PaymentResults {
         outcome.paid(paid == null ? null : paid.toInstant().toString(), paidText);
         final Words words = words(outcome, payment, facts, locale);
         outcome.describe(payment, words.headline(), words.body(), words.next(),
-                steps(outcome, facts, startedText, paid, paidText, locale));
+                steps(outcome, facts, startedText, new Moments(paid, paidText, paidStep(payment, facts, locale)),
+                        locale));
         return outcome;
     }
 
@@ -259,19 +260,37 @@ public final class PaymentResults {
                 Formats.longDate(outcome.getDepositsBy(), locale));
     }
 
+    /** The timeline's moments: when it went on the balance (and in words), and its "Paid" step. */
+    private record Moments(ZonedDateTime paid, String paidText, Step paidStep) {
+    }
+
+    /**
+     * The "Paid" step: when the processor took the money (the capture), as a moment the page shows in the reader's
+     * clock like the balance step's; a plain step when the capture time is not stored.
+     */
+    private static Step paidStep(final Payment payment, final Facts facts, final Locale locale) {
+        if (payment.getCapturedAt() == null) {
+            return new Step(Text.get(PAID), null, DONE);
+        }
+        final ZonedDateTime captured = payment.getCapturedAt().atZone(ZoneOffset.UTC);
+        return new Step(Text.get(PAID), inWords(captured, facts.zone(), locale), DONE,
+                captured.toInstant().toString());
+    }
+
     private static List<Step> steps(final Completion outcome, final Facts facts, final String startedText,
-            final ZonedDateTime paid, final String paidText, final Locale locale) {
+            final Moments moments, final Locale locale) {
+        final Step paidStep = moments.paidStep();
         final List<Step> steps = new ArrayList<>();
         steps.add(step("started", startedText, DONE));
         final String notCharged = text("detail.notCharged");
         final String onBalanceDetail = facts.mailExpected() ? text("detail.emailThen") : null;
         switch (outcome.getKind()) {
             case RECEIVED -> {
-                steps.add(new Step(Text.get(PAID), null, DONE));
-                steps.add(onBalanceDone(paid, paidText, facts.mailExpected()));
+                steps.add(paidStep);
+                steps.add(onBalanceDone(moments.paid(), moments.paidText(), facts.mailExpected()));
             }
             case REFUNDED -> {
-                steps.add(new Step(Text.get(PAID), null, DONE));
+                steps.add(paidStep);
                 steps.add(new Step(Text.get(REFUNDED_WORD), null, DONE));
             }
             case SANDBOX -> steps.add(step("dryRun", null, DONE));
@@ -300,12 +319,12 @@ public final class PaymentResults {
                 steps.add(step("onBalance", onBalanceDetail, TODO));
             }
             case HELD -> {
-                steps.add(new Step(Text.get(PAID), null, DONE));
+                steps.add(paidStep);
                 steps.add(step("review", null, CURRENT));
                 steps.add(step("onBalance", null, TODO));
             }
             case RECORDING -> {
-                steps.add(new Step(Text.get(PAID), null, DONE));
+                steps.add(paidStep);
                 steps.add(step("onBalance", text("detail.inAMoment"), CURRENT));
             }
             default -> {

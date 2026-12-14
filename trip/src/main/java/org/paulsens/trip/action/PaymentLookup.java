@@ -183,11 +183,7 @@ public class PaymentLookup {
             String processor, String processorLabel, String stripeUrl) {
         /** The label key of {@code orderRef}: Stripe's Payment ID, PayPal's order id, or the processor's reference. */
         public String orderRefKey() {
-            return switch (processorType) {
-                case STRIPE -> "pay.lookup.stripePaymentId";
-                case PAYPAL -> "pay.lookup.paypalOrderId";
-                case null, default -> "pay.lookup.processorReference";
-            };
+            return orderRefKeyOf(processorType);
         }
     }
 
@@ -231,6 +227,15 @@ public class PaymentLookup {
         this.callerSource = callerSource;
         this.payments = payments;
         this.audit = audit;
+    }
+
+    /** The label key of a payment's order reference, by its processor (shared with the payment result). */
+    static String orderRefKeyOf(final ProcessorType type) {
+        return switch (type) {
+            case STRIPE -> "pay.lookup.stripePaymentId";
+            case PAYPAL -> "pay.lookup.paypalOrderId";
+            case null, default -> "pay.lookup.processorReference";
+        };
     }
 
     // ------------------------------------------------------------------ the page's three questions
@@ -559,7 +564,7 @@ public class PaymentLookup {
                 method);
     }
 
-    private static Refs refsOf(final Payment payment) {
+    static Refs refsOf(final Payment payment) {
         final PaymentProcessorConfig config = configOf(payment);
         final ProcessorType type = payment.getProcessorType();
         final String ref = payment.getOrderRef();
@@ -749,7 +754,7 @@ public class PaymentLookup {
                 MoneyMath.formatCents(payment.getTotalChargedCents()), nameOf(personOf(payment.getPayerId()))));
     }
 
-    private static String orgNameOf(final Payment payment) {
+    static String orgNameOf(final Payment payment) {
         final String orgId = payment.getOrgId();
         return orgId == null || orgId.isBlank() ? ""
                 : DAO.getInstance().getOrganization(Organization.Id.from(orgId), Cached.YES)
@@ -760,7 +765,7 @@ public class PaymentLookup {
         return id == null ? null : DAO.getInstance().getPerson(id, Cached.YES).orElse(null);
     }
 
-    private static String nameOf(final Person.Id id) {
+    static String nameOf(final Person.Id id) {
         return nameOf(personOf(id));
     }
 
