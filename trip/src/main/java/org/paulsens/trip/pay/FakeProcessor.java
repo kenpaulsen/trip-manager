@@ -347,6 +347,12 @@ public final class FakeProcessor implements PaymentProcessor {
         return DASHBOARD.stream().filter(type -> allowed == null || allowed.contains(type)).toList();
     }
 
+    /** The inline fake's stand-in dashboard ({@link #DASHBOARD}); the redirect fake, like PayPal, says nothing. */
+    @Override
+    public List<String> enabledTypes() {
+        return inline ? DASHBOARD : null;
+    }
+
     /**
      * Step 1's pick: the order re-priced; what it offers is the page's (the client secret,
      * {@link #clientSecretOf}).

@@ -116,6 +116,11 @@ public enum PricedMethod {
         return type != null && type.pricesMethods();
     }
 
+    /** Every priced method's own name, in this list's order, without the card's wallets ({@link #allowedTypes}). */
+    public static List<String> pricedTypes() {
+        return Arrays.stream(values()).filter(PricedMethod::priced).map(PricedMethod::type).toList();
+    }
+
     /**
      * The types a payment may be paid by (every priced method), in this list's order, each card wallet named after
      * the card: every name a pick may report, so the page and the apps check a pick against it as it is.

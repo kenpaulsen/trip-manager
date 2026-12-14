@@ -103,6 +103,15 @@ public interface PaymentProcessor {
         return Repriced.UNSUPPORTED;
     }
 
+    /**
+     * The method types the processor's account has on for a new payment, or null when this kind does not say (the
+     * default: PayPal and the redirect fake). The amounts step prices its fee range over them before any payment
+     * exists ({@code PayFeeRange}); step 1 still lists what the started payment offers. Never throws.
+     */
+    default List<String> enabledTypes() {
+        return null;
+    }
+
     /** What a {@link #reprice} did. */
     enum Repriced {
         /** This kind of processor cannot re-price an order. */

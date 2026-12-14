@@ -107,6 +107,12 @@ public class StripeProcessorTest {
         }
     }
 
+    private int seenCount() {
+        synchronized (seen) {
+            return seen.size();
+        }
+    }
+
     private StripeProcessor processor() {
         return new StripeProcessor(PK, SK, true, baseUrl, null);
     }
@@ -513,6 +519,49 @@ public class StripeProcessorTest {
         assertEquals(processor().cancel("pi_down"), PaymentProcessor.OrderState.UNKNOWN);
         assertEquals(new StripeProcessor(PK, SK, true, "http://127.0.0.1:1", null).cancel("pi_x"),
                 PaymentProcessor.OrderState.UNKNOWN, "an unreachable Stripe is never read as released");
+    }
+
+    /**
+     * The account's enabled methods are its DEFAULT configuration's {@code available} ones, priced methods only, read
+     * once and kept: a second ask costs Stripe nothing. A failure answers null and is kept too, for a minute.
+     */
+    @Test
+    public void theEnabledMethodsAreTheDefaultConfigurationsAvailableOnes() {
+        routes.put("/v1/payment_method_configurations", new Canned(200, "{\"object\":\"list\",\"data\":["
+                + "{\"id\":\"pmc_child\",\"object\":\"payment_method_configuration\",\"is_default\":false,"
+                + "\"card\":{\"available\":true},\"affirm\":{\"available\":true}},"
+                + "{\"id\":\"pmc_1\",\"object\":\"payment_method_configuration\",\"is_default\":true,"
+                + "\"active\":true,\"card\":{\"available\":true},\"link\":{\"available\":true},"
+                + "\"us_bank_account\":{\"available\":true},\"klarna\":{\"available\":true},"
+                + "\"affirm\":{\"available\":false},\"zip\":{\"available\":true},"
+                + "\"afterpay_clearpay\":{\"available\":false},\"amazon_pay\":{\"available\":true},"
+                + "\"cashapp\":{\"available\":true}}],\"has_more\":false}"));
+        final StripeProcessor stripe = processor();
+        assertEquals(stripe.enabledTypes(), List.of("card", "link", "us_bank_account", "klarna", "zip"),
+                "the default's, priced methods only, in PricedMethod's order");
+        assertEquals(lastSeen().method(), "GET");
+        assertEquals(lastSeen().path(), "/v1/payment_method_configurations");
+        assertEquals(lastSeen().auth(), "Bearer " + SK);
+        final int asked = seenCount();
+        assertEquals(stripe.enabledTypes(), List.of("card", "link", "us_bank_account", "klarna", "zip"));
+        assertEquals(seenCount(), asked, "kept: Stripe is not asked again");
+
+        routes.put("/v1/payment_method_configurations", new Canned(200, "{\"object\":\"list\",\"data\":["
+                + "{\"id\":\"pmc_child\",\"object\":\"payment_method_configuration\",\"is_default\":false,"
+                + "\"card\":{\"available\":true}}],\"has_more\":false}"));
+        assertNull(processor().enabledTypes(), "no default configuration says nothing");
+    }
+
+    @Test
+    public void anEnabledMethodsReadThatFailsAnswersNullAndIsKept() {
+        routes.put("/v1/payment_method_configurations", new Canned(403, "{\"error\":{\"type\":"
+                + "\"invalid_request_error\",\"message\":\"The provided key does not have the required "
+                + "permissions\"}}"));
+        final StripeProcessor stripe = processor();
+        assertNull(stripe.enabledTypes());
+        final int asked = seenCount();
+        assertNull(stripe.enabledTypes());
+        assertEquals(seenCount(), asked, "a failure is kept too, so an outage costs one call a minute");
     }
 
     /** The account behind a key, for the key-change guard; a rejected key answers why instead. */

@@ -50,6 +50,8 @@ flow in Java: quote/start/complete/cancel + reconciliation + paymentsAdmin sandb
 `payMethods` (PayMethods -- "How you pay", step 1 of an inline payment on the payment page, a priced registration
 and a store checkout: each method's total, and the start for the picked method; `docs/payments.md`, "Choosing the
 method before the payment starts"),
+`payFeeRange` (PayFeeRange -- the amounts step's fee range over the methods the processor's account has on, on the
+payment and priced registration pages; `docs/payments.md`, "The amounts step's fee range"),
 `paymentLookup` (PaymentLookup -- staff's read-only "Find a payment" by any reference, audited once per lookup;
 `docs/payments.md`, "Finding a payment"), `site`
 (SiteCommands -- the request's resolved `SiteContext`: shared /

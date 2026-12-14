@@ -671,6 +671,28 @@ Express Checkout Element (Link available, no wallet, unless a webtest sets `wind
 `PayMethodsTest`, `PricedMethodTest`, `StripeProcessorTest`, and the webtests `PaymentPagePwIT`,
 `CheckoutInlinePwIT`, `StoreCheckoutPwIT`.
 
+## The amounts step's fee range (2026-12-14; the owner's request)
+
+The amounts step (the payment page's "Total" and the priced registration page's totals) comes BEFORE any payment
+exists, and its quote (`PaymentCommands.quote`, `CheckoutCommands.quote`, the apps' `/quote`) prices the card. A bank
+debit may cost the payer nothing and a pay-later method more, so on the web pages the fee line shows the range from
+the cheapest method to the dearest ("$0.00 - $1.73") and the total, still the card's, says "(when paid with card)";
+step 1 then shows each offered method's exact total. `PayFeeRange` prices the card and every method the processor's
+account has on (`PaymentProcessor.enabledTypes`) with THE fee computation under the trip's rule (a covered bank debit
+is $0.00), and the fee on a donation the same way. One figure and no label when the methods price alike (or the
+organization pays, or the processor prices no methods).
+
+Which methods are on is asked of Stripe, by the owner's choice over pricing every method the app knows: the
+account's DEFAULT payment method configuration (`GET /v1/payment_method_configurations`, its `is_default` entry, each
+method's `available`), the one our intents use since they name none, on the key set a start would use
+(`KeySet.forStart`, so the payment page's dry-run toggle re-renders the totals). The answer is kept on the processor
+instance for five minutes (one built per config version and key set, so a saved config reads afresh), a failure for a
+minute. It cannot know a method's per-amount limits (Affirm's minimum), which only the started intent applies, so the
+high end may be a method step 1 does not then list. When Stripe cannot be read (an outage, a restricted key without
+the permission) the figures are the card's and both lines say "(when paid with card)". The apps' `/quote` does not
+ask: it would call Stripe on every amount change. The store has no fee line, so no range. Tests: `PayFeeRangeTest`,
+`StripeProcessorTest`, and the webtest `PaymentPagePwIT`.
+
 ## The organization covers the bank fee (2026-12-14; the owner's request)
 
 A trip whose payer covers fees may still make a bank debit free to the payer: `TripPaymentConfig.bankFeeCovered` (the

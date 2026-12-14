@@ -12,6 +12,7 @@ import com.stripe.model.Balance;
 import com.stripe.model.BalanceTransaction;
 import com.stripe.model.Charge;
 import com.stripe.model.PaymentIntent;
+import com.stripe.model.PaymentMethodConfiguration;
 import com.stripe.model.PaymentMethodDomain;
 import com.stripe.model.StripeError;
 import com.stripe.model.WebhookEndpoint;
@@ -19,6 +20,7 @@ import com.stripe.net.RequestOptions;
 import com.stripe.param.PaymentIntentCreateParams;
 import com.stripe.param.PaymentIntentRetrieveParams;
 import com.stripe.param.PaymentIntentUpdateParams;
+import com.stripe.param.PaymentMethodConfigurationListParams;
 import com.stripe.param.PaymentMethodDomainCreateParams;
 import com.stripe.param.WebhookEndpointListParams;
 import java.time.Instant;
@@ -29,6 +31,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.OptionalLong;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.Payment;
@@ -81,6 +84,20 @@ public final class StripeProcessor implements PaymentProcessor {
     private final String baseUrl;
     /** The method types a new intent may offer ({@link PricedMethod#allowedTypes}); null excludes nothing. */
     private final Set<String> allowedTypes;
+    /**
+     * The last read of the account's enabled methods ({@link #enabledTypes}). Kept on the instance, which
+     * {@code PaymentProcessors} builds once per config version and key set, so a saved config reads afresh.
+     */
+    private volatile EnabledRead enabledRead;
+
+    /** How long a read of the enabled methods is kept: a dashboard change shows within it. */
+    private static final long ENABLED_TTL_NANOS = TimeUnit.MINUTES.toNanos(5);
+    /** How long a FAILED read is kept, so an outage or a key without the permission costs one call a minute. */
+    private static final long ENABLED_RETRY_NANOS = TimeUnit.MINUTES.toNanos(1);
+
+    /** The enabled types read at {@code readAt} ({@link System#nanoTime}); null types: the read failed. */
+    private record EnabledRead(List<String> types, long readAt) {
+    }
 
     /**
      * A processor whose intents offer only {@code allowedTypes} (the config's method allow-list): every other type
@@ -621,6 +638,60 @@ public final class StripeProcessor implements PaymentProcessor {
             log.warn("Stripe fee read for {} failed: {}", orderRef, ex.getMessage());
             return OptionalLong.empty();
         }
+    }
+
+    /**
+     * The priced methods the account's DEFAULT payment method configuration has available (Stripe's
+     * {@code available}: on in the dashboard and its capability active), the one our intents use, since they
+     * name no configuration. Before a payment exists this is the closest word of what step 1 will offer; it
+     * cannot know a method's per-amount limits (Affirm's minimum, say), which only the started intent applies.
+     * Read at most every five minutes (a failure every minute); null when Stripe could not be read or has no
+     * default configuration. Never throws.
+     */
+    @Override
+    public List<String> enabledTypes() {
+        final EnabledRead last = enabledRead;
+        final long now = System.nanoTime();
+        if (last != null && now - last.readAt() < (last.types() == null ? ENABLED_RETRY_NANOS : ENABLED_TTL_NANOS)) {
+            return last.types();
+        }
+        final List<String> types = readEnabledTypes();
+        enabledRead = new EnabledRead(types, now);
+        return types;
+    }
+
+    private List<String> readEnabledTypes() {
+        try {
+            return PaymentMethodConfiguration.list(PaymentMethodConfigurationListParams.builder().setLimit(100L)
+                    .build(), options(secretKey, baseUrl, null)).getData().stream()
+                    .filter(config -> Boolean.TRUE.equals(config.getIsDefault()))
+                    .findFirst().map(StripeProcessor::availableTypes).orElse(null);
+        } catch (final StripeException | RuntimeException ex) {
+            log.warn("Stripe's enabled payment methods could not be read: {}", ex.getMessage());
+            return null;
+        }
+    }
+
+    /** The priced methods (each by its own name, the card's wallets riding on it) a configuration has available. */
+    static List<String> availableTypes(final PaymentMethodConfiguration config) {
+        return PricedMethod.pricedTypes().stream()
+                .filter(type -> Boolean.TRUE.equals(availableOf(config, type))).toList();
+    }
+
+    /** A configuration's {@code available} for one priced method; null when it says nothing of it. */
+    private static Boolean availableOf(final PaymentMethodConfiguration config, final String type) {
+        return switch (type) {
+            case "card" -> config.getCard() == null ? null : config.getCard().getAvailable();
+            case "link" -> config.getLink() == null ? null : config.getLink().getAvailable();
+            case "us_bank_account" -> config.getUsBankAccount() == null ? null
+                    : config.getUsBankAccount().getAvailable();
+            case "affirm" -> config.getAffirm() == null ? null : config.getAffirm().getAvailable();
+            case "klarna" -> config.getKlarna() == null ? null : config.getKlarna().getAvailable();
+            case "afterpay_clearpay" -> config.getAfterpayClearpay() == null ? null
+                    : config.getAfterpayClearpay().getAvailable();
+            case "zip" -> config.getZip() == null ? null : config.getZip().getAvailable();
+            default -> null;
+        };
     }
 
     /**
