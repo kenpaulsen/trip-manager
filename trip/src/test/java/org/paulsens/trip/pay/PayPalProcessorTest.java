@@ -360,6 +360,7 @@ public class PayPalProcessorTest {
         assertEquals(bare.reprice("REF", 100L), PaymentProcessor.Repriced.UNSUPPORTED);
         assertEquals(bare.narrow("REF", 100L, List.of("card")), PaymentProcessor.Repriced.UNSUPPORTED,
                 "a processor with no step 1 cannot narrow its order");
+        assertNull(bare.enabledTypes(), "a processor that takes the method on its own pages says nothing of it");
         assertNull(PaymentProcessor.CreatedOrder.inline("REF", "pk", "secret", null).inline().scriptUrl(),
                 "null: the page's local fake");
         assertNull(PaymentProcessor.CreatedOrder.inline("REF", "pk", "secret").inline().offeredTypes(),
