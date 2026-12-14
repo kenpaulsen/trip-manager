@@ -135,6 +135,16 @@ public final class Payment implements Serializable {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String startedForMethod;
     /**
+     * How much LESS than the entered amounts this payment credits (cents): the processor's actual fee over the fee
+     * of the method the total was priced for, when the payer covers fees (the owner, 2026-12-13: "the amount
+     * credited is the total paid minus the actual fee", never more than the entered amounts; docs/payments.md, "A
+     * fee higher than quoted is the payer's"). Set once, at capture, in the same conditional put, so every door and
+     * every re-record computes the same rows; null (none) for every other payment, and for one recorded before the
+     * rule. Set through the setter, like {@link #checkout}.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Long feeShortfallCents;
+    /**
      * A store order waiting on this payment (docs/store.md): the exact order to write when it is recorded. Null
      * for every other payment; such a payment has an organization and NO trip. Set through the setter, like
      * {@link #checkout}; every transition puts the whole item, so it rides along. A build from before the field
@@ -270,6 +280,16 @@ public final class Payment implements Serializable {
     @JsonIgnore
     public long getCreditTotalCents() {
         return allocations.stream().mapToLong(Allocation::getAmountCents).sum();
+    }
+
+    /**
+     * What this payment actually credits: the entered amounts less any {@link #feeShortfallCents}, never below zero.
+     * Everything that takes a credit back (a refund) or says what was credited reads this, never the entered total.
+     */
+    @JsonIgnore
+    public long getCreditedCents() {
+        final long shortfall = (feeShortfallCents == null) ? 0L : Math.max(0L, feeShortfallCents);
+        return Math.max(0L, getCreditTotalCents() - shortfall);
     }
 
     @JsonIgnore

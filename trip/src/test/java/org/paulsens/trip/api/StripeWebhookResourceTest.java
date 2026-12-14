@@ -516,10 +516,9 @@ public class StripeWebhookResourceTest extends ResourceTestSupport {
     }
 
     /**
-     * A fee posted while its payment is still being captured or recorded is redelivered, never stored: the record
-     * puts the whole row from the copy the capture holds, so a fee written in that moment would be erased. A CAPTURED
-     * payment that is not held, and a CREATED one whose card charge already succeeded, answer 503 and read nothing;
-     * the redelivery finds the row RECORDED.
+     * A fee posted while its payment is still being recorded is redelivered, never stored: the record puts the whole
+     * row from the copy the capture holds, so a fee written in that moment would be erased. A CAPTURED payment that is
+     * not held answers 503 and reads nothing; the redelivery finds the row RECORDED.
      */
     @Test
     public void aFeePostedWhileThePaymentIsBeingRecordedIsRedelivered() throws IOException {
@@ -531,15 +530,41 @@ public class StripeWebhookResourceTest extends ResourceTestSupport {
         final String mid = event(StripeWebhookResource.CHARGE_UPDATED, feeCharge("ch_m", "pi_recording",
                 recording.getPaymentId(), "succeeded", "card", "\"txn_10\""), true);
         Assert.assertEquals(post(configId(), sign(mid, LIVE_SECRET), mid).getStatus(), 503);
-
-        final Payment capturing = created("pi_capturing", false);
-        final String early = event(StripeWebhookResource.CHARGE_UPDATED, feeCharge("ch_e", "pi_capturing",
-                capturing.getPaymentId(), "succeeded", "card", "\"txn_11\""), true);
-        Assert.assertEquals(post(configId(), sign(early, LIVE_SECRET), early).getStatus(), 503);
         Mockito.verify(stripe, Mockito.never()).feeCents(ArgumentMatchers.anyString());
         Assert.assertNull(DAO.getInstance().getPayment(recording.getPaymentId()).orElseThrow().getActualFeeCents());
-        Assert.assertEquals(DAO.getInstance().getPayment(capturing.getPaymentId()).orElseThrow().getStatus(),
+    }
+
+    /**
+     * A CREATED payment whose charge succeeded is a capture waiting on its fee (a payer-pays credit follows it): the
+     * fee's event completes it through the webhook's door, re-reading the capture, any method (not only Link). While
+     * the capture still reads no fee it answers 503, and nothing moves; once the fee is there it is recorded, with the
+     * fee stored. A charge that has not succeeded changes nothing.
+     */
+    @Test
+    public void aFeePostedForAPaymentWaitingOnItCompletesIt() throws IOException {
+        final Payment waiting = created("pi_waiting", false);
+        waiting.setFeesPaidBy(FeesPaidBy.PAYER);
+        DAO.getInstance().transitionPayment(waiting, Payment.Status.CREATED);
+        Mockito.when(stripe.capture("pi_waiting")).thenReturn(new PaymentProcessor.CaptureResult(
+                PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_waiting", 5000L, OptionalLong.empty(), "card"));
+        final String fee = event(StripeWebhookResource.CHARGE_UPDATED, feeCharge("ch_w", "pi_waiting",
+                waiting.getPaymentId(), "succeeded", "card", "\"txn_12\""), true);
+        Assert.assertEquals(post(configId(), sign(fee, LIVE_SECRET), fee).getStatus(), 503, "no fee read yet");
+        Assert.assertEquals(DAO.getInstance().getPayment(waiting.getPaymentId()).orElseThrow().getStatus(),
                 Payment.Status.CREATED, "nothing moved");
+
+        Mockito.when(stripe.capture("pi_waiting")).thenReturn(new PaymentProcessor.CaptureResult(
+                PaymentProcessor.CaptureResult.Status.COMPLETED, "pi_waiting", 5000L, OptionalLong.of(175L), "card"));
+        Assert.assertEquals(post(configId(), sign(fee, LIVE_SECRET), fee).getStatus(), 200);
+        final Payment recorded = DAO.getInstance().getPayment(waiting.getPaymentId()).orElseThrow();
+        Assert.assertEquals(recorded.getStatus(), Payment.Status.RECORDED);
+        Assert.assertEquals(recorded.getActualFeeCents(), Long.valueOf(175L));
+
+        final Payment debit = created("pi_debit", false);
+        final String processing = event(StripeWebhookResource.CHARGE_UPDATED, feeCharge("ch_d", "pi_debit",
+                debit.getPaymentId(), "pending", "us_bank_account", "\"txn_13\""), true);
+        Assert.assertEquals(entity(post(configId(), sign(processing, LIVE_SECRET), processing)).get("status"),
+                "unchanged");
     }
 
     /**

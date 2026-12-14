@@ -60,12 +60,16 @@ public final class StripeProcessor implements PaymentProcessor {
     static final String LIVE_MARKER = "_live_";
     /**
      * The events an organization's webhook endpoint must send: what {@code api/StripeWebhookResource} acts on and the
-     * setup guide ({@code admin/help/stripe.xhtml}, Step 4) tells the admin to pick. {@code charge.refund.updated}
-     * is handled when it comes but is not asked for. {@code charge.updated} is: with asynchronous capture it is the
-     * only word that the fee has been posted after the charge succeeded, and without it most payments keep no fee.
+     * setup guide ({@code admin/help/stripe.xhtml}, Step 4) tells the admin to pick, all seven of them.
+     * {@code charge.refund.updated} is the only word that a refund changed after it was made (a bank refund that
+     * fails days later), so without it the ledger keeps a refund that never happened; it was once left out here
+     * while the guides asked for it, and Check endpoint passed an endpoint missing it. {@code charge.updated}: with
+     * asynchronous capture it is the only word that the fee has been posted after the charge succeeded, and without
+     * it most payments keep no fee.
      */
     static final List<String> WEBHOOK_EVENTS = List.of("payment_intent.succeeded", "payment_intent.processing",
-            "payment_intent.payment_failed", "payment_intent.canceled", "charge.refunded", "charge.updated");
+            "payment_intent.payment_failed", "payment_intent.canceled", "charge.refunded", "charge.refund.updated",
+            "charge.updated");
 
     static {
         // Identifies the integration in Stripe's logs. Global by design and credential-free.
@@ -420,11 +424,11 @@ public final class StripeProcessor implements PaymentProcessor {
         try {
             CaptureResult result = verified(PaymentIntent.retrieve(orderRef, params,
                     options(secretKey, baseUrl, null)));
-            // A Link charge's fee is what the capture check judges it by (CaptureMethods.linkReason), and with
+            // A payer-pays credit follows the charge's fee (CaptureMethods.shortfallCents), and with
             // automatic_async capture Stripe may post it a moment after the charge succeeds: read again, briefly,
-            // before the payer is told "not completed yet" and left to Stripe's webhook redelivery.
-            for (int reread = 0; reread < LINK_FEE_REREADS && linkWithoutFee(result); reread++) {
-                pause(LINK_FEE_PAUSE_MILLIS);
+            // before the payer is told it goes on the balance in a moment and left to Stripe's webhook.
+            for (int reread = 0; reread < FEE_REREADS && succeededWithoutFee(result); reread++) {
+                pause(FEE_PAUSE_MILLIS);
                 result = verified(PaymentIntent.retrieve(orderRef, params, options(secretKey, baseUrl, null)));
             }
             return result;
@@ -445,12 +449,11 @@ public final class StripeProcessor implements PaymentProcessor {
     }
 
     /** How many more times a Link capture with no fee yet is read, and how long apart (about a second in all). */
-    private static final int LINK_FEE_REREADS = 2;
-    private static final long LINK_FEE_PAUSE_MILLIS = 400L;
+    private static final int FEE_REREADS = 2;
+    private static final long FEE_PAUSE_MILLIS = 400L;
 
-    private static boolean linkWithoutFee(final CaptureResult result) {
-        return result.status() == CaptureResult.Status.COMPLETED && result.actualFeeCents().isEmpty()
-                && PricedMethod.LINK.type().equals(result.methodType());
+    private static boolean succeededWithoutFee(final CaptureResult result) {
+        return result.status() == CaptureResult.Status.COMPLETED && result.actualFeeCents().isEmpty();
     }
 
     /** Blocks this (virtual) thread for {@code millis}; an interrupt ends the wait early and is kept. */

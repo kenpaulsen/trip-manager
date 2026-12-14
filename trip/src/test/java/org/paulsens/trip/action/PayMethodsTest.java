@@ -15,6 +15,7 @@ import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
+import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.CheckoutConfig;
 import org.paulsens.trip.model.FeesPaidBy;
 import org.paulsens.trip.model.OptionChoice;
@@ -71,8 +72,12 @@ public class PayMethodsTest {
         final Trip trip = inlineTrip(FeesPaidBy.PAYER);
         final List<PayMethods.Choice> rows = methodsFor(payer).forTrip(trip, Map.of("L0", "20"), null);
         assertEquals(rows.stream().map(PayMethods.Choice::type).toList(),
-                List.of("us_bank_account", "card", "klarna"), "the bank first, then the card, then pay-later");
-        assertEquals(rows.stream().map(PayMethods.Choice::totalCents).toList(), List.of(2017L, 2124L, 2160L));
+                List.of("us_bank_account", "card", "apple_pay", "google_pay", "klarna"),
+                "the bank first, then the card and its wallets, then pay-later");
+        assertEquals(rows.stream().map(PayMethods.Choice::totalCents).toList(),
+                List.of(2017L, 2124L, 2124L, 2124L, 2160L), "a wallet is the card's total");
+        assertEquals(rows.stream().map(PayMethods.Choice::wallet).toList(),
+                List.of(false, false, true, true, false), "only the wallets are drawn per device");
         assertEquals(rows.get(0).feeFormatted(), "$0.17");
         assertEquals(rows.get(1).totalFormatted(), "$21.24");
         assertTrue(rows.get(0).lowestFee(), "the bank debit's total is the lowest");
@@ -80,7 +85,11 @@ public class PayMethodsTest {
         assertTrue(rows.stream().allMatch(PayMethods.Choice::showsFee), "the payer covers fees");
         assertEquals(rows.get(0).labelKey(), "labels.paidBy.method.usBankAccount", "the receipt's own words");
         assertEquals(rows.stream().map(PayMethods.Choice::descKey).toList(),
-                List.of("pay.method.bankDesc", "pay.method.cardDesc", "pay.method.laterDesc"));
+                List.of("pay.method.bankDesc", "pay.method.cardDesc", "pay.method.applePayDesc",
+                        "pay.method.googlePayDesc", "pay.method.laterDesc"));
+        assertEquals(rows.get(2).labelKey(), "labels.paidBy.method.applePay");
+        assertEquals(rows.get(3).labelKey(), "labels.paidBy.method.googlePay");
+        assertFalse(rows.get(2).lowestFee() || rows.get(3).lowestFee(), "a wallet never has the badge");
         assertTrue(rows.stream().noneMatch(row -> "link".equals(row.type())), "Link is never a row");
         final PayMethods methods = methodsFor(payer);
         assertEquals(methods.shownTotal(rows, "us_bank_account"), "$20.17", "the pick's total");
@@ -88,7 +97,7 @@ public class PayMethodsTest {
         assertEquals(methods.shownTotal(rows.subList(0, 1), "zip"), "$20.17", "no card either: the first row's");
         assertEquals(methods.shownTotal(List.of(), null), "");
         assertEquals(methods.shownTotal(null, null), "");
-        assertEquals(rows.get(2).amountFormatted(), "$20.00", "before the fee, the same on every row");
+        assertEquals(rows.get(4).amountFormatted(), "$20.00", "before the fee, the same on every row");
     }
 
     @Test
@@ -140,11 +149,12 @@ public class PayMethodsTest {
                     row.type());
             assertNotNull(started, row.type());
             assertEquals(started.getTotalCents(), row.totalCents(), row.type() + ": the row's total is charged");
+            // A wallet's row starts a CARD payment: the method a pick names, a wallet as the card.
             final PricedMethod method = PricedMethod.of(row.type());
             final Payment stored = DAO.getInstance().getPayment(started.getPaymentId()).orElseThrow();
             assertEquals(stored.getTotalChargedCents(), row.totalCents());
             assertEquals(stored.getPricedForMethod(), method.pricedFor(), "priced for the pick, whoever pays");
-            assertEquals(stored.getStartedForMethod(), row.type(), "the pick, stored");
+            assertEquals(stored.getStartedForMethod(), method.type(), "the pick, stored (a wallet as the card)");
             assertEquals(stored.getAllowedMethodTypes(), method.pickedNames(), "offering only the pick and Link");
             assertTrue(stored.getAllowedMethodTypes().contains("link"));
             assertEquals(started.getAllowedTypes(), String.join(",", method.pickedNames()));
@@ -230,7 +240,7 @@ public class PayMethodsTest {
         final PaymentCommands payments = paymentsFor(payer, PaymentProcessors::forConfig);
         final PayMethods methods = methodsFor(payer, payments);
         final PaymentCommands.PayForm form = payments.payForm(trip, List.of(payer.getId().getValue()));
-        for (final String refused : new String[] {"link", "affirm", "apple_pay", "wechat_pay", "", null}) {
+        for (final String refused : new String[] {"link", "affirm", "samsung_pay", "wechat_pay", "", null}) {
             assertNull(methods.startTrip(trip, form, Map.of("L0", "20"), null, false, PAGE, refused),
                     refused + " is not a row");
         }
@@ -285,39 +295,83 @@ public class PayMethodsTest {
         assertEquals(stored.getPaidBy().wallet(), "link");
     }
 
+    /**
+     * Link funded by a card paying a bank-priced total is no longer held (the owner, 2026-12-13): it is recorded, and
+     * the payer's credit is the total paid less the processor's actual fee, so the card fee over the bank's comes off
+     * the $20.00 entered. Link funded by the bank account it was priced for credits the whole $20.00.
+     */
     @Test
-    public void aBankStartedPaymentPaidThroughLinkAtACardFeeIsHeld() throws IOException {
+    public void aBankStartedPaymentPaidThroughLinkAtACardFeeIsCreditedTheDifferenceLess() throws IOException {
         final Person payer = TestPeople.savedPerson("blink");
-        final Captured held = captureLink(payer, FeesPaidBy.PAYER, "us_bank_account", 2017L, cardFee(2017L));
-        assertEquals(held.outcome().getStatus(), "mismatch", "a card through Link at the bank's price");
-        assertTrue(DAO.getInstance().getPayment(held.paymentId()).orElseThrow().getHeldReason()
-                .startsWith("paid through link at the total priced for us_bank_account"));
-
+        final OptionalLong card = cardFee(2017L);
+        final Captured short20 = captureLink(payer, FeesPaidBy.PAYER, "us_bank_account", 2017L, card);
+        assertEquals(short20.outcome().getStatus(), "recorded", "a card through Link at the bank's price");
+        final Payment stored = DAO.getInstance().getPayment(short20.paymentId()).orElseThrow();
         final PricedMethod.MethodFee bank = PricedMethod.BANK.feeUnder(inlineConfig());
+        final long bankFee = MoneyMath.processorFeeCents(2017L, bank.bps(), bank.fixedCents(), bank.capCents());
+        assertNull(stored.getHeldReason());
+        assertEquals(stored.getFeeShortfallCents(), Long.valueOf(card.getAsLong() - bankFee));
+        assertEquals(stored.getCreditedCents(), 2000L - (card.getAsLong() - bankFee));
+        assertEquals(stored.getPaidBy().type(), "link", "not the bank's fee, so not named the bank");
+
         final Captured byBank = captureLink(TestPeople.savedPerson("blink2"), FeesPaidBy.PAYER, "us_bank_account",
-                2017L, OptionalLong.of(MoneyMath.processorFeeCents(2017L, bank.bps(), bank.fixedCents(),
-                        bank.capCents())));
+                2017L, OptionalLong.of(bankFee));
         assertEquals(byBank.outcome().getStatus(), "recorded", "Link funded by the bank account it was priced for");
+        assertNull(DAO.getInstance().getPayment(byBank.paymentId()).orElseThrow().getFeeShortfallCents());
     }
 
     /**
-     * The organization covers the fee, and a bank-started payment still carries the bank's price: Link funded by a
-     * card is held (the payer's total is the same, but the organization would pay the card's fee where the payer
-     * chose the bank's), and a Link capture with no fee yet waits for it rather than being recorded unjudged.
+     * The organization covers the fee: Link funded by a card where the bank was picked is recorded whole (the
+     * organization absorbs whatever the processor takes), and a capture with no fee yet is recorded at once, since
+     * nothing it credits depends on the fee.
      */
     @Test
-    public void anOrganizationPaysBankStartedPaymentIsJudgedByItsMethodThroughLink() throws IOException {
-        final Captured held = captureLink(TestPeople.savedPerson("olink"), FeesPaidBy.ORGANIZATION,
+    public void anOrganizationPaysBankStartedPaymentIsRecordedWholeThroughLink() throws IOException {
+        final Captured card = captureLink(TestPeople.savedPerson("olink"), FeesPaidBy.ORGANIZATION,
                 "us_bank_account", 2000L, cardFee(2000L));
-        assertEquals(held.outcome().getStatus(), "mismatch", "a card through Link where the bank was picked");
-        assertTrue(DAO.getInstance().getPayment(held.paymentId()).orElseThrow().getHeldReason()
-                .startsWith("paid through link at the total priced for us_bank_account"));
+        assertEquals(card.outcome().getStatus(), "recorded", "a card through Link where the bank was picked");
+        final Payment stored = DAO.getInstance().getPayment(card.paymentId()).orElseThrow();
+        assertNull(stored.getFeeShortfallCents(), "the organization absorbs the fee");
+        assertEquals(stored.getCreditedCents(), 2000L);
 
-        final Captured waiting = captureLink(TestPeople.savedPerson("olink2"), FeesPaidBy.ORGANIZATION,
+        final Captured noFee = captureLink(TestPeople.savedPerson("olink2"), FeesPaidBy.ORGANIZATION,
                 "us_bank_account", 2000L, OptionalLong.empty());
-        assertEquals(waiting.outcome().getStatus(), "pending", "its fee decides, so it waits for the fee");
+        assertEquals(noFee.outcome().getStatus(), "recorded", "no fee to wait for");
+    }
+
+    /** A payer-pays capture whose fee is not posted yet waits for it: received, on the balance in a moment. */
+    @Test
+    public void aPayerPaysCaptureWithNoFeeYetWaitsForIt() throws IOException {
+        final Captured waiting = captureLink(TestPeople.savedPerson("plink"), FeesPaidBy.PAYER, "card", 2124L,
+                OptionalLong.empty());
+        assertEquals(waiting.outcome().getStatus(), "pending");
+        assertEquals(waiting.outcome().getKind(), PaymentResults.RECORDING);
+        assertEquals(waiting.outcome().getMessage(), Text.get("feedback.paymentCommands.awaitingFee"));
         assertEquals(DAO.getInstance().getPayment(waiting.paymentId()).orElseThrow().getStatus(),
-                Payment.Status.CREATED);
+                Payment.Status.CREATED, "nothing moved");
+    }
+
+    /** A wallet's row starts a card payment at the card's total, offering the card's names and Link. */
+    @Test
+    public void aWalletRowStartsACardPaymentAtTheCardsTotal() throws IOException {
+        final Person payer = TestPeople.savedPerson("wallet");
+        final Trip trip = inlineTrip(FeesPaidBy.PAYER);
+        final PaymentCommands payments = paymentsFor(payer, PaymentProcessors::forConfig);
+        final PayMethods methods = methodsFor(payer, payments);
+        final PaymentCommands.PayForm form = payments.payForm(trip, List.of(payer.getId().getValue()));
+        for (final String wallet : List.of("apple_pay", "google_pay")) {
+            final PaymentCommands.Start started = methods.startTrip(trip, form, Map.of("L0", "20"), null, false,
+                    PAGE, wallet);
+            assertNotNull(started, wallet);
+            assertEquals(started.getTotalCents(), 2124L, wallet + ": the card's total");
+            final Payment stored = DAO.getInstance().getPayment(started.getPaymentId()).orElseThrow();
+            assertEquals(stored.getStartedForMethod(), "card");
+            assertNull(stored.getPricedForMethod(), "the card estimate");
+            assertEquals(stored.getAllowedMethodTypes(), PricedMethod.CARD.pickedNames());
+        }
+        assertEquals(PayMethods.methodOf("apple_pay"), PricedMethod.CARD);
+        assertEquals(PayMethods.methodOf("google_pay"), PricedMethod.CARD);
+        assertEquals(PayMethods.methodOf("link"), PricedMethod.LINK, "never a row: refused at the start");
     }
 
     /** The fake's card fee (its default rate) on {@code gross}. */
@@ -402,7 +456,8 @@ public class PayMethodsTest {
         assertTrue(methods.storeChooses(shop.orgId(), TestShops.MUG_TOTAL_CENTS));
         assertFalse(methods.storeChooses(shop.orgId(), 0L), "a free order is recorded at once");
         final List<PayMethods.Choice> rows = methods.forStore(shop.orgId(), TestShops.MUG_TOTAL_CENTS);
-        assertEquals(rows.stream().map(PayMethods.Choice::type).toList(), List.of("us_bank_account", "card"));
+        assertEquals(rows.stream().map(PayMethods.Choice::type).toList(),
+                List.of("us_bank_account", "card", "apple_pay", "google_pay"));
         assertTrue(rows.stream().allMatch(row -> row.totalCents() == TestShops.MUG_TOTAL_CENTS && !row.showsFee()),
                 "the price shown is the price: no fee, ever");
 

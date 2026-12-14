@@ -100,9 +100,17 @@ public class PaymentRecorder {
         }
     }
 
-    /** One trip's part of a payment: its credits, and its share of the processor fee. */
+    /**
+     * One trip's part of a payment: its credits (as entered), their total, its share of the quoted processor fee, and
+     * its share of the payment's fee shortfall ({@code Payment.feeShortfallCents}: what the processor's actual fee
+     * took beyond the quote when the payer covers fees), which comes off this part's credits.
+     */
     private record TripPart(String tripId, String idPrefix, List<Payment.Allocation> credits, long creditCents,
-            long feeCents) {
+            long feeCents, long shortCents) {
+        /** What this part credits: the entered credits less its share of the shortfall. */
+        long creditedCents() {
+            return creditCents - shortCents;
+        }
     }
 
     /** The applied outcome: the computed lines, and the row ids actually written (empty for sandbox). */
@@ -189,7 +197,7 @@ public class PaymentRecorder {
                     .append(" payment)");
         }
         description.append(" from ").append(orgName);
-        final long takenBack = Math.min(refundedCents, payment.getCreditTotalCents());
+        final long takenBack = Math.min(refundedCents, payment.getCreditedCents());
         if (takenBack < refundedCents) {
             description.append(" (").append(MoneyMath.formatCents(takenBack))
                     .append(" of it had been credited to this account; ").append(neverCredited(payment))
@@ -205,7 +213,7 @@ public class PaymentRecorder {
                     Transaction.TransactionType.Payment, description.toString(), tripId));
         }
         final long[] shares = MoneyMath.apportion(takenBack,
-                parts.stream().mapToLong(TripPart::creditCents).toArray());
+                parts.stream().mapToLong(TripPart::creditedCents).toArray());
         final List<Line> lines = new ArrayList<>();
         for (int i = 0; i < parts.size(); i++) {
             lines.add(new Line(Line.Kind.REFUND, payment.getPayerId(), parts.get(i).idPrefix() + "-refund",
@@ -284,12 +292,14 @@ public class PaymentRecorder {
         // No credits (a donation alone) means no parts, and no credit fee to split among them.
         final long[] fees = credits.length == 0 ? credits
                 : MoneyMath.apportion(Math.max(0L, payment.getCreditFeeCents()), credits);
+        final long[] shorts = credits.length == 0 ? credits
+                : MoneyMath.apportion(payment.getCreditTotalCents() - payment.getCreditedCents(), credits);
         final List<TripPart> parts = new ArrayList<>();
         for (int i = 0; i < groups.size(); i++) {
             final boolean isOwn = i == 0 && !own.isEmpty();
             final String tripId = isOwn ? ownTrip : groups.get(i).getKey();
             final String prefix = isOwn ? payment.getPaymentId() : payment.getPaymentId() + "-t-" + tripId;
-            parts.add(new TripPart(tripId, prefix, groups.get(i).getValue(), credits[i], fees[i]));
+            parts.add(new TripPart(tripId, prefix, groups.get(i).getValue(), credits[i], fees[i], shorts[i]));
         }
         return parts;
     }
@@ -317,10 +327,14 @@ public class PaymentRecorder {
         return credits.stream().mapToLong(Payment.Allocation::getAmountCents).sum();
     }
 
+    /**
+     * A trip part's credit rows. Their SHAPE (one shared group, one row, or a row per person) is decided by the credits
+     * as entered, and the ids with it, so a shortfall never changes which rows a payment writes; only the amounts
+     * carry the part's shortfall, split across the people in proportion to their credits.
+     */
     private void creditLines(final List<Line> lines, final Payment payment, final TripPart part, final int tripCount,
             final String orgName, final String processorName) {
         final List<Payment.Allocation> selected = part.credits();
-        final long creditTotal = part.creditCents();
         final String description = creditDescription(payment, part, tripCount, orgName, processorName,
                 selected.size() >= 2 ? memberNames(payment, selected) : null);
         final boolean equal = selected.stream()
@@ -329,17 +343,19 @@ public class PaymentRecorder {
                 == selected.size();
         if (selected.size() >= 2 && equal && distinct) {
             lines.add(new Line(Line.Kind.SHARED_CREDIT, payment.getPayerId(), part.idPrefix() + "-pay",
-                    creditTotal, Transaction.TransactionType.Payment, description, part.tripId(),
+                    part.creditedCents(), Transaction.TransactionType.Payment, description, part.tripId(),
                     selected.stream().map(Payment.Allocation::getPersonId).toList()));
         } else if (selected.size() == 1) {
             lines.add(new Line(Line.Kind.CREDIT, selected.get(0).getPersonId(), part.idPrefix() + "-pay",
-                    selected.get(0).getAmountCents(), Transaction.TransactionType.Payment, description,
-                    part.tripId()));
+                    part.creditedCents(), Transaction.TransactionType.Payment, description, part.tripId()));
         } else {
-            for (final Payment.Allocation allocation : selected) {
+            final long[] shorts = MoneyMath.apportion(part.shortCents(),
+                    selected.stream().mapToLong(Payment.Allocation::getAmountCents).toArray());
+            for (int i = 0; i < selected.size(); i++) {
+                final Payment.Allocation allocation = selected.get(i);
                 lines.add(new Line(Line.Kind.CREDIT, allocation.getPersonId(),
                         part.idPrefix() + "-pay-" + allocation.getPersonId().getValue(),
-                        allocation.getAmountCents(), Transaction.TransactionType.Payment, description,
+                        allocation.getAmountCents() - shorts[i], Transaction.TransactionType.Payment, description,
                         part.tripId()));
             }
         }
@@ -357,9 +373,16 @@ public class PaymentRecorder {
         final StringBuilder description = new StringBuilder(processorName)
                 .append(" (id #").append(payment.getCaptureId()).append(") Payment of ");
         if (payment.isPayerPaysFee() && fee > 0) {
+            // What was paid, less the fee the processor actually took on it: the quoted fee plus this part's share
+            // of any shortfall, so the two figures still explain the row's amount.
             description.append(MoneyMath.formatCents(creditTotal + fee))
-                    .append(" (minus ").append(MoneyMath.formatCents(fee))
-                    .append(' ').append(processorName).append(" fee)");
+                    .append(" (minus ").append(MoneyMath.formatCents(fee + part.shortCents()))
+                    .append(' ').append(processorName).append(" fee");
+            if (part.shortCents() > 0) {
+                description.append(", ").append(MoneyMath.formatCents(part.shortCents()))
+                        .append(" more than quoted");
+            }
+            description.append(')');
         } else {
             description.append(MoneyMath.formatCents(creditTotal));
             if (fee > 0) {

@@ -45,6 +45,11 @@ public final class PaymentResults {
     public static final String UNFINISHED = "unfinished";
     /** The processor could not be asked yet; check again. */
     public static final String CHECKING = "checking";
+    /**
+     * The processor has the money and the payment goes on the balance once its fee is posted (a payer-pays credit
+     * follows the fee: docs/payments.md, "A fee higher than quoted is the payer's"); usually seconds.
+     */
+    public static final String RECORDING = "recording";
     /** The money was received and an administrator must finish it. */
     public static final String HELD = "held";
     /** Recorded, then refunded in part or in full. */
@@ -90,7 +95,7 @@ public final class PaymentResults {
         return switch (kind) {
             case RECEIVED -> "success";
             case VERIFY_BANK -> "warning";
-            case SETTLING, CHECKING, HELD, SANDBOX, REFUNDED -> "info";
+            case SETTLING, CHECKING, RECORDING, HELD, SANDBOX, REFUNDED -> "info";
             case CANCELED, UNFINISHED -> "";
             default -> "danger";
         };
@@ -180,8 +185,10 @@ public final class PaymentResults {
         final String processor = facts.processorName();
         final boolean mail = facts.mailExpected();
         return switch (outcome.getKind()) {
-            case RECEIVED -> new Words(text("received.headline"), text("received.body", facts.orgName()),
+            case RECEIVED -> new Words(text("received.headline"), receivedBody(payment, facts),
                     mail ? text(outcome.isRecordedBefore() ? "receiptSent" : "receiptOnItsWay") : null);
+            case RECORDING -> new Words(text("received.headline"), text("recording.body", processor),
+                    text("recording.next"));
             case REFUNDED -> refundedWords(outcome, payment);
             case SANDBOX -> new Words(text("sandbox.headline"), text("sandbox.body"), null);
             case CANCELED -> new Words(Text.get("common.paymentCancelled"), text("canceled.body"), null);
@@ -200,6 +207,20 @@ public final class PaymentResults {
             case FAILED -> new Words(text("failed.headline"), text("failed.body"), null);
             default -> new Words(text("checking.headline", processor), text("checking.body"), null);
         };
+    }
+
+    /**
+     * A received payment's body: on the balance, and, when the processor's fee was higher than the one in the total,
+     * by how much less than the amounts entered (docs/payments.md, "A fee higher than quoted is the payer's").
+     */
+    private static String receivedBody(final Payment payment, final Facts facts) {
+        final long shortfall = payment.getCreditTotalCents() - payment.getCreditedCents();
+        if (shortfall <= 0L) {
+            return text("received.body", facts.orgName());
+        }
+        return text("received.shortBody", facts.orgName(), MoneyMath.formatCents(payment.getCreditedCents()),
+                MoneyMath.formatCents(shortfall), MoneyMath.formatCents(payment.getCreditFeeCents()),
+                MoneyMath.formatCents(payment.getCreditTotalCents()));
     }
 
     /** A recorded payment that was refunded, in full or in part: the page says so, never "on its way". */
@@ -278,6 +299,10 @@ public final class PaymentResults {
                 steps.add(new Step(Text.get(PAID), null, DONE));
                 steps.add(step("review", null, CURRENT));
                 steps.add(step("onBalance", null, TODO));
+            }
+            case RECORDING -> {
+                steps.add(new Step(Text.get(PAID), null, DONE));
+                steps.add(step("onBalance", text("detail.inAMoment"), CURRENT));
             }
             default -> {
                 steps.add(new Step(text("step.waiting", facts.processorName()), text("detail.usually"), CURRENT));

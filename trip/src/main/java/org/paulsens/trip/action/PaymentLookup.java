@@ -548,7 +548,7 @@ public class PaymentLookup {
         final String method = outcome.getPaymentMethodLabel() != null ? outcome.getPaymentMethodLabel()
                 : payments.methodOf(payment);
         return new Money(MoneyMath.formatCents(payment.getTotalChargedCents()),
-                MoneyMath.formatCents(payment.getCreditTotalCents()),
+                MoneyMath.formatCents(payment.getCreditedCents()),
                 MoneyMath.formatCents(payment.getCreditFeeCents()),
                 MoneyMath.formatCents(payment.getDonationCents()),
                 MoneyMath.formatCents(payment.getDonationFeeCents()),

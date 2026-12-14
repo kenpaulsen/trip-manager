@@ -723,7 +723,7 @@ public class StripeProcessorTest {
     public void theWebhookCheckFindsThisConfigsEnabledEndpointWithItsEvents() {
         final String all = "\"payment_intent.succeeded\",\"payment_intent.processing\","
                 + "\"payment_intent.payment_failed\",\"payment_intent.canceled\",\"charge.refunded\","
-                + "\"charge.updated\"";
+                + "\"charge.refund.updated\",\"charge.updated\"";
         routes.put("/v1/webhook_endpoints", new Canned(200, endpoints(
                 endpoint("https://other.example/api/webhooks/stripe/cfg-2", "enabled", all))));
         assertTrue(StripeProcessor.webhookEndpointProblem(SK, true, "cfg-1", baseUrl).contains("no test-mode"),
@@ -741,6 +741,15 @@ public class StripeProcessorTest {
         final String missing = StripeProcessor.webhookEndpointProblem(SK, true, "cfg-1", baseUrl);
         assertTrue(missing.contains("payment_intent.processing") && missing.contains("payment_intent.canceled")
                 && missing.contains("charge.updated") && !missing.contains("charge.refunded"), missing);
+
+        // The guides ask for seven events; an endpoint sending all but charge.refund.updated once passed this check.
+        routes.put("/v1/webhook_endpoints", new Canned(200, endpoints(
+                endpoint("https://a.example/api/webhooks/stripe/cfg-1", "enabled",
+                        all.replace("\"charge.refund.updated\",", "")))));
+        final String noRefundUpdates = StripeProcessor.webhookEndpointProblem(SK, true, "cfg-1", baseUrl);
+        assertTrue(noRefundUpdates != null && noRefundUpdates.contains("charge.refund.updated")
+                && !noRefundUpdates.contains("charge.refunded") && !noRefundUpdates.contains("charge.updated"),
+                noRefundUpdates);
 
         routes.put("/v1/webhook_endpoints", new Canned(200, endpoints(
                 endpoint("https://a.example/api/webhooks/stripe/cfg-1", "enabled", "\"payment_intent.succeeded\""),

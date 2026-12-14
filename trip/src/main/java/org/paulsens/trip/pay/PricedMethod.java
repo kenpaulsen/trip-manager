@@ -148,11 +148,17 @@ public enum PricedMethod {
      * The names a payment STARTED FOR this method may be paid by (docs/payments.md, "Choosing the method before the
      * payment starts"): its own (a card's with its wallets), plus Link on every method. Stripe cannot exclude Link
      * from an intent, and Link delivers a card, a bank debit and a pay-later method alike, reporting each as
-     * {@code link}; the web form hides Link, and a Link capture that slips through is judged by its fee against
-     * this method's price ({@code CaptureMethods.linkReason}). Link itself is never chosen.
+     * {@code link}. The web form shows Link inside the card's step only (2026-12-13, once the organization's Link
+     * settings no longer offer Klarna), and whatever a Link charge costs over this method's price comes off the
+     * payer's credit like any other method's ({@code CaptureMethods.shortfallCents}). Link itself is never chosen.
      */
     public List<String> pickedNames() {
         return Stream.concat(namesOf(this), Stream.of(LINK.type)).distinct().toList();
+    }
+
+    /** The card wallets, by the names a pick reports ({@code apple_pay}, {@code google_pay}): each pays as a card. */
+    public static List<String> cardWallets() {
+        return CARD_WALLETS;
     }
 
     /**

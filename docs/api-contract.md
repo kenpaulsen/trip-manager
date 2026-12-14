@@ -778,7 +778,9 @@ received but the payment is held for an administrator, `failed`, `cancelled`; an
 the caller's, is a 404), or `POST /api/payments/{id}/cancel` when the sheet is dismissed. Since 2026-12-10 the answer
 also carries, additively, what the website's result page shows (`docs/payments.md`, "After a payment attempt"):
 `kind` (`received`, `refunded`, `sandbox`, `canceled`, `failed`, `bankReturned`, `verifyFailed`, `declined`, `settling`,
-`verifyBank`, `unfinished`, `checking`, `held`; finer than `status`, which keeps its values), `headline`, `body`,
+`verifyBank`, `unfinished`, `checking`, `held`, and since 2026-12-13 `recording`: the processor has the money and it
+goes on the balance once the processor posts its fee, usually seconds, so call `complete` again shortly; finer than
+`status`, which keeps its values: `recording` is `pending`), `headline`, `body`,
 `next` (nullable) in the caller's language, `startedAt` (ISO instant), `paidAt` (ISO instant, 2026-12-11: when a
 `received` or `refunded` payment went on the balance; null otherwise, and absent from an older server; the web result
 shows it as "Paid" in place of the start), `mailExpected` (whether the server will really mail the payer when it

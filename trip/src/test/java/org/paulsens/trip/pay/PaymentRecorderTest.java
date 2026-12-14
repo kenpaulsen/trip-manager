@@ -103,6 +103,73 @@ public class PaymentRecorderTest {
         assertEquals(txCmds.getTransactions(joe).size(), 3);
     }
 
+    // ------------------------------------------------------------------ a fee higher than quoted (2026-12-13)
+
+    /**
+     * The owner's rule: the credit is what was paid less the processor's actual fee, never more than entered. $103.30
+     * paid for a $100.00 credit with a $3.30 quoted fee, and the processor took $6.30: one row of $97.00, whose
+     * description names the fee taken and how much more than quoted it was.
+     */
+    @Test
+    public void aShortfallComesOffASingleCreditAndTheRowSaysWhy() {
+        final Person.Id payer = person("Short");
+        final Payment payment = payment(payer, List.of(new Payment.Allocation(payer, 10000L)),
+                0L, FeesPaidBy.PAYER, 330L, 0L, 10330L);
+        payment.setFeeShortfallCents(300L);
+        assertEquals(payment.getCreditedCents(), 9700L);
+        final List<PaymentRecorder.Line> lines = recorder().computeLines(payment, "CFPW", "Stripe");
+        assertEquals(lines.size(), 1);
+        assertEquals(lines.get(0).kind(), PaymentRecorder.Line.Kind.CREDIT);
+        assertEquals(lines.get(0).txOrGroupId(), payment.getPaymentId() + "-pay", "the same id as a whole credit");
+        assertEquals(lines.get(0).amountCents(), 9700L);
+        assertEquals(lines.get(0).description(), "Stripe (id #123447384) Payment of $103.30 (minus $6.30 Stripe "
+                + "fee, $3.00 more than quoted) to CFPW");
+    }
+
+    /** Equal credits stay ONE shared row with the same id, its amount carrying the whole shortfall. */
+    @Test
+    public void aShortfallKeepsEqualCreditsOneSharedRow() {
+        final Person.Id joe = person("Joe");
+        final Person.Id bob = person("Bob");
+        final Payment payment = payment(joe, List.of(new Payment.Allocation(joe, 5000L),
+                new Payment.Allocation(bob, 5000L)), 0L, FeesPaidBy.PAYER, 330L, 0L, 10330L);
+        payment.setFeeShortfallCents(301L);
+        final List<PaymentRecorder.Line> lines = recorder().computeLines(payment, "CFPW", "Stripe");
+        assertEquals(lines.size(), 1, "a cent of difference between the shares never splits the row");
+        assertEquals(lines.get(0).kind(), PaymentRecorder.Line.Kind.SHARED_CREDIT);
+        assertEquals(lines.get(0).txOrGroupId(), payment.getPaymentId() + "-pay");
+        assertEquals(lines.get(0).amountCents(), 10000L - 301L);
+    }
+
+    /** Unequal credits keep one row each, the shortfall apportioned by their credits to the cent. */
+    @Test
+    public void aShortfallIsApportionedAcrossUnequalCredits() {
+        final Person.Id payer = person("Payer");
+        final Person.Id other = person("Other");
+        final Payment payment = payment(payer, List.of(new Payment.Allocation(payer, 10000L),
+                new Payment.Allocation(other, 20000L)), 0L, FeesPaidBy.PAYER, 1100L, 0L, 31100L);
+        payment.setFeeShortfallCents(300L);
+        final List<PaymentRecorder.Line> lines = recorder().computeLines(payment, "CFPW", "Stripe");
+        assertEquals(lines.stream().map(PaymentRecorder.Line::txOrGroupId).toList(),
+                List.of(payment.getPaymentId() + "-pay-" + payer.getValue(),
+                        payment.getPaymentId() + "-pay-" + other.getValue()), "the same rows as a whole credit");
+        assertEquals(lines.stream().map(PaymentRecorder.Line::amountCents).toList(), List.of(9900L, 19800L));
+        assertEquals(lines.stream().mapToLong(PaymentRecorder.Line::amountCents).sum(), 30000L - 300L);
+    }
+
+    /** A refund of a short-credited payment takes back no more than it credited. */
+    @Test
+    public void aRefundOfAShortCreditedPaymentIsCappedAtTheCredit() {
+        final Person.Id payer = person("Refunded");
+        final Payment payment = payment(payer, List.of(new Payment.Allocation(payer, 10000L)),
+                0L, FeesPaidBy.PAYER, 330L, 0L, 10330L);
+        payment.setFeeShortfallCents(300L);
+        final PaymentRecorder.Line refund = recorder().refundLine(payment, 10330L, "CFPW", "Stripe");
+        assertEquals(refund.amountCents(), -9700L, "what was credited, not the $100.00 entered");
+        assertTrue(refund.description().contains("($97.00 of it had been credited to this account"),
+                refund.description());
+    }
+
     // ------------------------------------------------------------------ variants
 
     @Test

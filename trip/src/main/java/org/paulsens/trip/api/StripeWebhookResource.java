@@ -207,8 +207,8 @@ public class StripeWebhookResource extends BaseResource {
      * A {@code charge.updated}: once the charge carries its balance transaction, the fee is posted, and a payment
      * that stored none gets it ({@code PaymentCommands.feeFromWebhook}, which re-reads the fee from Stripe). Before
      * that (a charge updated for another reason, its description, its receipt) there is no fee yet, and nothing to do.
-     * The charge's own status and method only say whether this may be the Link capture waiting on its fee
-     * ({@code CaptureMethods.awaitsLinkFee}), which then completes through the normal door, re-reading everything.
+     * The charge's own status only says whether this may be a capture waiting on its fee
+     * ({@code CaptureMethods.awaitsFee}), which then completes through the normal door, re-reading everything.
      */
     private Response feePosted(final PaymentCommands commands, final Payment payment, final JsonNode charge,
             final Event event) {
@@ -217,8 +217,7 @@ public class StripeWebhookResource extends BaseResource {
             return ignored(event, "the charge has no balance transaction yet");
         }
         final String status = commands.feeFromWebhook(payment.getPaymentId(),
-                "succeeded".equals(charge.path("status").asText(null)),
-                "link".equals(charge.path("payment_method_details").path("type").asText(null)));
+                "succeeded".equals(charge.path("status").asText(null)));
         if ("pending".equals(status)) {
             log.warn("Stripe webhook {}: the fee could not be read or stored yet; asking for a retry", event.getId());
             return redeliver();

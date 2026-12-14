@@ -330,7 +330,7 @@ public class StoreOrders {
             return;
         }
         // What the recorder's {paymentId}-refund row took back: the two rows must be equal and opposite.
-        final long back = Math.min(Math.max(refundedCents, 0L), payment.getCreditTotalCents());
+        final long back = Math.min(Math.max(refundedCents, 0L), payment.getCreditedCents());
         for (int attempt = 0; attempt < ORDER_WRITE_ATTEMPTS; attempt++) {
             final StoreOrder order = DAO.getInstance().getStoreOrder(payment.getOrgId(), pending.getOrderId())
                     .orElseThrow(() -> new IllegalStateException("Store order " + pending.getOrderId()

@@ -33,6 +33,10 @@ public final class FakeProcessor implements PaymentProcessor {
     private static final Set<String> REFUSED_CANCELS = ConcurrentHashMap.newKeySet();
     /** The orders paid "with Klarna" (see {@link #markKlarna}). */
     private static final Set<String> KLARNA_ORDERS = ConcurrentHashMap.newKeySet();
+    /** The orders whose processor fee comes in $3.00 over the fake's rate (see {@link #markHighFee}). */
+    private static final Set<String> HIGH_FEE_ORDERS = ConcurrentHashMap.newKeySet();
+    /** What a high-fee order's fee is over the rate: a foreign card's 1.5% on $200, near enough. */
+    static final long HIGH_FEE_EXTRA_CENTS = 300L;
 
     /**
      * {@code bank} = the payer paid "as bank" (the fake checkout's async door) at any point; {@code verify} = the
@@ -134,13 +138,12 @@ public final class FakeProcessor implements PaymentProcessor {
         if (order.async()) {
             return CaptureResult.pending("FAKE-PI-" + orderRef.substring(5));
         }
-        // The processor's own fee, as Stripe reports it: Klarna's for a Klarna order (its charge names only Link,
-        // so the fee is what tells it apart), else the fake's card rate.
-        final PricedMethod.MethodFee price = KLARNA_ORDERS.contains(orderRef) ? PricedMethod.KLARNA.defaultFee()
-                : new PricedMethod.MethodFee(ProcessorType.FAKE.getDefaultFeeBps(),
-                        ProcessorType.FAKE.getDefaultFeeFixedCents(), 0);
+        // The processor's own fee, as Stripe reports it: by what paid the order, since a payer-pays credit follows
+        // it. Klarna's for a Klarna order (its charge names only Link, so the fee is what tells it apart), Stripe's
+        // bank rate for a bank debit, else the fake's card rate.
+        final PricedMethod.MethodFee price = feeOf(order, orderRef);
         final long fee = MoneyMath.processorFeeCents(order.cents(), price.bps(), price.fixedCents(),
-                price.capCents());
+                price.capCents()) + (HIGH_FEE_ORDERS.contains(orderRef) ? HIGH_FEE_EXTRA_CENTS : 0L);
         final long gross = SHORT_CAPTURES.contains(orderRef) ? order.cents() - 1 : order.cents();
         return new CaptureResult(CaptureResult.Status.COMPLETED, "CAP-" + orderRef.substring(5),
                 gross, OptionalLong.of(fee), inline ? order.paidBy(orderRef) : null, null);
@@ -166,6 +169,18 @@ public final class FakeProcessor implements PaymentProcessor {
         return OrderState.OPEN;
     }
 
+    /** What the processor charges for {@code order}, by what paid it. */
+    private static PricedMethod.MethodFee feeOf(final Order order, final String orderRef) {
+        if (KLARNA_ORDERS.contains(orderRef)) {
+            return PricedMethod.KLARNA.defaultFee();
+        }
+        if (order.bank()) {
+            return PricedMethod.BANK.defaultFee();
+        }
+        return new PricedMethod.MethodFee(ProcessorType.FAKE.getDefaultFeeBps(),
+                ProcessorType.FAKE.getDefaultFeeFixedCents(), 0);
+    }
+
     /** "Pay as bank": the order is accepted but settling; captures answer the settling PENDING until settled. */
     public static boolean markAsync(final String orderRef) {
         final Order order = (orderRef == null) ? null : ORDERS.get(orderRef);
@@ -186,6 +201,19 @@ public final class FakeProcessor implements PaymentProcessor {
             return false;
         }
         KLARNA_ORDERS.add(orderRef);
+        return true;
+    }
+
+    /**
+     * "Pay with a card that costs more": the order's capture reports a fee {@link #HIGH_FEE_EXTRA_CENTS} over the
+     * fake's rate, as a foreign card's does at Stripe, so a credit short by the difference (docs/payments.md, "A fee
+     * higher than quoted is the payer's") can be walked locally. Answers false for an unknown order.
+     */
+    public static boolean markHighFee(final String orderRef) {
+        if (orderRef == null || !ORDERS.containsKey(orderRef)) {
+            return false;
+        }
+        HIGH_FEE_ORDERS.add(orderRef);
         return true;
     }
 

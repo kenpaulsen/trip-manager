@@ -7,6 +7,8 @@ import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Locale;
 import org.paulsens.trip.action.PaymentCommands.Completion;
+import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.model.FeesPaidBy;
 import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.pay.PaymentProcessor;
@@ -41,7 +43,7 @@ public class PaymentResultsTest {
     public void everyKindHasWordsATimeAndATimeline() {
         for (final String kind : List.of(PaymentResults.RECEIVED, PaymentResults.SANDBOX, PaymentResults.CANCELED,
                 PaymentResults.FAILED, PaymentResults.DECLINED, PaymentResults.SETTLING, PaymentResults.VERIFY_BANK,
-                PaymentResults.UNFINISHED, PaymentResults.CHECKING, PaymentResults.HELD)) {
+                PaymentResults.UNFINISHED, PaymentResults.CHECKING, PaymentResults.HELD, PaymentResults.RECORDING)) {
             final Completion outcome = describe(Completion.of("pending", "Held: why").as(kind), payment(), true);
             assertNotNull(outcome.getHeadline(), kind);
             assertNotNull(outcome.getBody(), kind);
@@ -58,6 +60,41 @@ public class PaymentResultsTest {
             assertEquals(outcome.getSteps().get(0).state(), PaymentResults.DONE, kind);
             outcome.getSteps().forEach(step -> assertFalse(step.label().startsWith("???"), step.label()));
         }
+    }
+
+    /**
+     * A payment the processor has, waiting only on its fee before it goes on the balance: received, in a moment, and
+     * a timeline whose last step is on its way.
+     */
+    @Test
+    public void aPaymentWaitingOnItsFeeSaysItWasReceived() {
+        final Completion recording = describe(Completion.of("pending", null).as(PaymentResults.RECORDING), payment(),
+                true);
+        assertEquals(PaymentResults.severityOf(PaymentResults.RECORDING), "info");
+        assertEquals(recording.getHeadline(), Text.get("feedback.paymentResult.received.headline"));
+        assertEquals(recording.getBody(), Text.get("feedback.paymentResult.recording.body", "Stripe"));
+        assertEquals(recording.getNext(), Text.get("feedback.paymentResult.recording.next"));
+        assertEquals(recording.getSteps().size(), 3);
+        assertEquals(recording.getSteps().get(1).state(), PaymentResults.DONE, "paid");
+        assertEquals(recording.getSteps().get(2).state(), PaymentResults.CURRENT, "on the balance, in a moment");
+        assertEquals(recording.getSteps().get(2).detail(), Text.get("feedback.paymentResult.detail.inAMoment"));
+        assertNull(recording.getPaidAt(), "not on the balance yet");
+    }
+
+    /** A payment credited less than entered (its fee was higher than quoted) says by how much, and why. */
+    @Test
+    public void aShortCreditSaysByHowMuchAndWhy() {
+        final Payment payment = payment();
+        payment.setAllocations(List.of(new Payment.Allocation(payment.getPayerId(), 10_000L)));
+        payment.setFeesPaidBy(FeesPaidBy.PAYER);
+        payment.setCreditFeeCents(330L);
+        assertEquals(describe(Completion.of("recorded", null), payment, true).getBody(),
+                Text.get("feedback.paymentResult.received.body", "Center for Peace West"), "a whole credit");
+        payment.setFeeShortfallCents(300L);
+        final Completion shortCredit = describe(Completion.of("recorded", null), payment, true);
+        assertEquals(shortCredit.getBody(), Text.get("feedback.paymentResult.received.shortBody",
+                "Center for Peace West", "$97.00", "$3.00", "$3.30", "$100.00"));
+        assertTrue(shortCredit.getBody().contains("$97.00 was credited instead of $100.00"), shortCredit.getBody());
     }
 
     @Test

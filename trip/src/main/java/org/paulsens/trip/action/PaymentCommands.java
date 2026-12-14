@@ -1034,14 +1034,18 @@ public class PaymentCommands {
                 return Completion.of("failed", Text.get("feedback.paymentCommands.notCompletedNotCharged"));
             }
         }
-        if (CaptureMethods.awaitsLinkFee(payment, result, config)) {
-            // Not judged yet, and nothing moved here: the payer reads "not completed yet" and the webhook's 503
-            // has Stripe ask again once the fee is posted.
-            return pendingOutcome(payment, PaymentProcessor.CaptureResult.pending(null), config, current);
-        }
-        applyCapture(payment, result);
         final boolean mismatch = result.grossCents() != payment.getTotalChargedCents();
         final String wrongMethod = mismatch ? null : CaptureMethods.wrongMethodReason(payment, result, config);
+        if (!mismatch && wrongMethod == null && door != Door.ADMIN
+                && CaptureMethods.awaitsFee(payment, result, config)) {
+            // It would be recorded, but the credit follows the processor's fee, which is not posted yet, and nothing
+            // moved here: the payer reads that the payment was received and goes on the balance in a moment, and the
+            // webhook's 503 has Stripe ask again once the fee is posted (charge.updated, or this event redelivered).
+            // A hold needs no fee, so it is never kept waiting for one.
+            return Completion.of("pending", Text.get("feedback.paymentCommands.awaitingFee"))
+                    .as(PaymentResults.RECORDING).withReference(payment);
+        }
+        applyCapture(payment, result);
         if (mismatch) {
             // Stored WITH the capture, in the same put: the hold has to outlive this request.
             payment.setHeldReason(mismatchReason(payment));
@@ -1049,6 +1053,9 @@ public class PaymentCommands {
             payment.setHeldReason(wrongMethod);
         } else {
             payment.setPaidBy(CaptureMethods.throughLink(payment, config));
+            // In the same put as the capture, so every door (and a re-record) writes the same rows.
+            final long shortfall = CaptureMethods.shortfallCents(payment, result, config);
+            payment.setFeeShortfallCents(shortfall > 0L ? shortfall : null);
         }
         payment.setStatus(Payment.Status.CAPTURED);
         try {
@@ -1068,7 +1075,7 @@ public class PaymentCommands {
         if (wrongMethod != null) {
             audit.payment(payment, false, sandboxTag(payment) + "Captured, but " + wrongMethod
                     + "; NOT recorded (held for an administrator)", current.auditActor());
-            return heldOutcome(payment, door, CaptureMethods.heldMethodKey(payment, result, config));
+            return heldOutcome(payment, door, CaptureMethods.heldMethodKey());
         }
         return null;
     }
@@ -1547,16 +1554,17 @@ public class PaymentCommands {
      * transaction: with asynchronous capture that is often AFTER {@code payment_intent.succeeded}, so the capture
      * stored no fee). A RECORDED payment, or a HELD one (which stays held), with no fee gets the processor's fee,
      * re-read with the organization's own key, and nothing else: not its status, its ledger or what paid. A stored
-     * fee is left as it is. A CREATED payment whose Link charge succeeded is the one {@code CaptureMethods
-     * .awaitsLinkFee} left waiting for this fee: it completes through the webhook's door, as a redelivered
-     * {@code payment_intent.succeeded} would. A payment still being captured or recorded (CREATED with any other
-     * succeeded charge, CAPTURED and not held) answers {@code pending}: the record writes the whole row from the
-     * copy it holds, so a fee stored now would be erased by it, and the redelivery finds the row RECORDED. A CREATED
-     * payment whose charge has not succeeded (a bank debit settling) answers {@code unchanged}, never a redelivery
-     * loop. Answers {@code fee}, {@code unchanged}, {@code pending} (redeliver), {@code notfound}, or that
-     * completion's status.
+     * fee is left as it is, and a recorded payment's rows are never rewritten for a fee that came late: its credit
+     * was settled when it was recorded. A CREATED payment whose charge succeeded is one {@code CaptureMethods
+     * .awaitsFee} left waiting for this fee (a payer-pays credit follows it): it completes through the webhook's door,
+     * as a redelivered {@code payment_intent.succeeded} would, the conditional transitions settling a race with the
+     * payer's own door. A payment still being recorded (CAPTURED and not held) answers {@code pending}: the record
+     * writes the whole row from the copy it holds, so a fee stored now would be erased by it, and the redelivery
+     * finds the row RECORDED. A CREATED payment whose charge has not succeeded (a bank debit settling) answers
+     * {@code unchanged}, never a redelivery loop. Answers {@code fee}, {@code unchanged}, {@code pending}
+     * (redeliver), {@code notfound}, or that completion's status.
      */
-    public String feeFromWebhook(final String paymentId, final boolean succeeded, final boolean link) {
+    public String feeFromWebhook(final String paymentId, final boolean succeeded) {
         for (int attempt = 0; attempt < REFUND_ATTEMPTS; attempt++) {
             final PaymentDAO.Stored stored = DAO.getInstance().getPaymentStored(paymentId).orElse(null);
             if (stored == null) {
@@ -1564,7 +1572,7 @@ public class PaymentCommands {
             }
             final Payment payment = stored.payment();
             if (payment.getStatus() == Payment.Status.CREATED) {
-                return createdFeeOutcome(payment, succeeded, link);
+                return createdFeeOutcome(payment, succeeded);
             }
             if (payment.getActualFeeCents() != null || (payment.getStatus() != Payment.Status.RECORDED
                     && payment.getStatus() != Payment.Status.CAPTURED)) {
@@ -1581,12 +1589,9 @@ public class PaymentCommands {
         return "pending";
     }
 
-    /** {@link #feeFromWebhook} for a CREATED payment: a Link charge completes, another succeeded one waits. */
-    private String createdFeeOutcome(final Payment payment, final boolean succeeded, final boolean link) {
-        if (!succeeded) {
-            return "unchanged";
-        }
-        return link ? complete(payment, null, systemCaller(), Door.WEBHOOK).getStatus() : "pending";
+    /** {@link #feeFromWebhook} for a CREATED payment: a succeeded charge completes; any other changes nothing. */
+    private String createdFeeOutcome(final Payment payment, final boolean succeeded) {
+        return succeeded ? complete(payment, null, systemCaller(), Door.WEBHOOK).getStatus() : "unchanged";
     }
 
     /** One pass of {@link #feeFromWebhook}: the outcome, or null when the optimistic replace lost (read again). */
@@ -1833,7 +1838,7 @@ public class PaymentCommands {
                 : DAO.getInstance().getPayment(paymentId).orElse(null);
         return payment != null && payment.hasOrder() && orgId != null && orgId.equals(payment.getOrgId())
                 && manualRefundRefusal(payment, null) == null
-                && payment.getCreditTotalCents() > payment.getRefundedCents();
+                && payment.getCreditedCents() > payment.getRefundedCents();
     }
 
     /**
@@ -1847,7 +1852,7 @@ public class PaymentCommands {
         if (payment.isSandbox() || payment.getStatus() != Payment.Status.RECORDED) {
             return Text.get("feedback.paymentCommands.refundPaymentNotRecorded");
         }
-        final long left = payment.getCreditTotalCents() - payment.getRefundedCents();
+        final long left = payment.getCreditedCents() - payment.getRefundedCents();
         if (amountCents != null && (amountCents <= 0L || amountCents > left)) {
             return Text.get("feedback.paymentCommands.refundTooMuch", MoneyMath.formatCents(Math.max(left, 0L)));
         }
@@ -2154,6 +2159,11 @@ public class PaymentCommands {
     /** LOCAL ONLY: the fake checkout's "pay with Klarna" -- the fake order's capture names Klarna as what paid. */
     public boolean fakeMarkKlarna(final String orderRef) {
         return LocalMode.isLocal() && FakeProcessor.markKlarna(orderRef);
+    }
+
+    /** LOCAL ONLY: the fake checkout's "high fee": the fake order's fee comes in $3.00 over its rate. */
+    public boolean fakeMarkHighFee(final String orderRef) {
+        return LocalMode.isLocal() && FakeProcessor.markHighFee(orderRef);
     }
 
     /** LOCAL ONLY: the fake checkout's "capture short" -- the fake order's capture comes back one cent short (HELD). */

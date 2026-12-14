@@ -31,6 +31,24 @@ public class FakeProcessorTest {
         assertTrue(result.actualFeeCents().isPresent());
     }
 
+    /** "A card that costs more": the capture's fee is $3.00 over the fake's own rate, the order otherwise alike. */
+    @Test
+    public void aHighFeeOrderReportsAFeeThreeDollarsOverTheRate() {
+        final FakeProcessor fake = new FakeProcessor(true);
+        final Payment normal = Payment.builder().payerId(Person.Id.newInstance()).totalChargedCents(5000L).build();
+        final Payment high = Payment.builder().payerId(Person.Id.newInstance()).totalChargedCents(5000L).build();
+        final String normalRef = fake.createOrder(normal, "desc", "http://r", "http://c").orderRef();
+        final String highRef = fake.createOrder(high, "desc", "http://r", "http://c").orderRef();
+        assertTrue(FakeProcessor.markHighFee(highRef));
+        assertFalse(FakeProcessor.markHighFee(null));
+        final PaymentProcessor.CaptureResult usual = fake.capture(normalRef);
+        final PaymentProcessor.CaptureResult costly = fake.capture(highRef);
+        assertEquals(costly.status(), PaymentProcessor.CaptureResult.Status.COMPLETED);
+        assertEquals(costly.grossCents(), usual.grossCents(), "the same amount collected");
+        assertEquals(costly.actualFeeCents().getAsLong(),
+                usual.actualFeeCents().getAsLong() + FakeProcessor.HIGH_FEE_EXTRA_CENTS);
+    }
+
     @Test
     public void theInlineFakeAnswersAClientSecretAndCanSettleLater() {
         final FakeProcessor fake = new FakeProcessor(true);

@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.PaymentProcessorConfig;
@@ -56,10 +57,11 @@ public class PayMethods {
     /**
      * One row of step 1: the method's type (what the page posts back), its name's key, its description's key (null:
      * none), its fee and total in cents, whether the payer sees the fee (false when the organization covers it, so
-     * every total is the same and no fee is shown), and whether its fee is the lowest of all, strictly.
+     * every total is the same and no fee is shown), whether its fee is the lowest of all, strictly, and whether it is
+     * a card WALLET (Apple Pay, Google Pay), which the page shows only on a device that has it.
      */
     public record Choice(String type, String labelKey, String descKey, long feeCents, long totalCents,
-            boolean showsFee, boolean lowestFee) {
+            boolean showsFee, boolean lowestFee, boolean wallet) {
         public String feeFormatted() {
             return MoneyMath.formatCents(feeCents);
         }
@@ -111,7 +113,10 @@ public class PayMethods {
     /**
      * The rows for a payment of {@code creditCents} (what goes on balances) and {@code donationCents} through
      * {@code config}: each choosable method's fee and total, by the one fee computation, so the total a row shows is
-     * the total a payment started for it charges.
+     * the total a payment started for it charges. The card's row is followed by one per card wallet (Apple Pay,
+     * Google Pay; the owner's "Our list + wallets", 2026-12-13) at the card's own fee and total: a wallet pays as a
+     * card, and a payment started for one is a card payment ({@link #methodOf}). The page shows a wallet's row only
+     * on a device that has it (payMethodStep.js), so the server draws both.
      */
     static List<Choice> choices(final PaymentProcessorConfig config, final boolean payerPays, final long creditCents,
             final long donationCents) {
@@ -122,15 +127,24 @@ public class PayMethods {
         final long lowest = fees.stream().mapToLong(PaymentCommands.Fees::totalCents).min().orElse(0L);
         final long atLowest = fees.stream().filter(fee -> fee.totalCents() == lowest).count();
         return IntStream.range(0, methods.size())
-                .mapToObj(index -> choiceOf(methods.get(index), fees.get(index), payerPays,
+                .mapToObj(index -> rowsOf(methods.get(index), fees.get(index), payerPays,
                         atLowest == 1 && fees.get(index).totalCents() == lowest))
+                .flatMap(List::stream)
                 .toList();
     }
 
-    private static Choice choiceOf(final PricedMethod method, final PaymentCommands.Fees fees,
+    /** A method's row, and for the card its wallets' rows after it, each at the card's figures. */
+    private static List<Choice> rowsOf(final PricedMethod method, final PaymentCommands.Fees fees,
             final boolean payerPays, final boolean lowestFee) {
-        return new Choice(method.type(), keyOf(method.type()), descKeyOf(method),
-                payerPays ? fees.creditFeeCents() : 0L, fees.totalCents(), payerPays, payerPays && lowestFee);
+        final long fee = payerPays ? fees.creditFeeCents() : 0L;
+        final Choice row = new Choice(method.type(), keyOf(method.type()), descKeyOf(method), fee, fees.totalCents(),
+                payerPays, payerPays && lowestFee, false);
+        if (method != PricedMethod.CARD) {
+            return List.of(row);
+        }
+        return Stream.concat(Stream.of(row), PricedMethod.cardWallets().stream()
+                .map(wallet -> new Choice(wallet, keyOf(wallet), "pay.method." + PaymentMethods.lowerCamel(wallet)
+                        + "Desc", fee, fees.totalCents(), payerPays, false, true))).toList();
     }
 
     /** A method's name, by its processor code: the receipt's own words ({@code labels.paidBy.method.*}). */
@@ -242,11 +256,16 @@ public class PayMethods {
     }
 
     /**
-     * The method a posted type names. One the list does not know, a blank one and Link (which is never a row: it
-     * pays inside another method's form) all answer {@link PricedMethod#LINK}, which no config offers on step 1, so
-     * the start refuses it with its words rather than starting a payment that offers everything.
+     * The method a posted type names: a card wallet's row (Apple Pay, Google Pay) starts a CARD payment, priced and
+     * offered as the card (the page keeps the wallet's name to open step 2 on it). One the list does not know, a
+     * blank one and Link (which is never a row: it pays inside the card's form) all answer {@link PricedMethod#LINK},
+     * which no config offers on step 1, so the start refuses it with its words rather than starting a payment that
+     * offers everything.
      */
-    private static PricedMethod methodOf(final String type) {
+    static PricedMethod methodOf(final String type) {
+        if (PricedMethod.cardWallets().contains(type)) {
+            return PricedMethod.CARD;
+        }
         final PricedMethod method = PricedMethod.of(type);
         return method == null || !method.type().equals(type) ? PricedMethod.LINK : method;
     }
