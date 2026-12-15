@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
 import org.paulsens.trip.action.ConfigCommands;
 import org.paulsens.trip.cache.CacheKeys;
 import org.paulsens.trip.cache.InMemoryCacheClient;
@@ -15,6 +16,11 @@ import org.paulsens.trip.cache.NoopCacheClient;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.chat.ChatChannel;
 import org.paulsens.trip.model.chat.ChatSettings;
+import org.paulsens.trip.schedule.Job;
+import org.paulsens.trip.schedule.JobHandler;
+import org.paulsens.trip.schedule.JobHandlers;
+import org.paulsens.trip.schedule.JobStatus;
+import org.paulsens.trip.schedule.TestTicker;
 import org.testng.Assert;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
@@ -25,10 +31,18 @@ import org.testng.annotations.Test;
  * <p>Every ECS task schedules the digest independently, so the interesting behavior is not "does it send" but "do N
  * tasks send it exactly once". These tests drive {@code attemptOnce} directly rather than through the scheduler's
  * clock, so the protocol is asserted without waiting on real time.
+ *
+ * <p>This was {@code ChatDigestSchedulerTest}, kept test for test when the digest became a job of the generic
+ * scheduler. The protocol tests are unchanged; what used to be the class's own timer loop (retry, give up, never
+ * throw) is now driven through the real ticker ({@link TestTicker}), and the timer thread and start/stop tests
+ * moved to {@code JobTickerTest} with the code.
  */
-public class ChatDigestSchedulerTest {
+public class ChatDigestRunTest {
 
     private static final String RUN = "2026-07-30";
+    /** 8 AM Pacific on the run's day: the digest's default hour and zone. */
+    private static final Instant RUN_TIME = Instant.parse("2026-07-30T15:00:00Z");
+    private static final ZoneId PACIFIC = ZoneId.of("America/Los_Angeles");
 
     private InMemoryCacheClient cache;
     private RecordingSender sender;
@@ -47,15 +61,16 @@ public class ChatDigestSchedulerTest {
      * <p>The scheduler only ever queued a retry, never a following day, so once a run reported "finished" the
      * executor had nothing left to do and the JVM never sent another digest. Worst in the shipped-dark state:
      * disabled reports finished immediately, so the first firing retired the scheduler and later enabling the
-     * config did nothing until a restart. Asserted through {@code untilNextRun}, which is what a finished run
-     * consults -- a positive, under-24h delay is the evidence that tomorrow is reachable at all.
+     * config did nothing until a restart. Asserted through {@code nextRun}, which is what a finished run
+     * consults -- a positive, under-24h delay is the evidence that tomorrow is reachable at all. (That a
+     * finished occurrence IS re-armed, however it ended, is the scheduler's own promise: {@code JobTickerTest}.)
      */
     @Test
     public void aFinishedRunArmsTheFollowingDay() {
-        final ChatDigestScheduler scheduler = ChatDigestScheduler.forTest(cache, enabled, sender);
-        final ZonedDateTime justAfterTodaysRun = ZonedDateTime.parse("2026-07-30T08:00:30Z[UTC]");
+        final ChatDigestRun scheduler = ChatDigestRun.forTest(cache, enabled, sender);
+        final Instant justAfterTodaysRun = RUN_TIME.plusSeconds(30);
 
-        final Duration next = scheduler.untilNextRun(justAfterTodaysRun);
+        final Duration next = Duration.between(justAfterTodaysRun, scheduler.nextRun(justAfterTodaysRun));
 
         Assert.assertTrue(next.toMillis() > 0, "the next run must be in the future, not zero or negative");
         Assert.assertTrue(next.compareTo(Duration.ofHours(24)) <= 0, "and no more than a day out: " + next);
@@ -72,29 +87,29 @@ public class ChatDigestSchedulerTest {
     @Test
     public void aPersonIsClaimedAtomicallySoAConcurrentDispatchCannotDoubleSend() {
         sender.candidates.add(candidate("p1"));
-        final ChatDigestScheduler first = ChatDigestScheduler.forTest(cache, enabled, sender);
-        final ChatDigestScheduler second = ChatDigestScheduler.forTest(cache, enabled, sender);
+        final ChatDigestRun first = ChatDigestRun.forTest(cache, enabled, sender);
+        final ChatDigestRun second = ChatDigestRun.forTest(cache, enabled, sender);
 
-        Assert.assertTrue(first.attemptOnce(RUN, Instant.now()));
+        Assert.assertTrue(first.attemptOnce(RUN));
         // Clear the completion flag and the run lock, leaving only the per-person claim: this is the state a
         // second task walks into when the run lock lapses mid-run.
         cache.removeKey(CacheKeys.chatDigestCompleteKey(RUN));
         cache.releaseLock(CacheKeys.chatDigestLockKey(RUN));
 
-        second.attemptOnce(RUN, Instant.now());
+        second.attemptOnce(RUN);
         Assert.assertEquals(sender.sent.size(), 1, "p1 must be mailed once, not twice: " + sender.sent);
     }
 
     @Test
     public void oneInstanceSendsAndTheOthersStandDown() {
-        final ChatDigestScheduler first = ChatDigestScheduler.forTest(cache, enabled, sender);
-        final ChatDigestScheduler second = ChatDigestScheduler.forTest(cache, enabled, sender);
+        final ChatDigestRun first = ChatDigestRun.forTest(cache, enabled, sender);
+        final ChatDigestRun second = ChatDigestRun.forTest(cache, enabled, sender);
         sender.candidates.add(candidate("p1"));
         sender.candidates.add(candidate("p2"));
 
-        Assert.assertTrue(first.attemptOnce(RUN, Instant.now()), "the lock winner finishes the run");
+        Assert.assertTrue(first.attemptOnce(RUN), "the lock winner finishes the run");
         // The second instance sees the completion flag and is done -- it must NOT send again.
-        Assert.assertTrue(second.attemptOnce(RUN, Instant.now()));
+        Assert.assertTrue(second.attemptOnce(RUN));
         Assert.assertEquals(sender.sent.size(), 2, "each person gets exactly one digest: " + sender.sent);
     }
 
@@ -104,8 +119,8 @@ public class ChatDigestSchedulerTest {
         cache.tryAcquireLock(CacheKeys.chatDigestLockKey(RUN), Duration.ofMinutes(10));
         sender.candidates.add(candidate("p1"));
 
-        final ChatDigestScheduler loser = ChatDigestScheduler.forTest(cache, enabled, sender);
-        Assert.assertFalse(loser.attemptOnce(RUN, Instant.now()), "no lock means retry, not send");
+        final ChatDigestRun loser = ChatDigestRun.forTest(cache, enabled, sender);
+        Assert.assertFalse(loser.attemptOnce(RUN), "no lock means retry, not send");
         Assert.assertTrue(sender.sent.isEmpty());
     }
 
@@ -113,8 +128,8 @@ public class ChatDigestSchedulerTest {
     public void progressIsRecordedBeforeSendingSoAResumeDoesNotDuplicate() {
         sender.candidates.add(candidate("p1"));
         sender.candidates.add(candidate("p2"));
-        final ChatDigestScheduler scheduler = ChatDigestScheduler.forTest(cache, enabled, sender);
-        scheduler.attemptOnce(RUN, Instant.now());
+        final ChatDigestRun scheduler = ChatDigestRun.forTest(cache, enabled, sender);
+        scheduler.attemptOnce(RUN);
 
         final Map<String, String> progress = cache.getHash(CacheKeys.chatDigestProgressKey(RUN));
         Assert.assertEquals(progress.size(), 2, "every person dealt with is recorded");
@@ -124,7 +139,7 @@ public class ChatDigestSchedulerTest {
         cache.removeKey(CacheKeys.chatDigestCompleteKey(RUN));
         cache.releaseLock(CacheKeys.chatDigestLockKey(RUN));
         sender.sent.clear();
-        ChatDigestScheduler.forTest(cache, enabled, sender).attemptOnce(RUN, Instant.now());
+        ChatDigestRun.forTest(cache, enabled, sender).attemptOnce(RUN);
         Assert.assertTrue(sender.sent.isEmpty(), "a resumed run must skip everyone already recorded");
     }
 
@@ -134,8 +149,8 @@ public class ChatDigestSchedulerTest {
         sender.candidates.add(candidate("bad"));
         sender.failFor.add("bad");
 
-        final ChatDigestScheduler scheduler = ChatDigestScheduler.forTest(cache, enabled, sender);
-        Assert.assertFalse(scheduler.attemptOnce(RUN, Instant.now()),
+        final ChatDigestRun scheduler = ChatDigestRun.forTest(cache, enabled, sender);
+        Assert.assertFalse(scheduler.attemptOnce(RUN),
                 "a run with a failure is not complete, so it must ask to be retried");
 
         final Map<String, String> progress = cache.getHash(CacheKeys.chatDigestProgressKey(RUN));
@@ -147,7 +162,7 @@ public class ChatDigestSchedulerTest {
         sender.failFor.clear();
         sender.sent.clear();
         cache.releaseLock(CacheKeys.chatDigestLockKey(RUN));
-        Assert.assertTrue(scheduler.attemptOnce(RUN, Instant.now()));
+        Assert.assertTrue(scheduler.attemptOnce(RUN));
         Assert.assertEquals(sender.sent, List.of("bad"), "retry sends only what failed: " + sender.sent);
     }
 
@@ -156,19 +171,64 @@ public class ChatDigestSchedulerTest {
         // Otherwise a permanently failing run retries until the process dies -- a slow leak that outlives its cause.
         cache.tryAcquireLock(CacheKeys.chatDigestLockKey(RUN), Duration.ofHours(9));
         sender.candidates.add(candidate("p1"));
+        final ChatDigestRun scheduler = ChatDigestRun.forTest(cache, enabled, sender);
+        final JobHandler isolated = TestTicker.isolated(scheduler);
+        final Job job = TestTicker.schedule(isolated.type(), RUN_TIME, scheduler.startWithin());
+        final AtomicReference<Instant> clock = new AtomicReference<>(RUN_TIME);
+        final TestTicker ticker = TestTicker.inline(new JobHandlers().register(isolated), clock::get);
 
-        final ChatDigestScheduler scheduler = ChatDigestScheduler.forTest(cache, enabled, sender);
-        final Instant longAgo = Instant.now().minus(Duration.ofHours(3));
-        Assert.assertTrue(scheduler.attemptOnce(RUN, longAgo), "past the window it stops attempting");
+        int ticks = 0;
+        while (TestTicker.stored(job.getJobId()).getStatus() == JobStatus.PENDING) {
+            Assert.assertTrue(ticks++ < 40, "past the window it must stop attempting");
+            ticker.tick();
+            clock.set(clock.get().plus(Duration.ofMinutes(8)));
+        }
+
+        final Job stopped = TestTicker.stored(job.getJobId());
+        Assert.assertEquals(stopped.getStatus(), JobStatus.FAILED);
+        Assert.assertTrue(stopped.getAttempts() > 2, "it kept asking for the lock while its two hours lasted");
         Assert.assertTrue(sender.sent.isEmpty());
+        Assert.assertEquals(scheduler.startWithin(), Duration.ofHours(2));
+    }
+
+    /**
+     * A run late in the evening that is retried after midnight must stay the SAME run. Every key of the protocol
+     * hangs off the run id, so a retry under the next day's id would find no progress and no completion flag, and
+     * mail everybody a second time.
+     */
+    @Test
+    public void aRetryAcrossMidnightIsStillTheSameRunAndSendsOnce() {
+        final Instant lateEvening = Instant.parse("2026-07-31T06:55:00Z"); // 11:55 PM Pacific on July 30
+        sender.candidates.add(candidate("good"));
+        sender.candidates.add(candidate("bad"));
+        sender.failFor.add("bad");
+        final ChatDigestRun scheduler = ChatDigestRun.forTest(cache, enabled, sender);
+        final JobHandler isolated = TestTicker.isolated(scheduler);
+        final Job job = TestTicker.schedule(isolated.type(), lateEvening, scheduler.startWithin());
+        final AtomicReference<Instant> clock = new AtomicReference<>(lateEvening);
+        final TestTicker ticker = TestTicker.inline(new JobHandlers().register(isolated), clock::get);
+
+        ticker.tick();
+        Assert.assertEquals(sender.sent, List.of("good"));
+        Assert.assertEquals(TestTicker.stored(job.getJobId()).getStatus(), JobStatus.PENDING, "one failed: retry");
+
+        sender.failFor.clear();
+        clock.set(lateEvening.plus(Duration.ofMinutes(10))); // 12:05 AM on July 31
+        ticker.tick();
+
+        Assert.assertEquals(sender.sent, List.of("good", "bad"), "the retry mails only who was missed");
+        Assert.assertEquals(TestTicker.stored(job.getJobId()).getStatus(), JobStatus.DONE);
+        Assert.assertTrue(cache.getValue(CacheKeys.chatDigestCompleteKey(RUN)).isPresent(), "July 30's run");
+        Assert.assertFalse(cache.getValue(CacheKeys.chatDigestCompleteKey("2026-07-31")).isPresent());
+        Assert.assertEquals(scheduler.runIdOf(TestTicker.stored(job.getJobId())), RUN);
     }
 
     @Test
     public void nothingIsSentWhileDisabled() {
         // Ships dark: enabling is a config-table change, not a deploy.
         sender.candidates.add(candidate("p1"));
-        final ChatDigestScheduler scheduler = ChatDigestScheduler.forTest(cache, new ConfigCommands(), sender);
-        Assert.assertTrue(scheduler.attemptOnce(RUN, Instant.now()));
+        final ChatDigestRun scheduler = ChatDigestRun.forTest(cache, new ConfigCommands(), sender);
+        Assert.assertTrue(scheduler.attemptOnce(RUN));
         Assert.assertTrue(sender.sent.isEmpty());
     }
 
@@ -179,26 +239,25 @@ public class ChatDigestSchedulerTest {
         // completion flag could never be read -- N tasks would mail everybody, on every retry. Sending nothing is
         // the correct direction to fail for a daily summary.
         sender.candidates.add(candidate("p1"));
-        final ChatDigestScheduler scheduler =
-                ChatDigestScheduler.forTest(new NoopCacheClient(), enabled, sender);
-        Assert.assertTrue(scheduler.attemptOnce(RUN, Instant.now()),
+        final ChatDigestRun scheduler =
+                ChatDigestRun.forTest(new NoopCacheClient(), enabled, sender);
+        Assert.assertTrue(scheduler.attemptOnce(RUN),
                 "it stops rather than retrying: a missing cache will not fix itself on a 5-minute timer");
         Assert.assertTrue(sender.sent.isEmpty(), "nothing may be sent without coordination");
     }
 
     @Test
     public void theNextRunIsAlwaysInTheFuture() {
-        final ChatDigestScheduler scheduler = ChatDigestScheduler.forTest(cache, enabled, sender);
-        final ZoneId zone = ZoneId.of("America/Los_Angeles");
+        final ChatDigestRun scheduler = ChatDigestRun.forTest(cache, enabled, sender);
         // Exactly on the hour: must wait until tomorrow rather than fire now and again a millisecond later.
-        final ZonedDateTime onTheHour = ZonedDateTime.of(2026, 7, 30, 8, 0, 0, 0, zone);
-        final Duration wait = scheduler.untilNextRun(onTheHour);
+        final Instant onTheHour = ZonedDateTime.of(2026, 7, 30, 8, 0, 0, 0, PACIFIC).toInstant();
+        final Duration wait = Duration.between(onTheHour, scheduler.nextRun(onTheHour));
         Assert.assertTrue(wait.toMinutes() > 0, "must be strictly positive, was " + wait);
         Assert.assertEquals(wait.toHours(), 24);
 
-        final Duration fromMidnight = scheduler.untilNextRun(
-                ZonedDateTime.of(2026, 7, 30, 0, 0, 0, 0, zone));
-        Assert.assertEquals(fromMidnight.toHours(), 8);
+        final Instant midnight = ZonedDateTime.of(2026, 7, 30, 0, 0, 0, 0, PACIFIC).toInstant();
+        Assert.assertEquals(Duration.between(midnight, scheduler.nextRun(midnight)).toHours(), 8);
+        Assert.assertEquals(scheduler.type(), "chat.digest", "stored in the job row: never renamed");
     }
 
     // --- helpers ---
@@ -240,33 +299,45 @@ public class ChatDigestSchedulerTest {
         }
     }
 
-    // --- the scheduler loop itself (attempt / reschedule / zone) ---
+    // --- through the scheduler's own loop (run / retry / zone) ---
 
-    /** A finished attempt must arm the next day's run -- the regression that once retired the scheduler. */
+    /** One occurrence of {@code scheduler} alone, on a ticker whose clock stands at the run time. */
+    private static Job tickOnce(final ChatDigestRun scheduler) {
+        final JobHandler isolated = TestTicker.isolated(scheduler);
+        final Job job = TestTicker.schedule(isolated.type(), RUN_TIME, scheduler.startWithin());
+        TestTicker.inline(new JobHandlers().register(isolated), () -> RUN_TIME).tick();
+        return TestTicker.stored(job.getJobId());
+    }
+
+    /** A finished attempt is a finished job, and the run it sent was the scheduled day's. */
     @Test
     public void aSuccessfulAttemptSendsAndArmsTheNextRun() {
         sender.candidates.add(candidate("p1"));
-        final ChatDigestScheduler scheduler = ChatDigestScheduler.forTest(cache, enabled, sender);
+        final ChatDigestRun scheduler = ChatDigestRun.forTest(cache, enabled, sender);
 
-        scheduler.attempt(RUN, Instant.now());
+        final Job done = tickOnce(scheduler);
 
         Assert.assertEquals(sender.sent, List.of("p1"));
+        Assert.assertEquals(done.getStatus(), JobStatus.DONE);
+        Assert.assertTrue(cache.getValue(CacheKeys.chatDigestCompleteKey(RUN)).isPresent());
     }
 
     @Test
     public void anAttemptWithoutTheLockReschedulesInsteadOfSending() {
         cache.tryAcquireLock(CacheKeys.chatDigestLockKey(RUN), Duration.ofMinutes(10));
         sender.candidates.add(candidate("p1"));
-        final ChatDigestScheduler scheduler = ChatDigestScheduler.forTest(cache, enabled, sender);
+        final ChatDigestRun scheduler = ChatDigestRun.forTest(cache, enabled, sender);
 
-        scheduler.attempt(RUN, Instant.now());
+        final Job waiting = tickOnce(scheduler);
 
         Assert.assertTrue(sender.sent.isEmpty(), "no lock means a retry was queued, not a send");
+        Assert.assertEquals(waiting.getStatus(), JobStatus.PENDING);
+        Assert.assertTrue(waiting.getDueAt().isAfter(RUN_TIME), "and the retry is later, not at once");
     }
 
     /**
-     * {@code attempt} is the top of the scheduler thread: an escaping exception would silently kill the only
-     * thread that can ever send a digest again.
+     * A throwing handler must not be the end of the digest: the scheduler answers for it as "try again", and
+     * nothing is sent meanwhile.
      */
     @Test
     public void anAttemptSurvivesAThrowingConfig() {
@@ -277,9 +348,11 @@ public class ChatDigestSchedulerTest {
             }
         };
 
-        ChatDigestScheduler.forTest(cache, broken, sender).attempt(RUN, Instant.now());
+        final Job waiting = tickOnce(ChatDigestRun.forTest(cache, broken, sender));
 
         Assert.assertTrue(sender.sent.isEmpty());
+        Assert.assertEquals(waiting.getStatus(), JobStatus.PENDING);
+        Assert.assertTrue(waiting.getLastError().contains("config table is down"), waiting.getLastError());
     }
 
     /** A typo'd zone setting falls back to UTC rather than killing the scheduling of every later run. */
@@ -291,23 +364,16 @@ public class ChatDigestSchedulerTest {
                 return "chat.digest.zone".equals(name) ? "Not/AZone" : defaultValue;
             }
         };
+        final ChatDigestRun scheduler = ChatDigestRun.forTest(cache, badZone, sender);
 
-        // Disabled config: the attempt reports finished and goes straight to scheduling the next run,
-        // which is where the zone is consulted.
-        ChatDigestScheduler.forTest(cache, badZone, sender).attempt(RUN, Instant.now());
-
+        // 8 PM Pacific on July 30 is already July 31 in UTC: the run id shows which zone was used.
+        final Instant evening = Instant.parse("2026-07-31T03:00:00Z");
+        Assert.assertEquals(scheduler.runIdOf(TestTicker.occurrence(scheduler.type(), evening, Duration.ofHours(2))),
+                "2026-07-31");
+        Assert.assertEquals(scheduler.nextRun(evening), Instant.parse("2026-07-31T08:00:00Z"), "08:00 UTC");
+        // Disabled config: the attempt reports finished without sending.
+        Assert.assertEquals(tickOnce(scheduler).getStatus(), JobStatus.DONE);
         Assert.assertTrue(sender.sent.isEmpty());
-    }
-
-    @Test
-    public void startIsIdempotentAndStopIsSafeToRepeat() {
-        try {
-            ChatDigestScheduler.start();
-            ChatDigestScheduler.start(); // second call must be a no-op, not a second scheduler
-        } finally {
-            ChatDigestScheduler.stop();
-            ChatDigestScheduler.stop(); // stopping a stopped scheduler is equally ordinary at shutdown
-        }
     }
 
     /** The web.xml listener is just the start/stop bridge; neither direction may abort the container. */
@@ -319,16 +385,5 @@ public class ChatDigestSchedulerTest {
         } finally {
             listener.contextDestroyed(null);
         }
-    }
-
-    /** The scheduler sleeps between runs for the life of the JVM; that belongs on a virtual thread. */
-    @Test
-    public void theSchedulerThreadIsVirtual() {
-        final ChatDigestScheduler scheduler = ChatDigestScheduler.forTest(cache, enabled, sender);
-
-        final Thread thread = scheduler.newThread(() -> { });
-
-        Assert.assertTrue(thread.isVirtual());
-        Assert.assertEquals(thread.getName(), "chat-digest");
     }
 }

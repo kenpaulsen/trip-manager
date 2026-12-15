@@ -23,7 +23,8 @@ lands -- the DynamoDB connection pool (200), the two Lettuce request queues (500
   forks fail as nulls = silently skipped recipients.
 - Fire-and-forget background work spawns via `TripThreads.start`/`startAs` (named virtual threads, bound to
   the background cache lane). Plain spawns do NOT inherit ScopedValues -- work that outlives its request
-  re-binds identity via `startAs` (`RequestContext`/`AuditActor`); schedulers bind `RequestContext.system()`.
+  re-binds identity via `startAs` (`RequestContext`/`AuditActor`); the job ticker binds
+  `RequestContext.system()` for every job.
 - Never run caller code on a Lettuce/Netty event loop (pub/sub listeners hand off to a fresh virtual thread)
   and never block a request on delivery backends: the audit sinks queue to dedicated daemon writer threads.
 - The few remaining platform threads are ones we cannot make virtual: Lettuce's Netty event loops, the AWS
@@ -31,7 +32,8 @@ lands -- the DynamoDB connection pool (200), the two Lettuce request queues (500
   virtual thread: JNI pins its carrier, the scheduler does not compensate, and a 1-vCPU container may have ONE
   carrier, so one ONNX inference (the server-side background remover, moved into the browser 2026-11-29) froze
   every request. The audit-sink
-  writers and the `ChatDigestScheduler` and `ReminderScheduler` (`trip-reminders`) timer threads are virtual, as is
+  writers and the job ticker's threads (`schedule/JobTicker`: the `trip-jobs` timer and a `trip-job-<n>` thread per
+  running job, plain virtual threads on the FOREGROUND lane on purpose, `docs/scheduler.md`) are virtual, as is
   the metrics publisher (`TripMetrics`, our own minute-aligned scheduler on `TripThreads.factory()`, so its
   once-a-minute Valkey writes ride the BACKGROUND lane; Micrometer's own `start()` is never called;
   `docs/metrics.md`). The AWS SDK's `PoolMetricPublisher` runs inside every DynamoDB call on the CALLER's thread:

@@ -152,6 +152,37 @@ public class ArchitectureTest {
                 definitions.toString());
     }
 
+    /** What the generic scheduler may not know about: the features it runs work for. */
+    private static final List<String> NOT_THE_SCHEDULERS_BUSINESS = List.of(
+            "import org.paulsens.trip.mail.", "import org.paulsens.trip.reminder.",
+            "import org.paulsens.trip.chat.", "import org.paulsens.trip.action.",
+            "import static org.paulsens.trip.mail.", "import static org.paulsens.trip.reminder.",
+            "import static org.paulsens.trip.chat.", "import static org.paulsens.trip.action.");
+
+    /**
+     * {@code schedule/} runs jobs by a type key and a payload of ids, and nothing else ({@code docs/scheduler.md}).
+     * The day it imports a mail, reminder, chat or action class it has become that feature's scheduler, and the
+     * next thing that needs a timer (closing a registration, recomputing a bill, a purge) writes its own loop
+     * again. Handlers depend on the scheduler, never the other way round.
+     */
+    @Test
+    public void theSchedulerKnowsNothingAboutWhatItRuns() throws IOException {
+        final List<String> offenders = new ArrayList<>();
+        int scanned = 0;
+        for (final Path source : mainSources()) {
+            if (!source.toString().replace('\\', '/').contains("/org/paulsens/trip/schedule/")) {
+                continue;
+            }
+            scanned++;
+            for (final String needle : NOT_THE_SCHEDULERS_BUSINESS) {
+                offenders.addAll(linesMatching(source, needle));
+            }
+        }
+        Assert.assertTrue(scanned > 0, "the schedule package moved; this rule is scanning nothing");
+        Assert.assertEquals(offenders, List.of(), "schedule/ imports nothing from mail, reminder, chat or action: "
+                + "put the feature's logic in its JobHandler, in the feature's own package");
+    }
+
     /**
      * The files allowed to read EVERY organization's trips at once ({@code OrgSet.all} under a
      * {@code SystemAuthority}; owner, 2026-12-01): the schedulers, Discover, account deletion and the migration
@@ -164,7 +195,7 @@ public class ArchitectureTest {
             // A manager's delete of a family member is account deletion too: its guard must see every trip.
             "action/FamilyCommands.java",
             "chat/ChatDigestSender.java",
-            "reminder/ReminderScheduler.java",
+            "reminder/ReminderDailyRun.java",
             "site/DiscoverIndex.java",
             "migrate/HtmlCleanCli.java",
             "migrate/NoteElFlattenCli.java");

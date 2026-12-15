@@ -195,16 +195,18 @@ row then offers "Send to anyone missed", which mails only travelers with no ledg
 cleared one, or someone who joined the audience since). A sent row can never be cleared. A run in which every
 send failed shows as "Failed", not "Sent".
 
-`reminder/ReminderScheduler` is `ChatDigestScheduler`'s shape: one virtual timer thread, a run at
+`reminder/ReminderDailyRun` is a recurring job of the generic scheduler (`docs/scheduler.md`, required reading
+before touching it): the scheduler owns the timer, the 5-minute retry after a failure and the give-up after 2
+hours, and binds the system identity; this class owns what a day's run is and when the next one is due, at
 `reminders.hour` in `reminders.zone` (which also decides what day it is; `ReminderClock` is the one reading of
-it, shared with the page, and a bad value falls back to the setting's default), a 5-minute retry after a
-failure for up to 2 hours, and the system identity bound for the attempt. A failed run RELEASES its lock
-before it rethrows, or the retry would be turned away by the run's own lock; and a lock refused by a cache
-that cannot even store a value means the cache is down, not that someone holds the run, so the run goes ahead. It is
-started from `ChatLifecycleListener` (the
-listener order lives in the deployed `web.xml`). What differs from the digest is where "once" comes from: the
-digest's guarantee is a cache lock; here it is the DynamoDB ledger, so the cache lock only saves a second
-instance the same reads, and a cache that grants every lock (`NoopCacheClient`) still sends once.
+it, shared with the page, and a bad value falls back to the setting's default). The day a run is for comes
+from when its occurrence was SCHEDULED, never from when an attempt starts, so a retry that crosses midnight is
+still the same day's run. A failed run RELEASES its lock before it rethrows, or the retry would be turned away
+by the run's own lock; and a lock refused by a cache that cannot even store a value means the cache is down,
+not that someone holds the run, so the run goes ahead. It is registered in `ChatLifecycleListener` (the
+listener order lives in the deployed `web.xml`). The scheduler's delivery is at-least-once, so "once" is still
+this feature's own: the DynamoDB ledger. The cache lock only saves a second runner the same reads, and a cache
+that grants every lock (`NoopCacheClient`) still sends once.
 
 Each run sends what is due on its day and **catches up one earlier day**, but only when that day's run never
 happened (no ledger row for it). Had it run, sending again would mail people who joined the audience since,
@@ -244,7 +246,8 @@ is a reply to something the traveler just did.
 ## Deploying
 
 - The `trip_reminders` table is in the CDK (`TripApp`); `cdk deploy` is owner-run, and PITR is enabled by
-  hand after the first deploy.
+  hand after the first deploy. The daily run also needs the scheduler's `scheduled_jobs` table
+  (`docs/scheduler.md`, "Deploying").
 - Rerun `install-starter-templates.sh` to install the four starter texts (optional, see above).
 - Turn on `reminders.enabled` under Settings, "Scheduled trip messages", when ready.
 
@@ -252,5 +255,5 @@ is a reply to something the traveler just did.
 
 `TripReminderTest` (the approval rule), `ReminderDAOTest`, `ReminderTextTest`, `ReminderCommandsTest` (gate,
 drafts, audiences, sending and the ledger, against the in-memory store with a fixed clock),
-`ReminderSchedulerTest` (each kind fires once on its date, a draft never fires, two servers send once, catch-up),
+`ReminderDailyRunTest` (each kind fires once on its date, a draft never fires, two servers send once, catch-up),
 and the browser test `CommunicationsPwIT` in the medjugorje repo.

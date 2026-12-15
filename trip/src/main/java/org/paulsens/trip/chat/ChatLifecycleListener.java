@@ -7,22 +7,27 @@ import org.paulsens.trip.action.ChatPhotos;
 import org.paulsens.trip.action.MediaEvents;
 import org.paulsens.trip.action.PhotoChatCommands;
 import org.paulsens.trip.mail.MailRoutes;
-import org.paulsens.trip.reminder.ReminderScheduler;
+import org.paulsens.trip.reminder.ReminderDailyRun;
+import org.paulsens.trip.schedule.JobHandlers;
+import org.paulsens.trip.schedule.JobTicker;
 
 /**
- * Starts and stops the two daily schedulers with the webapp: the chat digest's and the trip reminders'
- * ({@code reminder/ReminderScheduler}, {@code docs/reminders.md}), which rides this listener because the
- * listener order lives in the deployed {@code web.xml}. It also hosts the startup reconcile of the inbound mail
- * forwarding routes ({@code mail/MailRoutes}), for the same reason: a route change made while no server was
- * running (a deploy, a row written by hand) is put right without waiting for the next organization save.
+ * Starts and stops the job ticker with the webapp ({@code schedule/JobTicker}, {@code docs/scheduler.md}), and
+ * names the handlers it may run: the chat digest's and the trip reminders' daily run
+ * ({@code reminder/ReminderDailyRun}, {@code docs/reminders.md}). They are registered here, and not from a
+ * listener of their own, because the listener order lives in the deployed {@code web.xml} and this listener is
+ * already placed after the bootstrap. It also hosts the startup reconcile of the inbound mail forwarding routes
+ * ({@code mail/MailRoutes}), for the same reason: a route change made while no server was running (a deploy, a
+ * row written by hand) is put right without waiting for the next organization save.
  *
  * <p>Declared by hand in {@code web.xml}, not annotated: {@code metadata-complete="true"} means
  * {@code @WebListener} is ignored outright, which fails silently — the listener simply never runs and nobody ever
  * receives a digest.
  *
- * <p>Startup must not be able to break the app. The scheduler is a background convenience; if it cannot start, the
+ * <p>Startup must not be able to break the app. The ticker is a background convenience; if it cannot start, the
  * site still serves chat, so the failure is logged and swallowed rather than allowed to abort context
- * initialisation.
+ * initialisation. Starting it reads no table: the ticker makes sure of its recurring jobs on its own ticks, so
+ * a store that is slow or missing at startup costs a minute, not every digest until the next restart.
  */
 @Slf4j
 public class ChatLifecycleListener implements ServletContextListener {
@@ -30,13 +35,10 @@ public class ChatLifecycleListener implements ServletContextListener {
     @Override
     public void contextInitialized(final ServletContextEvent event) {
         try {
-            ChatDigestScheduler.start();
-            // The trip reminder scheduler (docs/reminders.md) starts here rather than from a listener of its
-            // own: the listener order lives in the deployed web.xml (another repo), and this listener is already
-            // placed after the bootstrap. Both need the DAO, so what stops one stops the other.
-            ReminderScheduler.start();
+            // Both handlers need the DAO, which is why this listener sits after the bootstrap in web.xml.
+            JobTicker.start(new JobHandlers().register(ChatDigestRun.create()).register(ReminderDailyRun.create()));
         } catch (final RuntimeException ex) {
-            log.error("Unable to start the schedulers; chat digests and scheduled trip messages will not be sent",
+            log.error("Unable to start the job ticker; chat digests and scheduled trip messages will not be sent",
                     ex);
         }
         // In the background and single-flight like every other reconcile (inline only in local mode). Never throws:
@@ -50,10 +52,9 @@ public class ChatLifecycleListener implements ServletContextListener {
     @Override
     public void contextDestroyed(final ServletContextEvent event) {
         try {
-            ReminderScheduler.stop();
-            ChatDigestScheduler.stop();
+            JobTicker.stop();
         } catch (final RuntimeException ex) {
-            log.warn("Unable to stop the schedulers cleanly", ex);
+            log.warn("Unable to stop the job ticker cleanly", ex);
         }
     }
 }

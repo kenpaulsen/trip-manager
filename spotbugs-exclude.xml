@@ -180,15 +180,10 @@
     </Match>
 
     <!-- ==================================== randomness, secrets ==================================== -->
-    <!-- Timing jitter (cache soft-TTL spread, digest retry delay): nothing is gained by predicting it. -->
+    <!-- Timing jitter (cache soft-TTL spread): nothing is gained by predicting it. -->
     <Match>
         <Class name="org.paulsens.trip.cache.Revalidator"/>
         <Method name="randomJitter"/>
-        <Bug pattern="PREDICTABLE_RANDOM"/>
-    </Match>
-    <Match>
-        <Class name="org.paulsens.trip.chat.ChatDigestScheduler"/>
-        <Method name="reschedule"/>
         <Bug pattern="PREDICTABLE_RANDOM"/>
     </Match>
     <!-- No credential here: the detector tripped on the name PASS_CHARS, the password ALPHABET. -->
@@ -215,14 +210,6 @@
         no untrusted code. start/stop run at container start and stop only; put() serializes the
         read-merge-write of processor secrets, which is the point of the lock.
     -->
-    <Match>
-        <Class name="org.paulsens.trip.chat.ChatDigestScheduler"/>
-        <Or>
-            <Method name="start"/>
-            <Method name="stop"/>
-        </Or>
-        <Bug pattern="USO_UNSAFE_METHOD_SYNCHRONIZATION,USO_UNSAFE_STATIC_METHOD_SYNCHRONIZATION"/>
-    </Match>
     <Match>
         <Class name="org.paulsens.trip.security.ProcessorSecrets"/>
         <Method name="put"/>

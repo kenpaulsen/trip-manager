@@ -3,44 +3,41 @@ package org.paulsens.trip.chat;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalTime;
 import java.time.ZoneId;
-import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.Executors;
-import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ThreadLocalRandom;
-import java.util.concurrent.TimeUnit;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.action.ConfigCommands;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.CacheClient;
 import org.paulsens.trip.cache.CacheKeys;
 import org.paulsens.trip.cache.CacheProbes;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.schedule.DailyTime;
+import org.paulsens.trip.schedule.Job;
+import org.paulsens.trip.schedule.JobResult;
+import org.paulsens.trip.schedule.RecurringJobHandler;
 
 /**
- * Fires the daily digest, coordinated through Valkey so N tasks send it once.
+ * Sends the daily digest: a recurring job of the generic scheduler ({@code docs/scheduler.md}), coordinated
+ * through Valkey so that it is sent once.
  *
- * <p>Every task schedules this independently -- there is no leader and no external scheduler in this stack -- so the
- * coordination is the whole design:
+ * <p>The scheduler owns the timer, the retry and the give-up, and hands an attempt to one task at a time. But
+ * its delivery is AT LEAST once (a runner can die mid-run and the job is started again; during a deploy a task
+ * of the previous release may run the same day too), so the coordination below is still the whole guarantee:
  *
  * <ol>
- *   <li><b>A lock per run.</b> One task wins and sends; the others reschedule. Keyed by run rather than globally, so
- *       a lock left behind by a crash cannot block tomorrow's digest as well as today's.</li>
+ *   <li><b>A lock per run.</b> One task wins and sends; another asks to be tried again. Keyed by run rather
+ *       than globally, so a lock left behind by a crash cannot block tomorrow's digest as well as today's.</li>
  *   <li><b>A progress hash, written before each send.</b> A person's id goes in <em>before</em> their mail is
  *       attempted and is removed only if the attempt fails. So a crash between the two leaves them marked and they
  *       are skipped: <b>missing one summary beats sending it twice.</b> A resuming task therefore continues where the
  *       dead one stopped instead of starting over.</li>
- *   <li><b>A completion flag.</b> Written when the run finishes. Losing tasks stop retrying when they see it -- the
+ *   <li><b>A completion flag.</b> Written when the run finishes. A later attempt stops when it sees it -- the
  *       alternative is a straggler concluding nothing ran and mailing everyone again.</li>
- *   <li><b>Retry with jitter, and a hard stop.</b> A loser retries at +5 minutes plus jitter; the jitter keeps N
- *       tasks from waking together and contending on the same lock forever. After two hours a task gives up even
- *       with no flag, so a permanently failing run cannot retry until the end of time.</li>
+ *   <li><b>A hard stop.</b> {@link #startWithin}: two hours after its hour a run that is still not complete is
+ *       given up, so a permanently failing run cannot retry until the end of time.</li>
  * </ol>
  *
  * <p>Everything here degrades to "no digest" rather than to duplicates. With the cache unavailable
@@ -48,135 +45,81 @@ import org.paulsens.trip.dynamo.DAO;
  * which is the correct direction to fail for a daily summary.
  */
 @Slf4j
-public final class ChatDigestScheduler {
+public final class ChatDigestRun implements RecurringJobHandler {
+    /** Stored in the job row, so never renamed. */
+    public static final String TYPE = "chat.digest";
 
-    /** Retry spacing for a task that did not win the lock. */
-    private static final Duration RETRY_BASE = Duration.ofMinutes(5);
-    /** Spread so N tasks do not wake in lockstep and collide on the lock indefinitely. */
-    private static final Duration RETRY_JITTER = Duration.ofMinutes(2);
-    /** A task stops attempting a run after this, flag or no flag. */
-    private static final Duration GIVE_UP_AFTER = Duration.ofHours(2);
+    /** A run may start, or be retried, for this long after its hour, flag or no flag. */
+    private static final Duration START_WITHIN = Duration.ofHours(2);
     /** Long enough for a full run, short enough that a crashed holder frees it within a retry cycle. */
     private static final Duration LOCK_TTL = Duration.ofMinutes(10);
 
     private static final DateTimeFormatter RUN_ID = DateTimeFormatter.ofPattern("yyyy-MM-dd");
 
-    private static volatile ChatDigestScheduler instance;
-
-    private final ScheduledExecutorService scheduler;
     private final CacheClient cacheClient;
     private final ConfigCommands config;
     private final ChatDigestSender sender;
 
-    private ChatDigestScheduler(
+    private ChatDigestRun(
             final CacheClient cacheClient, final ConfigCommands config, final ChatDigestSender sender) {
         this.cacheClient = cacheClient;
         this.config = config;
         this.sender = sender;
-        this.scheduler = Executors.newSingleThreadScheduledExecutor(this::newThread);
     }
 
-    Thread newThread(final Runnable body) {
-        // Virtual, so a thread that sleeps until tomorrow costs no carrier; and virtual threads are always daemon,
-        // so a container shutting down never waits on it.
-        return Thread.ofVirtual().name("chat-digest").unstarted(body);
+    /** The handler the application registers. */
+    public static ChatDigestRun create() {
+        return new ChatDigestRun(DAO.getInstance().getCacheClient(), new ConfigCommands(), new ChatDigestSender());
     }
 
-    /** Starts the scheduler once per JVM. Safe to call again; later calls do nothing. */
-    public static synchronized void start() {
-        if (instance != null) {
-            return;
-        }
-        instance = new ChatDigestScheduler(
-                DAO.getInstance().getCacheClient(), new ConfigCommands(), new ChatDigestSender());
-        instance.scheduleNextRun();
-        log.info("Chat digest scheduler started");
-    }
-
-    public static synchronized void stop() {
-        if (instance == null) {
-            return;
-        }
-        instance.scheduler.shutdownNow();
-        instance = null;
-        log.info("Chat digest scheduler stopped");
-    }
-
-    /** Test seam: build one without touching the singleton or the real DAO. */
-    static ChatDigestScheduler forTest(
+    /** Test seam: build one without the real cache, settings or sender. */
+    static ChatDigestRun forTest(
             final CacheClient cacheClient, final ConfigCommands config, final ChatDigestSender sender) {
-        return new ChatDigestScheduler(cacheClient, config, sender);
+        return new ChatDigestRun(cacheClient, config, sender);
     }
 
-    private void scheduleNextRun() {
-        final Duration delay = untilNextRun(ZonedDateTime.now(zone()));
-        if (submit(() -> runToday(), delay.toMillis())) {
-            log.debug("Next chat digest attempt in {} minutes", delay.toMinutes());
-        }
-    }
-
-    /**
-     * Queues work, tolerating a shut-down executor.
-     *
-     * @return false when the scheduler is stopping, which is ordinary at shutdown and not worth an error.
-     */
-    private boolean submit(final Runnable body, final long delayMs) {
-        try {
-            scheduler.schedule(body, delayMs, TimeUnit.MILLISECONDS);
-            return true;
-        } catch (final RejectedExecutionException ex) {
-            log.debug("Chat digest scheduler is shutting down; not queueing further work");
-            return false;
-        }
-    }
-
-    private void runToday() {
-        final String runId = LocalDate.now(zone()).format(RUN_ID);
-        attempt(runId, Instant.now());
+    @Override
+    public String type() {
+        return TYPE;
     }
 
     /**
-     * One attempt at a run, rescheduling itself as needed. Never throws: this is the top of a scheduler thread, and
-     * an escaping exception would silently kill the only thread that can ever send a digest again.
+     * The next configured send time. Always strictly after {@code after}, so a run finishing exactly on the hour
+     * waits until tomorrow rather than firing again a millisecond later.
      */
-    void attempt(final String runId, final Instant firstAttempt) {
-        // Bind the System identity for the whole attempt: this platform scheduler thread has no request and no
-        // ScopedValue binding, so anything below that fell back to AuditActor.current() would record nobody.
-        ScopedValue.where(RequestContext.SCOPE, RequestContext.system())
-                .run(() -> boundAttempt(runId, firstAttempt));
+    @Override
+    public Instant nextRun(final Instant after) {
+        return DailyTime.nextAfter(after, zone(), config.getInt(KnownSettings.CHAT_DIGEST_HOUR, 0, 23));
     }
 
-    private void boundAttempt(final String runId, final Instant firstAttempt) {
-        try {
-            if (attemptOnce(runId, firstAttempt)) {
-                // Finished with THIS run -- so arm the next one. Without this the executor is left with nothing
-                // queued and the scheduler is done for the life of the JVM: digests fired once and never again.
-                // It bit hardest in the shipped-dark state, where the disabled check returns "finished"
-                // immediately, so the very first run silently retired the scheduler and enabling the config
-                // later would have done nothing until a restart.
-                scheduleNextRun();
-            } else {
-                reschedule(runId, firstAttempt);
-            }
-        } catch (final RuntimeException ex) {
-            log.error("Chat digest attempt failed for run {}", runId, ex);
-            reschedule(runId, firstAttempt);
-        }
+    @Override
+    public Duration startWithin() {
+        return START_WITHIN;
     }
 
-    /** @return true when this task is finished with the run -- sent it, saw it done, or gave up. */
-    boolean attemptOnce(final String runId, final Instant firstAttempt) {
+    /** One attempt at the occurrence's run: done, or try again in a few minutes. */
+    @Override
+    public JobResult run(final Job job) {
+        return attemptOnce(runIdOf(job)) ? JobResult.done()
+                : JobResult.retry("Another task holds the run, or a send failed");
+    }
+
+    /**
+     * The run an occurrence is: the day it was SCHEDULED on, never the day an attempt happens to start. Every
+     * key of the protocol hangs off this id, so a retry that crossed midnight under a fresh id would find no
+     * progress and no completion flag, and mail everyone again.
+     */
+    String runIdOf(final Job job) {
+        return LocalDate.ofInstant(job.getRunAt(), zone()).format(RUN_ID);
+    }
+
+    /** @return true when this task is finished with the run -- sent it, saw it done, or cannot coordinate one. */
+    boolean attemptOnce(final String runId) {
         if (!config.getBoolean(KnownSettings.CHAT_DIGEST_ENABLED)) {
             // Ships dark. Enabling is a config-table change, not a deploy.
             return true;
         }
         if (isComplete(runId)) {
-            return true;
-        }
-        if (Duration.between(firstAttempt, Instant.now()).compareTo(GIVE_UP_AFTER) >= 0) {
-            // No flag, but stop anyway: a run that has failed for two hours will not start working, and a scheduler
-            // retrying forever is a slow leak that outlives whatever caused it.
-            log.warn("Giving up on chat digest run {} after {}", runId, GIVE_UP_AFTER);
             return true;
         }
         if (!coordinationAvailable(runId)) {
@@ -254,14 +197,6 @@ public final class ChatDigestScheduler {
         return -1;
     }
 
-    private void reschedule(final String runId, final Instant firstAttempt) {
-        final long jitterMs = ThreadLocalRandom.current().nextLong(RETRY_JITTER.toMillis() + 1);
-        final long delayMs = RETRY_BASE.toMillis() + jitterMs;
-        if (submit(() -> attempt(runId, firstAttempt), delayMs)) {
-            log.debug("Chat digest run {} retrying in {}s", runId, delayMs / 1000);
-        }
-    }
-
     /**
      * Whether the cache can actually hold the state this protocol depends on.
      *
@@ -291,18 +226,5 @@ public final class ChatDigestScheduler {
             log.warn("Bad chat.digest.zone; falling back to UTC", ex);
             return ZoneId.of("UTC");
         }
-    }
-
-    /**
-     * How long until the next configured send time. Always strictly positive, so a scheduler starting exactly on the
-     * hour waits until tomorrow rather than firing immediately and again in a millisecond.
-     */
-    Duration untilNextRun(final ZonedDateTime now) {
-        final int hour = config.getInt(KnownSettings.CHAT_DIGEST_HOUR, 0, 23);
-        ZonedDateTime next = now.with(LocalTime.of(hour, 0));
-        if (!next.isAfter(now)) {
-            next = next.plusDays(1);
-        }
-        return Duration.between(now, next);
     }
 }

@@ -4,6 +4,7 @@ import java.time.Instant;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.paulsens.trip.action.ChatCommands;
+import org.paulsens.trip.schedule.JobTicker;
 import org.testng.Assert;
 import org.testng.annotations.Test;
 
@@ -63,9 +64,9 @@ public class SmallChatTailsTest {
     /** Startup must not be able to break the app: a throwing scheduler is logged, not propagated. */
     @Test
     public void aThrowingSchedulerCannotAbortTheContainer() {
-        try (MockedStatic<ChatDigestScheduler> scheduler = Mockito.mockStatic(ChatDigestScheduler.class)) {
-            scheduler.when(ChatDigestScheduler::start).thenThrow(new IllegalStateException("cannot start"));
-            scheduler.when(ChatDigestScheduler::stop).thenThrow(new IllegalStateException("cannot stop"));
+        try (MockedStatic<JobTicker> ticker = Mockito.mockStatic(JobTicker.class)) {
+            ticker.when(() -> JobTicker.start(Mockito.any())).thenThrow(new IllegalStateException("cannot start"));
+            ticker.when(JobTicker::stop).thenThrow(new IllegalStateException("cannot stop"));
             final ChatLifecycleListener listener = new ChatLifecycleListener();
 
             listener.contextInitialized(null);

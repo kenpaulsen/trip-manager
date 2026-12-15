@@ -85,7 +85,7 @@ public class TripReminder implements Serializable {
 
     /**
      * The latest a message may be scheduled: this many days after the trip ends. The daily run reads trips that
-     * ended within this window ({@code ReminderScheduler}), so a later date would be approved and never sent.
+     * ended within this window ({@code ReminderDailyRun}), so a later date would be approved and never sent.
      */
     public static final int MAX_DAYS_AFTER_END = 365;
 

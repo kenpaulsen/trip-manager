@@ -28,6 +28,8 @@ import software.amazon.awssdk.services.dynamodb.model.QueryResponse;
  * can round-trip under unit tests with the same honesty rules:
  *
  * <ul>
+ *   <li>A conditional put's check and write are ONE atomic step, so of two racing puts with the same condition
+ *       exactly one wins.</li>
  *   <li>A conditional put on an existing key FAILS rather than overwriting, and an {@code attribute_exists}
  *       or {@code #attr = :value} put on a MISSING key fails rather than creating it; {@code
  *       attribute_not_exists(#k) OR #attr = :value} creates, or replaces only a row whose attribute matches.</li>
@@ -130,6 +132,12 @@ public class InMemoryPersistence implements Persistence {
             Map.entry(WaiverDAO.WAIVERS_TABLE, new TableKeys(WaiverDAO.ORG_ID, WaiverDAO.ID)),
             Map.entry(WaiverDAO.ACCEPTANCES_TABLE, new TableKeys(WaiverDAO.TRIP_ID, WaiverDAO.SK)),
             Map.entry(ReminderDAO.REMINDERS_TABLE, new TableKeys(ReminderDAO.TRIP_ID, ReminderDAO.ITEM)),
+            // Scheduled jobs: the ticker's claim is a versioned put that must be honestly refusable (two tickers,
+            // one run), and both indexes are real because the scheduler reads nothing any other way. The due
+            // index is sparse here as in DynamoDB: a finished job carries no "due" and drops out of it.
+            Map.entry(JobDAO.JOBS_TABLE, new TableKeys(JobDAO.JOB_ID, null, Map.of(
+                    JobDAO.DUE_INDEX, new TableKeys(JobDAO.DUE, JobDAO.DUE_AT),
+                    JobDAO.BY_OWNER, new TableKeys(JobDAO.OWNER, JobDAO.RUN_AT)))),
             // The store round-trips locally (FakeData seeds two stores; the store pages edit and sell): settings
             // and products are versioned rows behind caches, and an order's create-once put and its by-buyer
             // index must be real, or a double finalize and "my orders" are untestable.
@@ -148,6 +156,9 @@ public class InMemoryPersistence implements Persistence {
     /** table -> (pk -> (sk -> item)). sk is "" for PK-only tables. */
     private final Map<String, Map<String, Map<String, Map<String, AttributeValue>>>> store =
             new ConcurrentHashMap<>();
+
+    /** Makes a put's condition check and its write one step. One lock for the store: the step is a map lookup. */
+    private final Object putLock = new Object();
 
     /** Counts conditional rejections, so a test can assert a collision actually happened. */
     private final AtomicInteger rejections = new AtomicInteger();
@@ -173,7 +184,17 @@ public class InMemoryPersistence implements Persistence {
         final Map<String, Map<String, AttributeValue>> partition =
                 store.computeIfAbsent(put.tableName(), t -> new ConcurrentHashMap<>())
                         .computeIfAbsent(pk, k -> new ConcurrentHashMap<>());
+        // The check and the write are ONE step, as they are in DynamoDB. Unlocked, two threads could both pass
+        // the same condition and both store: eight job tickers racing for one claim ran the job twice
+        // (2026-12-15), which the real table can never do.
+        synchronized (putLock) {
+            return putIfConditionHolds(put, partition, sk, item);
+        }
+    }
 
+    private PutItemResponse putIfConditionHolds(final PutItemRequest put,
+            final Map<String, Map<String, AttributeValue>> partition, final String sk,
+            final Map<String, AttributeValue> item) {
         final String condition = put.conditionExpression();
         final java.util.regex.Matcher absentOrEqual = ABSENT_OR_EQUAL.matcher(condition == null ? "" : condition);
         if (absentOrEqual.matches()) {

@@ -10,7 +10,8 @@ paths:
 
 # Chat (`chat/`, `model/chat/`)
 
-- `chat/` -- per-trip chat runtime: digest scheduler (Valkey-coordinated so N tasks send once), notifier
+- `chat/` -- per-trip chat runtime: the daily digest (`ChatDigestRun`, a job of `docs/scheduler.md`,
+  Valkey-coordinated so it is sent once however often it is run), notifier
   chain, rate limiter, long-poll nudge registry. Design doc: `chat-design.md` at the workspace root. Several
   chat decisions deliberately reverse the obvious approach -- read the design doc before changing behavior.
   Non-members participate via whole-family access or invite links (QR code + `chat_invites` table; guests

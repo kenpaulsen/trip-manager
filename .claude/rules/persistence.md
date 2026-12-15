@@ -53,7 +53,11 @@ paths:
   `address`; UNCACHED; route rows are PLAIN attributes `orgId`/`target`/`updated`, not `content` JSON, because the
   private infra's Lambdas read them; the put is `attribute_not_exists OR orgId = :me`, one owner per address, a lost
   condition answering false; the `#status` row is the sync Lambda's alone and is only read here) -- written only by
-  `mail/MailRoutes`.
+  `mail/MailRoutes`. The generic scheduler adds `JobDAO` (`scheduled_jobs`, PK `jobId`; UNCACHED; every write a
+  versioned conditional put, which IS the ticker's claim, answering empty rather than throwing on a lost check;
+  a sparse `due` index (PK `due`, SK `dueAt`, the attribute present only on a PENDING or RUNNING job) and a
+  `by-owner` index (PK `owner`, SK `runAt`); index sort keys are fixed-width UTC strings, never
+  `Instant.toString`) -- `docs/scheduler.md`.
 - Row plumbing is shared, never re-spelled in a DAO: `JsonRows` is the one JSON row codec (`parse`, `parseAll`,
   `scanAll` for a consistent table scan, `get`/`tryGet` point reads).
 - `Persistence.queryPartition(table, pkName, pk)` is the one whole-partition query; it follows pagination.
@@ -80,4 +84,4 @@ paths:
   `CredentialsDAO` are deliberately uncached. `DAO.clearAllCaches()` clears the data namespace only --
   never a Valkey FLUSH, never sessions. NB: `NoopCacheClient.tryAcquireLock` grants EVERY lock and remembers
   nothing: before using a cache lock for exclusion (not just stampede damping), write a token and read it back,
-  and refuse when it does not round-trip (`ChatDigestScheduler`), or mail duplicates across servers.
+  and refuse when it does not round-trip (`ChatDigestRun`), or mail duplicates across servers.

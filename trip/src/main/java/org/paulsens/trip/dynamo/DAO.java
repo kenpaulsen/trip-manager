@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import java.io.IOException;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -80,6 +81,7 @@ import org.paulsens.trip.model.chat.PhotoChatMeta;
 import org.paulsens.trip.model.store.StoreOrder;
 import org.paulsens.trip.model.store.StoreProduct;
 import org.paulsens.trip.model.store.StoreSettings;
+import org.paulsens.trip.schedule.Job;
 import org.paulsens.trip.security.PasswordHasher;
 import org.paulsens.trip.security.Pepper;
 import org.paulsens.trip.site.DiscoverIndex;
@@ -104,6 +106,7 @@ public final class DAO {
     private final WaiverDAO waiverDao;
     private final StoreDAO storeDao;
     private final ReminderDAO reminderDao;
+    private final JobDAO jobDao;
     private final PaymentDAO paymentDao;
     private final MailRouteDAO mailRouteDao;
     private final TripEventDAO tripEventDao;
@@ -149,6 +152,8 @@ public final class DAO {
         this.storeDao = new StoreDAO(mapper, persistence, cacheClient);
         // No cacheClient: the plan decides whether mail may go out and a send claim must never be a cache entry.
         this.reminderDao = new ReminderDAO(mapper, persistence);
+        // No cacheClient: a job's claim is a conditional put, and must never be answered from a cache.
+        this.jobDao = new JobDAO(mapper, persistence);
         // No cacheClient: payment rows authorize captures and steer money; a stale read double-charges.
         this.paymentDao = new PaymentDAO(mapper, persistence);
         // No cacheClient: the reconcile that writes the routes diffs against what is STORED.
@@ -577,6 +582,22 @@ public final class DAO {
     }
     public Boolean deleteRemindersForTrip(final String tripId) {
         return reminderDao.deleteTrip(tripId);
+    }
+
+    // Scheduled jobs (see JobDAO and docs/scheduler.md): the generic scheduler's rows. UNCACHED. A save answers
+    // empty, never an exception, when the id was taken or the job changed under the caller.
+    public Optional<Job> saveJob(final Job job) {
+        return jobDao.save(job);
+    }
+    public Optional<Job> getJob(final String jobId) {
+        return jobDao.get(jobId);
+    }
+    /** Jobs waiting with their time come, and running jobs whose lease ended, before {@code before}. */
+    public List<Job> getDueJobs(final Instant before) {
+        return jobDao.due(before);
+    }
+    public List<Job> getJobsOwnedBy(final String owner) {
+        return jobDao.ownedBy(owner);
     }
 
     // Payments (uncached state machine; see PaymentDAO). Transitions throw ConditionalCheckFailedException

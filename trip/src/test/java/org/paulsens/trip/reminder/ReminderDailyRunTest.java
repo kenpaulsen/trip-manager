@@ -5,12 +5,12 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
 import org.mockito.Mockito;
 import org.paulsens.trip.action.ConfigCommands;
 import org.paulsens.trip.action.ReminderSender;
@@ -25,6 +25,11 @@ import org.paulsens.trip.model.ReminderSend;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripReminder;
 import org.paulsens.trip.model.TripReminderPlan;
+import org.paulsens.trip.schedule.Job;
+import org.paulsens.trip.schedule.JobHandler;
+import org.paulsens.trip.schedule.JobHandlers;
+import org.paulsens.trip.schedule.JobStatus;
+import org.paulsens.trip.schedule.TestTicker;
 import org.paulsens.trip.util.RandomData;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.BeforeMethod;
@@ -40,8 +45,13 @@ import static org.testng.Assert.assertTrue;
  * a draft never fires, and several servers (or a server with no usable cache) still send once. The clock is
  * 9 AM Pacific on 2027-03-03; every test's trip is its own, and the store is shared with other test classes,
  * so assertions look only at mail to this test's own addresses.
+ *
+ * <p>This was {@code ReminderSchedulerTest}, kept test for test when the daily run became a job of the generic
+ * scheduler. The run itself is driven as before ({@code runFor}, {@code attemptOnce}); what used to be the
+ * class's own timer loop (retry, give up, never throw) is now driven through the real ticker
+ * ({@link TestTicker}), and the timer thread and start/stop tests moved to {@code JobTickerTest} with the code.
  */
-public class ReminderSchedulerTest {
+public class ReminderDailyRunTest {
     private static final Instant NOW = Instant.parse("2027-03-03T17:00:00Z");
     private static final LocalDate TODAY = LocalDate.of(2027, 3, 3);
     private static final LocalDateTime START = LocalDateTime.of(2027, 6, 1, 8, 0);
@@ -73,8 +83,16 @@ public class ReminderSchedulerTest {
         return ReminderSender.forTest((from, to, replyTo, subject, body, who) -> mailedTo.add(to), () -> NOW);
     }
 
-    private ReminderScheduler scheduler(final ConfigCommands config) {
-        return ReminderScheduler.forTest(new InMemoryCacheClient(), config, sender(), () -> NOW);
+    private ReminderDailyRun scheduler(final ConfigCommands config) {
+        return ReminderDailyRun.forTest(new InMemoryCacheClient(), config, sender());
+    }
+
+    /** Schedules one occurrence at {@code runAt} for {@code run} alone, on a ticker with the clock at NOW. */
+    private static Job tickOnce(final ReminderDailyRun run, final Instant runAt) {
+        final JobHandler isolated = TestTicker.isolated(run);
+        final Job job = TestTicker.schedule(isolated.type(), runAt, run.startWithin());
+        TestTicker.inline(new JobHandlers().register(isolated), () -> NOW).tick();
+        return TestTicker.stored(job.getJobId());
     }
 
     private static Trip newTrip() throws IOException {
@@ -126,7 +144,7 @@ public class ReminderSchedulerTest {
         final Trip trip = newTrip();
         final String tess = traveler(trip);
         plan(trip, reminder(trip, TripReminder.Kind.COUNTDOWN, TODAY, false));
-        final ReminderScheduler scheduler = scheduler(enabled);
+        final ReminderDailyRun scheduler = scheduler(enabled);
 
         scheduler.runFor(TODAY.minusDays(1));
         assertEquals(mails(tess), 0, "Not before its date");
@@ -201,7 +219,7 @@ public class ReminderSchedulerTest {
         plan(moving, relative);
         moving.setStartDate(START.plusDays(1));
         assertTrue(DAO.getInstance().saveTrip(moving));
-        final ReminderScheduler scheduler = scheduler(enabled);
+        final ReminderDailyRun scheduler = scheduler(enabled);
         scheduler.runFor(TODAY);
         scheduler.runFor(TODAY.plusDays(1));
         assertEquals(mails(tom), 0, "Neither on the old date nor on the new, unapproved one");
@@ -225,10 +243,10 @@ public class ReminderSchedulerTest {
         final Trip trip = newTrip();
         final String tess = traveler(trip);
         plan(trip, reminder(trip, TripReminder.Kind.COUNTDOWN, TODAY, false));
-        final ReminderScheduler first = ReminderScheduler.forTest(new NoopCacheClient(), enabled, sender(), () -> NOW);
-        final ReminderScheduler second = ReminderScheduler.forTest(new NoopCacheClient(), enabled, sender(), () -> NOW);
-        first.attemptOnce(TODAY, NOW);
-        second.attemptOnce(TODAY, NOW);
+        final ReminderDailyRun first = ReminderDailyRun.forTest(new NoopCacheClient(), enabled, sender());
+        final ReminderDailyRun second = ReminderDailyRun.forTest(new NoopCacheClient(), enabled, sender());
+        first.attemptOnce(TODAY);
+        second.attemptOnce(TODAY);
         assertEquals(mails(tess), 1);
     }
 
@@ -238,10 +256,10 @@ public class ReminderSchedulerTest {
         final String tess = traveler(trip);
         plan(trip, reminder(trip, TripReminder.Kind.COUNTDOWN, TODAY, false));
         final InMemoryCacheClient shared = new InMemoryCacheClient();
-        ReminderScheduler.forTest(shared, enabled, sender(), () -> NOW).attemptOnce(TODAY, NOW);
+        ReminderDailyRun.forTest(shared, enabled, sender()).attemptOnce(TODAY);
         assertEquals(mails(tess), 1);
         mailedTo.clear();
-        ReminderScheduler.forTest(shared, enabled, sender(), () -> NOW).attemptOnce(TODAY, NOW);
+        ReminderDailyRun.forTest(shared, enabled, sender()).attemptOnce(TODAY);
         assertTrue(mailedTo.isEmpty(), "The second instance stood down at the lock");
     }
 
@@ -252,15 +270,19 @@ public class ReminderSchedulerTest {
         final String tess = traveler(trip);
         plan(trip, reminder(trip, TripReminder.Kind.COUNTDOWN, TODAY, false));
         final InMemoryCacheClient shared = new InMemoryCacheClient();
-        final ReminderScheduler failing = ReminderScheduler.forTest(shared, enabled, sender(), () -> NOW,
-                ReminderSchedulerTest::tripIndexDown);
-        assertThrows(IllegalStateException.class, () -> failing.attemptOnce(TODAY, NOW));
+        final ReminderDailyRun failing = ReminderDailyRun.forTest(shared, enabled, sender(),
+                ReminderDailyRunTest::tripIndexDown);
+        assertThrows(IllegalStateException.class, () -> failing.attemptOnce(TODAY));
         assertEquals(mails(tess), 0);
         // The retry, minutes later, on the same cache: the lock was released, so it runs.
-        ReminderScheduler.forTest(shared, enabled, sender(), () -> NOW).attemptOnce(TODAY, NOW);
+        ReminderDailyRun.forTest(shared, enabled, sender()).attemptOnce(TODAY);
         assertEquals(mails(tess), 1);
-        // And the whole loop survives the failure without throwing.
-        failing.attempt(TODAY, NOW);
+        // And the whole loop survives the failure without throwing: the occurrence waits for its retry. (A cache
+        // of its own, or this run would stand down at the lock the successful run above still holds.)
+        final Job waiting = tickOnce(ReminderDailyRun.forTest(new InMemoryCacheClient(), enabled, sender(),
+                ReminderDailyRunTest::tripIndexDown), NOW);
+        assertEquals(waiting.getStatus(), JobStatus.PENDING);
+        assertTrue(waiting.getLastError().contains("trip index down"), waiting.getLastError());
     }
 
     /** A cache that refuses every lock because it is down must not end the day unsent. */
@@ -271,7 +293,7 @@ public class ReminderSchedulerTest {
         plan(trip, reminder(trip, TripReminder.Kind.COUNTDOWN, TODAY, false));
         // A mock answers false to every lock and every write: a cache that is not there.
         final CacheClient down = Mockito.mock(CacheClient.class);
-        ReminderScheduler.forTest(down, enabled, sender(), () -> NOW).attemptOnce(TODAY, NOW);
+        ReminderDailyRun.forTest(down, enabled, sender()).attemptOnce(TODAY);
         assertEquals(mails(tess), 1);
     }
 
@@ -287,7 +309,7 @@ public class ReminderSchedulerTest {
         plan(trip, reminder(trip, TripReminder.Kind.CUSTOM, TODAY, false));
         scheduler(enabled).runFor(TODAY);
         assertEquals(mails(tess), 1);
-        assertTrue(ReminderScheduler.ENDED_WITHIN_DAYS > TripReminder.MAX_DAYS_AFTER_END);
+        assertTrue(ReminderDailyRun.ENDED_WITHIN_DAYS > TripReminder.MAX_DAYS_AFTER_END);
     }
 
     @Test
@@ -298,10 +320,10 @@ public class ReminderSchedulerTest {
                 reminder(trip, TripReminder.Kind.CUSTOM, TODAY.minusDays(2), false));
         scheduler(enabled).runFor(TODAY);
         assertEquals(mails(tess), 1, "Yesterday's is sent; the one from two days ago waits for the facilitator");
-        assertTrue(ReminderScheduler.isDue(TODAY, TODAY));
-        assertTrue(ReminderScheduler.isDue(TODAY.minusDays(1), TODAY));
-        assertFalse(ReminderScheduler.isDue(TODAY.minusDays(2), TODAY));
-        assertFalse(ReminderScheduler.isDue(TODAY.plusDays(1), TODAY));
+        assertTrue(ReminderDailyRun.isDue(TODAY, TODAY));
+        assertTrue(ReminderDailyRun.isDue(TODAY.minusDays(1), TODAY));
+        assertFalse(ReminderDailyRun.isDue(TODAY.minusDays(2), TODAY));
+        assertFalse(ReminderDailyRun.isDue(TODAY.plusDays(1), TODAY));
     }
 
     @Test
@@ -309,7 +331,7 @@ public class ReminderSchedulerTest {
         final Trip trip = newTrip();
         final String tess = traveler(trip);
         plan(trip, reminder(trip, TripReminder.Kind.COUNTDOWN, TODAY.minusDays(1), false));
-        final ReminderScheduler scheduler = scheduler(enabled);
+        final ReminderDailyRun scheduler = scheduler(enabled);
         scheduler.runFor(TODAY.minusDays(1));
         assertEquals(mails(tess), 1);
         // Someone confirmed after the run: mailing them a day late, unannounced, is what catch-up must not do.
@@ -326,8 +348,19 @@ public class ReminderSchedulerTest {
         final Trip trip = newTrip();
         final String tess = traveler(trip);
         plan(trip, reminder(trip, TripReminder.Kind.COUNTDOWN, TODAY, false));
-        scheduler(new ConfigCommands()).attemptOnce(TODAY, NOW);
+        scheduler(new ConfigCommands()).attemptOnce(TODAY);
         assertEquals(mails(tess), 0);
+    }
+
+    /** A day whose run never got to start in its two hours is left alone; tomorrow's catch-up owns it. */
+    @Test
+    public void aDayNotStartedWithinTwoHoursIsNotRunLate() throws IOException {
+        final Trip trip = newTrip();
+        final String tess = traveler(trip);
+        plan(trip, reminder(trip, TripReminder.Kind.COUNTDOWN, TODAY, false));
+        final Job skipped = tickOnce(scheduler(enabled), NOW.minus(Duration.ofHours(3)));
+        assertEquals(mails(tess), 0);
+        assertEquals(skipped.getStatus(), JobStatus.SKIPPED);
     }
 
     @Test
@@ -335,7 +368,24 @@ public class ReminderSchedulerTest {
         final Trip trip = newTrip();
         final String tess = traveler(trip);
         plan(trip, reminder(trip, TripReminder.Kind.COUNTDOWN, TODAY, false));
-        scheduler(enabled).attemptOnce(TODAY, NOW.minus(Duration.ofHours(3)));
+        final ReminderDailyRun failing = ReminderDailyRun.forTest(new InMemoryCacheClient(), enabled, sender(),
+                ReminderDailyRunTest::tripIndexDown);
+        final JobHandler isolated = TestTicker.isolated(failing);
+        final Job job = TestTicker.schedule(isolated.type(), NOW, failing.startWithin());
+        final AtomicReference<Instant> clock = new AtomicReference<>(NOW);
+        final TestTicker ticker = TestTicker.inline(new JobHandlers().register(isolated), clock::get);
+
+        int ticks = 0;
+        while (TestTicker.stored(job.getJobId()).getStatus() == JobStatus.PENDING) {
+            assertTrue(ticks++ < 40, "The run was never given up");
+            ticker.tick();
+            clock.set(clock.get().plus(Duration.ofMinutes(8)));
+        }
+
+        final Job abandoned = TestTicker.stored(job.getJobId());
+        assertEquals(abandoned.getStatus(), JobStatus.FAILED);
+        assertTrue(abandoned.getAttempts() > 2, "It was retried, every few minutes, for its two hours");
+        assertFalse(clock.get().isAfter(NOW.plus(Duration.ofHours(2)).plus(Duration.ofMinutes(16))));
         assertEquals(mails(tess), 0);
     }
 
@@ -344,9 +394,12 @@ public class ReminderSchedulerTest {
         final Trip trip = newTrip();
         final String tess = traveler(trip);
         plan(trip, reminder(trip, TripReminder.Kind.COUNTDOWN, TODAY, false));
-        final ReminderScheduler scheduler = scheduler(enabled);
-        assertEquals(scheduler.today(), TODAY, "9 AM Pacific is still March 3");
-        scheduler.attempt(TODAY, NOW);
+        final ReminderDailyRun scheduler = scheduler(enabled);
+
+        final Job done = tickOnce(scheduler, NOW);
+
+        assertEquals(scheduler.dayOf(done), TODAY, "9 AM Pacific is still March 3");
+        assertEquals(done.getStatus(), JobStatus.DONE);
         assertEquals(mails(tess), 1);
         final ConfigCommands throwing = new ConfigCommands() {
             @Override
@@ -354,37 +407,67 @@ public class ReminderSchedulerTest {
                 throw new IllegalStateException("config store down");
             }
         };
-        scheduler(throwing).attempt(TODAY, NOW);
+        assertEquals(tickOnce(scheduler(throwing), NOW).getStatus(), JobStatus.PENDING, "Retried, not lost");
+    }
+
+    /**
+     * A run scheduled late in the evening that fails and is retried after midnight is still the evening's run:
+     * the day comes from when the occurrence was scheduled, never from when an attempt happens to start. Read
+     * off the trip window each attempt asks for, which is derived from the day.
+     */
+    @Test
+    public void aRetryAcrossMidnightIsStillTheSameDaysRun() {
+        final Instant lateEvening = Instant.parse("2027-03-04T07:55:00Z"); // 11:55 PM Pacific on March 3
+        final List<LocalDateTime> asked = new CopyOnWriteArrayList<>();
+        final ReminderDailyRun run = ReminderDailyRun.forTest(new InMemoryCacheClient(), enabled, sender(),
+                endedAfter -> failFirst(asked, endedAfter));
+        final JobHandler isolated = TestTicker.isolated(run);
+        final Job job = TestTicker.schedule(isolated.type(), lateEvening, run.startWithin());
+        final AtomicReference<Instant> clock = new AtomicReference<>(lateEvening);
+        final TestTicker ticker = TestTicker.inline(new JobHandlers().register(isolated), clock::get);
+
+        ticker.tick();
+        clock.set(lateEvening.plus(Duration.ofMinutes(10))); // 12:05 AM on March 4
+        ticker.tick();
+
+        assertEquals(TestTicker.stored(job.getJobId()).getStatus(), JobStatus.DONE);
+        assertEquals(asked.size(), 2);
+        assertEquals(asked.get(1), asked.get(0), "Both attempts ran March 3, not March 3 and then March 4");
+        assertEquals(asked.get(0), TODAY.minusDays(ReminderDailyRun.ENDED_WITHIN_DAYS).atStartOfDay());
+    }
+
+    private static List<Trip> failFirst(final List<LocalDateTime> asked, final LocalDateTime endedAfter) {
+        asked.add(endedAfter);
+        if (asked.size() == 1) {
+            throw new IllegalStateException("trip index down");
+        }
+        return List.of();
     }
 
     @Test
     public void theNextRunIsAlwaysInTheFuture() {
-        final ReminderScheduler scheduler = scheduler(enabled);
-        final Duration justAfter = scheduler.untilNextRun(ZonedDateTime.parse("2027-03-03T09:00:30-08:00"));
-        assertTrue(justAfter.toMillis() > 0 && justAfter.toHours() <= 24);
-        assertEquals(scheduler.untilNextRun(ZonedDateTime.parse("2027-03-03T08:00:00-08:00")), Duration.ofHours(1));
-        assertEquals(scheduler.untilNextRun(ZonedDateTime.parse("2027-03-03T09:00:00-08:00")), Duration.ofHours(24));
+        final ReminderDailyRun scheduler = scheduler(enabled);
+        final Instant justAfter = Instant.parse("2027-03-03T17:00:30Z");
+        final Duration wait = Duration.between(justAfter, scheduler.nextRun(justAfter));
+        assertTrue(wait.toMillis() > 0 && wait.toHours() <= 24);
+        final Instant eight = Instant.parse("2027-03-03T16:00:00Z");
+        assertEquals(scheduler.nextRun(eight), NOW, "8 AM Pacific: today's 9 AM");
+        assertEquals(scheduler.nextRun(NOW), NOW.plus(Duration.ofHours(24)), "On the hour: tomorrow's");
+        assertEquals(scheduler.startWithin(), Duration.ofHours(2));
+        assertEquals(scheduler.type(), "reminder.daily", "Stored in the job row: never renamed");
     }
 
     @Test
-    public void aBadZoneFallsBackToUtcAndTheThreadIsVirtual() {
+    public void aBadZoneFallsBackToTheSettingsDefault() {
         final ConfigCommands badZone = new EnabledConfig() {
             @Override
             public String getString(final String name, final String defaultValue) {
                 return "reminders.zone".equals(name) ? "Not/AZone" : defaultValue;
             }
         };
-        assertEquals(scheduler(badZone).today(), LocalDate.of(2027, 3, 3));
-        final Thread thread = scheduler(enabled).newThread(() -> { });
-        assertTrue(thread.isVirtual());
-        assertEquals(thread.getName(), "trip-reminders");
-    }
-
-    @Test
-    public void startAndStopAreIdempotent() {
-        ReminderScheduler.start();
-        ReminderScheduler.start();
-        ReminderScheduler.stop();
-        ReminderScheduler.stop();
+        final ReminderDailyRun scheduler = scheduler(badZone);
+        assertEquals(scheduler.dayOf(TestTicker.occurrence(scheduler.type(), NOW, scheduler.startWithin())),
+                LocalDate.of(2027, 3, 3));
+        assertEquals(scheduler.nextRun(NOW), NOW.plus(Duration.ofHours(24)), "Pacific, not UTC");
     }
 }
