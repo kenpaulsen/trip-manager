@@ -282,6 +282,7 @@ public class PaymentsResource extends BaseResource {
             return null;
         }
         final Map<String, Object> row = new LinkedHashMap<>();
+        row.put("itemized", statement.itemized());
         row.put("lines", statement.lines().stream().map(PaymentsResource::statementLine).toList());
         row.put("donation", statement.donation());
         row.put("fee", statement.fee());
@@ -292,7 +293,10 @@ public class PaymentsResource extends BaseResource {
         row.put("references", Stream.of(statement.orderRef(), statement.captureRef(), statement.ours())
                 .filter(Objects::nonNull).map(PaymentsResource::referenceRow).toList());
         row.put("stripeUrl", statement.stripeUrl());
-        row.put("lookupUrl", statement.lookupUrl() == null ? null : absoluteUrl(statement.lookupUrl()));
+        // On the payment's organization's site, as every page URL the API hands out is: the apps call the API on the
+        // product host, where an organization's admin page does not reach its payments (docs/api-contract.md).
+        row.put("lookupUrl", statement.lookupPath() == null ? null : SiteUrls.pageUrlForOrgId(statement.orgId(),
+                statement.lookupPath(), LocalMode.isLocal(), this::absoluteUrl, new ConfigCommands()));
         return row;
     }
 
@@ -306,7 +310,7 @@ public class PaymentsResource extends BaseResource {
     }
 
     private static Map<String, Object> referenceRow(final PaymentStatement.Ref ref) {
-        return Map.of("kind", ref.kind(), "value", ref.value());
+        return Map.of("kind", ref.kind().wire(), "value", ref.value());
     }
 
     /** Whom a checkout payment's outcome registered, read fresh; empty for every other payment. */

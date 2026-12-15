@@ -22,8 +22,10 @@ import org.paulsens.trip.pay.PaymentRecorder;
  * {@code PaymentCommands.Completion}, which the apps read and a session may hold: this is resolved per request from
  * the payment, and the page holds only labels.
  *
- * <p>The lines always add up to the total charged: the fee line is what is left after the credits and the donation,
- * so a fee higher than quoted (the credit short) shows in the fee and the smaller credits, never as a gap.
+ * <p>The lines always add up to the total charged: the fee line is {@link Payment#getFeesChargedCents}, what is left
+ * after the credits and the donation, so a fee higher than quoted shows in the fee and the smaller credits, never as
+ * a gap. Only a payment whose money moved (captured or recorded) is itemized: a canceled, failed, declined or still
+ * pending one charged nothing, so its statement carries the references alone.
  */
 @Named("payStatement")
 @RequestScoped
@@ -31,24 +33,27 @@ public class PaymentStatement {
     private static final String KEY = "feedback.paymentResult.statement.";
 
     /**
-     * The statement. {@code lines} are the credits (each with its trip, and whether it is the reader's own);
+     * The statement. {@code itemized} says whether money moved; without it, {@code lines} is empty and the money
+     * fields are null. {@code lines} are the credits (each with its trip, and whether it is the reader's own);
      * {@code donation} and {@code refunded} are null when there is none; {@code fee} is the fee the payment carried
-     * ("$0.00" when the organization covered it) and {@code feeNote} says whose it was; {@code paidBy} names the
-     * payer when the reader is someone else. The references are fixed slots, since each has its own copy field on
-     * the page: {@code orderRef} the processor's own (null for an offline payment), {@code captureRef} PayPal's
-     * transaction id (null for any other processor) and {@code ours} our payment id. {@code lookupUrl} and
-     * {@code stripeUrl} are for staff only (null for a payer, and {@code stripeUrl} for anything but Stripe).
+     * ("$0.00" when the organization covered it; null for an offline payment, which had no processor) and
+     * {@code feeNote} says whose it was (null when nobody's); {@code paidBy} names the payer when the reader is
+     * someone else. The references are fixed slots, since each has its own copy field on the page: {@code orderRef}
+     * the processor's own (null for an offline payment), {@code captureRef} PayPal's transaction id (null for any
+     * other processor) and {@code ours} our payment id. {@code lookupPath} (site-relative) and {@code stripeUrl} are
+     * for staff only (null for a payer, and {@code stripeUrl} for anything but Stripe); {@code orgId} is the
+     * payment's organization, whose site a link the API hands out is built on.
      */
-    public record Statement(List<Line> lines, String donation, String fee, String feeNote, String total,
-            String refunded, String paidBy, Ref orderRef, Ref captureRef, Ref ours, String stripeUrl,
-            String lookupUrl) {
+    public record Statement(boolean itemized, List<Line> lines, String donation, String fee, String feeNote,
+            String total, String refunded, String paidBy, Ref orderRef, Ref captureRef, Ref ours, String stripeUrl,
+            String lookupPath, String orgId) {
         public Statement {
             lines = List.copyOf(lines);
         }
 
         /** Whether the staff links show. */
         public boolean staff() {
-            return lookupUrl != null;
+            return lookupPath != null;
         }
     }
 
@@ -56,15 +61,48 @@ public class PaymentStatement {
     public record Line(String name, String trip, String amount, boolean you) {
     }
 
-    /** One reference: its label key and the value. */
-    public record Ref(String labelKey, String value) {
-        /**
-         * The reference's kind for the apps, which label it themselves: the key's last segment
-         * ({@code stripePaymentId}, {@code paypalOrderId}, {@code processorReference}, {@code paypalTransactionId},
-         * {@code ourPaymentId}).
-         */
-        public String kind() {
-            return labelKey.substring(labelKey.lastIndexOf('.') + 1);
+    /**
+     * What a reference is: its wire name for the apps, which label it themselves (docs/api-contract.md), and the
+     * page's label key. Named here, never derived from the key, so a renamed label cannot change the API.
+     */
+    public enum RefKind {
+        STRIPE_PAYMENT_ID("stripePaymentId", "pay.lookup.stripePaymentId"),
+        PAYPAL_ORDER_ID("paypalOrderId", "pay.lookup.paypalOrderId"),
+        PROCESSOR_REFERENCE("processorReference", "pay.lookup.processorReference"),
+        PAYPAL_TRANSACTION_ID("paypalTransactionId", "pay.result.paypalTransactionId"),
+        OUR_PAYMENT_ID("ourPaymentId", "pay.lookup.ourPaymentId");
+
+        private final String wire;
+        private final String labelKey;
+
+        RefKind(final String wire, final String labelKey) {
+            this.wire = wire;
+            this.labelKey = labelKey;
+        }
+
+        public String wire() {
+            return wire;
+        }
+
+        public String labelKey() {
+            return labelKey;
+        }
+
+        /** The kind of a payment's order reference, by its processor. */
+        public static RefKind orderRefOf(final ProcessorType type) {
+            return switch (type) {
+                case STRIPE -> STRIPE_PAYMENT_ID;
+                case PAYPAL -> PAYPAL_ORDER_ID;
+                case null, default -> PROCESSOR_REFERENCE;
+            };
+        }
+    }
+
+    /** One reference: its kind and the value. */
+    public record Ref(RefKind kind, String value) {
+        /** The page's label key. */
+        public String labelKey() {
+            return kind.labelKey();
         }
     }
 
@@ -102,23 +140,50 @@ public class PaymentStatement {
 
     private static Statement statementOf(final Payment payment, final Caller caller, final boolean staff) {
         final Person.Id reader = caller.isAuthenticated() ? caller.personId() : null;
+        final boolean readerPaid = reader != null && reader.equals(payment.getPayerId());
+        final String paidBy = readerPaid || payment.getPayerId() == null ? null
+                : PaymentLookup.nameOf(payment.getPayerId());
+        final Ref orderRef = orderRefOf(payment);
+        final Ref captureRef = captureRefOf(payment);
+        final Ref ours = new Ref(RefKind.OUR_PAYMENT_ID, payment.getPaymentId());
+        final String stripeUrl = staff ? PaymentLookup.refsOf(payment).stripeUrl() : null;
+        final String lookupPath = staff ? lookupPathOf(payment) : null;
+        if (!moneyMoved(payment)) {
+            return new Statement(false, List.of(), null, null, null, null, null, paidBy, orderRef, captureRef, ours,
+                    stripeUrl, lookupPath, payment.getOrgId());
+        }
         final List<Line> lines = PaymentRecorder.creditedAllocations(payment).stream()
                 .map(allocation -> lineOf(allocation, payment, reader))
                 .toList();
         final long donation = payment.getDonationCents();
-        final long fee = payment.getTotalChargedCents() - payment.getCreditedCents() - donation;
-        final String feeNote = fee > 0L ? Text.get(KEY + "feeAdded")
-                : Text.get(KEY + "feeCovered", PaymentLookup.orgNameOf(payment));
-        final boolean readerPaid = reader != null && reader.equals(payment.getPayerId());
-        return new Statement(lines, donation > 0L ? MoneyMath.formatCents(donation) : null,
-                MoneyMath.formatCents(Math.max(0L, fee)), feeNote,
+        final boolean offline = payment.getProcessorType() == ProcessorType.OFFLINE;
+        return new Statement(true, lines, donation > 0L ? MoneyMath.formatCents(donation) : null,
+                offline ? null : MoneyMath.formatCents(Math.max(0L, payment.getFeesChargedCents())),
+                offline ? null : feeNoteOf(payment),
                 MoneyMath.formatCents(payment.getTotalChargedCents()),
                 payment.getRefundedCents() > 0L ? MoneyMath.formatCents(payment.getRefundedCents()) : null,
-                readerPaid || payment.getPayerId() == null ? null : PaymentLookup.nameOf(payment.getPayerId()),
-                orderRefOf(payment), captureRefOf(payment),
-                new Ref("pay.lookup.ourPaymentId", payment.getPaymentId()),
-                staff ? PaymentLookup.refsOf(payment).stripeUrl() : null,
-                staff ? lookupUrlOf(payment) : null);
+                paidBy, orderRef, captureRef, ours, stripeUrl, lookupPath, payment.getOrgId());
+    }
+
+    /** Whether the payment's money moved: captured, or recorded (a refund is recorded money taken back after). */
+    static boolean moneyMoved(final Payment payment) {
+        return payment.getStatus() == Payment.Status.CAPTURED || payment.getStatus() == Payment.Status.RECORDED;
+    }
+
+    /**
+     * Whose the fee was, chosen as the confirmation mail chooses it ({@code PaymentMailer.feeNote}): a bank-priced
+     * total the trip covers the fee of, paid some other way, had its fee taken from the credit; a payer-pays fee was
+     * added to the total; an organization-paid one was covered by it; and with no fee at all, nothing is said.
+     */
+    private static String feeNoteOf(final Payment payment) {
+        if (payment.isCoveredBankPaidOtherwise() && payment.getCreditShortCents() > 0L) {
+            return Text.get(KEY + "feeFromCredit");
+        }
+        if (payment.isPayerPaysFee()) {
+            return payment.getFeesChargedCents() > 0L ? Text.get(KEY + "feeAdded") : null;
+        }
+        return payment.getCreditFeeCents() > 0L
+                ? Text.get(KEY + "feeCovered", PaymentLookup.orgNameOf(payment)) : null;
     }
 
     private static Line lineOf(final Payment.Allocation allocation, final Payment payment, final Person.Id reader) {
@@ -136,7 +201,7 @@ public class PaymentStatement {
     private static Ref orderRefOf(final Payment payment) {
         final ProcessorType type = payment.getProcessorType();
         return type == ProcessorType.OFFLINE || blank(payment.getOrderRef()) ? null
-                : new Ref(PaymentLookup.orderRefKeyOf(type), payment.getOrderRef());
+                : new Ref(RefKind.orderRefOf(type), payment.getOrderRef());
     }
 
     /**
@@ -145,11 +210,11 @@ public class PaymentStatement {
      */
     private static Ref captureRefOf(final Payment payment) {
         return payment.getProcessorType() != ProcessorType.PAYPAL || blank(payment.getCaptureId()) ? null
-                : new Ref("pay.result.paypalTransactionId", payment.getCaptureId());
+                : new Ref(RefKind.PAYPAL_TRANSACTION_ID, payment.getCaptureId());
     }
 
-    /** The staff payment lookup, opened on this payment. */
-    private static String lookupUrlOf(final Payment payment) {
+    /** The staff payment lookup, opened on this payment (site-relative). */
+    private static String lookupPathOf(final Payment payment) {
         return "/admin/paymentLookup.jsf?q=" + URLEncoder.encode(payment.getPaymentId(), StandardCharsets.UTF_8);
     }
 

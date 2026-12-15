@@ -887,18 +887,24 @@ completion of `party/checkout` (a free party) and `party/offline` all answer the
     `startedAt` names, and its `detail` is that moment in the organization's zone, so show `startedAt` there.
     Since 2026-12-14 the "Paid" step carries `at` too (when the processor took the money).
   - `statement` (additive, 2026-12-14; the web result's itemized receipt, `action/PaymentStatement`): absent (null)
-    when the caller may not see the payment, else `{lines, donation, fee, feeNote, total, refunded, paidBy,
-    references, stripeUrl, lookupUrl}`. `lines`: `[{name, trip, amount, you}]`, each person's credit as CREDITED
-    (less any fee over the quote), `trip` its trip's title (absent for none), `you` true for the caller's own line;
-    `donation` absent for none; `fee` what the payment carried for fees ("$0.00" when the organization covered
-    them) and `feeNote` whose it was in the request's words ("added to the total", "covered by {org}"); `total` the
-    amount charged; `refunded` absent unless refunded (show it as a minus line after the total). The lines,
-    donation and fee add up to `total`. `paidBy` names the payer when the caller is someone else (a family member,
-    an admin), absent otherwise. `references`: `[{kind, value}]` in order, each copyable, `kind` one of
-    `stripePaymentId` (Stripe's `pi_...`), `paypalOrderId`, `paypalTransactionId` (PayPal's capture id, which its
-    activity and receipts call the Transaction ID), `processorReference`, `ourPaymentId`; the app labels them
-    itself. `stripeUrl` (the payment in Stripe's dashboard) and `lookupUrl` (absolute: the staff "Find a payment"
-    page on this payment) are for staff who may look the payment up, absent for everyone else.
+    when the caller may not see the payment, else `{itemized, lines, donation, fee, feeNote, total, refunded,
+    paidBy, references, stripeUrl, lookupUrl}`. `itemized` is false when no money moved (canceled, failed,
+    declined, still pending): then `lines` is empty and `donation`, `fee`, `feeNote`, `total` and `refunded` are
+    absent, so show no itemized receipt and no "Total charged", only `paidBy` and the references. Otherwise `lines`:
+    `[{name, trip, amount, you}]`, each person's credit as CREDITED (less any fee over the quote), `trip` its trip's
+    title (absent for none), `you` true for the caller's own line; `donation` absent for none; `fee` what the
+    payment carried for fees ("$0.00" when the organization covered them; absent for an offline payment, which no
+    processor charged) and `feeNote` whose it was in the request's words ("added to the total", "covered by {org}",
+    "taken from the credit" for a bank-priced total the trip covers the fee of, paid another way), absent when it
+    was nobody's; `total` the amount charged; `refunded` absent unless refunded (show it as a minus line after the
+    total). The lines, donation and fee add up to `total`. `paidBy` names the payer when the caller is someone else
+    (a family member, an admin), absent otherwise. `references`: `[{kind, value}]` in order (the processor's own,
+    PayPal's transaction id, ours), each copyable, `kind` one of `stripePaymentId` (Stripe's `pi_...`),
+    `paypalOrderId`, `paypalTransactionId` (PayPal's capture id, which its activity and receipts call the
+    Transaction ID), `processorReference`, `ourPaymentId` (fixed names, `PaymentStatement.RefKind`); the app labels
+    them itself. `stripeUrl` (the payment in Stripe's dashboard) and `lookupUrl` (the staff "Find a payment" page on
+    this payment, absolute and on the payment's organization's own site) are for staff who may look the payment up,
+    absent for everyone else.
 - for a registration checkout: `checkout: true` and `registered: [{personId, name, registrationType, price,
   statusCode, status, ticketCode}]` (`statusCode` the enum name, `status` its label, `price` formatted; `ticketCode`
   null until minted). `registered` is filled for `kind` `received` and `refunded` only, from the stored

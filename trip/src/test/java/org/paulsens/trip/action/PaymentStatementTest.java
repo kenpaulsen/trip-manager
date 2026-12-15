@@ -3,6 +3,7 @@ package org.paulsens.trip.action;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.Arrays;
 import java.util.List;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
@@ -43,6 +44,7 @@ public class PaymentStatementTest {
         final Payment payment = stored(row(ProcessorType.STRIPE, "pi_" + TestPeople.unique()));
         final PaymentStatement.Statement statement = as(TestCallers.person(payer.getId())).of(payment.getPaymentId());
         assertNotNull(statement);
+        assertTrue(statement.itemized(), "recorded: the money moved");
         assertEquals(statement.lines().size(), 1);
         final PaymentStatement.Line line = statement.lines().getFirst();
         assertEquals(line.name(), PaymentLookup.nameOf(payer.getId()));
@@ -55,15 +57,16 @@ public class PaymentStatementTest {
         assertEquals(statement.total(), "$1.34");
         assertNull(statement.refunded());
         assertNull(statement.paidBy(), "the reader paid");
-        assertEquals(statement.orderRef().kind(), "stripePaymentId");
+        assertEquals(statement.orderRef().kind().wire(), "stripePaymentId");
         assertEquals(statement.orderRef().labelKey(), "pay.lookup.stripePaymentId");
         assertEquals(statement.orderRef().value(), payment.getOrderRef());
         assertNull(statement.captureRef(), "Stripe is searched by Payment ID");
-        assertEquals(statement.ours().kind(), "ourPaymentId");
+        assertEquals(statement.ours().kind().wire(), "ourPaymentId");
         assertEquals(statement.ours().value(), payment.getPaymentId());
         assertFalse(statement.staff(), "a payer gets no staff links");
         assertNull(statement.stripeUrl());
-        assertNull(statement.lookupUrl());
+        assertNull(statement.lookupPath());
+        assertEquals(statement.orgId(), FakeData.CFPW_ORG_ID);
     }
 
     /**
@@ -79,6 +82,7 @@ public class PaymentStatementTest {
         payment.setFeesPaidBy(FeesPaidBy.ORGANIZATION);
         payment.setTotalChargedCents(77_500L);
         payment.setRefundedCents(25_000L);
+        payment.setCreditFeeCents(2_200L);
         stored(payment);
         final PaymentStatement.Statement statement = as(TestCallers.siteAdmin()).of(payment.getPaymentId());
         assertNotNull(statement);
@@ -87,12 +91,12 @@ public class PaymentStatementTest {
         assertFalse(statement.lines().getFirst().you(), "the reader is not on the payment");
         assertEquals(statement.donation(), "$25.00");
         assertEquals(statement.fee(), "$0.00", "the organization covered it");
-        assertTrue(statement.feeNote().startsWith("covered by "), statement.feeNote());
+        assertEquals(statement.feeNote(), "covered by " + PaymentLookup.orgNameOf(payment));
         assertEquals(statement.refunded(), "$250.00");
         assertEquals(statement.paidBy(), PaymentLookup.nameOf(payer.getId()), "the reader did not pay");
         assertTrue(statement.staff());
         assertEquals(statement.stripeUrl(), "https://dashboard.stripe.com/payments/" + payment.getOrderRef());
-        assertEquals(statement.lookupUrl(), "/admin/paymentLookup.jsf?q=" + payment.getPaymentId());
+        assertEquals(statement.lookupPath(), "/admin/paymentLookup.jsf?q=" + payment.getPaymentId());
     }
 
     @Test
@@ -102,21 +106,28 @@ public class PaymentStatementTest {
         stored(payment);
         final PaymentStatement.Statement statement = as(TestCallers.siteAdmin()).of(payment.getPaymentId());
         assertNotNull(statement);
-        assertEquals(statement.orderRef().kind(), "paypalOrderId");
-        assertEquals(statement.captureRef().kind(), "paypalTransactionId");
+        assertEquals(statement.orderRef().kind(), PaymentStatement.RefKind.PAYPAL_ORDER_ID);
+        assertEquals(statement.captureRef().kind(), PaymentStatement.RefKind.PAYPAL_TRANSACTION_ID);
+        assertEquals(statement.captureRef().labelKey(), "pay.result.paypalTransactionId");
         assertEquals(statement.captureRef().value(), "3C679366HH908993F");
         assertNull(statement.stripeUrl(), "no dashboard link for PayPal");
-        assertNotNull(statement.lookupUrl(), "the lookup still");
+        assertNotNull(statement.lookupPath(), "the lookup still");
     }
 
+    /** An offline payment: our id alone, and no fee line or note, since no processor charged one. */
     @Test
     public void anOfflinePaymentHasOnlyOurId() throws IOException {
-        final Payment payment = stored(row(ProcessorType.OFFLINE, "check 1042"));
+        final Payment payment = row(ProcessorType.OFFLINE, "check 1042");
+        payment.setTotalChargedCents(130L);
+        stored(payment);
         final PaymentStatement.Statement statement = as(TestCallers.person(payer.getId())).of(payment.getPaymentId());
         assertNotNull(statement);
         assertNull(statement.orderRef(), "a check number is the admin's note, not a processor reference");
         assertNull(statement.captureRef());
         assertEquals(statement.ours().value(), payment.getPaymentId());
+        assertNull(statement.fee(), "no processor, no fee line");
+        assertNull(statement.feeNote());
+        assertEquals(statement.total(), "$1.30");
     }
 
     /** A fee higher than quoted: the credit is smaller and the fee larger, and the lines still add up. */
@@ -129,9 +140,54 @@ public class PaymentStatementTest {
         assertNotNull(statement);
         assertEquals(statement.lines().getFirst().amount(), "$1.28", "as credited");
         assertEquals(statement.fee(), "$0.06");
+        assertEquals(statement.feeNote(), "added to the total");
         final long sum = statement.lines().stream().mapToLong(line -> cents(line.amount())).sum()
                 + cents(statement.fee());
         assertEquals(sum, 134L, "the lines add up to the total");
+    }
+
+    /**
+     * A bank-priced total on a trip that covers the bank fee, paid by card: the payer was quoted no fee, so the fee
+     * line is what came out of the credit, and it says so (never "added to the total").
+     */
+    @Test
+    public void aCoveredBankFeePaidByCardCameOutOfTheCredit() throws IOException {
+        final Payment payment = row(ProcessorType.STRIPE, "pi_" + TestPeople.unique());
+        payment.setBankFeeCovered(true);
+        payment.setPricedForMethod("us_bank_account");
+        payment.setTotalChargedCents(130L);
+        payment.setFeeShortfallCents(4L);
+        stored(payment);
+        final PaymentStatement.Statement statement = as(TestCallers.person(payer.getId())).of(payment.getPaymentId());
+        assertNotNull(statement);
+        assertEquals(statement.lines().getFirst().amount(), "$1.26");
+        assertEquals(statement.fee(), "$0.04");
+        assertEquals(statement.feeNote(), "taken from the credit");
+        assertEquals(statement.total(), "$1.30");
+    }
+
+    /** No money moved (canceled, failed, still pending): the references only, nothing itemized or charged. */
+    @Test
+    public void aPaymentThatChargedNothingIsNotItemized() throws IOException {
+        for (final Payment.Status status : List.of(Payment.Status.CREATED, Payment.Status.CANCELLED,
+                Payment.Status.FAILED)) {
+            final Payment payment = row(ProcessorType.STRIPE, "pi_" + TestPeople.unique());
+            payment.setStatus(status);
+            stored(payment);
+            final PaymentStatement.Statement statement =
+                    as(TestCallers.person(payer.getId())).of(payment.getPaymentId());
+            assertNotNull(statement, status.name());
+            assertFalse(statement.itemized(), status.name());
+            assertTrue(statement.lines().isEmpty(), status.name());
+            assertNull(statement.total(), status.name());
+            assertNull(statement.fee(), status.name());
+            assertEquals(statement.ours().value(), payment.getPaymentId(), "the references stay");
+        }
+        final Payment captured = row(ProcessorType.STRIPE, "pi_" + TestPeople.unique());
+        captured.setStatus(Payment.Status.CAPTURED);
+        stored(captured);
+        assertTrue(as(TestCallers.person(payer.getId())).of(captured.getPaymentId()).itemized(),
+                "captured: the money moved, the ledger write is owed");
     }
 
     @Test
@@ -144,10 +200,17 @@ public class PaymentStatementTest {
         assertNull(payerView.of("no-such-payment"));
     }
 
+    /** The wire names are the API's (docs/api-contract.md), fixed whatever the page's label keys are called. */
     @Test
-    public void aReferenceKindIsItsKeysLastSegment() {
-        assertEquals(new PaymentStatement.Ref("pay.result.paypalTransactionId", "x").kind(), "paypalTransactionId");
-        assertEquals(new PaymentStatement.Ref("plain", "x").kind(), "plain");
+    public void theReferenceKindsKeepTheirWireNames() {
+        assertEquals(Arrays.stream(PaymentStatement.RefKind.values()).map(PaymentStatement.RefKind::wire)
+                .toList(), List.of("stripePaymentId", "paypalOrderId", "processorReference", "paypalTransactionId",
+                "ourPaymentId"));
+        assertEquals(PaymentStatement.RefKind.orderRefOf(ProcessorType.STRIPE),
+                PaymentStatement.RefKind.STRIPE_PAYMENT_ID);
+        assertEquals(PaymentStatement.RefKind.orderRefOf(ProcessorType.FAKE),
+                PaymentStatement.RefKind.PROCESSOR_REFERENCE);
+        assertEquals(PaymentStatement.RefKind.orderRefOf(null), PaymentStatement.RefKind.PROCESSOR_REFERENCE);
     }
 
     // ------------------------------------------------------------------ helpers

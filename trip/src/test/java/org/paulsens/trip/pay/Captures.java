@@ -16,6 +16,12 @@ public final class Captures {
         return processor.capture(ArgumentMatchers.eq(orderRef), ArgumentMatchers.anyBoolean());
     }
 
+    /** The capture of {@code orderRef}, asked to wait for its fee exactly when {@code waitForFee}. */
+    public static PaymentProcessor.CaptureResult of(final PaymentProcessor processor, final String orderRef,
+            final boolean waitForFee) {
+        return processor.capture(ArgumentMatchers.eq(orderRef), ArgumentMatchers.eq(waitForFee));
+    }
+
     /** The capture of any order. */
     public static PaymentProcessor.CaptureResult any(final PaymentProcessor processor) {
         return processor.capture(ArgumentMatchers.any(), ArgumentMatchers.anyBoolean());

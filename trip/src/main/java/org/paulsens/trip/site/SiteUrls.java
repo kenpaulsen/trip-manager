@@ -113,8 +113,17 @@ public final class SiteUrls {
      */
     public static String pageUrlForTrip(final Trip trip, final String path, final boolean local,
             final UnaryOperator<String> onRequestHost, final ConfigCommands config) {
+        return pageUrlForOrgId(trip == null ? null : trip.getOrgId(), path, local, onRequestHost, config);
+    }
+
+    /**
+     * {@link #pageUrlForTrip} for a page about an organization's thing with no trip of its own (a payment's staff
+     * lookup, which a store order's payment also has): on that organization's site, or on the request's host locally.
+     */
+    public static String pageUrlForOrgId(final String orgId, final String path, final boolean local,
+            final UnaryOperator<String> onRequestHost, final ConfigCommands config) {
         return local ? onRequestHost.apply(path)
-                : baseUrlForTrip(trip, KnownSettings.REG_MAIL_BASE_URL, config) + path;
+                : baseUrlForOrgId(orgId, KnownSettings.REG_MAIL_BASE_URL, config) + path;
     }
 
     /**

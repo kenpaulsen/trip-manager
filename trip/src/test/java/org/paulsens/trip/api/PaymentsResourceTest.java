@@ -616,6 +616,14 @@ public class PaymentsResourceTest extends ResourceTestSupport {
         Assert.assertEquals(canceled.get("kind"), "canceled");
         Assert.assertEquals(canceled.get("chipSeverity"), "");
         Assert.assertNull(canceled.get("cancelRefused"));
+        @SuppressWarnings("unchecked")
+        final Map<String, Object> canceledStatement = (Map<String, Object>) canceled.get("statement");
+        Assert.assertNotNull(canceledStatement, "the describing cancel carries its statement: " + canceled);
+        Assert.assertEquals(canceledStatement.get("itemized"), false, "nothing was charged");
+        Assert.assertEquals(canceledStatement.get("lines"), List.of());
+        Assert.assertNull(canceledStatement.get("total"));
+        Assert.assertEquals(canceledStatement.get("references"), List.of(Map.of("kind", "processorReference",
+                "value", orderRefOf(walkAway)), Map.of("kind", "ourPaymentId", "value", walkAway)));
         Assert.assertEquals(entity(resource.cancel(walkAway, CSRF_OK, DESCRIBE)).get("cancelled"), true,
                 "a replayed describing cancel reads canceled");
         assertError(resource.cancel("no-such-payment", CSRF_OK, DESCRIBE), 404, ApiErrors.NOT_FOUND);
@@ -665,6 +673,45 @@ public class PaymentsResourceTest extends ResourceTestSupport {
     }
 
     /**
+     * Staff completing someone else's payment: the payer named, every reference in order, and the lookup link as an
+     * absolute address (in local mode on the request's host; deployed, on the payment's organization's own site,
+     * never the API's host, where an organization's admin page does not reach its payments).
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    public void staffReadTheStatementWithTheLookupLink() throws IOException {
+        final Person payer = savedPerson();
+        signedInAs(payer.getId());
+        final String paymentId = startedInline("42");
+        final Person admin = savedPerson();
+        signedInAsSiteAdmin(admin.getId());
+        Mockito.when(request.getScheme()).thenReturn("https");
+        Mockito.when(request.getServerName()).thenReturn("api.example.org");
+        Mockito.when(request.getServerPort()).thenReturn(443);
+        final Map<String, Object> outcome = entity(resource(new PaymentsResource()).complete(paymentId, CSRF_OK,
+                new PaymentsResource.CompleteRequest(null)));
+        final Map<String, Object> statement = (Map<String, Object>) outcome.get("statement");
+        Assert.assertNotNull(statement, outcome.toString());
+        Assert.assertEquals(statement.get("itemized"), true);
+        Assert.assertNotNull(statement.get("paidBy"), "the reader did not pay");
+        Assert.assertEquals(statement.get("references"), List.of(Map.of("kind", "processorReference",
+                "value", orderRefOf(paymentId)), Map.of("kind", "ourPaymentId", "value", paymentId)));
+        Assert.assertNull(statement.get("stripeUrl"), "no dashboard for the fake processor");
+        Assert.assertEquals(statement.get("lookupUrl"),
+                "https://api.example.org/admin/paymentLookup.jsf?q=" + paymentId, "absolute, on the request's host");
+
+        // Deployed: on the payment's organization's own site.
+        final org.paulsens.trip.model.Organization site = new org.paulsens.trip.model.Organization();
+        site.setName("Lookup site " + RandomData.genAlpha(6));
+        final String slug = "lookup" + RandomData.genAlpha(8).toLowerCase(java.util.Locale.ROOT);
+        site.setSlug(slug);
+        Assert.assertTrue(DAO.getInstance().saveOrganization(site));
+        Assert.assertEquals(org.paulsens.trip.site.SiteUrls.pageUrlForOrgId(site.getId().getValue(),
+                "/admin/paymentLookup.jsf?q=x", false, path -> "https://api.example.org" + path,
+                new ConfigCommands()), "https://" + slug + ".unitetrip.com/admin/paymentLookup.jsf?q=x");
+    }
+
+    /**
      * The result's itemized statement (additive, 2026-12-14; docs/api-contract.md): the payer's own credit, the fee,
      * the total, the references in order (the fake's order id, then ours), and no staff links for a payer.
      */
@@ -672,6 +719,7 @@ public class PaymentsResourceTest extends ResourceTestSupport {
     private static void assertStatement(final Map<String, Object> outcome, final String paymentId) {
         final Map<String, Object> statement = (Map<String, Object>) outcome.get("statement");
         Assert.assertNotNull(statement, "a described outcome carries its statement: " + outcome);
+        Assert.assertEquals(statement.get("itemized"), true);
         final List<Map<String, Object>> lines = (List<Map<String, Object>>) statement.get("lines");
         Assert.assertEquals(lines.size(), 1);
         Assert.assertEquals(lines.get(0).get("amount"), "$40.00");
@@ -680,7 +728,8 @@ public class PaymentsResourceTest extends ResourceTestSupport {
         Assert.assertNotNull(statement.get("fee"));
         Assert.assertNotNull(statement.get("feeNote"));
         final List<Map<String, Object>> refs = (List<Map<String, Object>>) statement.get("references");
-        Assert.assertEquals(refs.get(refs.size() - 1), Map.of("kind", "ourPaymentId", "value", paymentId));
+        Assert.assertEquals(refs, List.of(Map.of("kind", "processorReference", "value", orderRefOf(paymentId)),
+                Map.of("kind", "ourPaymentId", "value", paymentId)), "in order: the processor's, then ours");
         Assert.assertNull(statement.get("stripeUrl"), "a payer gets no staff links");
         Assert.assertNull(statement.get("lookupUrl"));
     }

@@ -183,7 +183,7 @@ public class PaymentLookup {
             String processor, String processorLabel, String stripeUrl) {
         /** The label key of {@code orderRef}: Stripe's Payment ID, PayPal's order id, or the processor's reference. */
         public String orderRefKey() {
-            return orderRefKeyOf(processorType);
+            return PaymentStatement.RefKind.orderRefOf(processorType).labelKey();
         }
     }
 
@@ -227,15 +227,6 @@ public class PaymentLookup {
         this.callerSource = callerSource;
         this.payments = payments;
         this.audit = audit;
-    }
-
-    /** The label key of a payment's order reference, by its processor (shared with the payment result). */
-    static String orderRefKeyOf(final ProcessorType type) {
-        return switch (type) {
-            case STRIPE -> "pay.lookup.stripePaymentId";
-            case PAYPAL -> "pay.lookup.paypalOrderId";
-            case null, default -> "pay.lookup.processorReference";
-        };
     }
 
     // ------------------------------------------------------------------ the page's three questions

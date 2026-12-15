@@ -309,6 +309,15 @@ public final class Payment implements Serializable {
         return getCreditTotalCents() - getCreditedCents();
     }
 
+    /**
+     * What the charge carried beyond what it credited and the donation: the fees as they fell, the quote's plus any
+     * fee over it ({@link #getCreditShortCents}). The payment result's fee line, so its lines add up to the total.
+     */
+    @JsonIgnore
+    public long getFeesChargedCents() {
+        return totalChargedCents - getCreditedCents() - donationCents;
+    }
+
     @JsonIgnore
     public boolean isPayerPaysFee() {
         return isPayerPaysFeeFor(pricedForMethod);

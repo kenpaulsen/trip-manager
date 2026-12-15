@@ -853,16 +853,19 @@ under "Payment processing", with no way off the page. Every outcome now has word
   page or app that does not know it. The timeline's "Paid" step carries when the processor took the money
   (`capturedAt`, as `at` and in words; 2026-12-14).
 - **The receipt is an itemized statement** (the owner's "Statement" design, 2026-12-14): `action/PaymentStatement`
-  (`#{payStatement}`), resolved per request from the payment and never held in the `Completion`, which the apps read
-  and a session may hold. Each person's credit AS CREDITED (`PaymentRecorder.creditedAllocations`) with its trip, the
-  donation, the fee (what is left of the total after the credits and the donation, so the lines always add up and a
-  fee over the quote shows as a larger fee and a smaller credit; "$0.00, covered by {org}" when the organization
-  paid it), the total, any refund, and "Paid by" when the reader is not the payer. Under both panels, the reference
-  numbers with Copy: the processor's own (Stripe's Payment ID, PayPal's order id), PayPal's transaction id (its
-  capture id, what PayPal's activity and receipts show; a Stripe capture id is not shown, Stripe being searched by
-  Payment ID) and ours; for staff who may look the payment up (`PaymentLookup.mayView`), Stripe's dashboard and
-  "Look up this payment". Who sees it at all: the payer and whoever may act on the payment (`mayComplete`), and
-  those staff; anyone else gets the receipt as before. REST sends the same as `statement` in the result body.
+  (`#{payStatement}`), resolved per request from the payment and never held in the `Completion`, which the apps read and
+  a session may hold. Each person's credit AS CREDITED (`PaymentRecorder.creditedAllocations`) with its trip, the
+  donation, the fee (what is left of the total after the credits and the donation, so the lines always add up and a fee
+  over the quote shows as a larger fee and a smaller credit), whose the fee was (chosen as the confirmation mail's
+  `PaymentMailer.feeNote` chooses: "added to the total", "$0.00, covered by {org}", "taken from the credit" for a
+  covered bank fee paid another way, nothing for an offline payment, which shows no fee line), the total, any refund,
+  and "Paid by" when the reader is not the payer. Only where money moved (captured or recorded): a canceled, failed or
+  pending payment charged nothing, so it shows the references alone. Under both panels, the reference numbers with Copy:
+  the processor's own (Stripe's Payment ID, PayPal's order id), PayPal's transaction id (its capture id, what PayPal's
+  activity and receipts show; a Stripe capture id is not shown, Stripe being searched by Payment ID) and ours; for staff
+  who may look the payment up (`PaymentLookup.mayView`), Stripe's dashboard and "Look up this payment". Who sees it at
+  all: the payer and whoever may act on the payment (`mayComplete`), and those staff; anyone else gets the receipt as
+  before. REST sends the same as `statement` in the result body.
 - **`StripeProcessor.verified`** branches on `next_action.type`, never on `requires_action` alone (Stripe's
   lifecycle guide): `verify_with_microdeposits` is `NextStep.verifyBank(hosted_verification_url, arrival_date,
   microdeposit_type)`; any other action and `requires_confirmation` are unfinished; `requires_payment_method` with a

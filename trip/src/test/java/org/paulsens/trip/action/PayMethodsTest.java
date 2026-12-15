@@ -216,14 +216,13 @@ public class PayMethodsTest {
         view.put("payMethodPick", "card");
         assertEquals(methodsFor(payments).park(view, started), "choose");
         assertEquals(view.keySet(), Set.of("payPaymentId", "payOffered", "payMethodPick", "payClientSecret",
-                "payPublishableKey", "payScriptUrl", "payTotal", "payMerchant", "payEmail", "payPayerPays",
-                "payAllowedMethods", "payOwnPriced", "payMethodFee"));
+                "payPublishableKey", "payScriptUrl", "payTotal", "payMerchant", "payEmail",
+                "payAllowedMethods", "payMethodFee"), "only what a page reads");
         assertEquals(view.get("payPaymentId"), started.getPaymentId());
         assertEquals(view.get("payOffered"), started.getOfferedTypes());
         assertEquals(view.get("payMethodPick"), "", "a fresh start has no pick");
         assertEquals(view.get("payTotal"), "$21.24");
         assertEquals(view.get("payMethodFee"), "$1.24");
-        assertEquals(view.get("payPayerPays"), Boolean.TRUE);
 
         final List<PayMethods.Choice> rows = methodsFor(payments).choices(view);
         assertEquals(rows.stream().map(PayMethods.Choice::type).toList(), List.of("us_bank_account", "card",
@@ -295,9 +294,7 @@ public class PayMethodsTest {
         assertEquals(stored.getCreditFeeCents(), 17L);
         assertEquals(view.get("payTotal"), "$20.17");
         assertEquals(view.get("payMethodFee"), "$0.17");
-        assertEquals(view.get("payPayerPays"), Boolean.TRUE);
         assertEquals(view.get("payAllowedMethods"), "us_bank_account,link");
-        assertEquals(view.get("payOwnPriced"), "us_bank_account");
         assertEquals(view.get("payMethodPick"), "us_bank_account");
         assertEquals(view.get("payClientSecret"), stored.getOrderRef() + "_secret_us_bank_account,link",
                 "the fake's form learns what it offers from its secret");
@@ -313,7 +310,6 @@ public class PayMethodsTest {
         assertEquals(stored.getStartedForMethod(), "card", "a wallet is stored as the card");
         assertEquals(stored.getAllowedMethodTypes(), PricedMethod.CARD.pickedNames());
         assertEquals(view.get("payMethodPick"), "apple_pay", "the page opens step 2 on the wallet");
-        assertEquals(view.get("payOwnPriced"), "");
         assertEquals(PayMethods.methodOf("google_pay"), PricedMethod.CARD);
 
         assertTrue(methods.pick(view, "link"));
@@ -470,7 +466,6 @@ public class PayMethodsTest {
         assertEquals(bank.getPricedForMethod(), "us_bank_account");
         assertFalse(bank.isPayerPaysFee(), "the bank debit's fee is the organization's");
         assertEquals(bank.getCreditFeeCents(), 17L, "the fee is stored, never charged");
-        assertEquals(view.get("payPayerPays"), Boolean.FALSE);
         assertEquals(view.get("payMethodFee"), "");
         assertEquals(view.get("payTotal"), "$20.00");
 
@@ -479,7 +474,6 @@ public class PayMethodsTest {
         assertEquals(card.getTotalChargedCents(), 2124L);
         assertTrue(card.isPayerPaysFee(), "a card's fee is still the payer's");
         assertEquals(view.get("payMethodFee"), "$1.24");
-        assertEquals(view.get("payPayerPays"), Boolean.TRUE);
 
         // The waiver is a payer-pays setting: a trip whose organization covers every fee stores none.
         final PaymentCommands.Start orgPays = start(payments, payer, inlineTrip(FeesPaidBy.ORGANIZATION,

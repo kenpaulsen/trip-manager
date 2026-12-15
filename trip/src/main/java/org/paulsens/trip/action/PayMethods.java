@@ -217,11 +217,8 @@ public class PayMethods {
         }
         final List<String> allowed = picked.getAllowedMethodTypes();
         view.put("payTotal", MoneyMath.formatCents(picked.getTotalChargedCents()));
-        view.put("payPayerPays", picked.isPayerPaysFee());
         view.put("payMethodFee", picked.isPayerPaysFee() ? MoneyMath.formatCents(picked.getCreditFeeCents()) : "");
         view.put("payAllowedMethods", String.join(",", allowed));
-        view.put("payOwnPriced", String.join(",", PricedMethod.ownPricedTypes().stream()
-                .filter(allowed::contains).toList()));
         view.put("payMethodPick", type);
         if (picked.getProcessorType() == ProcessorType.FAKE) {
             // The local fake's form learns what it offers from its secret (Stripe's from the intent itself).
@@ -323,9 +320,7 @@ public class PayMethods {
         view.put("payTotal", started.getTotalFormatted());
         view.put("payMerchant", started.getMerchantName());
         view.put("payEmail", started.getPayerEmail());
-        view.put("payPayerPays", started.isPayerPays());
         view.put("payAllowedMethods", started.getAllowedTypes());
-        view.put("payOwnPriced", started.getOwnPricedTypes());
         view.put("payMethodFee", started.getFeeFormatted());
         final String offered = started.getOfferedTypes();
         return offered == null || offered.isBlank() ? "inline" : "choose";
