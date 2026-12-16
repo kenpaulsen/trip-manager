@@ -5,8 +5,8 @@ import java.util.Set;
 import org.paulsens.trip.model.Language;
 
 /**
- * The Spanish and Croatian versions of the built-in EMAIL templates: the seven transactional MAIL starters and the
- * four reminder starting texts ({@code docs/content-templates.md}, "Language versions of an email").
+ * The Spanish and Croatian versions of the built-in EMAIL templates: the transactional MAIL starters and the four
+ * reminder starting texts ({@code docs/content-templates.md}, "Language versions of an email").
  *
  * <p>Each one is installed as its own MAIL row under the English starter's id plus {@code @} and the language tag
  * ({@code registration-received@es}, the {@link PageVersions} convention), so an administrator edits it on the
@@ -30,10 +30,10 @@ public final class StarterTranslations {
     /**
      * Starters whose versions wait for the owner's review: written and token-checked here, but installed by nothing
      * (the Templates page's "Install starter templates", the generated install script, local mode's seed), so no
-     * reader gets words nobody has reviewed. Take a starter out once its versions are reviewed (2026-12-16:
-     * {@code bank-verify}, written overnight).
+     * reader gets words nobody has reviewed. Take a starter out once its versions are reviewed. Empty since
+     * 2026-12-16, when the owner approved {@code bank-verify}'s, the one starter ever held here.
      */
-    public static final Set<String> AWAITING_REVIEW = Set.of(StarterTemplates.BANK_VERIFY_ID);
+    public static final Set<String> AWAITING_REVIEW = Set.of();
 
     /** The versions that are installed: every one of {@link #VERSIONS} but those {@link #AWAITING_REVIEW}. */
     public static List<Version> installed() {
