@@ -162,9 +162,8 @@ public class ChatDigestSender {
     }
 
     /**
-     * A digest is a positive opt-in — unlike mentions, which default on. Nobody is mailed a daily rollup they did
-     * not ask for, so there is no implicit-member case here: no row means the default, and the default is not
-     * {@code DIGEST_DAILY}.
+     * The digest defaults on (2026-12-16; before, it was an opt-in). Only member ROWS are read, so an implicit
+     * member (whole-family access, no row) gets none until a row is written for them.
      *
      * <p>An unusable address counts as opted out. Without this the run would attempt a send per person per day
      * for someone whose email field holds a bare name, and the retry protocol would keep re-attempting it.

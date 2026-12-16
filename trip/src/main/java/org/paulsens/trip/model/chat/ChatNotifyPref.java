@@ -17,9 +17,11 @@ import lombok.Value;
  * single mode forced a false exclusive choice between them. There is deliberately <b>no "every message" option</b>:
  * for a 200-person trip that is the setting that makes someone abandon email entirely.
  *
- * <p>Defaults: mentions <b>on</b>, digest <b>off</b>. Being named is the one case worth interrupting someone for;
- * a daily rollup nobody asked for is not. Because a null normalises to the default, this holds for rows written
- * before the fields existed <em>and</em> for implicit members who have no row at all.
+ * <p>Defaults: mention email <b>on</b>, daily summary <b>on</b>, push for <b>every message</b> (the owner,
+ * 2026-12-16, reversing "digest off, push for mentions": a traveler who never opens the chat should still hear what
+ * the group is saying). Because a null normalises to the default, this holds for rows written before the fields
+ * existed <em>and</em> for implicit members who have no row at all; a value a row stores is kept, since a stored
+ * row cannot say whether its person chose it.
  */
 @Value
 public class ChatNotifyPref implements Serializable {
@@ -43,9 +45,12 @@ public class ChatNotifyPref implements Serializable {
         OFF,
         /** Mentions, replies and photo comments -- the same events email considers worth an interruption. */
         MENTIONS,
-        /** Every message in the channel. A per-channel opt-in, never a default. */
+        /** Every message in the channel: the default since 2026-12-16. */
         ALL
     }
+
+    /** What a phone or browser is told about when the person never chose. */
+    public static final PushMode DEFAULT_PUSH = PushMode.ALL;
 
     boolean inApp;
     /** Email me when someone names me in a message. */
@@ -61,7 +66,7 @@ public class ChatNotifyPref implements Serializable {
     DeliveryMode push;
     /**
      * What this person's phone/browser is told about, once push exists: nothing, mentions and replies, or
-     * every message. Absent (every row written before push) means {@link PushMode#MENTIONS}.
+     * every message. Absent (every row written before push) means {@link #DEFAULT_PUSH}.
      */
     PushMode pushMode;
     LocalTime quietHoursStart;
@@ -85,7 +90,7 @@ public class ChatNotifyPref implements Serializable {
         this.mentionEmail = mentionEmail != null ? mentionEmail : mentionsFrom(legacyEmail);
         this.dailyDigest = dailyDigest != null ? dailyDigest : digestFrom(legacyEmail);
         this.push = push == null ? DeliveryMode.OFF : push;
-        this.pushMode = pushMode == null ? PushMode.MENTIONS : pushMode;
+        this.pushMode = pushMode == null ? DEFAULT_PUSH : pushMode;
         this.quietHoursStart = quietHoursStart;
         this.quietHoursEnd = quietHoursEnd;
         this.timeZone = timeZone;
@@ -99,13 +104,16 @@ public class ChatNotifyPref implements Serializable {
         return legacy == DeliveryMode.MENTIONS || legacy == DeliveryMode.ALL;
     }
 
-    /** Both old digest modes become the one daily digest; there is no hourly option any more. */
+    /**
+     * Absent means the default (on). Both old digest modes become the one daily digest; any other old mode was a
+     * choice between a summary and the mentions, so it keeps the summary off.
+     */
     private static boolean digestFrom(final DeliveryMode legacy) {
-        return legacy == DeliveryMode.DIGEST_DAILY || legacy == DeliveryMode.DIGEST_HOURLY;
+        return legacy == null || legacy == DeliveryMode.DIGEST_DAILY || legacy == DeliveryMode.DIGEST_HOURLY;
     }
 
     public static ChatNotifyPref defaults() {
-        return new ChatNotifyPref(true, true, false, null, DeliveryMode.OFF, null, null, null, null);
+        return new ChatNotifyPref(true, true, true, null, DeliveryMode.OFF, null, null, null, null);
     }
 
     /** The same preferences with the two email choices replaced. */
@@ -126,7 +134,7 @@ public class ChatNotifyPref implements Serializable {
      * never runs the constructor.
      */
     public PushMode getPushMode() {
-        return pushMode == null ? PushMode.MENTIONS : pushMode;
+        return pushMode == null ? DEFAULT_PUSH : pushMode;
     }
 
     /** Whether any email at all is wanted, for callers that only need to know if this person is reachable. */

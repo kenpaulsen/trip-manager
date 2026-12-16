@@ -19,37 +19,40 @@ public class ChatNotifyPrefTest {
     private static final ObjectMapper MAPPER = new ObjectMapper().registerModule(new JavaTimeModule());
 
     @Test
-    public void mentionsDefaultOnAndDigestDefaultsOff() {
+    public void mentionsAndTheDigestDefaultOn() {
         final ChatNotifyPref defaults = ChatNotifyPref.defaults();
         Assert.assertTrue(defaults.isMentionEmail(), "being named is worth an interruption");
-        Assert.assertFalse(defaults.isDailyDigest(), "a daily rollup is a positive opt-in");
+        Assert.assertTrue(defaults.isDailyDigest(), "the owner's default since 2026-12-16");
         Assert.assertTrue(defaults.isInApp());
         Assert.assertEquals(defaults.getPush(), DeliveryMode.OFF, "push stays off until APNs exists");
     }
 
     /**
-     * The push choice: MENTIONS unless stored otherwise -- and the OLD reserved {@code push} field is never
+     * The push choice: ALL (every message) unless stored otherwise -- and the OLD reserved {@code push} field is never
      * read. {@code defaults()}/{@code withEmail} wrote {@code "push":"OFF"} into every existing row while push
      * was inert; interpreting it would switch every existing member off silently.
      */
     @Test
-    public void pushModeDefaultsToMentionsAndIgnoresTheLegacyPushField() throws Exception {
-        Assert.assertEquals(ChatNotifyPref.defaults().getPushMode(), ChatNotifyPref.PushMode.MENTIONS);
+    public void pushModeDefaultsToEveryMessageAndIgnoresTheLegacyPushField() throws Exception {
+        Assert.assertEquals(ChatNotifyPref.defaults().getPushMode(), ChatNotifyPref.PushMode.ALL);
         final ChatNotifyPref legacyOff = MAPPER.readValue(
                 "{\"inApp\":true,\"mentionEmail\":true,\"dailyDigest\":false,\"push\":\"OFF\"}",
                 ChatNotifyPref.class);
-        Assert.assertEquals(legacyOff.getPushMode(), ChatNotifyPref.PushMode.MENTIONS,
+        Assert.assertEquals(legacyOff.getPushMode(), ChatNotifyPref.PushMode.ALL,
                 "a stored push:OFF is the inert legacy slot, not a choice");
         Assert.assertEquals(legacyOff.getPush(), DeliveryMode.OFF, "the legacy field still reads");
 
-        final ChatNotifyPref all = legacyOff.withPushMode(ChatNotifyPref.PushMode.ALL);
+        final ChatNotifyPref mentions = legacyOff.withPushMode(ChatNotifyPref.PushMode.MENTIONS);
+        Assert.assertEquals(mentions.getPushMode(), ChatNotifyPref.PushMode.MENTIONS, "a stored choice is kept");
+        final ChatNotifyPref all = mentions.withPushMode(ChatNotifyPref.PushMode.ALL);
         Assert.assertEquals(all.getPushMode(), ChatNotifyPref.PushMode.ALL);
         Assert.assertTrue(all.isMentionEmail(), "the email choices ride along");
         final String json = MAPPER.writeValueAsString(all);
         Assert.assertTrue(json.contains("\"pushMode\":\"ALL\""), json);
         Assert.assertEquals(MAPPER.readValue(json, ChatNotifyPref.class).getPushMode(), ChatNotifyPref.PushMode.ALL);
         Assert.assertEquals(all.withEmail(false, true).getPushMode(), ChatNotifyPref.PushMode.ALL);
-        Assert.assertEquals(all.withPushMode(null).getPushMode(), ChatNotifyPref.PushMode.MENTIONS);
+        Assert.assertEquals(mentions.withPushMode(null).getPushMode(), ChatNotifyPref.PushMode.ALL,
+                "null is back to the default");
         Assert.assertEquals(MAPPER.readValue("{\"pushMode\":\"OFF\"}", ChatNotifyPref.class).getPushMode(),
                 ChatNotifyPref.PushMode.OFF);
     }
@@ -58,7 +61,12 @@ public class ChatNotifyPrefTest {
     public void anEmptyRowTakesTheDefaults() {
         final ChatNotifyPref pref = new ChatNotifyPref(null, null, null, null, null, null, null, null, null);
         Assert.assertTrue(pref.isMentionEmail());
-        Assert.assertFalse(pref.isDailyDigest());
+        Assert.assertTrue(pref.isDailyDigest());
+        Assert.assertEquals(pref.getPushMode(), ChatNotifyPref.PushMode.ALL);
+        final ChatNotifyPref chose = new ChatNotifyPref(null, true, false, null, null,
+                ChatNotifyPref.PushMode.MENTIONS, null, null, null);
+        Assert.assertFalse(chose.isDailyDigest(), "a stored false is kept");
+        Assert.assertEquals(chose.getPushMode(), ChatNotifyPref.PushMode.MENTIONS, "a stored mode is kept");
     }
 
     @Test

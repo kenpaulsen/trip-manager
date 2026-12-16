@@ -242,8 +242,8 @@ public class ChatMembershipAndPrefsTest {
     }
 
     @Test
-    public void pushModeDefaultsToMentionsAndIsStoredOnItsOwnRow() {
-        Assert.assertEquals(chat.pushModeForTrip(tripId, member), "MENTIONS", "no row means the default");
+    public void pushModeDefaultsToEveryMessageAndIsStoredOnItsOwnRow() {
+        Assert.assertEquals(chat.pushModeForTrip(tripId, member), "ALL", "no row means the default");
         Assert.assertTrue(chat.setPushMode(tripId, member, ChatNotifyPref.PushMode.OFF));
         Assert.assertEquals(chat.pushModeForTrip(tripId, member), "OFF");
         Assert.assertTrue(chat.mentionEmailForTrip(tripId, member), "the email choice is untouched");
@@ -287,8 +287,8 @@ public class ChatMembershipAndPrefsTest {
     public void prefsForSomeoneWithNoRowReadAsTheDefaults() {
         chat.ensureChannel(tripId, actor);
 
-        // No row written yet: the defaults answer rather than throwing or reporting "on".
-        Assert.assertFalse(chat.dailyDigestForTrip(tripId, person("Fresh")));
+        // No row written yet: the defaults answer (the digest is on by default since 2026-12-16).
+        Assert.assertTrue(chat.dailyDigestForTrip(tripId, person("Fresh")));
     }
 
     // --- read cursor ---

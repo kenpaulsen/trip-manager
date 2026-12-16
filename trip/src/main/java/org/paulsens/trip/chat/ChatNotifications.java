@@ -102,8 +102,9 @@ public final class ChatNotifications {
     }
 
     /**
-     * The "a message was posted" event, for the routes that want every message: recipients are the explicit
-     * rows whose push choice is ALL ({@code listChatMembers} -- only an explicit row can hold ALL), minus the
+     * The "a message was posted" event, for the routes that want every message: recipients are the member
+     * rows whose push choice is ALL, stored or by default ({@code listChatMembers}: an implicit member, with no
+     * row, is not on it), minus the
      * author and minus everyone already on this message's mention or reply notification. Dispatched for every
      * trip-channel message, recipients or not: the push route also runs its silent-refresh walk off it, so
      * a phone nobody named still learns there is something unread. Mail ignores the reason entirely.

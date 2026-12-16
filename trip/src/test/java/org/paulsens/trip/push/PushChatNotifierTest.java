@@ -108,14 +108,21 @@ public class PushChatNotifierTest {
     }
 
     @Test
-    public void everyMessageAlertsOnlyTheAllRowsThenWakesTheRestOfTheTrip() {
+    public void everyMessageAlertsOnlyTheAllRowsThenWakesTheRestOfTheTrip() throws Exception {
+        final Person.Id mentionsOnly = person("Mentions");
+        final ChatMembership row = ChatMembership.joining(ChatChannel.Id.forTrip(tripId), mentionsOnly, Instant.now());
+        Assert.assertTrue(DAO.getInstance().saveChatMembership(
+                row.withNotify(row.getNotify().withPushMode(ChatNotifyPref.PushMode.MENTIONS))));
         final Person.Id implicit = Person.Id.from("implicit-" + System.nanoTime());
-        notifier.notify(notification(ChatNotification.Reason.ALL_MESSAGES, List.of(fan, implicit), null,
-                "https://f/x-small.jpg"));
+        notifier.notify(notification(ChatNotification.Reason.ALL_MESSAGES, List.of(fan, mentionsOnly, implicit),
+                null, "https://f/x-small.jpg"));
 
         final ArgumentCaptor<PushPayload> payload = ArgumentCaptor.forClass(PushPayload.class);
         Mockito.verify(sender).sendAlert(ArgumentMatchers.eq(fan), payload.capture(), ArgumentMatchers.any());
-        Mockito.verify(sender, Mockito.never()).sendAlert(ArgumentMatchers.eq(implicit), ArgumentMatchers.any(),
+        Mockito.verify(sender, Mockito.never()).sendAlert(ArgumentMatchers.eq(mentionsOnly), ArgumentMatchers.any(),
+                ArgumentMatchers.any());
+        // No row is the default, every message (2026-12-16).
+        Mockito.verify(sender).sendAlert(ArgumentMatchers.eq(implicit), ArgumentMatchers.any(),
                 ArgumentMatchers.any());
         Assert.assertEquals(payload.getValue().getKind(), PushPayload.KIND_CHAT_MESSAGE);
         Assert.assertEquals(payload.getValue().getSubtitle(), "Ada Author");

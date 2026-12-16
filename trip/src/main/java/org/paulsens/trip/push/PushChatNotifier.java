@@ -132,7 +132,8 @@ public final class PushChatNotifier implements ChatNotifier {
 
     /**
      * The per-channel choice, read from the trip channel (photo threads have no preferences of their own).
-     * An implicit member has no row and therefore holds the default, MENTIONS -- not "off".
+     * An implicit member has no row and therefore holds the default ({@code ChatNotifyPref.DEFAULT_PUSH}), not
+     * "off"; it is never on an every-message notification, whose recipients are read from rows.
      */
     private boolean wantsPush(final ChatNotification notification, final Person.Id recipient) {
         final ChatNotifyPref.PushMode mode = modeFor(prefHome(notification), recipient);
@@ -146,7 +147,7 @@ public final class PushChatNotifier implements ChatNotifier {
     private static ChatNotifyPref.PushMode modeFor(final ChatChannel.Id home, final Person.Id recipient) {
         final Optional<ChatMembership> row = DAO.getInstance().getChatMembership(home, recipient, Cached.NO);
         return row.map(ChatMembership::getNotify).map(ChatNotifyPref::getPushMode)
-                .orElse(ChatNotifyPref.PushMode.MENTIONS);
+                .orElse(ChatNotifyPref.DEFAULT_PUSH);
     }
 
     private static ChatChannel.Id prefHome(final ChatNotification notification) {
