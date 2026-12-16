@@ -7,14 +7,15 @@ import org.paulsens.trip.action.ChatPhotos;
 import org.paulsens.trip.action.MediaEvents;
 import org.paulsens.trip.action.PhotoChatCommands;
 import org.paulsens.trip.mail.MailRoutes;
-import org.paulsens.trip.reminder.ReminderDailyRun;
+import org.paulsens.trip.reminder.ReminderSweep;
+import org.paulsens.trip.reminder.TriggeredSend;
 import org.paulsens.trip.schedule.JobHandlers;
 import org.paulsens.trip.schedule.JobTicker;
 
 /**
  * Starts and stops the job ticker with the webapp ({@code schedule/JobTicker}, {@code docs/scheduler.md}), and
  * names the handlers it may run: the chat digest's and the trip reminders' daily run
- * ({@code reminder/ReminderDailyRun}, {@code docs/reminders.md}). They are registered here, and not from a
+ * ({@code reminder/ReminderSweep}, {@code docs/reminders.md}). They are registered here, and not from a
  * listener of their own, because the listener order lives in the deployed {@code web.xml} and this listener is
  * already placed after the bootstrap. It also hosts the startup reconcile of the inbound mail forwarding routes
  * ({@code mail/MailRoutes}), for the same reason: a route change made while no server was running (a deploy, a
@@ -36,7 +37,8 @@ public class ChatLifecycleListener implements ServletContextListener {
     public void contextInitialized(final ServletContextEvent event) {
         try {
             // Both handlers need the DAO, which is why this listener sits after the bootstrap in web.xml.
-            JobTicker.start(new JobHandlers().register(ChatDigestRun.create()).register(ReminderDailyRun.create()));
+            JobTicker.start(new JobHandlers().register(ChatDigestRun.create()).register(ReminderSweep.create())
+                    .register(TriggeredSend.create()));
         } catch (final RuntimeException ex) {
             log.error("Unable to start the job ticker; chat digests and scheduled trip messages will not be sent",
                     ex);

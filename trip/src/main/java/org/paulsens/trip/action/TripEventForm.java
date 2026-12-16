@@ -55,6 +55,8 @@ public class TripEventForm extends DateSpanForm implements Serializable {
     private String from;
     private String to;
     private String flightNumber;
+    /** A flight's departure time zone (an IANA id); blank is "not given". */
+    private String fromZone;
     private String carrier;
     private String duration;
     private List<Person.Id> participants;

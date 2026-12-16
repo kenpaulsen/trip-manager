@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.StructuredTaskScope;
 import java.util.function.BiFunction;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.audit.AuditActor;
@@ -21,8 +22,11 @@ import org.paulsens.trip.model.TripReminderPlan;
 import org.paulsens.trip.push.PushNotifications;
 
 /**
- * Sends ONE reminder of ONE trip for ONE send date: the single path a trip message takes to a mailbox, whether
- * the daily scheduler or a facilitator's "Send now" started it. See {@code docs/reminders.md}.
+ * Sends ONE reminder of ONE trip: the single path a trip message takes to a mailbox, whether the sweep, an action
+ * a traveler just took, or a facilitator's "Send now" started it. See {@code docs/reminders.md}. Three entry
+ * points, one per shape of message, over one claim-then-mail path: {@link #sendAll} (everyone, for one send
+ * date), {@link #sendEach} (the travelers whose own moment has come) and {@link #sendToOne} (one person, by
+ * hand or for an action).
  *
  * <p>Two rules live here and nowhere else:
  * <ol>
@@ -162,26 +166,54 @@ public class ReminderSender {
         return mailer.send(from, to, replyTo, subject, body, who);
     }
 
+    /** Who {@code reminder} is about today: the sender's own answer, for a caller that must pick who is due. */
+    public List<ReminderRecipients.Target> audience(final Trip trip, final TripReminder reminder,
+            final LocalDate today) {
+        return recipients.targets(trip, reminder, today);
+    }
+
+    /** One person as a target whatever their registration says ({@link ReminderRecipients#targetOf}). */
+    public ReminderRecipients.Target targetOf(final Trip trip, final Person person, final LocalDate today) {
+        return recipients.targetOf(trip, person, today);
+    }
+
+    /** One traveler as a target of this reminder today, or null ({@link ReminderRecipients#targetIn}). */
+    public ReminderRecipients.Target targetIn(final Trip trip, final TripReminder reminder,
+            final Person.Id personId, final LocalDate today) {
+        return recipients.targetIn(trip, reminder, personId, today);
+    }
+
     /**
-     * Sends {@code reminder} to everyone it is about today, once each.
+     * Which ledger row a send claims, and how it was started: everything about one send that is not the traveler.
      *
-     * @param sendDate the reminder's send date on this trip: the ledger key, so a late or repeated run of the
-     *                 same date never mails anyone twice.
-     * @param manual   true for a facilitator's "Send now" (recorded on each history row).
+     * @param sendDate the send date of a dated message, else null.
+     * @param slot     null for a dated message (its slot is the date), else {@code ReminderSend.EACH} or the
+     *                 event's id.
+     * @param manual   true for a facilitator's send by hand (recorded on the row).
+     * @param retake   the stored outcomes this send may take an EXISTING row over from; null for a send that
+     *                 needs the row not to exist (every scheduled send).
+     * @param again    true for a second copy to someone who already had the message.
      */
-    public Summary sendAll(final Trip trip, final TripReminderPlan plan, final TripReminder reminder,
-            final LocalDate sendDate, final LocalDate today, final boolean manual, final AuditActor who) {
-        if (trip == null || plan == null || reminder == null || sendDate == null) {
-            return Summary.refusedBecause("Nothing to send.");
+    private record Claim(LocalDate sendDate, String slot, boolean manual,
+            Predicate<ReminderSend.Outcome> retake, boolean again, AuditActor who) {
+    }
+
+    /** What every send needs before the first traveler: why it may not go, or the From, Reply-To and clean body. */
+    private record Ready(String refused, String from, String replyTo, TripReminder cleaned) {
+    }
+
+    private Ready ready(final Trip trip, final TripReminderPlan plan, final TripReminder reminder) {
+        if (trip == null || plan == null || reminder == null) {
+            return new Ready("Nothing to send.", null, null, null);
         }
-        if (!reminder.isApprovedFor(trip) || !sendDate.equals(reminder.sendDate(trip))) {
-            return Summary.refusedBecause("This message is not approved as it stands, so it was not sent.");
+        if (!reminder.isApprovedFor(trip)) {
+            return new Ready("This message is not approved as it stands, so it was not sent.", null, null, null);
         }
         final String from = fromSource.apply(trip, plan);
         if (from == null || from.isBlank()) {
-            return Summary.refusedBecause("No From address is set for this trip's messages, so it was not sent.");
+            return new Ready("No From address is set for this trip's messages, so it was not sent.", null, null,
+                    null);
         }
-        final String replyTo = replyToSource.apply(trip, plan);
         // Cleaned ONCE here, on the way out, and merged per traveler in sendOne with ReminderText.render: the
         // same body for every one of them. Only the fan-out gets the cleaned copy; it is the one that mails.
         final RichTextHtml.Cleaned body = RichTextHtml.cleanNoting(reminder.getBody());
@@ -191,18 +223,87 @@ public class ReminderSender {
             log.warn("Reminder '{}' of trip {} lost formatting the mail cleaner no longer keeps", reminder.getName(),
                     trip.getId());
         }
-        final TripReminder cleaned = reminder.withBody(body.body());
+        return new Ready(null, from, replyToSource.apply(trip, plan), reminder.withBody(body.body()));
+    }
+
+    /**
+     * Sends a DATED {@code reminder} to everyone it is about today, once each.
+     *
+     * @param sendDate the reminder's send date on this trip: the ledger key, so a late or repeated run of the
+     *                 same date never mails anyone twice.
+     * @param manual   true for a facilitator's "Send now" (recorded on each history row). A send by hand also
+     *                 reaches a traveler whose earlier send was released ("Allow resend").
+     */
+    public Summary sendAll(final Trip trip, final TripReminderPlan plan, final TripReminder reminder,
+            final LocalDate sendDate, final LocalDate today, final boolean manual, final AuditActor who) {
+        if (reminder == null || sendDate == null || !sendDate.equals(reminder.sendDate(trip))) {
+            return Summary.refusedBecause((reminder == null || sendDate == null) ? "Nothing to send."
+                    : "This message is not approved as it stands, so it was not sent.");
+        }
+        final Ready ready = ready(trip, plan, reminder);
+        if (ready.refused() != null) {
+            return Summary.refusedBecause(ready.refused());
+        }
         final List<ReminderRecipients.Target> targets = recipients.targets(trip, reminder, today);
-        final List<ReminderSend.Outcome> outcomes =
-                fanOut(trip, cleaned, sendDate, manual, who, from, replyTo, targets);
+        final Claim claim = new Claim(sendDate, null, manual, manual ? ReminderSend.Outcome::isOpen : null, false,
+                who);
+        final List<ReminderSend.Outcome> outcomes = fanOut(trip, ready, claim, targets);
         if (targets.isEmpty()) {
             recordNobody(trip, reminder, sendDate, manual);
         }
         return summarize(outcomes);
     }
 
-    private List<ReminderSend.Outcome> fanOut(final Trip trip, final TripReminder reminder, final LocalDate sendDate,
-            final boolean manual, final AuditActor who, final String from, final String replyTo,
+    /**
+     * Sends a PER-TRAVELER {@code reminder} to the travelers whose own moment has come, once each for good: the
+     * slot is {@code ReminderSend.EACH}, so a flight that moves after the send never mails again. The caller
+     * decides who is due; who they are is still {@link ReminderRecipients}' answer.
+     */
+    public Summary sendEach(final Trip trip, final TripReminderPlan plan, final TripReminder reminder,
+            final List<ReminderRecipients.Target> due, final AuditActor who) {
+        final Ready ready = (reminder != null && reminder.isPerTraveler()) ? ready(trip, plan, reminder)
+                : new Ready("Nothing to send.", null, null, null);
+        if (ready.refused() != null) {
+            return Summary.refusedBecause(ready.refused());
+        }
+        return summarize(fanOut(trip, ready, new Claim(null, ReminderSend.EACH, false, null, false, who), due));
+    }
+
+    /**
+     * Sends {@code reminder} to ONE person: a triggered message answering what they just did, or a facilitator's
+     * send to one traveler from the page.
+     *
+     * @param slot   the ledger slot: the send date's for a dated message (pass null and {@code sendDate}),
+     *               {@code ReminderSend.EACH}, or the event's own id.
+     * @param retake the stored outcomes an existing row may be taken over from (a missed, released or, for a
+     *               deliberate second copy, sent one); null when the row must not exist yet.
+     */
+    public Summary sendToOne(final Trip trip, final TripReminderPlan plan, final TripReminder reminder,
+            final ReminderRecipients.Target target, final LocalDate sendDate, final String slot,
+            final boolean manual, final Predicate<ReminderSend.Outcome> retake, final AuditActor who) {
+        final Ready ready = (target == null) ? new Ready("Nothing to send.", null, null, null)
+                : ready(trip, plan, reminder);
+        if (ready.refused() != null) {
+            return Summary.refusedBecause(ready.refused());
+        }
+        final boolean again = retake != null && retake.test(ReminderSend.Outcome.SENT);
+        return summarize(fanOut(trip, ready, new Claim(sendDate, slot, manual, retake, again, who),
+                List.of(target)));
+    }
+
+    /**
+     * Records that one person's moment came and the message did NOT go, and why it could not (the row's outcome
+     * is {@code MISSED}). Written with the same write-once claim as a send, so it can never replace a send that
+     * did happen. For a waiting triggered message whose time came while sending was off or it was not approved.
+     */
+    public void recordMissed(final Trip trip, final TripReminder reminder, final Person person, final String slot) {
+        claim(ReminderSend.builder().tripId(trip.getId()).reminderId(reminder.getId()).slot(slot)
+                .personId(person.getId()).reminderName(reminder.getName())
+                .personName(CheckinCommands.displayName(person)).subject(reminder.getSubject())
+                .outcome(ReminderSend.Outcome.MISSED).at(clock.get()).build(), null);
+    }
+
+    private List<ReminderSend.Outcome> fanOut(final Trip trip, final Ready ready, final Claim how,
             final List<ReminderRecipients.Target> targets) {
         // The mail merge's shape and its bound: one fork per traveler, a semaphore capping the SES calls in
         // flight, and the scope guaranteeing every send has finished (and is recorded) before the summary is built.
@@ -210,8 +311,7 @@ public class ReminderSender {
         try (var scope = StructuredTaskScope.open()) {
             final List<StructuredTaskScope.Subtask<ReminderSend.Outcome>> sends = new ArrayList<>();
             for (final ReminderRecipients.Target target : targets) {
-                sends.add(scope.fork(
-                        () -> sendUnderPermit(permits, trip, reminder, sendDate, manual, who, from, replyTo, target)));
+                sends.add(scope.fork(() -> sendUnderPermit(permits, trip, ready, how, target)));
             }
             scope.join();
             final List<ReminderSend.Outcome> outcomes = new ArrayList<>();
@@ -226,9 +326,8 @@ public class ReminderSender {
     }
 
     /** One traveler's send under a permit. Never throws: null means "already claimed, nothing done". */
-    private ReminderSend.Outcome sendUnderPermit(final Semaphore permits, final Trip trip,
-            final TripReminder reminder, final LocalDate sendDate, final boolean manual, final AuditActor who,
-            final String from, final String replyTo, final ReminderRecipients.Target target) {
+    private ReminderSend.Outcome sendUnderPermit(final Semaphore permits, final Trip trip, final Ready ready,
+            final Claim how, final ReminderRecipients.Target target) {
         try {
             permits.acquire();
         } catch (final InterruptedException ex) {
@@ -236,9 +335,9 @@ public class ReminderSender {
             return null;
         }
         try {
-            return sendOne(trip, reminder, sendDate, manual, who, from, replyTo, target);
+            return sendOne(trip, ready, how, target);
         } catch (final RuntimeException ex) {
-            log.error("Reminder '{}' of trip {} failed for {}", reminder.getName(), trip.getId(),
+            log.error("Reminder '{}' of trip {} failed for {}", ready.cleaned().getName(), trip.getId(),
                     target.getPersonId(), ex);
             return ReminderSend.Outcome.FAILED;
         } finally {
@@ -246,16 +345,20 @@ public class ReminderSender {
         }
     }
 
-    private ReminderSend.Outcome sendOne(final Trip trip, final TripReminder reminder, final LocalDate sendDate,
-            final boolean manual, final AuditActor who, final String from, final String replyTo,
+    private ReminderSend.Outcome sendOne(final Trip trip, final Ready ready, final Claim how,
             final ReminderRecipients.Target target) {
+        final TripReminder reminder = ready.cleaned();
+        final String from = ready.from();
+        final String replyTo = ready.replyTo();
+        final AuditActor who = how.who();
         final List<String> addresses = target.mailTo().stream().map(Person::getEmail).toList();
         final ReminderSend claim = ReminderSend.builder().tripId(trip.getId()).reminderId(reminder.getId())
-                .sendDate(sendDate).personId(target.traveler().getId()).reminderName(reminder.getName())
-                .personName(target.getName()).toEmail(String.join(", ", addresses))
-                .subject(reminder.getSubject()).outcome(ReminderSend.Outcome.CLAIMED).manual(manual)
+                .sendDate(how.sendDate()).slot(how.slot()).personId(target.traveler().getId())
+                .reminderName(reminder.getName()).personName(target.getName())
+                .toEmail(String.join(", ", addresses)).subject(reminder.getSubject())
+                .outcome(ReminderSend.Outcome.CLAIMED).manual(how.manual()).again(how.again())
                 .at(clock.get()).build();
-        if (!claim(claim)) {
+        if (!claim(claim, how.retake())) {
             return null;
         }
         if (target.mailTo().isEmpty()) {
@@ -277,9 +380,14 @@ public class ReminderSender {
                 .withOutcome(allSent ? ReminderSend.Outcome.SENT : ReminderSend.Outcome.FAILED));
     }
 
-    private static boolean claim(final ReminderSend claim) {
+    /**
+     * The claim: a row that did not exist, or (only for a send that says which outcomes it may take over) one
+     * that did and still has one of those outcomes.
+     */
+    private static boolean claim(final ReminderSend claim, final Predicate<ReminderSend.Outcome> retake) {
         try {
-            return DAO.getInstance().claimReminderSend(claim);
+            return DAO.getInstance().claimReminderSend(claim)
+                    || (retake != null && DAO.getInstance().takeOverReminderSend(claim, retake));
         } catch (final IOException ex) {
             // No claim, no mail: an unrecorded send could be repeated by the next run.
             log.error("Unable to claim reminder send {} of trip {}", claim.getSortKey(), claim.getTripId(), ex);
@@ -306,7 +414,7 @@ public class ReminderSender {
         claim(ReminderSend.builder().tripId(trip.getId()).reminderId(reminder.getId()).sendDate(sendDate)
                 .reminderName(reminder.getName()).personName("(nobody needed this message)")
                 .subject(reminder.getSubject()).outcome(ReminderSend.Outcome.NOBODY).manual(manual)
-                .at(clock.get()).build());
+                .at(clock.get()).build(), null);
     }
 
     private static Summary summarize(final List<ReminderSend.Outcome> outcomes) {

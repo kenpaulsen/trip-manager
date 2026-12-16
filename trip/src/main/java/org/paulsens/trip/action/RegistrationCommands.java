@@ -466,6 +466,9 @@ public class RegistrationCommands {
         } catch (final RuntimeException ex) {
             log.error("Registration mail for trip {} failed after the rows were saved", trip.getId(), ex);
         }
+        // The trip's own "when someone registers" messages (docs/reminders.md). Off-thread and never thrown.
+        org.paulsens.trip.reminder.TripTriggers.fire(org.paulsens.trip.model.TripReminder.Action.REGISTERED, trip,
+                registered);
     }
 
     /**
@@ -1009,6 +1012,9 @@ public class RegistrationCommands {
         // Off-thread, never blocking; a phone needs no address, so the family managers hear too.
         org.paulsens.trip.push.PushNotifications.getInstance()
                 .registrationApproved(person, trip, approvalRecipientIds(person));
+        // The trip's own "when a registration is approved" messages (docs/reminders.md). Off-thread, never thrown.
+        org.paulsens.trip.reminder.TripTriggers.fire(org.paulsens.trip.model.TripReminder.Action.APPROVED, trip,
+                List.of(person));
         return person;
     }
 

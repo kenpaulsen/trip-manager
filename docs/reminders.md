@@ -3,10 +3,12 @@
 A trip's **Communications** page (`admin/reports/communications.jsf?trip=`, a card on the trip's Reports
 dashboard) shows a facilitator everything the trip says to its travelers and when:
 
-1. **Scheduled messages**: reminders the facilitator words, previews, tests and approves.
+1. **Messages**: what the facilitator words, previews, tests and approves, each a row that opens onto the
+   people it touches and where each person's copy stands ("Sent to 56 / 57 people").
 2. **Sender**: the From and Reply-To those messages carry.
 3. **Sent automatically**: the transactional email the trip already sends (read-only).
-4. **Sent history**: what actually went out, to whom, with the result.
+4. **Earlier sends**: sends that sit under no message any more (a deleted message, a date a message was moved
+   from). Empty for most trips.
 
 Issue: medjugorje#44. The org-level "created an account, never registered" outreach is a separate issue
 (medjugorje#125) and is not built.
@@ -35,8 +37,51 @@ traveler, whether because it is wrong or simply because the facilitator did not 
   later edit of that template never changes a trip's message.
 - An approved message whose date passed unsent (beyond the one-day catch-up) is **Missed**. It is not sent
   late by itself; the facilitator may use Send now.
+- A message with no date (below, "When a message goes") is approved as a RULE, once (owner, 2026-12-14): its
+  hash holds the rule ("25 hours before their first flight") and not a date, so a flight that moves or a person
+  who registers later needs no new approval. A dated message keeps the rule above, unchanged.
 - On top of all that there is a site switch, `reminders.enabled`, which ships **off**
-  (`KnownSettings.REMINDERS_ENABLED`). With it off nothing is sent on a schedule; Send now still works.
+  (`KnownSettings.REMINDERS_ENABLED`). With it off nothing is sent on a schedule: not a dated message, not a
+  flight message, not a triggered message with a wait. Send now still works, and so does a message sent
+  **right away** when someone does something: it needs no schedule, so the switch is not about it (owner,
+  2026-12-15), and the page never shows it as switched off.
+
+## When a message goes
+
+Three shapes, told apart by `TripReminder.Anchor`:
+
+| Shape | Anchor | Goes to | When |
+|-------|--------|---------|------|
+| dated | `BALANCE_DUE_DATE`, `TRIP_START`, `TRIP_END`, `FIXED_DATE` | its audience, on one day | `offsetDays` from the anchor (or `fixedDate`), at `sendTime` in `zone` |
+| per traveler | `FIRST_FLIGHT` | its audience, each at their own time | `offsetHours` or `offsetDays` before each traveler's first flight |
+| triggered | `ACTION` + `action` | the one person something happened to | at once, or `offsetHours` / `offsetDays` later |
+
+- **A dated message's time of day** is its own: `sendTime` in `zone`, the author's browser's zone when it was
+  written (the page shows every time on the reader's own clock). A message stored before 2026-12 has neither
+  and goes at `reminders.hour` in `reminders.zone`, exactly as before; its approval hash is byte for byte what
+  it was (`TripReminderTest` pins two). The zone arrives from a browser, so it is input: one that is not a zone
+  is replaced by the site's.
+- **Flight times.** An event's start is a clock time with no zone. A flight's is read at its departure airport,
+  in the zone a person CHOSE for that flight in the trip editor (`TripEvent.Detail.FROM_ZONE`; the menu offers
+  the zone another flight of the trip already has for the same airport). There is no airport table and no
+  guessing: a flight with no zone has no moment, and its travelers are listed under the message as "No flight
+  time" instead of being written to hours early or late. `FlightTimes` is the one reading of this, asked by the
+  sweep and by the page. A traveler's first flight is their earliest by its own clock; a first flight with no
+  zone is never replaced by a later one that has one.
+- **A flight message's window** opens at the flight plus the offset and stays open 24 hours
+  (`FlightTimes.LATE_WINDOW`), never past the flight itself. A sweep inside the window sends; after it the
+  traveler is "Missed" and only a facilitator sends. A flight that moves moves the send; one that moves after
+  the send never sends again (the ledger slot is the traveler, not a date).
+- **Triggered messages** answer `TripReminder.Action`: `REGISTERED` (a registration is submitted, by its form or
+  at checkout) and `APPROVED` (a registration is approved). `TripTriggers.fire` is called where those happen
+  (`RegistrationCommands.sendRegistrationMail` and `afterConfirmed`, `CheckoutCommands.finalizeParty`), runs on
+  a background thread and never throws into the caller. A status set through the staff REST API does not fire
+  it. Right away sends at once; a wait is ONE job of the generic scheduler per person and message
+  (`reminder.triggered`, id `trip-message:<reminder>:<person>:<action>`, so firing twice schedules once). When
+  the wait is over (`TripTriggers.sendWaiting`) the message goes only if the person still holds (nobody who
+  canceled is written to), the switch is on and the message is still approved as it stands; otherwise a
+  `MISSED` ledger row is written, so the page shows the person instead of silently skipping them. An offered
+  action must have a tested hook: payment received or failed and document signed are not offered yet.
 
 ## Model and storage
 
@@ -46,27 +91,39 @@ whether mail may go out, so a stale approval must never be read):
 | Item | `sk` | What |
 |------|------|------|
 | `TripReminderPlan` | `PLAN` | The trip's `TripReminder`s inline, plus `mailFrom` and `replyTo`. One versioned conditional put per save (the `BudgetDAO` shape): a lost race is refused as "saved by someone else". |
-| `ReminderSend` | `SEND#<reminderId>#<sendDate>#<personId>` | One row per traveler, reminder and send date. Written with `attribute_not_exists` BEFORE the mail goes out. |
+| `ReminderSend` | `SEND#<reminderId>#<slot>#<personId>` | One row per traveler, reminder and slot. Written with `attribute_not_exists` BEFORE the mail goes out. |
+
+The slot is the send date for a dated message (so the key of every row stored before 2026-12 is unchanged),
+`each` for a flight message (`ReminderSend.EACH`: once per traveler, whenever their flight is) and the action's
+name for a triggered one.
 
 The `ReminderSend` row does two jobs. It is the **claim** that makes a send happen at most once across servers,
-restarts, and a Send now racing the scheduler; and, read back, it is the **Sent history**. It captures the
-reminder's name, the subject and the address, so the history reads correctly after an edit or a delete. A run
-that matched nobody leaves one row with no traveler (`Outcome.NOBODY`), so an on-time run with an empty audience
-is "Sent to 0 people", not "Missed".
+restarts, and a Send now racing the scheduler; and, read back, it is what the page lists under a message. It
+captures the reminder's name, the subject and the address, so it reads correctly after an edit or a delete. A
+run that matched nobody leaves one row with no traveler (`Outcome.NOBODY`), so an on-time run with an empty
+audience is "Sent to 0 people", not "Missed".
+
+Outcomes: `CLAIMED` (being sent, or a send that died mid-way), `SENT`, `FAILED`, `NO_ADDRESS`, `NOBODY`, and two
+that are OPEN (`Outcome.isOpen`), meaning a send by hand may take the row over: `MISSED` (a waiting send whose
+time came while it could not go) and `CLEARED` (a failed send a facilitator released). A take-over is a
+conditional put on the row's exact stored content (`ReminderDAO.takeOverSend`), so two clicks, or a click racing
+a sweep, still send once. A row is never deleted to be sent again.
 
 A trip delete removes the whole partition (`TripDeleteCommands`). An ACCOUNT deletion keeps the rows (so "this
 reminder already ran" still holds) but erases the person from them: `DAO.scrubReminderSends` rewrites their rows
 with the name "Deleted Account" and no address, and blanks the address on any row that mailed theirs (a family
 manager's address sits on a dependent's row). `AccountDeletionCommands.leaveTrips` calls it for every trip.
 
-`TripReminder`: `kind` (`BALANCE_DUE`, `WAIVER_UNSIGNED`, `PASSPORT`, `COUNTDOWN`, `CUSTOM`), `anchor`
-(`BALANCE_DUE_DATE`, `TRIP_START`, `TRIP_END`, `FIXED_DATE`) + `offsetDays` (negative = before) or `fixedDate`,
-`audience`, `subject`, `body` (cleaned HTML), `pushText` (blank = email only), and the approval fields. A
-built-in kind FIXES its audience (the constructor enforces it); only `CUSTOM` chooses one. A reminder whose
-anchor date is missing on the trip (no balance due date, no start date) has no send date and can be neither
-approved nor sent. A send date later than `TripReminder.MAX_DAYS_AFTER_END` (365) days after the trip ends is
-refused at save and at approve: the daily run reads trips that ended within that window, so a later date
-would be approved and never reached.
+`TripReminder`: `kind` (`BALANCE_DUE`, `WAIVER_UNSIGNED`, `PASSPORT`, `COUNTDOWN`, `CUSTOM`), `anchor` +
+`offsetDays` / `offsetHours` (negative = before) or `fixedDate`, `sendTime` and `zone`, `action`, `audience`,
+`subject`, `body` (cleaned HTML), `pushText` (blank = email only), and the approval fields. A built-in kind
+FIXES its audience (the constructor enforces it); only `CUSTOM` chooses one, and only `CUSTOM` can be triggered
+(a triggered message goes to one person, not to an audience). A dated reminder whose anchor date is missing on
+the trip (no balance due date, no start date) has no send date and can be neither approved nor sent. A send
+date later than `TripReminder.MAX_DAYS_AFTER_END` (365) days after the trip ends is refused at save and at
+approve: the sweep reads trips that ended within that window, so a later date would be approved and never
+reached. The fields added in 2026-12 are declared LAST, in the constructor's order: Lombok's `@With` calls the
+all-args constructor by field order.
 
 ## Who receives a message
 
@@ -189,28 +246,46 @@ the built-in text, so "Add suggested messages" works before `install-starter-tem
 3. per traveler, under a semaphore of 8 inside a `StructuredTaskScope` (the mail merge's shape): **claim**,
    then mail each addressee, then push when the reminder has push text, then record the outcome.
 
+`sendAll` is the dated message's entry; `sendEach` (the travelers whose own moment has come) and `sendToOne`
+(one person: a triggered message, or a facilitator's send to one traveler) are the other two, over the same
+claim-then-mail path.
+
 A failed send stays recorded as failed. It is never retried silently: missing a reminder beats sending it
-twice. The facilitator sees it in the history and may "Allow resend", which clears that one row; the message's
-row then offers "Send to anyone missed", which mails only travelers with no ledger row for that date (the
-cleared one, or someone who joined the audience since). A sent row can never be cleared. A run in which every
-send failed shows as "Failed", not "Sent".
+twice. The facilitator sees it under the message ("Needs attention") and may "Allow resend", which marks that
+one row `CLEARED` (the person stays listed, as "Not sent"); "Send now" beside their name, or the message's
+"Send to anyone missed", then takes the row over. A run in which every send failed shows as "Failed", not
+"Sent".
 
-`reminder/ReminderDailyRun` is a recurring job of the generic scheduler (`docs/scheduler.md`, required reading
-before touching it): the scheduler owns the timer, the 5-minute retry after a failure and the give-up after 2
-hours, and binds the system identity; this class owns what a day's run is and when the next one is due, at
-`reminders.hour` in `reminders.zone` (which also decides what day it is; `ReminderClock` is the one reading of
-it, shared with the page, and a bad value falls back to the setting's default). The day a run is for comes
-from when its occurrence was SCHEDULED, never from when an attempt starts, so a retry that crosses midnight is
-still the same day's run. A failed run RELEASES its lock before it rethrows, or the retry would be turned away
-by the run's own lock; and a lock refused by a cache that cannot even store a value means the cache is down,
-not that someone holds the run, so the run goes ahead. It is registered in `ChatLifecycleListener` (the
-listener order lives in the deployed `web.xml`). The scheduler's delivery is at-least-once, so "once" is still
-this feature's own: the DynamoDB ledger. The cache lock only saves a second runner the same reads, and a cache
-that grants every lock (`NoopCacheClient`) still sends once.
+**Resend** (owner, 2026-12-15): a person who already has a message may be sent it again, one person at a time,
+from their line under the message, after a confirmation that names them. It is the one deliberate exception to
+"at most once": a take-over of their `SENT` row, marked `again`, audited as a second copy. It is offered only
+while the message is approved as it stands, never happens by itself, and "Sent to x / y" still counts the
+person once.
 
-Each run sends what is due on its day and **catches up one earlier day**, but only when that day's run never
-happened (no ledger row for it). Had it run, sending again would mail people who joined the audience since,
-a day late and unannounced.
+`reminder/ReminderSweep` is a recurring job of the generic scheduler (`docs/scheduler.md`, required reading
+before touching it), every quarter of an hour: the scheduler owns the timer, the retry after a failure and the
+give-up, and binds the system identity; this class owns what one sweep sends. "Now" is when the occurrence was
+SCHEDULED (`job.getRunAt()`), never when an attempt starts, so a retry is the same occurrence. A failed sweep
+RELEASES its lock before it rethrows, or the retry would be turned away by the sweep's own lock; and a lock
+refused by a cache that cannot even store a value means the cache is down, not that someone holds the sweep, so
+it goes ahead. It is registered in `ChatLifecycleListener` (the listener order lives in the deployed
+`web.xml`). The scheduler's delivery is at-least-once, so "once" is still this feature's own: the DynamoDB
+ledger. The cache lock only saves a second runner the same reads, and a cache that grants every lock
+(`NoopCacheClient`) still sends once.
+
+What one sweep sends:
+
+- **A dated message** whose moment has come and whose date is not more than one day behind
+  (`ReminderClock.CATCH_UP_DAYS`), when the moment falls in this occurrence's own quarter hour (on time: a retry
+  of the occurrence finishes a half-sent message) or when its date never ran at all (no ledger row: the ticker
+  was down, or the message was approved late). Once a date has run, a later occurrence sends nothing: it would
+  mail people who joined the audience since, late and unannounced. The scheduler skips occurrences it missed
+  rather than replaying them, which is why "never ran" is the catch-up rule and not a count of sweeps.
+- **A flight message** to each traveler whose window is open and who has no ledger row. A trip none of whose
+  flights is near is not read past its (cached) events.
+
+`ReminderClock` is the one reading of the site's hour and zone, of a dated message's moment and of "past
+catching up", shared by the sweep and the page; a bad setting falls back to its default.
 
 Push: kind `trip.reminder` (`PushPayload.KIND_TRIP_REMINDER`), through `PushNotifications.tripReminder` and
 `PushSender.sendAlert` (so `push.enabled`, the person's switch and quiet hours all apply). A balance reminder
@@ -227,14 +302,40 @@ privilege still reaches the card. Every change and every send is audited (`Audit
 
 ## The page
 
-`#{reminder}` is `ReminderCommands`. The page follows `budget.xhtml`: the trip id pinned in the view, rows in
-`requestScope` rebuilt every request and after every write, row commands carrying their id in an `f:param`, and
-the message dialog's scalar form (`ReminderViews.Form`) in the view with refusals shown inside the dialog.
+`#{reminder}` is `ReminderCommands`. The page follows `budget.xhtml`: the trip id pinned in the view, the
+request's reading of the trip in `requestScope` (`reminder.board(tripId)`, a `ReminderBoard`) rebuilt every
+request and after every write, row commands carrying their id in an `f:param`, and the message dialog's scalar
+form (`ReminderViews.Form`) in the view with refusals shown inside the dialog.
+
+**Messages** is one table in two groups, "Each person at their own time" (flight and triggered messages) and
+"Everyone on one day". A click anywhere on a row opens it onto its people; the ids of the open rows are a
+string in the view (`viewScope.cmOpen`), so the people exist again when a click under one is decoded. A row's
+status column says "Sent to x / y people". The people of a message (`ReminderBoard.people`) are worked out only
+when the page asks, once per message and one roster per audience per request, from CACHED reads
+(`ReminderRecipients.audienceShown`): they are for showing, and the send always decides again, fresh. A dated
+message that has run is counted from the ledger alone, so someone who joined the audience afterwards is not
+listed as owed a copy; before that it is today's audience. Each person's line has at most one button (Resend,
+Allow resend, or Send now), decided at render and checked again by the bean (`ReminderCommands.personAction`).
+A long list shows its first people until "Show all"; the groups (All, Needs attention, Still to come, ...)
+filter in the browser.
+
+With scheduled sending off, a message that waits (a dated one that has not gone, a flight message, a triggered
+one with a wait) is shown "Switched off", with "Would send:" before its time and "Sending is off" for its
+people. It stays fully editable and approvable. A right-away message is never shown that way.
+
+The **message dialog**'s "Sends" is the trip's own line: the trip's dates, its other messages, and this
+message's day, which can be dragged, pressed onto the line, typed in the Day box or stepped a day at a time.
+All of those are ONE choice (`dayChosen` / `dayPicked`): the day is tied to the closest trip date, so the
+message keeps moving with the trip, and "Keep it tied to" changes what it is counted from without moving it.
+The Day box wins over the stored fields at save (`dayProblem`). Two lanes under the line move the message off
+the calendar: "Around each traveler's flight" and "When someone does something" (custom messages only).
+`resources/trip-js/commMessages.js` draws the line and fills a new message's zone from the browser; without it
+the Day box does everything.
 
 The **review dialog** is where approval happens: it shows the message as one real recipient would read it
 (the first person it would go to today; sample values when nobody would), the app notification text, and the
 names it would go to today with the reason each is in the audience. "Send test email" mails that rendering to
-an address the facilitator types (prefilled with their own, editable); a test writes nothing to the history
+an address the facilitator types (prefilled with their own, editable); a test writes nothing to the ledger
 and approves nothing, goes through `ReminderSender`'s mail seam, and is capped at 20 per person per hour so the
 button is not a way to mail strangers from the organization's address.
 
@@ -246,14 +347,25 @@ is a reply to something the traveler just did.
 ## Deploying
 
 - The `trip_reminders` table is in the CDK (`TripApp`); `cdk deploy` is owner-run, and PITR is enabled by
-  hand after the first deploy. The daily run also needs the scheduler's `scheduled_jobs` table
-  (`docs/scheduler.md`, "Deploying").
+  hand after the first deploy. The sweep and the waiting sends also need the scheduler's `scheduled_jobs`
+  table (`docs/scheduler.md`, "Deploying").
+- The sweep's one row is `recurring:reminder.sweep`; a waiting triggered send is a `reminder.triggered` row
+  owned by its trip (`trip:<id>`).
+- The ticker never touches a job whose type its own task has no handler for (`JobTicker`). So the row of the
+  daily run this replaced (`recurring:reminder.daily`) is simply left: it is not run, not failed and, never
+  finishing, never expires. It is harmless and may be deleted by hand once the old task is gone. The same rule
+  is why a task still on the old image leaves the sweep's and the waiting sends' rows alone during a deploy.
+- A message's new fields and the two new ledger outcomes are read by the new code only: during a blue/green
+  deploy, do not create a flight or triggered message until the old task is gone.
 - Rerun `install-starter-templates.sh` to install the four starter texts (optional, see above).
 - Turn on `reminders.enabled` under Settings, "Scheduled trip messages", when ready.
 
 ## Tests
 
-`TripReminderTest` (the approval rule), `ReminderDAOTest`, `ReminderTextTest`, `ReminderCommandsTest` (gate,
-drafts, audiences, sending and the ledger, against the in-memory store with a fixed clock),
-`ReminderDailyRunTest` (each kind fires once on its date, a draft never fires, two servers send once, catch-up),
-and the browser test `CommunicationsPwIT` in the medjugorje repo.
+`TripReminderTest` (the approval rule, and that a stored message's hash never changes), `ReminderDAOTest`,
+`ReminderTextTest`, `ReminderCommandsTest` (gate, drafts, audiences, sending and the ledger, against the
+in-memory store with a fixed clock), `ReminderBoardTest` (the rows, the people under them, the per-person
+sends, the dialog's day), `ReminderSweepTest` (each kind fires once on its date, a draft never fires, two
+servers send once, catch-up, a message's own time and zone, flights), `TripTriggersTest` (right away with the
+switch off, waits, missed), `FlightTimesTest`, and the browser test `CommunicationsPwIT` in the medjugorje
+repo.

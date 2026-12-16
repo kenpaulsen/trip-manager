@@ -5,7 +5,7 @@ nothing about mail. Read this before adding anything that runs on a timer, and b
 `schedule/`, `dynamo/JobDAO` or a `JobHandler`.
 
 Since 2026-12-15 (phase 1 of the email management plan). Its first two tenants are the daily chat digest
-(`chat/ChatDigestRun`) and the daily trip-message run (`reminder/ReminderDailyRun`), which each used to carry a
+(`chat/ChatDigestRun`) and the daily trip-message run (`reminder/ReminderSweep`), which each used to carry a
 copy of the same timer loop.
 
 ## Why it exists, and what it must stay
@@ -110,7 +110,7 @@ do the same work its own way. So:
 
 ```java
 // At startup, in ChatLifecycleListener:
-new JobHandlers().register(ChatDigestRun.create()).register(ReminderDailyRun.create()).register(new MyHandler());
+new JobHandlers().register(ChatDigestRun.create()).register(ReminderSweep.create()).register(new MyHandler());
 
 // Where the work is decided. The id is built from what the job is ABOUT, so doing this twice schedules once.
 new Scheduler().schedule(Job.builder()
@@ -162,7 +162,7 @@ it is sent once, stayed where it was. Four differences are visible, all delibera
 `JobTickerTest` (due, not early, never late, retry on the same occurrence, give up, a dead runner's lease,
 eight tickers and one run, the recurring round, a missing table), `SchedulerTest`, `JobTest`,
 `JobHandlersTest`, `JobDAOTest` (the versioned put that is the claim, the sparse index, fixed-width times), and
-the two handlers' own `ReminderDailyRunTest` and `ChatDigestRunTest`, which are the old scheduler tests ported
+the two handlers' own `ReminderSweepTest` and `ChatDigestRunTest`, which are the old scheduler tests ported
 test for test. `schedule/TestTicker` is the shared fixture: a ticker a test drives by hand, with `isolated()`
 to run a real handler under a type of the test's own.
 

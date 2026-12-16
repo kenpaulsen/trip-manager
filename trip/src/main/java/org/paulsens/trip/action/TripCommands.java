@@ -886,6 +886,7 @@ public class TripCommands {
         form.setFrom(event.detail(TripEvent.Detail.FROM));
         form.setTo(event.detail(TripEvent.Detail.TO));
         form.setFlightNumber(event.detail(TripEvent.Detail.FLIGHT_NUMBER));
+        form.setFromZone(event.detail(TripEvent.Detail.FROM_ZONE));
         form.setDuration(event.detail(TripEvent.Detail.DURATION));
         form.setCarrier(event.detail(TripEvent.Detail.CARRIER));
         form.setPresenter(event.detail(TripEvent.Detail.PRESENTER));
@@ -894,6 +895,21 @@ public class TripCommands {
         form.setAgendaHidden(event.isAgendaHidden());
         form.setParticipants(new ArrayList<>(event.getParticipants()));
         return form;
+    }
+
+    /** The flight editor's time zone menu, in the reader's language ({@link FlightTimes#zoneChoices}). */
+    public List<FlightTimes.ZoneChoice> flightZoneChoices() {
+        return FlightTimes.zoneChoices(RequestContext.currentLocale());
+    }
+
+    /**
+     * The departure airport was typed: when the zone is still blank and another flight of this trip leaves the
+     * same airport, its zone is offered. Never overwrites a zone, and never guesses one nobody chose.
+     */
+    public void suggestFlightZone(final Trip trip, final TripEventForm form) {
+        if (form != null && blank(form.getFromZone())) {
+            form.setFromZone(FlightTimes.zoneUsedFor(trip, form.getFrom()));
+        }
     }
 
     /**
@@ -986,6 +1002,10 @@ public class TripCommands {
         details.put(TripEvent.Detail.FLIGHT_NUMBER.key(), form.getFlightNumber().trim());
         if (!blank(form.getDuration())) {
             details.put(TripEvent.Detail.DURATION.key(), form.getDuration().trim());
+        }
+        // Stored only when it names a real zone: the menu offers nothing else, and a posted value is input.
+        if (FlightTimes.isZone(form.getFromZone())) {
+            details.put(TripEvent.Detail.FROM_ZONE.key(), form.getFromZone().trim());
         }
         return details;
     }

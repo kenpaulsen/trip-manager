@@ -1,12 +1,16 @@
 package org.paulsens.trip.action;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Named;
 import java.io.IOException;
+import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -18,6 +22,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.CacheClient;
@@ -30,6 +35,7 @@ import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.Formats;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.ContentTemplate;
+import org.paulsens.trip.model.EnumLabels;
 import org.paulsens.trip.model.Language;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.ReminderSend;
@@ -38,6 +44,8 @@ import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripPaymentConfig;
 import org.paulsens.trip.model.TripReminder;
 import org.paulsens.trip.model.TripReminderPlan;
+import org.paulsens.trip.reminder.TripTriggers;
+import org.paulsens.trip.schedule.Scheduler;
 import org.paulsens.trip.security.Digests;
 import org.paulsens.trip.util.EmailAddresses;
 import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
@@ -68,6 +76,11 @@ public class ReminderCommands {
     static final int MAX_BODY = 50_000;
     static final int MAX_PUSH = 180;
     static final int MAX_DAYS = 365;
+    /** The longest wait after an action, and the furthest before a flight, in days; {@link #MAX_HOURS} in hours. */
+    static final int MAX_EACH_DAYS = 30;
+    static final int MAX_HOURS = 72;
+    private static final int MINUTES_PER_DAY = 24 * 60;
+    private static final int QUARTER_HOUR = 15;
     /**
      * The refusal of a body holding a tag too long to read, in practice a pasted image (see hasUnreadableTag).
      * This constant and the next are the English the unit tests pin; the page reads the bundle's keys
@@ -88,6 +101,11 @@ public class ReminderCommands {
     /** A send's moment; English keeps its comma-free "Sep 3, 2026 3:05 PM". */
     private static final String MOMENT = "yMMMdjm";
     private static final String MOMENT_ENGLISH = "MMM d, yyyy h:mm a";
+    /** A message id as the page may send it back: what {@code UUID.toString} writes, and nothing longer. */
+    private static final Pattern ROW_ID = Pattern.compile("[A-Za-z0-9-]{1,64}");
+    /** Where a message moved to the flight lane starts: the day before, with an hour to spare for check-in. */
+    private static final int DEFAULT_FLIGHT_HOURS = 25;
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     /**
      * The test-send counts kept here when the cache cannot count ({@link #underTestLimit}): one clock hour's
@@ -201,7 +219,9 @@ public class ReminderCommands {
     private LocalDate nextSend(final Trip trip, final List<TripReminder> reminders) {
         final LocalDate today = today();
         final List<ReminderSend> history = DAO.getInstance().getReminderSends(trip.getId());
-        return reminders.stream().filter(r -> r.isApprovedFor(trip) && !hasRun(history, r, r.sendDate(trip)))
+        // Only a dated message has a next date; a flight or triggered one goes to each person at their own time.
+        return reminders.stream()
+                .filter(r -> r.isDated() && r.isApprovedFor(trip) && !hasRun(history, r, r.sendDate(trip)))
                 .map(r -> r.sendDate(trip)).filter(date -> !date.isBefore(today))
                 .min(Comparator.naturalOrder()).orElse(null);
     }
@@ -220,46 +240,136 @@ public class ReminderCommands {
         if (trip == null) {
             return List.of();
         }
-        final List<ReminderSend> history = DAO.getInstance().getReminderSends(tripId);
-        final LocalDate today = today();
-        final List<TripReminder> ordered = new ArrayList<>(planOf(trip).getReminders());
+        return rowsOf(trip, planOf(trip), DAO.getInstance().getReminderSends(tripId));
+    }
+
+    private List<ReminderViews.Row> rowsOf(final Trip trip, final TripReminderPlan plan,
+            final List<ReminderSend> history) {
+        final Instant now = clock.get();
+        final List<TripReminder> ordered = new ArrayList<>(plan.getReminders());
         ordered.sort(Comparator.comparing((TripReminder r) -> r.sendDate(trip),
                 Comparator.nullsLast(Comparator.naturalOrder())).thenComparing(TripReminder::getName));
         final List<ReminderViews.Row> rows = new ArrayList<>();
         for (final TripReminder reminder : ordered) {
-            rows.add(rowOf(trip, reminder, history, today));
+            rows.add(rowOf(trip, reminder, history, now));
         }
         return rows;
     }
 
+    /**
+     * Everything the page shows of the trip's messages, for ONE request: the rows, and (worked out only when the
+     * page asks) the people under each ({@link ReminderBoard}). An empty board for a trip the caller may not
+     * manage.
+     */
+    public ReminderBoard board(final String tripId) {
+        final Trip trip = canManage(tripId) ? gate.knownTrip(tripId) : null;
+        if (trip == null) {
+            return ReminderBoard.empty();
+        }
+        final TripReminderPlan plan = planOf(trip);
+        final List<ReminderSend> history = DAO.getInstance().getReminderSends(tripId);
+        return new ReminderBoard(rowsOf(trip, plan, history), trip, plan, history, clock.get(), configSource.get(),
+                recipients, isSendingOn(), gate.sight(tripId).contact(), this::moment,
+                () -> new Scheduler().listFor(TripTriggers.ownerOf(tripId)));
+    }
+
+    /** A moment for the person reading the page, in the site's zone: what a reader without scripts sees. */
+    private String moment(final Instant at) {
+        return momentIn(at, ReminderClock.zone(configSource.get()));
+    }
+
+    private static String momentIn(final Instant at, final ZoneId zone) {
+        return Formats.format(at.atZone(zone), MOMENT, MOMENT_ENGLISH, RequestContext.currentLocale());
+    }
+
     private ReminderViews.Row rowOf(final Trip trip, final TripReminder reminder, final List<ReminderSend> history,
-            final LocalDate today) {
-        final LocalDate date = reminder.sendDate(trip);
-        final boolean approved = reminder.isApprovedFor(trip);
-        final List<ReminderSend> ran = (date == null) ? List.of() : history.stream()
-                .filter(s -> reminder.getId().equals(s.getReminderId()) && date.equals(s.getSendDate())).toList();
-        final Status status = statusOf(trip, reminder, date, approved, ran, today);
+            final Instant now) {
+        return reminder.isDated() ? datedRow(trip, reminder, history, now) : eachRow(trip, reminder);
+    }
+
+    /** What every row says, whatever its shape; the caller adds when it goes and where it stands. */
+    private static ReminderViews.Row.RowBuilder rowBase(final TripReminder reminder, final Status status) {
         return ReminderViews.Row.builder().id(reminder.getId()).name(reminder.getName())
                 .kindLabel(reminder.getKind().getLabel()).scheduleText(reminder.getScheduleText())
-                .sendDateText((date == null) ? Text.get("feedback.reminderCommands.noDate") : day(date))
-                .audienceLabel(reminder.getAudience().getLabel())
                 .channel(reminder.isPush() ? Text.get("feedback.reminderCommands.channelEmailAndPush")
                         : Text.get("common.email"))
                 .statusLabel(status.label()).statusClass(status.styleClass()).statusNote(status.note())
+                .statusHint(status.hint());
+    }
+
+    private ReminderViews.Row datedRow(final Trip trip, final TripReminder reminder,
+            final List<ReminderSend> history, final Instant now) {
+        final LocalDate date = reminder.sendDate(trip);
+        final LocalDate today = ReminderClock.dayFor(configSource.get(), reminder, now);
+        final boolean approved = reminder.isApprovedFor(trip);
+        final List<ReminderSend> ran = (date == null) ? List.of() : history.stream()
+                .filter(s -> reminder.getId().equals(s.getReminderId()) && date.equals(s.getSendDate())).toList();
+        final Status status = statusOf(trip, reminder, date, approved, ran, now);
+        final Instant at = ReminderClock.momentOf(configSource.get(), trip, reminder);
+        return rowBase(reminder, status).dated(true)
+                .sendDateText((date == null) ? Text.get("feedback.reminderCommands.noDate") : day(date))
+                .whenMain((at == null) ? Text.get("feedback.reminderCommands.noDate")
+                        : momentIn(at, reminder.zoneOr(ReminderClock.zone(configSource.get()))))
+                .whenIso((at == null) ? "" : at.toString()).whenSub(reminder.getScheduleText())
+                .audienceLabel(reminder.getAudience().getLabel())
                 .approved(approved).approvable(date != null && !approved)
                 // Offered again after a run: the ledger keeps everyone already sent to one message, so a second
                 // click reaches only a traveler whose failed send was cleared, or who joined the audience since.
                 .sendable(approved && !date.isAfter(today))
                 .sendLabel(ran.isEmpty() ? Text.get("common.sendNow")
-                        : Text.get("feedback.reminderCommands.sendToMissed")).build();
+                        : Text.get("feedback.reminderCommands.sendToMissed"))
+                // Off only matters to a message that has not gone and could still go by itself.
+                .paused(!isSendingOn() && date != null && ran.isEmpty()
+                        && !ReminderClock.isPastCatchUp(configSource.get(), reminder, date, now)).build();
     }
 
-    /** What a row says about where its message stands. */
-    private record Status(String label, String styleClass, String note) {
+    /** A flight or triggered message: no date and no run, so it stands where its approval stands. */
+    private ReminderViews.Row eachRow(final Trip trip, final TripReminder reminder) {
+        final boolean approved = reminder.isApprovedFor(trip);
+        final boolean paused = !isSendingOn() && !reminder.isRightAway();
+        final Status status = eachStatus(trip, reminder, approved, paused);
+        return rowBase(reminder, status).dated(false).triggered(reminder.isTriggered()).sendDateText("")
+                .whenMain(reminder.isPerTraveler() ? Text.get("feedback.reminderCommands.eachOwnTime")
+                        : reminder.getScheduleText())
+                .whenIso("").whenSub(reminder.isPerTraveler() ? reminder.getScheduleText() : "")
+                .audienceLabel(reminder.isTriggered() ? EnumLabels.of("labels.reminder.to", reminder.getAction())
+                        : reminder.getAudience().getLabel())
+                .approved(approved).approvable(!approved)
+                // Always offered while approved: it reaches whoever was missed or released, and says so when
+                // nobody is. Working that out here would read every traveler on every click of the page.
+                .sendable(approved).sendLabel(Text.get("feedback.reminderCommands.sendToMissed"))
+                .paused(paused).build();
+    }
+
+    private static Status eachStatus(final Trip trip, final TripReminder reminder, final boolean approved,
+            final boolean paused) {
+        if (reminder.isApprovalStale(trip)) {
+            return new Status(Text.get("feedback.reminderCommands.statusChanged"), "changed",
+                    Text.get("feedback.reminderCommands.noteChangedRule"));
+        }
+        if (!approved) {
+            return new Status(Text.get("feedback.reminderCommands.statusDraft"), "draft",
+                    Text.get("feedback.reminderCommands.noteDraft"));
+        }
+        final String by = nameOf(reminder.getApprovedBy());
+        return new Status(Text.get("feedback.reminderCommands.statusApproved"), "approved", paused
+                ? Text.get("feedback.reminderCommands.noteApprovedSendingOff", by)
+                : Text.get("feedback.reminderCommands.noteApproved", by));
+    }
+
+    /**
+     * What a row says about where its message stands. {@code hint} is the note as the page shows it under the
+     * "Sent to x / y people" line, which already says how many were reached.
+     */
+    private record Status(String label, String styleClass, String note, String hint) {
+        Status(final String label, final String styleClass, final String note) {
+            this(label, styleClass, note, note);
+        }
     }
 
     private Status statusOf(final Trip trip, final TripReminder reminder, final LocalDate date,
-            final boolean approved, final List<ReminderSend> ran, final LocalDate today) {
+            final boolean approved, final List<ReminderSend> ran, final Instant now) {
+        final LocalDate today = ReminderClock.dayFor(configSource.get(), reminder, now);
         if (date == null) {
             return new Status(Text.get("feedback.reminderCommands.noDate"), "nodate", missingDateNote(reminder));
         }
@@ -276,7 +386,7 @@ public class ReminderCommands {
             return ranStatus(ran);
         }
         final String by = nameOf(reminder.getApprovedBy());
-        if (date.isBefore(today.minusDays(1))) {
+        if (ReminderClock.isPastCatchUp(configSource.get(), reminder, date, now)) {
             return new Status(Text.get("feedback.reminderCommands.statusMissed"), "missed",
                     Text.get("feedback.reminderCommands.noteMissed", by));
         }
@@ -292,9 +402,10 @@ public class ReminderCommands {
                 || s.getOutcome() == ReminderSend.Outcome.CLAIMED).count();
         final String note = (failed == 0) ? Text.get("feedback.reminderCommands.noteSent", sent)
                 : Text.get("feedback.reminderCommands.noteSentSomeFailed", sent, String.valueOf(failed));
+        final String hint = (failed == 0) ? "" : Text.get("feedback.reminderCommands.noteSomeDidNotGo", failed);
         return (sent == 0 && failed > 0)
-                ? new Status(Text.get("labels.enum.ReminderSend.Outcome.FAILED"), "failed", note)
-                : new Status(Text.get("labels.enum.ReminderSend.Outcome.SENT"), "sent", note);
+                ? new Status(Text.get("labels.enum.ReminderSend.Outcome.FAILED"), "failed", note, hint)
+                : new Status(Text.get("labels.enum.ReminderSend.Outcome.SENT"), "sent", note, hint);
     }
 
     private static String missingDateNote(final TripReminder reminder) {
@@ -302,6 +413,7 @@ public class ReminderCommands {
             case BALANCE_DUE_DATE -> Text.get("feedback.reminderCommands.noBalanceDueDate");
             case FIXED_DATE -> Text.get("feedback.reminderCommands.chooseADate");
             case TRIP_END -> Text.get("feedback.reminderCommands.noEndDate");
+            // FIRST_FLIGHT and ACTION never get here: only a dated message can lack its date.
             default -> Text.get("feedback.reminderCommands.noStartDate");
         };
     }
@@ -319,13 +431,38 @@ public class ReminderCommands {
         return ReminderText.TOKENS;
     }
 
-    /** The dates a message can count from, for the dialog's menu: "The trip start", "A date I choose". */
+    /**
+     * What a dated message's day can be tied to, for the dialog: "The trip start", "A date I choose". The two
+     * shapes with no day (a flight, an action) are lanes of the dialog, not ties.
+     */
     public List<ReminderViews.Choice> anchorChoices() {
         final List<ReminderViews.Choice> out = new ArrayList<>();
         for (final TripReminder.Anchor anchor : TripReminder.Anchor.values()) {
-            final String label = anchor.getLabel();
-            out.add(new ReminderViews.Choice(anchor.name(), label.substring(0, 1).toUpperCase(Locale.ROOT)
-                    + label.substring(1)));
+            if (anchor.isDated()) {
+                final String label = anchor.getLabel();
+                out.add(new ReminderViews.Choice(anchor.name(), label.substring(0, 1).toUpperCase(Locale.ROOT)
+                        + label.substring(1)));
+            }
+        }
+        return out;
+    }
+
+    /** What a triggered message can answer, for the dialog's menu: "someone registers". */
+    public List<ReminderViews.Choice> actionChoices() {
+        final List<ReminderViews.Choice> out = new ArrayList<>();
+        for (final TripReminder.Action action : TripReminder.Action.values()) {
+            out.add(new ReminderViews.Choice(action.name(), action.getLabel()));
+        }
+        return out;
+    }
+
+    /** The times of day a message can go out at, a quarter of an hour apart: "09:00" as "9:00 AM". */
+    public List<ReminderViews.Choice> timeChoices() {
+        final List<ReminderViews.Choice> out = new ArrayList<>();
+        for (int minutes = 0; minutes < MINUTES_PER_DAY; minutes += QUARTER_HOUR) {
+            final LocalTime time = LocalTime.ofSecondOfDay(minutes * 60L);
+            out.add(new ReminderViews.Choice(time.toString(),
+                    Formats.format(time, "jm", RequestContext.currentLocale())));
         }
         return out;
     }
@@ -350,6 +487,31 @@ public class ReminderCommands {
         return new ReminderViews.Form();
     }
 
+    /**
+     * The form "Add custom message" opens on: a week before the trip starts (or today, when that has passed or
+     * the trip has no start), at the site's hour. Its zone is left blank for the page to fill with the author's
+     * own, which is the clock the time is chosen on.
+     */
+    public ReminderViews.Form newFormFor(final String tripId) {
+        final ReminderViews.Form form = newForm();
+        final Trip trip = canManage(tripId) ? gate.knownTrip(tripId) : null;
+        final LocalDate start = TripReminder.dateOf(TripReminder.Anchor.TRIP_START, trip);
+        form.setSendTime(ReminderClock.runTime(configSource.get()).toString());
+        form.setDay((start == null) ? today() : start.minusDays(form.getDays()));
+        place(tripId, form, null);
+        form.setProblem(null);
+        return form;
+    }
+
+    /**
+     * When the form's message would go, in the words the page's row will use: "7 days before the trip start",
+     * "25 hours before their first flight". Blank while the form names no "when" at all.
+     */
+    public String whenText(final ReminderViews.Form form) {
+        return (form == null || parse(TripReminder.Anchor.class, form.getAnchor()) == null) ? ""
+                : scheduled(form, TripReminder.builder()).build().getScheduleText();
+    }
+
     /** The form for editing one message; a blank form when it no longer exists. */
     public ReminderViews.Form formFor(final String tripId, final String reminderId) {
         final Trip trip = canManage(tripId) ? gate.knownTrip(tripId) : null;
@@ -362,9 +524,20 @@ public class ReminderCommands {
         form.setKind(reminder.getKind().name());
         form.setName(reminder.getName());
         form.setAnchor(reminder.getAnchor().name());
-        form.setTiming((reminder.getOffsetDays() < 0) ? "BEFORE" : (reminder.getOffsetDays() > 0) ? "AFTER" : "ON");
-        form.setDays(Math.abs(reminder.getOffsetDays()));
+        final boolean hours = reminder.getOffsetHours() != 0;
+        final int offset = hours ? reminder.getOffsetHours() : reminder.getOffsetDays();
+        form.setTiming((offset < 0) ? "BEFORE" : (offset > 0) ? "AFTER" : "ON");
+        form.setDays(Math.abs(offset));
+        form.setUnit(hours ? "HOURS" : "DAYS");
         form.setFixedDate(reminder.getFixedDate());
+        form.setDay(reminder.sendDate(trip));
+        // A message stored before it had a time of its own shows the site's hour, which is when it goes out;
+        // saving it then stores that hour and the author's zone, and it waits for approval like any edit.
+        form.setSendTime(((reminder.getSendTime() == null) ? ReminderClock.runTime(configSource.get())
+                : reminder.getSendTime()).toString());
+        form.setZone(reminder.zoneOr(ReminderClock.zone(configSource.get())).getId());
+        form.setAction((reminder.getAction() == null) ? TripReminder.Action.REGISTERED.name()
+                : reminder.getAction().name());
         form.setAudience(reminder.getAudience().name());
         form.setSubject(reminder.getSubject());
         // Cleaned on the way out like every other place the body is written: the editor loads it as HTML. A stored
@@ -394,7 +567,8 @@ public class ReminderCommands {
         }
         // The body through the one mail check, cleaned ONCE: the check and the stored body judge the same input.
         final Mailable body = mailable(form.getBody(), "feedback.reminderCommands.tagTooLong");
-        final String problem = formProblem(form, body);
+        final String dayProblem = dayProblem(trip, form);
+        final String problem = (dayProblem != null) ? dayProblem : formProblem(form, body);
         if (problem != null) {
             return refuseInto(refusal, problem);
         }
@@ -407,21 +581,22 @@ public class ReminderCommands {
         if (adding && plan.getReminders().size() >= MAX_REMINDERS) {
             return refuseInto(refusal, Text.get("feedback.reminderCommands.tooManyMessages", MAX_REMINDERS));
         }
-        final TripReminder.Anchor anchor = parse(TripReminder.Anchor.class, form.getAnchor());
-        final boolean dated = anchor == TripReminder.Anchor.FIXED_DATE;
-        final int days = (dated || "ON".equals(form.getTiming())) ? 0 : form.getDays();
+        final TripReminder.Kind kind = adding ? TripReminder.Kind.CUSTOM : existing.getKind();
+        if (form.isTriggered() && kind != TripReminder.Kind.CUSTOM) {
+            // A built-in kind IS its audience (everyone who owes, everyone with a document to sign); a triggered
+            // message goes to the one person something happened to.
+            return refuseInto(refusal, Text.get("feedback.reminderCommands.kindNeedsAudience"));
+        }
         final RichTextHtml.Cleaned cleaned = body.cleaned();
-        final TripReminder reminder = TripReminder.builder()
+        final TripReminder reminder = scheduled(form, TripReminder.builder()
                 .id(adding ? UUID.randomUUID().toString() : existing.getId())
                 // The kind is what the message IS (and fixes its audience), so an edit can never change it.
-                .kind(adding ? TripReminder.Kind.CUSTOM : existing.getKind())
-                .name(form.getName().trim()).anchor(anchor)
-                .offsetDays("BEFORE".equals(form.getTiming()) ? -days : days)
-                .fixedDate(dated ? form.getFixedDate() : null)
+                .kind(kind)
+                .name(form.getName().trim())
                 .audience(parse(TripReminder.Audience.class, form.getAudience()))
                 .subject(form.getSubject().trim()).body(cleaned.body())
                 .pushText((form.getPushText() == null) ? "" : form.getPushText().trim())
-                .status(TripReminder.Status.DRAFT).build();
+                .status(TripReminder.Status.DRAFT)).build();
         if (!reminder.isReachable(trip)) {
             return refuseInto(refusal, tooLate());
         }
@@ -438,6 +613,66 @@ public class ReminderCommands {
             warn(formattingRemoved("feedback.reminderCommands.formattingRemoved"));
         }
         return true;
+    }
+
+    /**
+     * The Day box is what the author sees, so it wins: when it no longer says the day the stored fields give (it
+     * was typed and Save pressed before the page asked), the fields are written from it, counted from the date
+     * they already name. A day that had to be moved (it has passed) is refused once, in words, with the moved
+     * day showing.
+     *
+     * @return the reason the save must wait, or null.
+     */
+    private String dayProblem(final Trip trip, final ReminderViews.Form form) {
+        final TripReminder.Anchor anchor = parse(TripReminder.Anchor.class, form.getAnchor());
+        if (anchor == null || !anchor.isDated() || form.getDay() == null
+                || form.getDay().equals(scheduled(form, TripReminder.builder()).build().sendDate(trip))) {
+            return null;
+        }
+        place(trip.getId(), form, anchor);
+        return form.getProblem();
+    }
+
+    /**
+     * The form's "when" on a message being built, by shape. A dated message stores days from its anchor (or the
+     * chosen date) and, when the form gives one, its own time of day and zone; a flight or triggered message
+     * stores its count in the unit chosen, before a flight and after an action, and no date at all.
+     */
+    private TripReminder.TripReminderBuilder scheduled(final ReminderViews.Form form,
+            final TripReminder.TripReminderBuilder builder) {
+        final TripReminder.Anchor anchor = parse(TripReminder.Anchor.class, form.getAnchor());
+        builder.anchor(anchor);
+        if (!anchor.isDated()) {
+            final int signed = (anchor == TripReminder.Anchor.FIRST_FLIGHT) ? -form.getDays() : form.getDays();
+            final boolean hours = "HOURS".equals(form.getUnit());
+            return builder.offsetDays(hours ? 0 : signed).offsetHours(hours ? signed : 0)
+                    .action(parse(TripReminder.Action.class, form.getAction()));
+        }
+        final boolean fixed = anchor == TripReminder.Anchor.FIXED_DATE;
+        final int days = (fixed || "ON".equals(form.getTiming())) ? 0 : form.getDays();
+        final LocalTime time = timeOf(form.getSendTime());
+        return builder.offsetDays("BEFORE".equals(form.getTiming()) ? -days : days)
+                .fixedDate(fixed ? form.getFixedDate() : null).sendTime(time)
+                // A time is always stored with the zone it was chosen in: the browser's, else the site's.
+                .zone((time == null) ? null : zoneOf(form.getZone()).getId());
+    }
+
+    /** "HH:mm" as a time; null for a blank or unreadable one (the message then keeps the site's hour). */
+    private static LocalTime timeOf(final String text) {
+        try {
+            return (text == null || text.isBlank()) ? null : LocalTime.parse(text.trim());
+        } catch (final DateTimeException ex) {
+            return null;
+        }
+    }
+
+    /** A zone id sent by the page as a zone; the site's when it is blank or not one. It is input, never trusted. */
+    private ZoneId zoneOf(final String id) {
+        try {
+            return (id == null || id.isBlank()) ? ReminderClock.zone(configSource.get()) : ZoneId.of(id.trim());
+        } catch (final DateTimeException ex) {
+            return ReminderClock.zone(configSource.get());
+        }
     }
 
     /**
@@ -527,6 +762,19 @@ public class ReminderCommands {
         if (anchor == null) {
             return Text.get("feedback.reminderCommands.chooseWhen");
         }
+        final String when = anchor.isDated() ? datedProblem(form, anchor) : eachProblem(form, anchor);
+        if (when != null) {
+            return when;
+        }
+        // A triggered message goes to the person the action happened to: it has no audience to choose.
+        if (form.isCustom() && !form.isTriggered()
+                && parse(TripReminder.Audience.class, form.getAudience()) == null) {
+            return Text.get("feedback.reminderCommands.chooseAudience");
+        }
+        return wordingProblem(form, body);
+    }
+
+    private static String datedProblem(final ReminderViews.Form form, final TripReminder.Anchor anchor) {
         if (anchor == TripReminder.Anchor.FIXED_DATE && form.getFixedDate() == null) {
             return Text.get("feedback.reminderCommands.chooseSendDate");
         }
@@ -536,10 +784,21 @@ public class ReminderCommands {
         if (form.getDays() < 0 || form.getDays() > MAX_DAYS) {
             return Text.get("feedback.reminderCommands.daysOutOfRange", MAX_DAYS);
         }
-        if (form.isCustom() && parse(TripReminder.Audience.class, form.getAudience()) == null) {
-            return Text.get("feedback.reminderCommands.chooseAudience");
+        return (form.getSendTime() != null && !form.getSendTime().isBlank() && timeOf(form.getSendTime()) == null)
+                ? Text.get("feedback.reminderCommands.chooseTime") : null;
+    }
+
+    /** A flight message goes out at least one hour or day before the flight; an action's wait may be none. */
+    private static String eachProblem(final ReminderViews.Form form, final TripReminder.Anchor anchor) {
+        final boolean hours = "HOURS".equals(form.getUnit());
+        final int least = (anchor == TripReminder.Anchor.FIRST_FLIGHT) ? 1 : 0;
+        final int most = hours ? MAX_HOURS : MAX_EACH_DAYS;
+        if (form.getDays() < least || form.getDays() > most) {
+            return hours ? Text.get("feedback.reminderCommands.hoursOutOfRange", least, most)
+                    : Text.get("feedback.reminderCommands.eachDaysOutOfRange", least, most);
         }
-        return wordingProblem(form, body);
+        return (anchor == TripReminder.Anchor.ACTION && parse(TripReminder.Action.class, form.getAction()) == null)
+                ? Text.get("feedback.reminderCommands.chooseAction") : null;
     }
 
     private static String wordingProblem(final ReminderViews.Form form, final Mailable mailable) {
@@ -661,10 +920,10 @@ public class ReminderCommands {
             return refuse(Text.get("feedback.reminderCommands.noLongerExists"));
         }
         final LocalDate date = reminder.sendDate(trip);
-        if (date == null) {
+        if (reminder.isDated() && date == null) {
             return refuse(Text.get("feedback.reminderCommands.noSendDateYet"));
         }
-        if (!Digests.matches(reminder.approvalHash(date), shownHash)) {
+        if (!Digests.matches(reminder.approvalHashOn(trip), shownHash)) {
             return refuse(Text.get("feedback.reminderCommands.changedSinceShown"));
         }
         if (!reminder.isReachable(trip)) {
@@ -674,49 +933,52 @@ public class ReminderCommands {
             return refuse(Text.get("feedback.reminderCommands.setFromFirst"));
         }
         plan.put(reminder.approved(trip, caller().personId(), clock.get()));
-        if (!persist(trip, plan, PageFeedback::refuse,
-                "APPROVED '" + reminder.getName() + "' to send on " + date)) {
+        if (!persist(trip, plan, PageFeedback::refuse, "APPROVED '" + reminder.getName() + "' to send "
+                + (reminder.isDated() ? "on " + date : "by its rule: " + reminder.getScheduleText()))) {
             return false;
         }
-        info(approvedNote(reminder.getName(), date));
+        info(reminder.isDated() ? approvedNote(trip, reminder)
+                : (isSendingOn() || reminder.isRightAway())
+                        ? Text.get("feedback.reminderCommands.approvedEach", reminder.getName(),
+                                reminder.getScheduleText())
+                        : Text.get("feedback.reminderCommands.approvedEachOnceOn", reminder.getName(),
+                                reminder.getScheduleText()));
         return true;
     }
 
     /**
-     * What really happens next to a message approved now, in words for the confirmation. It never promises a
-     * daily run that will not come: not while scheduled sending is off, not for a date already past (the next
-     * run's one-day catch-up may or may not still reach it, so the facilitator is pointed at Send now), and not
-     * for today once today's run hour has gone by (tomorrow's catch-up sends it, a day late).
+     * What really happens next to a dated message approved now, in words for the confirmation. It never promises
+     * a send that will not come: not while scheduled sending is off, and not for a date past catching up. A
+     * moment that has already come today (or yesterday) is still sent by the next sweep, minutes from now.
      */
-    private Going goingOf(final LocalDate date) {
-        final LocalDate today = today();
+    private Going goingOf(final Trip trip, final TripReminder reminder) {
+        final Instant now = clock.get();
         final boolean on = isSendingOn();
-        if (date.isAfter(today)) {
+        if (ReminderClock.momentOf(configSource.get(), trip, reminder).isAfter(now)) {
             return on ? Going.LATER : Going.LATER_ONCE_ON;
         }
-        if (date.isBefore(today)) {
+        final LocalDate date = reminder.sendDate(trip);
+        // With sending off nothing catches up, so a day that is over is simply past.
+        if (ReminderClock.isPastCatchUp(configSource.get(), reminder, date, now)
+                || (!on && date.isBefore(ReminderClock.dayFor(configSource.get(), reminder, now)))) {
             return Going.PAST;
         }
-        if (!on) {
-            return Going.TODAY_SENDING_OFF;
-        }
-        return ReminderClock.isBeforeTodaysRun(configSource.get(), clock.get())
-                ? Going.TODAY_THIS_RUN : Going.TODAY_NEXT_RUN;
+        return on ? Going.NOW : Going.NOW_SENDING_OFF;
     }
 
     /** What {@link #goingOf} can answer; each is one whole confirmation sentence in the bundle. */
-    private enum Going { LATER, LATER_ONCE_ON, PAST, TODAY_SENDING_OFF, TODAY_THIS_RUN, TODAY_NEXT_RUN }
+    private enum Going { LATER, LATER_ONCE_ON, PAST, NOW_SENDING_OFF, NOW }
 
     /** The confirmation of an approval: one complete sentence per case, so a translator can reorder it. */
-    String approvedNote(final String name, final LocalDate date) {
-        final String day = day(date);
-        return switch (goingOf(date)) {
+    String approvedNote(final Trip trip, final TripReminder reminder) {
+        final String name = reminder.getName();
+        final String day = day(reminder.sendDate(trip));
+        return switch (goingOf(trip, reminder)) {
             case LATER -> Text.get("feedback.reminderCommands.approvedLater", name, day);
             case LATER_ONCE_ON -> Text.get("feedback.reminderCommands.approvedLaterOnceOn", name, day);
             case PAST -> Text.get("feedback.reminderCommands.approvedPast", name, day);
-            case TODAY_SENDING_OFF -> Text.get("feedback.reminderCommands.approvedTodaySendingOff", name);
-            case TODAY_THIS_RUN -> Text.get("feedback.reminderCommands.approvedTodayThisRun", name);
-            case TODAY_NEXT_RUN -> Text.get("feedback.reminderCommands.approvedTodayNextRun", name);
+            case NOW_SENDING_OFF -> Text.get("feedback.reminderCommands.approvedTodaySendingOff", name);
+            case NOW -> Text.get("feedback.reminderCommands.approvedTodayThisRun", name);
         };
     }
 
@@ -759,6 +1021,9 @@ public class ReminderCommands {
         }
         final TripReminderPlan plan = planOf(trip);
         final TripReminder reminder = plan.reminder(reminderId);
+        if (reminder != null && !reminder.isDated() && reminder.isApprovedFor(trip)) {
+            return sendToMissed(trip, plan, reminder);
+        }
         final LocalDate date = (reminder == null) ? null : reminder.sendDate(trip);
         if (date == null || !reminder.isApprovedFor(trip)) {
             return refuse(Text.get("feedback.reminderCommands.onlyApprovedSent"));
@@ -775,6 +1040,286 @@ public class ReminderCommands {
                 + "': sent '" + reminder.getName() + "' by hand. " + summary.text(), caller().auditActor());
         info(summary.text());
         return true;
+    }
+
+    /**
+     * "Send to anyone missed" on a flight or triggered message: everyone the page lists with a Send now of their
+     * own (their moment passed unsent, or their failed send was released), one by one, each still at most once.
+     */
+    private boolean sendToMissed(final Trip trip, final TripReminderPlan plan, final TripReminder reminder) {
+        int sent = 0;
+        for (final ReminderViews.PersonLine line : board(trip.getId()).people(reminder.getId()).getLines()) {
+            final ReminderSender.Summary summary = "send".equals(line.getAction())
+                    ? sendTo(trip, plan, reminder, Person.Id.from(line.getPersonId()), false) : null;
+            sent += (summary == null) ? 0 : summary.sent();
+        }
+        if (sent == 0) {
+            info(Text.get("feedback.reminderCommands.nobodyMissed"));
+            return true;
+        }
+        auditSource.get().reminder(trip.getId(), trip.getOrgId(), "Messages of '" + trip.getTitle() + "': sent '"
+                + reminder.getName() + "' by hand to " + sent + " traveler(s) who were missed.",
+                caller().auditActor());
+        info(Text.get("feedback.reminderCommands.noteSent", sent));
+        return true;
+    }
+
+    /**
+     * One click on one person under a message: {@code allow} releases their failed or stuck send, {@code send}
+     * sends them the message now, {@code again} sends a second copy to someone who already has it. The identity
+     * (message, person, ledger row) was baked into the page when it was rendered.
+     */
+    public boolean personAction(final String tripId, final String kind, final String reminderId,
+            final String personId, final String key) {
+        return switch (String.valueOf(kind)) {
+            case "allow" -> clearSend(tripId, key);
+            case "send" -> sendToPerson(tripId, reminderId, personId, false);
+            case "again" -> sendToPerson(tripId, reminderId, personId, true);
+            default -> refuse(Text.get("feedback.shared.nothingToSave"));
+        };
+    }
+
+    /**
+     * Sends one approved message to ONE person by hand. Never before a dated message's day, never to someone its
+     * audience no longer holds, and still through the ledger: a first copy only where none went, a second copy
+     * ({@code again}) only over the row the page showed as sent, so two clicks send one mail.
+     */
+    boolean sendToPerson(final String tripId, final String reminderId, final String personId,
+            final boolean again) {
+        final Trip trip = manageable(tripId);
+        if (trip == null) {
+            return false;
+        }
+        final TripReminderPlan plan = planOf(trip);
+        final TripReminder reminder = plan.reminder(reminderId);
+        if (reminder == null || !reminder.isApprovedFor(trip) || personId == null || personId.isBlank()) {
+            return refuse(Text.get("feedback.reminderCommands.onlyApprovedSent"));
+        }
+        if (reminder.isDated() && reminder.sendDate(trip).isAfter(today())) {
+            return refuse(Text.get("feedback.reminderCommands.scheduledForLater", day(reminder.sendDate(trip))));
+        }
+        final ReminderSender.Summary summary = sendTo(trip, plan, reminder, Person.Id.from(personId), again);
+        if (summary == null) {
+            return refuse(Text.get("feedback.reminderCommands.notInAudience"));
+        }
+        if (summary.isRefused()) {
+            return refuse(summary.text());
+        }
+        if (summary.sent() + summary.failed() + summary.noAddress() == 0) {
+            // The ledger refused the claim: their row is not what the page showed (someone else just sent it).
+            return refuse(Text.get("feedback.reminderCommands.sendNoLongerListed"));
+        }
+        final String name = nameOf(Person.Id.from(personId));
+        auditSource.get().reminder(trip.getId(), trip.getOrgId(), "Messages of '" + trip.getTitle() + "': sent '"
+                + reminder.getName() + "' by hand to " + name + (again ? " AGAIN (a second copy). " : ". ")
+                + summary.text(), caller().auditActor());
+        if (summary.sent() == 0) {
+            return refuse(Text.get("feedback.reminderCommands.notSentTo", name));
+        }
+        info(again ? Text.get("feedback.reminderCommands.sentAgainTo", reminder.getName(), name)
+                : Text.get("feedback.reminderCommands.sentTo", reminder.getName(), name));
+        return true;
+    }
+
+    /** The send itself; null when the person is not (or no longer) someone this message goes to. */
+    private ReminderSender.Summary sendTo(final Trip trip, final TripReminderPlan plan, final TripReminder reminder,
+            final Person.Id personId, final boolean again) {
+        final ReminderSender sender = senderSource.get();
+        final Person person = !reminder.isTriggered() ? null
+                : DAO.getInstance().getPerson(personId, Cached.NO).orElse(null);
+        final ReminderRecipients.Target target = reminder.isTriggered()
+                ? ((person == null) ? null : sender.targetOf(trip, person, today()))
+                : sender.targetIn(trip, reminder, personId, today());
+        if (target == null) {
+            return null;
+        }
+        final String slot = reminder.isDated() ? null : reminder.isPerTraveler() ? ReminderSend.EACH
+                : TripTriggers.slotOf(reminder.getAction());
+        return sender.sendToOne(trip, plan, reminder, target, reminder.sendDate(trip), slot, true,
+                again ? outcome -> outcome == ReminderSend.Outcome.SENT : ReminderSend.Outcome::isOpen,
+                caller().auditActor());
+    }
+
+    // ================================================================== the open rows (ids in the view)
+
+    /** Whether the message's people are shown: {@code open} is the view's comma-joined list of open row ids. */
+    public boolean isOpen(final String open, final String id) {
+        return openIds(open).contains(id);
+    }
+
+    /** {@code open} with {@code id} opened if it was closed and closed if it was open. */
+    public String toggled(final String open, final String id) {
+        final List<String> ids = new ArrayList<>(openIds(open));
+        if (id != null && ROW_ID.matcher(id).matches() && !ids.remove(id)) {
+            ids.add(id);
+        }
+        return String.join(",", ids);
+    }
+
+    private static List<String> openIds(final String open) {
+        return (open == null || open.isBlank()) ? List.of() : List.of(open.split(","));
+    }
+
+    // ================================================================== the dialog's calendar
+
+    /**
+     * The Day box changed (a day typed or picked, or the calendar's marker dropped on one): the day is tied to
+     * the closest trip date, so the message keeps moving with the trip. One rule for every way of choosing a day.
+     */
+    public void dayChosen(final String tripId, final ReminderViews.Form form) {
+        place(tripId, form, null);
+    }
+
+    /**
+     * The calendar's marker was dropped on a day ({@code isoDay}, as a script sends it: input, so anything that
+     * is not a day changes nothing).
+     */
+    public void dayPicked(final String tripId, final ReminderViews.Form form, final String isoDay) {
+        try {
+            if (form != null && isoDay != null) {
+                form.setDay(LocalDate.parse(isoDay.trim()));
+                place(tripId, form, null);
+            }
+        } catch (final DateTimeException ex) {
+            log.debug("Not a day from the message calendar: {}", isoDay);
+        }
+    }
+
+    /**
+     * "Keep it tied to" changed what the day is counted from (the form's anchor, just posted): the day itself
+     * stays where it is.
+     */
+    public void tieChosen(final String tripId, final ReminderViews.Form form) {
+        if (form != null) {
+            place(tripId, form, parse(TripReminder.Anchor.class, form.getAnchor()));
+        }
+    }
+
+    /** What the day can be tied to: the trip's dates that exist, the exact day, and whatever it is tied to now. */
+    public List<ReminderViews.Choice> tieChoices(final String tripId, final ReminderViews.Form form) {
+        return anchorChoices().stream().filter(choice -> hasDate(tripId, choice.getId())
+                || (form != null && choice.getId().equals(form.getAnchor()))).toList();
+    }
+
+    /** One day earlier, counted from the same date as before. */
+    public void dayEarlier(final String tripId, final ReminderViews.Form form) {
+        nudged(tripId, form, -1);
+    }
+
+    /** One day later, counted from the same date as before. */
+    public void dayLater(final String tripId, final ReminderViews.Form form) {
+        nudged(tripId, form, 1);
+    }
+
+    void nudged(final String tripId, final ReminderViews.Form form, final int days) {
+        if (form != null && form.getDay() != null) {
+            form.setDay(form.getDay().plusDays(days));
+            place(tripId, form, parse(TripReminder.Anchor.class, form.getAnchor()));
+        }
+    }
+
+    /**
+     * The message moves to one of the two lanes with no day: around each traveler's flight (25 hours before, to
+     * start with), or when someone does something (right away, to start with).
+     */
+    public void laneChosen(final ReminderViews.Form form, final String anchor) {
+        final TripReminder.Anchor lane = parse(TripReminder.Anchor.class, anchor);
+        if (form == null || lane == null || lane.isDated()) {
+            return;
+        }
+        final boolean flight = lane == TripReminder.Anchor.FIRST_FLIGHT;
+        form.setAnchor(lane.name());
+        form.setDays(flight ? DEFAULT_FLIGHT_HOURS : 0);
+        form.setUnit(flight ? "HOURS" : "DAYS");
+        form.setDay(null);
+        form.setProblem(null);
+    }
+
+    /**
+     * Writes {@code form.day} into the fields that are stored: days before or after {@code tie} (the closest trip
+     * date when none is named), or the day itself as a fixed date when the trip has no such date. A day in the
+     * past, or later than a message can be reached, is moved to the nearest day that can be, and the form says so.
+     */
+    private void place(final String tripId, final ReminderViews.Form form, final TripReminder.Anchor tie) {
+        final Trip trip = canManage(tripId) ? gate.knownTrip(tripId) : null;
+        if (trip == null || form == null || form.getDay() == null) {
+            return;
+        }
+        final LocalDate day = allowedDay(trip, form);
+        final TripReminder.Anchor anchor = (tie != null && tie.isDated()) ? tie : closestAnchor(trip, day);
+        final LocalDate from = TripReminder.dateOf(anchor, trip);
+        final long days = (from == null) ? 0 : ChronoUnit.DAYS.between(from, day);
+        final boolean fixed = from == null || Math.abs(days) > MAX_DAYS;
+        form.setDay(day);
+        form.setAnchor(fixed ? TripReminder.Anchor.FIXED_DATE.name() : anchor.name());
+        form.setFixedDate(fixed ? day : null);
+        form.setTiming((fixed || days == 0) ? "ON" : (days < 0) ? "BEFORE" : "AFTER");
+        form.setDays(fixed ? 0 : (int) Math.abs(days));
+        form.setUnit("DAYS");
+    }
+
+    private LocalDate allowedDay(final Trip trip, final ReminderViews.Form form) {
+        final LocalDate today = today();
+        final LocalDate last = (trip.getEndDate() == null) ? null
+                : trip.getEndDate().toLocalDate().plusDays(TripReminder.MAX_DAYS_AFTER_END);
+        final LocalDate day = form.getDay();
+        form.setProblem(day.isBefore(today) ? Text.get("feedback.reminderCommands.dayPassed")
+                : (last != null && day.isAfter(last)) ? tooLate() : null);
+        return day.isBefore(today) ? today : (last != null && day.isAfter(last)) ? last : day;
+    }
+
+    /** The trip date nearest {@code day}; a fixed date when the trip has none of them. */
+    private static TripReminder.Anchor closestAnchor(final Trip trip, final LocalDate day) {
+        TripReminder.Anchor best = TripReminder.Anchor.FIXED_DATE;
+        long nearest = Long.MAX_VALUE;
+        for (final TripReminder.Anchor anchor : List.of(TripReminder.Anchor.BALANCE_DUE_DATE,
+                TripReminder.Anchor.TRIP_START, TripReminder.Anchor.TRIP_END)) {
+            final LocalDate date = TripReminder.dateOf(anchor, trip);
+            final long far = (date == null) ? Long.MAX_VALUE : Math.abs(ChronoUnit.DAYS.between(date, day));
+            if (far < nearest) {
+                nearest = far;
+                best = anchor;
+            }
+        }
+        return best;
+    }
+
+    /** Whether the trip has the date an anchor names: the dialog offers a tie only to a date that exists. */
+    public boolean hasDate(final String tripId, final String anchor) {
+        final Trip trip = canManage(tripId) ? gate.knownTrip(tripId) : null;
+        final TripReminder.Anchor parsed = parse(TripReminder.Anchor.class, anchor);
+        return parsed == TripReminder.Anchor.FIXED_DATE || TripReminder.dateOf(parsed, trip) != null;
+    }
+
+    /** What the dialog's calendar line draws: the trip's own dates and its other dated messages. */
+    public ReminderViews.Line lineFor(final String tripId, final ReminderViews.Form form) {
+        final Trip trip = canManage(tripId) ? gate.knownTrip(tripId) : null;
+        if (trip == null) {
+            return new ReminderViews.Line("", "", "", "", "[]");
+        }
+        final List<Map<String, String>> others = new ArrayList<>();
+        for (final TripReminder other : planOf(trip).getReminders()) {
+            final LocalDate date = other.sendDate(trip);
+            if (date != null && (form == null || !other.getId().equals(form.getId()))) {
+                others.add(Map.of("name", other.getName(), "day", date.toString()));
+            }
+        }
+        return new ReminderViews.Line(today().toString(),
+                iso(TripReminder.dateOf(TripReminder.Anchor.TRIP_START, trip)),
+                iso(TripReminder.dateOf(TripReminder.Anchor.TRIP_END, trip)),
+                iso(TripReminder.dateOf(TripReminder.Anchor.BALANCE_DUE_DATE, trip)), json(others));
+    }
+
+    private static String iso(final LocalDate date) {
+        return (date == null) ? "" : date.toString();
+    }
+
+    private static String json(final List<Map<String, String>> value) {
+        try {
+            return JSON.writeValueAsString(value);
+        } catch (final IOException ex) {
+            return "[]";
+        }
     }
 
     // ================================================================== review, preview, test
@@ -800,8 +1345,9 @@ public class ReminderCommands {
         }
         final LocalDate today = today();
         final ReminderRecipients.Sight sight = gate.sight(tripId);
-        final List<ReminderRecipients.Target> shown = recipients.targets(trip, reminder, today).stream()
-                .map(target -> target.seenBy(sight)).toList();
+        // A triggered message has no audience today: it goes to whoever does the thing, when they do it.
+        final List<ReminderRecipients.Target> shown = reminder.isTriggered() ? List.of()
+                : recipients.targets(trip, reminder, today).stream().map(target -> target.seenBy(sight)).toList();
         final Map<String, String> values = previewValues(shown);
         final List<ReminderViews.Recipient> rows = new ArrayList<>();
         for (final ReminderRecipients.Target target : shown) {
@@ -810,15 +1356,16 @@ public class ReminderCommands {
         final String replyTo = ReminderSender.effectiveReplyTo(trip, plan);
         final String from = senderFrom(trip, plan);
         return ReminderViews.Review.builder()
-                .row(rowOf(trip, reminder, DAO.getInstance().getReminderSends(tripId), today))
+                .row(rowOf(trip, reminder, DAO.getInstance().getReminderSends(tripId), clock.get()))
                 .subject(ReminderText.renderPlain(reminder.getSubject(), values))
                 .body(ReminderText.renderBody(reminder.getBody(), values))
                 .push(ReminderText.renderPlain(reminder.getPushText(), values))
-                .note(previewNote(shown, sight))
+                .note(reminder.isTriggered() ? Text.get("feedback.reminderCommands.previewEachPerson")
+                        : previewNote(shown, sight))
                 .from((from == null) ? "" : from)
                 .replyTo((replyTo == null || replyTo.isBlank()) ? Text.get("feedback.reminderCommands.replyToIsFrom")
                         : replyTo)
-                .recipients(rows).hash(reminder.approvalHash(reminder.sendDate(trip))).build();
+                .recipients(rows).hash(reminder.approvalHashOn(trip)).build();
     }
 
     private static String previewNote(final List<ReminderRecipients.Target> shown,
@@ -983,10 +1530,22 @@ public class ReminderCommands {
         if (!canManage(tripId)) {
             return List.of();
         }
+        return historyRows(tripId, DAO.getInstance().getReminderSends(tripId));
+    }
+
+    /**
+     * The sends that sit under no message row any more ({@link ReminderBoard#earlierSends}): of a message since
+     * deleted, or on a date a message has since been moved off. Empty for most trips.
+     */
+    public List<ReminderViews.HistoryRow> earlierSends(final String tripId, final ReminderBoard board) {
+        return (board == null || !canManage(tripId)) ? List.of() : historyRows(tripId, board.earlierSends());
+    }
+
+    private List<ReminderViews.HistoryRow> historyRows(final String tripId, final List<ReminderSend> sends) {
         final ZoneId zone = ReminderClock.zone(configSource.get());
         final boolean addresses = gate.sight(tripId).contact();
         final List<ReminderViews.HistoryRow> rows = new ArrayList<>();
-        for (final ReminderSend send : DAO.getInstance().getReminderSends(tripId)) {
+        for (final ReminderSend send : sends) {
             final ReminderSend.Outcome outcome = send.getOutcome();
             final String to = (send.getToEmail() == null) ? "" : send.getToEmail();
             rows.add(new ReminderViews.HistoryRow(send.getSortKey(),
@@ -1003,8 +1562,10 @@ public class ReminderCommands {
     }
 
     /**
-     * Clears one FAILED (or stuck) history row, so that traveler can be sent the message again by Send now. A
-     * sent row can never be cleared: that would let the same person be mailed twice.
+     * Releases one FAILED (or stuck) send, so that traveler can be sent the message again ("Allow resend"). The
+     * row stays, marked as released, so the traveler stays listed under the message as "Not sent" and the date
+     * still counts as run; the next send by hand takes the row over. A sent row is never released here: a second
+     * copy to someone who has the message is its own, asked-for action ({@link #sendToPerson}).
      */
     public boolean clearSend(final String tripId, final String key) {
         final Trip trip = manageable(tripId);
@@ -1017,7 +1578,9 @@ public class ReminderCommands {
                         && send.getOutcome() != ReminderSend.Outcome.CLAIMED) {
                     return refuse(Text.get("feedback.reminderCommands.onlyFailedCleared"));
                 }
-                DAO.getInstance().deleteReminderSend(send);
+                if (!released(send)) {
+                    return refuse(Text.get("feedback.reminderCommands.sendNoLongerListed"));
+                }
                 auditSource.get().reminder(trip.getId(), trip.getOrgId(), "Messages of '" + trip.getTitle()
                         + "': cleared the failed send of '" + send.getReminderName() + "' to "
                         + send.getPersonName(), caller().auditActor());
@@ -1026,6 +1589,17 @@ public class ReminderCommands {
             }
         }
         return refuse(Text.get("feedback.reminderCommands.sendNoLongerListed"));
+    }
+
+    /** Marks the row released, only if it is still the failed or stuck row the page showed. */
+    private static boolean released(final ReminderSend send) {
+        try {
+            return DAO.getInstance().takeOverReminderSend(send.withOutcome(ReminderSend.Outcome.CLEARED),
+                    outcome -> outcome == send.getOutcome());
+        } catch (final IOException ex) {
+            log.error("Unable to release reminder send {} of trip {}", send.getSortKey(), send.getTripId(), ex);
+            return false;
+        }
     }
 
     // ================================================================== the mail the trip sends by itself

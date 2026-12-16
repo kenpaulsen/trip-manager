@@ -382,7 +382,7 @@ public final class CacheKeys {
     }
 
     /**
-     * The best-effort lock on one day's trip-reminder run ({@code ReminderDailyRun}): it only saves a second
+     * The best-effort lock on one day's trip-reminder run ({@code ReminderSweep}): it only saves a second
      * instance the same reads. The once-only guarantee is the send ledger in DynamoDB, never this key.
      */
     public static String reminderRunLockKey(final String day) {

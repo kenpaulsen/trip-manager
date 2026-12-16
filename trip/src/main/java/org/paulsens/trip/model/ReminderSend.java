@@ -12,10 +12,15 @@ import lombok.Value;
 import lombok.With;
 
 /**
- * The record that one reminder was sent (or attempted) for one traveler on one send date: a row of the trip's
+ * The record that one reminder was sent (or attempted) for one traveler in one {@link #slot}: a row of the trip's
  * partition in {@code trip_reminders}, SK {@link #getSortKey}. It does two jobs. Written with
  * {@code attribute_not_exists} BEFORE the mail goes out, it is the claim that makes a send happen at most once
- * per (trip, reminder, date, traveler) across servers and restarts; read back, it is the page's Sent history.
+ * per (trip, reminder, slot, traveler) across servers and restarts; read back, it is what the page shows as sent.
+ *
+ * <p>The slot is what "once" means for the message's shape: the send date of a dated message (rows stored before
+ * the other shapes existed hold only {@link #sendDate}, and their key is unchanged), {@link #EACH} for a
+ * per-traveler message (so a flight that moves after the send never mails twice), and the event's own id for a
+ * triggered one.
  *
  * <p>The reminder's name, the subject and the address are captured here, so the history still reads correctly
  * after the reminder is edited or deleted.
@@ -28,6 +33,8 @@ public class ReminderSend implements Serializable {
 
     /** Every send row's sort key starts with this; the plan's does not. */
     public static final String SORT_PREFIX = "SEND#";
+    /** The slot of a per-traveler message: one send per traveler, whenever their own moment falls. */
+    public static final String EACH = "each";
 
     /** Where the send stands. A row left {@code CLAIMED} is a send that died mid-flight: never retried silently. */
     public enum Outcome {
@@ -36,7 +43,22 @@ public class ReminderSend implements Serializable {
         FAILED,
         NO_ADDRESS,
         /** The run happened and nobody was in the audience: the one row with no traveler. */
-        NOBODY;
+        NOBODY,
+        /**
+         * The traveler's own moment came and the message could not go (scheduled sending was off, or the message
+         * was no longer approved). Never sent late by itself; the facilitator may send it by hand.
+         */
+        MISSED,
+        /**
+         * A failed or stuck send the facilitator released ("Allow resend"). The row stays, so the traveler stays
+         * listed under the message; the next send to them takes it over.
+         */
+        CLEARED;
+
+        /** Whether a new send may take this row over: nothing went out under it, or nothing is known to have. */
+        public boolean isOpen() {
+            return this == MISSED || this == CLEARED;
+        }
 
         public String getLabel() {
             return EnumLabels.of(this);
@@ -55,6 +77,11 @@ public class ReminderSend implements Serializable {
     boolean pushed;
     boolean manual;
     Instant at;
+    // Added 2026-12: declared last, in the constructor's order, which is the order Lombok's withers pass them in.
+    /** Null on a dated send, whose slot is {@link #sendDate}; see the class comment. */
+    String slot;
+    /** True when this is a second copy a facilitator chose to send to someone who already had the message. */
+    boolean again;
 
     @Builder(toBuilder = true)
     @JsonCreator
@@ -70,7 +97,9 @@ public class ReminderSend implements Serializable {
             @JsonProperty("outcome") final Outcome outcome,
             @JsonProperty("pushed") final boolean pushed,
             @JsonProperty("manual") final boolean manual,
-            @JsonProperty("at") final Instant at) {
+            @JsonProperty("at") final Instant at,
+            @JsonProperty("slot") final String slot,
+            @JsonProperty("again") final boolean again) {
         this.tripId = tripId;
         this.reminderId = reminderId;
         this.sendDate = sendDate;
@@ -83,15 +112,27 @@ public class ReminderSend implements Serializable {
         this.pushed = pushed;
         this.manual = manual;
         this.at = at;
+        this.slot = (slot == null || slot.isBlank()) ? null : slot;
+        this.again = again;
     }
 
-    /** {@code SEND#<reminderId>#<sendDate>#<personId>}: one traveler, one reminder, one day. */
+    /** {@code SEND#<reminderId>#<slot>#<personId>}: one traveler, one reminder, one slot. */
     @JsonIgnore
     public String getSortKey() {
-        return sortKey(reminderId, sendDate, personId);
+        return sortKey(reminderId, slotKey(), personId);
+    }
+
+    /** The slot as the key holds it: the send date for a dated send, exactly as rows always spelled it. */
+    @JsonIgnore
+    public String slotKey() {
+        return (slot == null) ? String.valueOf(sendDate) : slot;
     }
 
     public static String sortKey(final String reminderId, final LocalDate sendDate, final Person.Id personId) {
-        return SORT_PREFIX + reminderId + "#" + sendDate + "#" + ((personId == null) ? "" : personId.getValue());
+        return sortKey(reminderId, String.valueOf(sendDate), personId);
+    }
+
+    public static String sortKey(final String reminderId, final String slot, final Person.Id personId) {
+        return SORT_PREFIX + reminderId + "#" + slot + "#" + ((personId == null) ? "" : personId.getValue());
     }
 }

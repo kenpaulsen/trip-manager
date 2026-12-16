@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.action.ChatPhotos;
@@ -565,6 +566,11 @@ public final class DAO {
     /** True when this call claimed the send; false when that traveler, reminder and date were already claimed. */
     public boolean claimReminderSend(final ReminderSend send) throws IOException {
         return reminderDao.claimSend(send);
+    }
+    /** True when this call took over an existing send row whose stored outcome {@code mayTake} accepts. */
+    public boolean takeOverReminderSend(final ReminderSend claim, final Predicate<ReminderSend.Outcome> mayTake)
+            throws IOException {
+        return reminderDao.takeOverSend(claim, mayTake);
     }
     public boolean saveReminderSend(final ReminderSend send) throws IOException {
         return reminderDao.saveSend(send);

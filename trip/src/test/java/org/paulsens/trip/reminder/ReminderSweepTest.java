@@ -5,14 +5,19 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 import org.mockito.Mockito;
 import org.paulsens.trip.action.ConfigCommands;
+import org.paulsens.trip.action.FlightTimes;
+import org.paulsens.trip.action.ReminderClock;
 import org.paulsens.trip.action.ReminderSender;
 import org.paulsens.trip.cache.CacheClient;
 import org.paulsens.trip.cache.InMemoryCacheClient;
@@ -23,6 +28,7 @@ import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Registration;
 import org.paulsens.trip.model.ReminderSend;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripEvent;
 import org.paulsens.trip.model.TripReminder;
 import org.paulsens.trip.model.TripReminderPlan;
 import org.paulsens.trip.schedule.Job;
@@ -37,21 +43,23 @@ import org.testng.annotations.Test;
 
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
+import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertThrows;
 import static org.testng.Assert.assertTrue;
 
 /**
- * The daily run with a fixed clock ({@code docs/reminders.md}): each kind of reminder fires once on its date,
- * a draft never fires, and several servers (or a server with no usable cache) still send once. The clock is
+ * The sweep with a fixed clock ({@code docs/reminders.md}): each kind of reminder fires once at its moment, a
+ * draft never fires, and several servers (or a server with no usable cache) still send once. The clock is
  * 9 AM Pacific on 2027-03-03; every test's trip is its own, and the store is shared with other test classes,
  * so assertions look only at mail to this test's own addresses.
  *
- * <p>This was {@code ReminderSchedulerTest}, kept test for test when the daily run became a job of the generic
- * scheduler. The run itself is driven as before ({@code runFor}, {@code attemptOnce}); what used to be the
- * class's own timer loop (retry, give up, never throw) is now driven through the real ticker
- * ({@link TestTicker}), and the timer thread and start/stop tests moved to {@code JobTickerTest} with the code.
+ * <p>This was {@code ReminderDailyRunTest} (and before that {@code ReminderSchedulerTest}), kept test for test
+ * when the once-a-day run became a sweep every quarter of an hour: a message with no time of its own still goes
+ * out at the site's hour, so "the run of day D" is the occurrence at 9 AM Pacific on D ({@link #nine}). The
+ * retry, give-up and never-throw behavior is driven through the real ticker ({@link TestTicker}). The tests
+ * from "its own time" down are the sweep's own: a message's time and zone, the occurrence rule, and flights.
  */
-public class ReminderDailyRunTest {
+public class ReminderSweepTest {
     private static final Instant NOW = Instant.parse("2027-03-03T17:00:00Z");
     private static final LocalDate TODAY = LocalDate.of(2027, 3, 3);
     private static final LocalDateTime START = LocalDateTime.of(2027, 6, 1, 8, 0);
@@ -83,12 +91,12 @@ public class ReminderDailyRunTest {
         return ReminderSender.forTest((from, to, replyTo, subject, body, who) -> mailedTo.add(to), () -> NOW);
     }
 
-    private ReminderDailyRun scheduler(final ConfigCommands config) {
-        return ReminderDailyRun.forTest(new InMemoryCacheClient(), config, sender());
+    private ReminderSweep scheduler(final ConfigCommands config) {
+        return ReminderSweep.forTest(new InMemoryCacheClient(), config, sender());
     }
 
     /** Schedules one occurrence at {@code runAt} for {@code run} alone, on a ticker with the clock at NOW. */
-    private static Job tickOnce(final ReminderDailyRun run, final Instant runAt) {
+    private static Job tickOnce(final ReminderSweep run, final Instant runAt) {
         final JobHandler isolated = TestTicker.isolated(run);
         final Job job = TestTicker.schedule(isolated.type(), runAt, run.startWithin());
         TestTicker.inline(new JobHandlers().register(isolated), () -> NOW).tick();
@@ -105,6 +113,10 @@ public class ReminderDailyRunTest {
 
     /** A confirmed traveler with their own address, which is returned. */
     private static String traveler(final Trip trip) throws IOException {
+        return confirmed(trip).getEmail();
+    }
+
+    private static Person confirmed(final Trip trip) throws IOException {
         final Person person = new Person();
         person.setFirst("Tess");
         person.setLast("Scheduler");
@@ -112,7 +124,7 @@ public class ReminderDailyRunTest {
         assertTrue(DAO.getInstance().savePerson(person));
         assertTrue(DAO.getInstance().saveRegistration(new Registration(trip.getId(), person.getId(),
                 START.minusDays(90), Registration.Status.CONFIRMED, new HashMap<>())));
-        return person.getEmail();
+        return person;
     }
 
     /** A message to everyone confirmed, dated {@code date}; approved for the trip unless {@code draft}. */
@@ -127,6 +139,11 @@ public class ReminderDailyRunTest {
     private static void plan(final Trip trip, final TripReminder... reminders) throws IOException {
         assertTrue(DAO.getInstance().saveReminderPlan(TripReminderPlan.builder().tripId(trip.getId())
                 .orgId(trip.getOrgId()).reminders(List.of(reminders)).build()));
+    }
+
+    /** The occurrence a message with no time of its own goes out in on {@code day}: 9 AM Pacific. */
+    private static Instant nine(final LocalDate day) {
+        return day.atTime(9, 0).atZone(ZoneId.of("America/Los_Angeles")).toInstant();
     }
 
     private static List<Trip> tripIndexDown(final LocalDateTime endedAfter) {
@@ -144,15 +161,15 @@ public class ReminderDailyRunTest {
         final Trip trip = newTrip();
         final String tess = traveler(trip);
         plan(trip, reminder(trip, TripReminder.Kind.COUNTDOWN, TODAY, false));
-        final ReminderDailyRun scheduler = scheduler(enabled);
+        final ReminderSweep scheduler = scheduler(enabled);
 
-        scheduler.runFor(TODAY.minusDays(1));
+        scheduler.sweepAt(nine(TODAY.minusDays(1)));
         assertEquals(mails(tess), 0, "Not before its date");
-        scheduler.runFor(TODAY);
+        scheduler.sweepAt(nine(TODAY));
         assertEquals(mails(tess), 1);
-        scheduler.runFor(TODAY);
-        scheduler.runFor(TODAY.plusDays(1));
-        scheduler.runFor(TODAY.plusDays(2));
+        scheduler.sweepAt(nine(TODAY));
+        scheduler.sweepAt(nine(TODAY.plusDays(1)));
+        scheduler.sweepAt(nine(TODAY.plusDays(2)));
         assertEquals(mails(tess), 1, "Once, however often the run repeats");
         final List<ReminderSend> history = DAO.getInstance().getReminderSends(trip.getId());
         assertEquals(history.size(), 1);
@@ -182,7 +199,7 @@ public class ReminderDailyRunTest {
         assertEquals(balance.sendDate(trip), TODAY);
         plan(trip, countdown, balance, later);
 
-        scheduler(enabled).runFor(TODAY);
+        scheduler(enabled).sweepAt(nine(TODAY));
 
         assertEquals(mails(tess), 1, "The countdown only");
         final List<ReminderSend> history = DAO.getInstance().getReminderSends(trip.getId());
@@ -197,7 +214,7 @@ public class ReminderDailyRunTest {
         final Trip trip = newTrip();
         final String tess = traveler(trip);
         plan(trip, reminder(trip, TripReminder.Kind.CUSTOM, TODAY, true));
-        scheduler(enabled).runFor(TODAY);
+        scheduler(enabled).sweepAt(nine(TODAY));
         assertEquals(mails(tess), 0);
         assertTrue(DAO.getInstance().getReminderSends(trip.getId()).isEmpty());
     }
@@ -209,7 +226,7 @@ public class ReminderDailyRunTest {
         final TripReminder approved = reminder(trip, TripReminder.Kind.CUSTOM, TODAY, false);
         // The stored status still says APPROVED: only the hash knows the words changed.
         plan(trip, approved.withBody("<p>Words nobody approved</p>"));
-        scheduler(enabled).runFor(TODAY);
+        scheduler(enabled).sweepAt(nine(TODAY));
         assertEquals(mails(tess), 0);
 
         final Trip moving = newTrip();
@@ -219,9 +236,9 @@ public class ReminderDailyRunTest {
         plan(moving, relative);
         moving.setStartDate(START.plusDays(1));
         assertTrue(DAO.getInstance().saveTrip(moving));
-        final ReminderDailyRun scheduler = scheduler(enabled);
-        scheduler.runFor(TODAY);
-        scheduler.runFor(TODAY.plusDays(1));
+        final ReminderSweep scheduler = scheduler(enabled);
+        scheduler.sweepAt(nine(TODAY));
+        scheduler.sweepAt(nine(TODAY.plusDays(1)));
         assertEquals(mails(tom), 0, "Neither on the old date nor on the new, unapproved one");
     }
 
@@ -233,8 +250,8 @@ public class ReminderDailyRunTest {
         final String tess = traveler(trip);
         plan(trip, reminder(trip, TripReminder.Kind.COUNTDOWN, TODAY, false));
         // Separate caches, so neither sees the other's run lock: the ledger alone has to hold.
-        scheduler(enabled).runFor(TODAY);
-        scheduler(enabled).runFor(TODAY);
+        scheduler(enabled).sweepAt(nine(TODAY));
+        scheduler(enabled).sweepAt(nine(TODAY));
         assertEquals(mails(tess), 1);
     }
 
@@ -243,10 +260,10 @@ public class ReminderDailyRunTest {
         final Trip trip = newTrip();
         final String tess = traveler(trip);
         plan(trip, reminder(trip, TripReminder.Kind.COUNTDOWN, TODAY, false));
-        final ReminderDailyRun first = ReminderDailyRun.forTest(new NoopCacheClient(), enabled, sender());
-        final ReminderDailyRun second = ReminderDailyRun.forTest(new NoopCacheClient(), enabled, sender());
-        first.attemptOnce(TODAY);
-        second.attemptOnce(TODAY);
+        final ReminderSweep first = ReminderSweep.forTest(new NoopCacheClient(), enabled, sender());
+        final ReminderSweep second = ReminderSweep.forTest(new NoopCacheClient(), enabled, sender());
+        first.attemptOnce(NOW);
+        second.attemptOnce(NOW);
         assertEquals(mails(tess), 1);
     }
 
@@ -256,10 +273,10 @@ public class ReminderDailyRunTest {
         final String tess = traveler(trip);
         plan(trip, reminder(trip, TripReminder.Kind.COUNTDOWN, TODAY, false));
         final InMemoryCacheClient shared = new InMemoryCacheClient();
-        ReminderDailyRun.forTest(shared, enabled, sender()).attemptOnce(TODAY);
+        ReminderSweep.forTest(shared, enabled, sender()).attemptOnce(NOW);
         assertEquals(mails(tess), 1);
         mailedTo.clear();
-        ReminderDailyRun.forTest(shared, enabled, sender()).attemptOnce(TODAY);
+        ReminderSweep.forTest(shared, enabled, sender()).attemptOnce(NOW);
         assertTrue(mailedTo.isEmpty(), "The second instance stood down at the lock");
     }
 
@@ -270,17 +287,17 @@ public class ReminderDailyRunTest {
         final String tess = traveler(trip);
         plan(trip, reminder(trip, TripReminder.Kind.COUNTDOWN, TODAY, false));
         final InMemoryCacheClient shared = new InMemoryCacheClient();
-        final ReminderDailyRun failing = ReminderDailyRun.forTest(shared, enabled, sender(),
-                ReminderDailyRunTest::tripIndexDown);
-        assertThrows(IllegalStateException.class, () -> failing.attemptOnce(TODAY));
+        final ReminderSweep failing = ReminderSweep.forTest(shared, enabled, sender(),
+                ReminderSweepTest::tripIndexDown);
+        assertThrows(IllegalStateException.class, () -> failing.attemptOnce(NOW));
         assertEquals(mails(tess), 0);
         // The retry, minutes later, on the same cache: the lock was released, so it runs.
-        ReminderDailyRun.forTest(shared, enabled, sender()).attemptOnce(TODAY);
+        ReminderSweep.forTest(shared, enabled, sender()).attemptOnce(NOW);
         assertEquals(mails(tess), 1);
         // And the whole loop survives the failure without throwing: the occurrence waits for its retry. (A cache
         // of its own, or this run would stand down at the lock the successful run above still holds.)
-        final Job waiting = tickOnce(ReminderDailyRun.forTest(new InMemoryCacheClient(), enabled, sender(),
-                ReminderDailyRunTest::tripIndexDown), NOW);
+        final Job waiting = tickOnce(ReminderSweep.forTest(new InMemoryCacheClient(), enabled, sender(),
+                ReminderSweepTest::tripIndexDown), NOW);
         assertEquals(waiting.getStatus(), JobStatus.PENDING);
         assertTrue(waiting.getLastError().contains("trip index down"), waiting.getLastError());
     }
@@ -293,7 +310,7 @@ public class ReminderDailyRunTest {
         plan(trip, reminder(trip, TripReminder.Kind.COUNTDOWN, TODAY, false));
         // A mock answers false to every lock and every write: a cache that is not there.
         final CacheClient down = Mockito.mock(CacheClient.class);
-        ReminderDailyRun.forTest(down, enabled, sender()).attemptOnce(TODAY);
+        ReminderSweep.forTest(down, enabled, sender()).attemptOnce(NOW);
         assertEquals(mails(tess), 1);
     }
 
@@ -307,9 +324,9 @@ public class ReminderDailyRunTest {
         final String tess = traveler(trip);
         // March 3 is about 175 days after this trip ended: past the old 60-day window, inside the year allowed.
         plan(trip, reminder(trip, TripReminder.Kind.CUSTOM, TODAY, false));
-        scheduler(enabled).runFor(TODAY);
+        scheduler(enabled).sweepAt(nine(TODAY));
         assertEquals(mails(tess), 1);
-        assertTrue(ReminderDailyRun.ENDED_WITHIN_DAYS > TripReminder.MAX_DAYS_AFTER_END);
+        assertTrue(ReminderSweep.ENDED_WITHIN_DAYS > TripReminder.MAX_DAYS_AFTER_END);
     }
 
     @Test
@@ -318,12 +335,14 @@ public class ReminderDailyRunTest {
         final String tess = traveler(trip);
         plan(trip, reminder(trip, TripReminder.Kind.COUNTDOWN, TODAY.minusDays(1), false),
                 reminder(trip, TripReminder.Kind.CUSTOM, TODAY.minusDays(2), false));
-        scheduler(enabled).runFor(TODAY);
+        scheduler(enabled).sweepAt(nine(TODAY));
         assertEquals(mails(tess), 1, "Yesterday's is sent; the one from two days ago waits for the facilitator");
-        assertTrue(ReminderDailyRun.isDue(TODAY, TODAY));
-        assertTrue(ReminderDailyRun.isDue(TODAY.minusDays(1), TODAY));
-        assertFalse(ReminderDailyRun.isDue(TODAY.minusDays(2), TODAY));
-        assertFalse(ReminderDailyRun.isDue(TODAY.plusDays(1), TODAY));
+        assertTrue(ReminderSweep.isDue(NOW, TODAY, TODAY, NOW));
+        assertTrue(ReminderSweep.isDue(nine(TODAY.minusDays(1)), TODAY.minusDays(1), TODAY, NOW));
+        assertFalse(ReminderSweep.isDue(nine(TODAY.minusDays(2)), TODAY.minusDays(2), TODAY, NOW));
+        assertFalse(ReminderSweep.isDue(nine(TODAY.plusDays(1)), TODAY.plusDays(1), TODAY, NOW));
+        assertFalse(ReminderSweep.isDue(NOW.plusSeconds(1), TODAY, TODAY, NOW), "Not a second before its moment");
+        assertFalse(ReminderSweep.isDue(null, TODAY, TODAY, NOW), "No date, never due");
     }
 
     @Test
@@ -331,12 +350,12 @@ public class ReminderDailyRunTest {
         final Trip trip = newTrip();
         final String tess = traveler(trip);
         plan(trip, reminder(trip, TripReminder.Kind.COUNTDOWN, TODAY.minusDays(1), false));
-        final ReminderDailyRun scheduler = scheduler(enabled);
-        scheduler.runFor(TODAY.minusDays(1));
+        final ReminderSweep scheduler = scheduler(enabled);
+        scheduler.sweepAt(nine(TODAY.minusDays(1)));
         assertEquals(mails(tess), 1);
         // Someone confirmed after the run: mailing them a day late, unannounced, is what catch-up must not do.
         final String late = traveler(trip);
-        scheduler.runFor(TODAY);
+        scheduler.sweepAt(nine(TODAY));
         assertEquals(mails(late), 0);
         assertEquals(mails(tess), 1);
     }
@@ -348,13 +367,13 @@ public class ReminderDailyRunTest {
         final Trip trip = newTrip();
         final String tess = traveler(trip);
         plan(trip, reminder(trip, TripReminder.Kind.COUNTDOWN, TODAY, false));
-        scheduler(new ConfigCommands()).attemptOnce(TODAY);
+        scheduler(new ConfigCommands()).attemptOnce(NOW);
         assertEquals(mails(tess), 0);
     }
 
-    /** A day whose run never got to start in its two hours is left alone; tomorrow's catch-up owns it. */
+    /** An occurrence that never got to start in its window is left alone; a later one's catch-up owns it. */
     @Test
-    public void aDayNotStartedWithinTwoHoursIsNotRunLate() throws IOException {
+    public void anOccurrenceNotStartedInItsWindowIsNotRunLate() throws IOException {
         final Trip trip = newTrip();
         final String tess = traveler(trip);
         plan(trip, reminder(trip, TripReminder.Kind.COUNTDOWN, TODAY, false));
@@ -364,12 +383,12 @@ public class ReminderDailyRunTest {
     }
 
     @Test
-    public void aRunThatKeepsFailingIsAbandonedAfterTwoHours() throws IOException {
+    public void anOccurrenceThatKeepsFailingIsAbandonedWhenItsWindowCloses() throws IOException {
         final Trip trip = newTrip();
         final String tess = traveler(trip);
         plan(trip, reminder(trip, TripReminder.Kind.COUNTDOWN, TODAY, false));
-        final ReminderDailyRun failing = ReminderDailyRun.forTest(new InMemoryCacheClient(), enabled, sender(),
-                ReminderDailyRunTest::tripIndexDown);
+        final ReminderSweep failing = ReminderSweep.forTest(new InMemoryCacheClient(), enabled, sender(),
+                ReminderSweepTest::tripIndexDown);
         final JobHandler isolated = TestTicker.isolated(failing);
         final Job job = TestTicker.schedule(isolated.type(), NOW, failing.startWithin());
         final AtomicReference<Instant> clock = new AtomicReference<>(NOW);
@@ -377,15 +396,15 @@ public class ReminderDailyRunTest {
 
         int ticks = 0;
         while (TestTicker.stored(job.getJobId()).getStatus() == JobStatus.PENDING) {
-            assertTrue(ticks++ < 40, "The run was never given up");
+            assertTrue(ticks++ < 40, "The occurrence was never given up");
             ticker.tick();
-            clock.set(clock.get().plus(Duration.ofMinutes(8)));
+            clock.set(clock.get().plus(Duration.ofMinutes(4)));
         }
 
         final Job abandoned = TestTicker.stored(job.getJobId());
         assertEquals(abandoned.getStatus(), JobStatus.FAILED);
-        assertTrue(abandoned.getAttempts() > 2, "It was retried, every few minutes, for its two hours");
-        assertFalse(clock.get().isAfter(NOW.plus(Duration.ofHours(2)).plus(Duration.ofMinutes(16))));
+        assertTrue(abandoned.getAttempts() >= 2, "It was retried inside its window");
+        assertFalse(clock.get().isAfter(NOW.plus(failing.startWithin()).plus(Duration.ofMinutes(16))));
         assertEquals(mails(tess), 0);
     }
 
@@ -394,11 +413,11 @@ public class ReminderDailyRunTest {
         final Trip trip = newTrip();
         final String tess = traveler(trip);
         plan(trip, reminder(trip, TripReminder.Kind.COUNTDOWN, TODAY, false));
-        final ReminderDailyRun scheduler = scheduler(enabled);
+        final ReminderSweep scheduler = scheduler(enabled);
 
         final Job done = tickOnce(scheduler, NOW);
 
-        assertEquals(scheduler.dayOf(done), TODAY, "9 AM Pacific is still March 3");
+        assertEquals(done.getRunAt(), NOW, "The occurrence's own time is the sweep's now");
         assertEquals(done.getStatus(), JobStatus.DONE);
         assertEquals(mails(tess), 1);
         final ConfigCommands throwing = new ConfigCommands() {
@@ -419,7 +438,7 @@ public class ReminderDailyRunTest {
     public void aRetryAcrossMidnightIsStillTheSameDaysRun() {
         final Instant lateEvening = Instant.parse("2027-03-04T07:55:00Z"); // 11:55 PM Pacific on March 3
         final List<LocalDateTime> asked = new CopyOnWriteArrayList<>();
-        final ReminderDailyRun run = ReminderDailyRun.forTest(new InMemoryCacheClient(), enabled, sender(),
+        final ReminderSweep run = ReminderSweep.forTest(new InMemoryCacheClient(), enabled, sender(),
                 endedAfter -> failFirst(asked, endedAfter));
         final JobHandler isolated = TestTicker.isolated(run);
         final Job job = TestTicker.schedule(isolated.type(), lateEvening, run.startWithin());
@@ -433,7 +452,7 @@ public class ReminderDailyRunTest {
         assertEquals(TestTicker.stored(job.getJobId()).getStatus(), JobStatus.DONE);
         assertEquals(asked.size(), 2);
         assertEquals(asked.get(1), asked.get(0), "Both attempts ran March 3, not March 3 and then March 4");
-        assertEquals(asked.get(0), TODAY.minusDays(ReminderDailyRun.ENDED_WITHIN_DAYS).atStartOfDay());
+        assertEquals(asked.get(0), TODAY.minusDays(ReminderSweep.ENDED_WITHIN_DAYS).atStartOfDay());
     }
 
     private static List<Trip> failFirst(final List<LocalDateTime> asked, final LocalDateTime endedAfter) {
@@ -446,15 +465,13 @@ public class ReminderDailyRunTest {
 
     @Test
     public void theNextRunIsAlwaysInTheFuture() {
-        final ReminderDailyRun scheduler = scheduler(enabled);
+        final ReminderSweep scheduler = scheduler(enabled);
         final Instant justAfter = Instant.parse("2027-03-03T17:00:30Z");
-        final Duration wait = Duration.between(justAfter, scheduler.nextRun(justAfter));
-        assertTrue(wait.toMillis() > 0 && wait.toHours() <= 24);
-        final Instant eight = Instant.parse("2027-03-03T16:00:00Z");
-        assertEquals(scheduler.nextRun(eight), NOW, "8 AM Pacific: today's 9 AM");
-        assertEquals(scheduler.nextRun(NOW), NOW.plus(Duration.ofHours(24)), "On the hour: tomorrow's");
-        assertEquals(scheduler.startWithin(), Duration.ofHours(2));
-        assertEquals(scheduler.type(), "reminder.daily", "Stored in the job row: never renamed");
+        assertEquals(scheduler.nextRun(justAfter), Instant.parse("2027-03-03T17:15:00Z"));
+        assertEquals(scheduler.nextRun(Instant.parse("2027-03-03T16:59:59Z")), NOW, "The quarter hour ahead");
+        assertEquals(scheduler.nextRun(NOW), NOW.plus(Duration.ofMinutes(15)), "On the quarter: the next one");
+        assertEquals(scheduler.startWithin(), Duration.ofMinutes(14), "Never into the next occurrence");
+        assertEquals(scheduler.type(), "reminder.sweep", "Stored in the job row: never renamed");
     }
 
     @Test
@@ -465,9 +482,189 @@ public class ReminderDailyRunTest {
                 return "reminders.zone".equals(name) ? "Not/AZone" : defaultValue;
             }
         };
-        final ReminderDailyRun scheduler = scheduler(badZone);
-        assertEquals(scheduler.dayOf(TestTicker.occurrence(scheduler.type(), NOW, scheduler.startWithin())),
-                LocalDate.of(2027, 3, 3));
-        assertEquals(scheduler.nextRun(NOW), NOW.plus(Duration.ofHours(24)), "Pacific, not UTC");
+        // 6 PM Pacific on March 3 is already March 4 in UTC: the day must be the default zone's.
+        assertEquals(ReminderClock.today(badZone, Instant.parse("2027-03-04T02:00:00Z")), LocalDate.of(2027, 3, 3),
+                "Pacific, not UTC");
+    }
+
+    // ------------------------------------------------------------------ its own time, and the occurrence rule
+
+    @Test
+    public void aMessageGoesOutAtItsOwnTimeInItsOwnZone() throws IOException {
+        final Trip trip = newTrip();
+        final String tess = traveler(trip);
+        // 2:30 PM in New York on March 3 is 19:30 UTC, two and a half hours after the site's 9 AM Pacific.
+        final TripReminder reminder = TripReminder.builder().id(UUID.randomUUID().toString()).name("Afternoon")
+                .anchor(TripReminder.Anchor.FIXED_DATE).fixedDate(TODAY).sendTime(LocalTime.of(14, 30))
+                .zone("America/New_York").subject("s").body("<p>b</p>").build().approved(trip, APPROVER, NOW);
+        plan(trip, reminder);
+        final ReminderSweep sweep = scheduler(enabled);
+
+        sweep.sweepAt(NOW);
+        sweep.sweepAt(Instant.parse("2027-03-03T19:15:00Z"));
+        assertEquals(mails(tess), 0, "Not at the site's hour, and not a quarter hour early");
+        sweep.sweepAt(Instant.parse("2027-03-03T19:30:00Z"));
+        assertEquals(mails(tess), 1);
+        assertFalse(reminder.withSendTime(LocalTime.of(15, 0)).isApprovedFor(trip), "The time was approved too");
+        assertFalse(reminder.withZone("America/Chicago").isApprovedFor(trip), "And the zone it is read in");
+    }
+
+    /**
+     * The occurrence a dated message falls in sends it, however often that occurrence is tried; a later one never
+     * does once the date has run. A retry therefore finishes a half-sent message, and nobody who joins the
+     * audience afterwards is mailed late and unannounced.
+     */
+    @Test
+    public void aRetryFinishesAHalfSentMessageAndALaterOccurrenceSendsNothing() throws IOException {
+        final Trip trip = newTrip();
+        final String reached = traveler(trip);
+        plan(trip, reminder(trip, TripReminder.Kind.COUNTDOWN, TODAY, false));
+        final ReminderSweep sweep = scheduler(enabled);
+        sweep.sweepAt(NOW);
+        assertEquals(mails(reached), 1);
+
+        // The attempt died before these two: the retry of the SAME occurrence reaches them, and only them.
+        final String second = traveler(trip);
+        final String third = traveler(trip);
+        sweep.sweepAt(NOW);
+        assertEquals(mails(second), 1);
+        assertEquals(mails(third), 1);
+        assertEquals(mails(reached), 1, "The ledger kept the first traveler to one copy");
+
+        final String newcomer = traveler(trip);
+        sweep.sweepAt(NOW.plus(ReminderSweep.EVERY));
+        sweep.sweepAt(nine(TODAY.plusDays(1)));
+        assertEquals(mails(newcomer), 0, "The date has run: a later occurrence is not a second send");
+    }
+
+    /** The ticker skips occurrences while it is down, so a moment inside a skipped one is caught up. */
+    @Test
+    public void aMomentInASkippedOccurrenceIsSentByTheNextOne() throws IOException {
+        final Trip trip = newTrip();
+        final String tess = traveler(trip);
+        plan(trip, reminder(trip, TripReminder.Kind.COUNTDOWN, TODAY, false));
+        scheduler(enabled).sweepAt(NOW.plus(Duration.ofMinutes(45)));
+        assertEquals(mails(tess), 1);
+        assertTrue(ReminderSweep.isOnTime(NOW, NOW));
+        assertTrue(ReminderSweep.isOnTime(NOW.minus(Duration.ofMinutes(14)), NOW));
+        assertFalse(ReminderSweep.isOnTime(NOW.minus(Duration.ofMinutes(15)), NOW), "That was the one before");
+    }
+
+    // ------------------------------------------------------------------ each traveler's first flight
+
+    /** "25 hours before their first flight", approved once for the rule. */
+    private static TripReminder flightReminder(final Trip trip) {
+        return TripReminder.builder().id(UUID.randomUUID().toString()).name("Flight check-in")
+                .anchor(TripReminder.Anchor.FIRST_FLIGHT).offsetHours(-25).subject("Check in")
+                .body("<p>Hi {{firstName}}</p>").build().approved(trip, APPROVER, NOW);
+    }
+
+    /** A confirmed traveler on a flight leaving at {@code leaves} local time in {@code zone} (null: no zone). */
+    private static String flyer(final Trip trip, final LocalDateTime leaves, final String zone) throws IOException {
+        final Person person = confirmed(trip);
+        final TripEvent flight = trip.getTripEvent(trip.addTripEvent(TripEvent.Type.FLIGHT,
+                "PHX -> SPU " + UUID.randomUUID(), null, leaves, leaves.plusHours(11)));
+        flight.joinTripEvent(person.getId());
+        if (zone != null) {
+            flight.setDetails(new HashMap<>(Map.of(TripEvent.Detail.FROM_ZONE.key(), zone)));
+        }
+        assertTrue(DAO.getInstance().saveTrip(trip));
+        return person.getEmail();
+    }
+
+    @Test
+    public void aFlightMessageGoesToEachTravelerAtTheirOwnMoment() throws IOException {
+        final Trip trip = newTrip();
+        // 6:15 AM in Phoenix on May 31 is 13:15 UTC; 25 hours before is 12:15 UTC on May 30.
+        final String early = flyer(trip, LocalDateTime.of(2027, 5, 31, 6, 15), "America/Phoenix");
+        final String late = flyer(trip, LocalDateTime.of(2027, 5, 31, 18, 0), "America/New_York");
+        final String unzoned = flyer(trip, LocalDateTime.of(2027, 5, 31, 7, 0), null);
+        final String grounded = traveler(trip);
+        plan(trip, flightReminder(trip));
+        final ReminderSweep sweep = scheduler(enabled);
+
+        sweep.sweepAt(Instant.parse("2027-05-30T12:00:00Z"));
+        assertTrue(mailedTo.isEmpty(), "A quarter hour before anyone's moment");
+        sweep.sweepAt(Instant.parse("2027-05-30T12:15:00Z"));
+        assertEquals(mails(early), 1);
+        assertEquals(mails(late), 0, "6 PM in New York is 22:00 UTC: their moment is 21:00 UTC on May 30");
+        sweep.sweepAt(Instant.parse("2027-05-30T12:30:00Z"));
+        sweep.sweepAt(Instant.parse("2027-05-30T21:00:00Z"));
+        assertEquals(mails(early), 1, "Once, however many sweeps their window stays open for");
+        assertEquals(mails(late), 1);
+        assertEquals(mails(unzoned), 0, "A flight with no time zone has no moment");
+        assertEquals(mails(grounded), 0, "Nor has a traveler on no flight");
+        final ReminderSend sent = DAO.getInstance().getReminderSends(trip.getId()).get(0);
+        assertEquals(sent.getSlot(), ReminderSend.EACH);
+        assertNull(sent.getSendDate());
+    }
+
+    @Test
+    public void aFlightThatMovesMovesTheSendAndNeedsNoNewApproval() throws IOException {
+        final Trip trip = newTrip();
+        final String flyer = flyer(trip, LocalDateTime.of(2027, 5, 31, 6, 15), "America/Phoenix");
+        final TripReminder reminder = flightReminder(trip);
+        plan(trip, reminder);
+        // The flight moves a day later, and so does the trip: the rule was approved, not a date.
+        final TripEvent flight = trip.getTripEvents().get(0);
+        flight.setStart(flight.getStart().plusDays(1));
+        trip.setStartDate(START.plusDays(1));
+        assertTrue(DAO.getInstance().saveTrip(trip));
+        assertTrue(reminder.isApprovedFor(trip));
+        final ReminderSweep sweep = scheduler(enabled);
+
+        sweep.sweepAt(Instant.parse("2027-05-30T12:15:00Z"));
+        assertEquals(mails(flyer), 0, "Not at the old moment");
+        sweep.sweepAt(Instant.parse("2027-05-31T12:15:00Z"));
+        assertEquals(mails(flyer), 1);
+
+        // And a flight that moves AFTER the send never mails again: the slot is the traveler, not a date.
+        flight.setStart(flight.getStart().plusDays(2));
+        assertTrue(DAO.getInstance().saveTrip(trip));
+        sweep.sweepAt(Instant.parse("2027-06-02T12:15:00Z"));
+        assertEquals(mails(flyer), 1);
+    }
+
+    @Test
+    public void aFlightMessageIsNotSentLatePastItsWindowOrItsFlight() throws IOException {
+        final Trip trip = newTrip();
+        final String flyer = flyer(trip, LocalDateTime.of(2027, 5, 31, 6, 15), "America/Phoenix");
+        plan(trip, flightReminder(trip));
+        final Instant leaves = Instant.parse("2027-05-31T13:15:00Z");
+        // 25 hours before: the 24-hour late window closes an hour before the flight.
+        assertEquals(FlightTimes.windowOf(flightReminder(trip), leaves),
+                new FlightTimes.Window(leaves.minus(Duration.ofHours(25)), leaves.minus(Duration.ofHours(1))));
+        // 3 hours before: the window closes at the flight itself.
+        assertEquals(FlightTimes.windowOf(flightReminder(trip).withOffsetHours(-3), leaves),
+                new FlightTimes.Window(leaves.minus(Duration.ofHours(3)), leaves));
+        scheduler(enabled).sweepAt(Instant.parse("2027-05-31T12:15:00Z"));
+        assertEquals(mails(flyer), 0, "Its window closed: missed, never sent late by itself");
+        scheduler(enabled).sweepAt(Instant.parse("2027-05-31T11:45:00Z"));
+        assertEquals(mails(flyer), 1, "Inside the window a later sweep still sends (the ticker was down)");
+    }
+
+    /** The offset is real elapsed hours, so a clock change between the send and the flight does not move it. */
+    @Test
+    public void anHourOffsetCountsRealHoursAcrossAClockChange() throws IOException {
+        final Trip trip = newTrip();
+        // Los Angeles springs forward at 2 AM on March 14, 2027: 8 AM that day is 15:00 UTC (PDT), and 25 hours
+        // earlier is 14:00 UTC on March 13, which is 6 AM PST, not 7 AM.
+        final String flyer = flyer(trip, LocalDateTime.of(2027, 3, 14, 8, 0), "America/Los_Angeles");
+        plan(trip, flightReminder(trip));
+        final ReminderSweep sweep = scheduler(enabled);
+        sweep.sweepAt(Instant.parse("2027-03-13T13:45:00Z"));
+        assertEquals(mails(flyer), 0);
+        sweep.sweepAt(Instant.parse("2027-03-13T14:00:00Z"));
+        assertEquals(mails(flyer), 1);
+    }
+
+    @Test
+    public void anEditedFlightRuleDoesNotFire() throws IOException {
+        final Trip trip = newTrip();
+        final String flyer = flyer(trip, LocalDateTime.of(2027, 5, 31, 6, 15), "America/Phoenix");
+        // The stored status still says APPROVED: only the hash knows the rule changed to 24 hours.
+        plan(trip, flightReminder(trip).withOffsetHours(-24));
+        scheduler(enabled).sweepAt(Instant.parse("2027-05-30T13:15:00Z"));
+        assertEquals(mails(flyer), 0);
     }
 }

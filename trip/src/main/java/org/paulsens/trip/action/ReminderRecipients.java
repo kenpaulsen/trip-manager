@@ -127,13 +127,15 @@ public final class ReminderRecipients {
     }
 
     private final BiFunction<String, Person.Id, Long> dueCents;
+    /** {@link #dueCents} from cached reads: for a list that is only SHOWN ({@link #audienceShown}). */
+    private final BiFunction<String, Person.Id, Long> shownDueCents;
     private final BiFunction<Trip, Person.Id, List<String>> unsignedTitles;
     private final Function<Person, List<Person>> managers;
     private final Function<Trip, String> baseUrl;
 
     /** The live wiring: the trip ledger, the trip's documents, the family rows and the trip's own site. */
     public ReminderRecipients() {
-        this(ReminderRecipients::ledgerDue, ReminderRecipients::pendingTitles,
+        this(ReminderRecipients::ledgerDue, ReminderRecipients::shownDue, ReminderRecipients::pendingTitles,
                 person -> new PersonCommands().mailableManagers(person), ReminderRecipients::siteOf);
     }
 
@@ -141,7 +143,15 @@ public final class ReminderRecipients {
     ReminderRecipients(final BiFunction<String, Person.Id, Long> dueCents,
             final BiFunction<Trip, Person.Id, List<String>> unsignedTitles,
             final Function<Person, List<Person>> managers, final Function<Trip, String> baseUrl) {
+        this(dueCents, dueCents, unsignedTitles, managers, baseUrl);
+    }
+
+    private ReminderRecipients(final BiFunction<String, Person.Id, Long> dueCents,
+            final BiFunction<String, Person.Id, Long> shownDueCents,
+            final BiFunction<Trip, Person.Id, List<String>> unsignedTitles,
+            final Function<Person, List<Person>> managers, final Function<Trip, String> baseUrl) {
         this.dueCents = dueCents;
+        this.shownDueCents = shownDueCents;
         this.unsignedTitles = unsignedTitles;
         this.managers = managers;
         this.baseUrl = baseUrl;
@@ -149,6 +159,10 @@ public final class ReminderRecipients {
 
     private static Long ledgerDue(final String tripId, final Person.Id personId) {
         return CheckinCommands.balanceOf(tripId, personId).dueCents();
+    }
+
+    private static Long shownDue(final String tripId, final Person.Id personId) {
+        return CheckinCommands.balanceOf(tripId, personId, Cached.YES).dueCents();
     }
 
     private static List<String> pendingTitles(final Trip trip, final Person.Id personId) {
@@ -179,6 +193,60 @@ public final class ReminderRecipients {
         }
         out.sort(Comparator.comparing(Target::getName, String.CASE_INSENSITIVE_ORDER));
         return out;
+    }
+
+    /**
+     * Who is in an audience today, for SHOWING on the Communications page: people only, from cached reads, with
+     * no token values and no mailbox. It answers "who would this go to" for a list and a count; the send itself
+     * never asks this, it asks {@link #targets}, fresh. The same condition per audience, so the two agree except
+     * for what changed in the last seconds.
+     */
+    public List<Person> audienceShown(final Trip trip, final TripReminder.Audience audience) {
+        final Registration.Status wanted = (audience == TripReminder.Audience.PENDING)
+                ? Registration.Status.PENDING : Registration.Status.CONFIRMED;
+        final List<Person> out = new ArrayList<>();
+        for (final Registration reg : DAO.getInstance().getRegistrations(trip.getId(), Cached.YES)) {
+            final Person traveler = (reg.getStatus() != wanted) ? null
+                    : DAO.getInstance().getPerson(reg.getUserId(), Cached.YES).orElse(null);
+            if (traveler != null && isShownIn(trip, audience, traveler)) {
+                out.add(traveler);
+            }
+        }
+        return out;
+    }
+
+    private boolean isShownIn(final Trip trip, final TripReminder.Audience audience, final Person traveler) {
+        return switch (audience) {
+            case WITH_BALANCE -> shownDueCents.apply(trip.getId(), traveler.getId()) > 0;
+            case UNSIGNED_DOCUMENTS -> !unsignedTitles.apply(trip, traveler.getId()).isEmpty();
+            case PASSPORT_ISSUE -> passportIssue(traveler.getPassport(), trip) != null;
+            default -> true;
+        };
+    }
+
+    /**
+     * ONE person as a target whatever their registration says: who a triggered message is for (the person who
+     * just registered is not confirmed yet), with the same token values and the same mailbox rule as an
+     * audience member. Never null.
+     */
+    public Target targetOf(final Trip trip, final Person person, final LocalDate today) {
+        final Map<String, String> facts = new LinkedHashMap<>(tripFacts(trip, today));
+        facts.putAll(travelerFacts(trip, person));
+        return new Target(person, "", Discloses.NOTHING, mailTo(person), facts);
+    }
+
+    /**
+     * One traveler as a target of this reminder today; null when they are not (or no longer) in its audience.
+     * For a send to one person from the page: the whole audience is not read to mail one of them.
+     */
+    public Target targetIn(final Trip trip, final TripReminder reminder, final Person.Id personId,
+            final LocalDate today) {
+        final Registration.Status wanted = (reminder.getAudience() == TripReminder.Audience.PENDING)
+                ? Registration.Status.PENDING : Registration.Status.CONFIRMED;
+        final Registration reg = DAO.getInstance().getRegistration(trip.getId(), personId, Cached.NO).orElse(null);
+        final Person traveler = (reg == null || reg.getStatus() != wanted) ? null
+                : DAO.getInstance().getPerson(personId, Cached.NO).orElse(null);
+        return (traveler == null) ? null : targetFor(trip, reminder, traveler, tripFacts(trip, today));
     }
 
     /** This traveler as a target, or null when the reminder's condition does not hold for them. */

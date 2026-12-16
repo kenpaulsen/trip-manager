@@ -195,7 +195,7 @@ public class ArchitectureTest {
             // A manager's delete of a family member is account deletion too: its guard must see every trip.
             "action/FamilyCommands.java",
             "chat/ChatDigestSender.java",
-            "reminder/ReminderDailyRun.java",
+            "reminder/ReminderSweep.java",
             "site/DiscoverIndex.java",
             "migrate/HtmlCleanCli.java",
             "migrate/NoteElFlattenCli.java");

@@ -102,7 +102,7 @@ side creates the option WITH its own participant price, `detach` cuts it loose; 
 decision, the two-box signature, the `WAIVERS_REQUIRED` registration gate and the signed-copy PDF; see
 `docs/waivers.md`), `reminder` (ReminderCommands -- a trip's Communications page: scheduled messages that are drafts
 until a facilitator approves the exact wording and date, the one-pass `review`, the test send, the sender and the sent
-history; `ReminderSender` is the single path to a mailbox and `reminder/ReminderDailyRun` the daily run; see
+history; `ReminderSender` is the single path to a mailbox and `reminder/ReminderSweep` the quarter-hour sweep; see
 `docs/reminders.md`), `mailMerge` (MailMerge -- the mail merge's send, preview and rules: `{{field}}` substitution
 through `MergeText`/`MergeValues`, never EL; the `emailAdmin` bounds are `OrgCommands`' own), `checkin` (CheckinCommands
 -- tickets, staff check-in, counts, the trip-bound balance, batch badges and the export rows; see `docs/checkin.md`),

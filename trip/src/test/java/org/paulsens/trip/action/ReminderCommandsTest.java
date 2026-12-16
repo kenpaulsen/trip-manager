@@ -457,8 +457,8 @@ public class ReminderCommandsTest {
         assertEquals(form.getTiming(), "BEFORE");
         assertEquals(form.getDays(), 90);
         assertFalse(form.isCustom());
-        form.setTiming("AFTER");
-        form.setDays(2);
+        // The dialog edits the DAY (the Day box, the calendar's marker): two days after the trip starts.
+        form.setDay(START.toLocalDate().plusDays(2));
         form.setKind("CUSTOM");
         form.setAudience("PENDING");
         assertTrue(admin().save(trip.getId(), form));
@@ -467,7 +467,8 @@ public class ReminderCommandsTest {
         assertEquals(edited.getKind(), TripReminder.Kind.PASSPORT, "A posted kind cannot change what it is");
         assertEquals(edited.getAudience(), TripReminder.Audience.PASSPORT_ISSUE);
 
-        form.setTiming("ON");
+        assertEquals(edited.getAnchor(), TripReminder.Anchor.TRIP_START, "Still counted from the date it was");
+        form.setDay(START.toLocalDate());
         assertTrue(admin().save(trip.getId(), form));
         assertEquals(admin().formFor(trip.getId(), passport.getId()).getTiming(), "ON");
 
@@ -485,7 +486,12 @@ public class ReminderCommandsTest {
     @Test
     public void theDialogsMenusAndTheSingleRowLookup() throws IOException {
         final Trip trip = newTrip();
-        assertEquals(admin().anchorChoices().size(), TripReminder.Anchor.values().length);
+        assertEquals(admin().anchorChoices().size(), 4, "Only the dates a day can be tied to: no flight, no action");
+        assertEquals(admin().actionChoices().size(), TripReminder.Action.values().length);
+        assertEquals(admin().actionChoices().get(0).getLabel(), "someone registers");
+        assertEquals(admin().timeChoices().size(), 96, "A quarter of an hour apart, like the sweep");
+        assertEquals(admin().timeChoices().get(36).getId(), "09:00");
+        assertEquals(admin().timeChoices().get(36).getLabel(), "9:00 AM");
         assertEquals(admin().anchorChoices().get(1).getId(), "TRIP_START");
         assertEquals(admin().anchorChoices().get(1).getLabel(), "The trip start");
         assertEquals(admin().anchorChoices().get(3).getLabel(), "A date I choose");
@@ -948,7 +954,7 @@ public class ReminderCommandsTest {
                 .failed(), 1);
         ReminderViews.Row row = admin().rows(trip.getId()).get(0);
         assertEquals(row.getStatusLabel(), "Sent");
-        assertEquals(row.getStatusNote(), "Sent to 1 person. 1 failed: see the sent history.");
+        assertEquals(row.getStatusNote(), "Sent to 1 person. 1 failed: open the message to see who.");
 
         final ReminderViews.HistoryRow failed = admin().history(trip.getId()).stream()
                 .filter(ReminderViews.HistoryRow::isClearable).findFirst().orElseThrow();
@@ -1026,26 +1032,42 @@ public class ReminderCommandsTest {
         assertEquals(admin().rows(trip.getId()).stream().filter(ReminderViews.Row::isApproved).count(), 3);
 
         // Scheduled sending ships off, so nothing is promised to a run.
-        assertEquals(admin().approvedNote("Later", TODAY.plusDays(5)),
+        assertEquals(admin().approvedNote(trip, fixed("Later", TODAY.plusDays(5))),
                 "Approved. 'Later' will be sent on Mon, Mar 8, 2027 once scheduled sending is on.");
-        assertEquals(admin().approvedNote("Due", TODAY),
+        assertEquals(admin().approvedNote(trip, fixed("Due", TODAY)),
                 "Approved. 'Due' is due today, and scheduled sending is off: use Send now to send it.");
-        assertEquals(admin().approvedNote("Past", TODAY.minusDays(1)),
+        assertEquals(admin().approvedNote(trip, fixed("Past", TODAY.minusDays(1))),
                 "Approved. 'Past' was dated Tue, Mar 2, 2027, which has passed: use Send now to send it.");
     }
 
+    /** A message dated {@code date}, at the site's hour: what a confirmation is worded about. */
+    private static TripReminder fixed(final String name, final LocalDate date) {
+        return TripReminder.builder().id(UUID.randomUUID().toString()).name(name)
+                .anchor(TripReminder.Anchor.FIXED_DATE).fixedDate(date).subject("s").body("<p>b</p>").build();
+    }
+
     @Test
-    public void withSendingOnTheApprovalNamesTheRunThatSendsIt() {
-        // The default run hour is 9 AM Pacific; NOW is exactly 9 AM, so today's run has started.
+    public void withSendingOnTheApprovalSaysWhenTheSweepSendsIt() throws IOException {
+        // The default hour is 9 AM Pacific and NOW is exactly that: the message's moment has come.
+        final Trip trip = newTrip();
         final ConfigCommands on = new SendingOn();
-        assertEquals(beanAt(NOW.minusSeconds(3600), on).approvedNote("Due", TODAY),
-                "Approved. 'Due' is due today and goes out with today's run.");
-        final String after =
-                "Approved. 'Due' is due today, after today's run: use Send now, or it goes out with tomorrow's run.";
-        assertEquals(beanAt(NOW, on).approvedNote("Due", TODAY), after, "At the run hour the run has started");
-        assertEquals(beanAt(NOW.plusSeconds(3600), on).approvedNote("Due", TODAY), after);
-        assertEquals(beanAt(NOW, on).approvedNote("Later", TODAY.plusDays(5)),
+        assertEquals(beanAt(NOW.minusSeconds(3600), on).approvedNote(trip, fixed("Due", TODAY)),
+                "Approved. 'Due' will be sent on Wed, Mar 3, 2027.", "An hour before its moment");
+        final String now = "Approved. 'Due' is due now and goes out within the next few minutes.";
+        assertEquals(beanAt(NOW, on).approvedNote(trip, fixed("Due", TODAY)), now);
+        assertEquals(beanAt(NOW.plusSeconds(3600), on).approvedNote(trip, fixed("Due", TODAY)), now,
+                "Its date never ran, so the next sweep still sends it");
+        assertEquals(beanAt(NOW, on).approvedNote(trip, fixed("Yesterday", TODAY.minusDays(1))),
+                "Approved. 'Yesterday' is due now and goes out within the next few minutes.",
+                "One day is caught up");
+        assertEquals(beanAt(NOW, on).approvedNote(trip, fixed("Old", TODAY.minusDays(2))),
+                "Approved. 'Old' was dated Mon, Mar 1, 2027, which has passed: use Send now to send it.");
+        assertEquals(beanAt(NOW, on).approvedNote(trip, fixed("Later", TODAY.plusDays(5))),
                 "Approved. 'Later' will be sent on Mon, Mar 8, 2027.");
+        // A message with its own time: 2:30 PM in New York is still to come at 9 AM Pacific (noon Eastern).
+        assertEquals(beanAt(NOW, on).approvedNote(trip, fixed("Afternoon", TODAY)
+                .withSendTime(java.time.LocalTime.of(14, 30)).withZone("America/New_York")),
+                "Approved. 'Afternoon' will be sent on Wed, Mar 3, 2027.");
         assertEquals(ReminderClock.runHour(on), 9);
     }
 

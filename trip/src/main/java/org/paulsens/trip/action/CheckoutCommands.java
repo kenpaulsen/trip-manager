@@ -43,9 +43,11 @@ import org.paulsens.trip.model.RegistrationDraft;
 import org.paulsens.trip.model.RegistrationOption;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripPaymentConfig;
+import org.paulsens.trip.model.TripReminder;
 import org.paulsens.trip.pay.Bills;
 import org.paulsens.trip.pay.MoneyMath;
 import org.paulsens.trip.pay.PricedMethod;
+import org.paulsens.trip.reminder.TripTriggers;
 import org.paulsens.trip.util.PersonNames;
 
 /**
@@ -395,13 +397,20 @@ public class CheckoutCommands {
         }
         final List<String> warnings = new ArrayList<>();
         final List<Registration> confirmed = new ArrayList<>();
+        final List<Person.Id> registered = new ArrayList<>();
         for (final Registration row : party.getRows()) {
             final Registration written = writeRow(trip, row, payment, warnings);
+            if (written != null) {
+                registered.add(written.getUserId());
+            }
             if (written != null && written.getStatus() == Registration.Status.CONFIRMED) {
                 confirmed.add(written);
             }
             billRow(trip, row, payment);
         }
+        // Paying IS registering here, so the trip's "when someone registers" messages answer it (docs/reminders.md).
+        TripTriggers.fire(TripReminder.Action.REGISTERED, trip,
+                PersonCommands.getPersonCommands().getPeopleByIds(registered));
         if (!confirmed.isEmpty()) {
             confirmed.forEach(row -> trip.getPeople().add(row.getUserId()));
             if (!new TripCommands().saveTrip(trip)) {

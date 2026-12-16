@@ -5,8 +5,14 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.io.Serial;
 import java.io.Serializable;
+import java.time.DateTimeException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.List;
 import lombok.Builder;
 import lombok.Value;
 import lombok.With;
@@ -22,6 +28,13 @@ import org.paulsens.trip.security.Digests;
  * records a hash ({@link #approvalHash}) over the wording, the audience, the schedule AND the date that schedule
  * resolved to on the trip; {@link #isApprovedFor} recomputes it. So an edit through any path, or a trip whose
  * dates moved, stops the send by itself: no caller has to remember to reset the status.
+ *
+ * <p>A message is one of three shapes, by its {@link Anchor}. <b>Dated</b>: everyone on one day, at
+ * {@link #sendTime} in {@link #zone} (both null on rows stored before a message had its own clock: the site's hour
+ * and zone then). <b>Per traveler</b> ({@link Anchor#FIRST_FLIGHT}): each traveler at their own moment, counted
+ * from their first flight. <b>Triggered</b> ({@link Anchor#ACTION}): to the person something just happened to,
+ * right away or after a wait. The last two have no date, so their approval covers the RULE (owner decision
+ * 2026-12-14): a flight that moves, or the next person who registers, needs no new approval.
  */
 @Value
 @With
@@ -58,9 +71,32 @@ public class TripReminder implements Serializable {
         BALANCE_DUE_DATE,
         TRIP_START,
         TRIP_END,
-        FIXED_DATE;
+        FIXED_DATE,
+        /** Each traveler's earliest flight on the trip: one moment per traveler, never one date. */
+        FIRST_FLIGHT,
+        /** Something a person does ({@link TripReminder#getAction}); the offset is the wait after it. */
+        ACTION;
 
         /** Lower case, as the menu's own wording: "the trip start", "a date I choose". */
+        public String getLabel() {
+            return EnumLabels.of(this);
+        }
+
+        /** Whether a message counted from this goes to everyone on ONE day. */
+        public boolean isDated() {
+            return this != FIRST_FLIGHT && this != ACTION;
+        }
+    }
+
+    /**
+     * What a person does that a triggered message answers. Only actions whose call site fires
+     * ({@code MailTriggers}) are listed, so the page can never offer one that would stay silent.
+     */
+    public enum Action {
+        REGISTERED,
+        APPROVED;
+
+        /** "someone registers": the end of "When ...". */
         public String getLabel() {
             return EnumLabels.of(this);
         }
@@ -85,9 +121,11 @@ public class TripReminder implements Serializable {
 
     /**
      * The latest a message may be scheduled: this many days after the trip ends. The daily run reads trips that
-     * ended within this window ({@code ReminderDailyRun}), so a later date would be approved and never sent.
+     * ended within this window ({@code ReminderSweep}), so a later date would be approved and never sent.
      */
     public static final int MAX_DAYS_AFTER_END = 365;
+    /** What the approval hash holds in place of a date for a message with no single date. */
+    private static final String EACH = "EACH";
 
     String id;
     Kind kind;
@@ -103,6 +141,18 @@ public class TripReminder implements Serializable {
     Person.Id approvedBy;
     Instant approvedAt;
     String approvedHash;
+    // Added 2026-12: declared last, in the constructor's order, which is the order Lombok's withers pass them in.
+    /**
+     * Hours on top of {@link #offsetDays}, the same sign: "25 hours before their first flight" is -25 here. A
+     * dated message never has any: its hour is {@link #sendTime}.
+     */
+    int offsetHours;
+    /** A dated message's own time of day; null means the site's hour ({@code reminders.hour}). */
+    LocalTime sendTime;
+    /** The zone {@link #sendTime} and the send date are read in; null means the site's ({@code reminders.zone}). */
+    String zone;
+    /** What a triggered message answers; null for every other shape. */
+    Action action;
 
     @Builder(toBuilder = true)
     @JsonCreator
@@ -120,7 +170,11 @@ public class TripReminder implements Serializable {
             @JsonProperty("status") final Status status,
             @JsonProperty("approvedBy") final Person.Id approvedBy,
             @JsonProperty("approvedAt") final Instant approvedAt,
-            @JsonProperty("approvedHash") final String approvedHash) {
+            @JsonProperty("approvedHash") final String approvedHash,
+            @JsonProperty("offsetHours") final int offsetHours,
+            @JsonProperty("sendTime") final LocalTime sendTime,
+            @JsonProperty("zone") final String zone,
+            @JsonProperty("action") final Action action) {
         this.id = id;
         this.kind = (kind == null) ? Kind.CUSTOM : kind;
         this.name = (name == null) ? "" : name;
@@ -137,11 +191,65 @@ public class TripReminder implements Serializable {
         this.approvedBy = approvedBy;
         this.approvedAt = approvedAt;
         this.approvedHash = approvedHash;
+        this.offsetHours = offsetHours;
+        this.sendTime = sendTime;
+        this.zone = (zone == null || zone.isBlank()) ? null : zone;
+        this.action = (this.anchor == Anchor.ACTION) ? ((action == null) ? Action.REGISTERED : action) : null;
+    }
+
+    /** Everyone on one day. */
+    @JsonIgnore
+    public boolean isDated() {
+        return anchor.isDated();
+    }
+
+    /** Each traveler at their own moment, counted from their first flight. */
+    @JsonIgnore
+    public boolean isPerTraveler() {
+        return anchor == Anchor.FIRST_FLIGHT;
+    }
+
+    /** To the person something just happened to. */
+    @JsonIgnore
+    public boolean isTriggered() {
+        return anchor == Anchor.ACTION;
+    }
+
+    /** A triggered message with no wait: sent by the action itself, never by the schedule. */
+    @JsonIgnore
+    public boolean isRightAway() {
+        return isTriggered() && offset().isZero();
+    }
+
+    /** How far from its anchor the message goes: negative before, positive after. */
+    public Duration offset() {
+        return Duration.ofDays(offsetDays).plusHours(offsetHours);
+    }
+
+    /** The zone this message's day and time are read in: its own, else {@code siteZone}. */
+    public ZoneId zoneOr(final ZoneId siteZone) {
+        try {
+            return (zone == null) ? siteZone : ZoneId.of(zone);
+        } catch (final DateTimeException ex) {
+            // A zone id this JVM's tz data does not know: the site's zone, never a failed send.
+            return siteZone;
+        }
     }
 
     /**
-     * The day this reminder goes out on this trip; null when the trip lacks the date it counts from (no balance
+     * The moment a dated message goes out on this trip: its send date at its own time of day, or at
+     * {@code siteTime} for a row stored before a message had one. Null when there is no send date.
+     */
+    public Instant sendAt(final Trip trip, final LocalTime siteTime, final ZoneId siteZone) {
+        final LocalDate date = sendDate(trip);
+        return (date == null) ? null
+                : date.atTime((sendTime == null) ? siteTime : sendTime).atZone(zoneOr(siteZone)).toInstant();
+    }
+
+    /**
+     * The day a DATED reminder goes out on this trip; null when the trip lacks the date it counts from (no balance
      * due date, no start date), which the page shows as "no date" and which can be neither approved nor sent.
+     * Always null for a per-traveler or triggered message: those have no one day ({@link #isDated}).
      */
     public LocalDate sendDate(final Trip trip) {
         if (anchor == Anchor.FIXED_DATE) {
@@ -153,7 +261,12 @@ public class TripReminder implements Serializable {
     }
 
     private LocalDate anchorDate(final Trip trip) {
-        if (trip == null) {
+        return dateOf(anchor, trip);
+    }
+
+    /** The trip's own date an anchor names; null for a trip without it, and for an anchor that is not a date. */
+    public static LocalDate dateOf(final Anchor anchor, final Trip trip) {
+        if (trip == null || anchor == null) {
             return null;
         }
         return switch (anchor) {
@@ -176,21 +289,43 @@ public class TripReminder implements Serializable {
 
     /** The hash an approval of this exact message on this exact day carries; null when there is no day. */
     public String approvalHash(final LocalDate sendDate) {
-        if (sendDate == null) {
-            return null;
-        }
+        return (sendDate == null) ? null : hashOver(sendDate.toString());
+    }
+
+    /**
+     * The hash an approval of this message on this trip carries: over the resolved day for a dated message (null
+     * while the trip lacks that day), over the rule alone for a per-traveler or triggered one.
+     */
+    public String approvalHashOn(final Trip trip) {
+        return isDated() ? approvalHash(sendDate(trip)) : hashOver(EACH);
+    }
+
+    private String hashOver(final String when) {
         // Lengths are hashed with the text so no two field splits of the same characters collide.
+        final List<String> parts = new ArrayList<>(List.of(kind.name(), anchor.name(), Integer.toString(offsetDays),
+                String.valueOf(fixedDate), audience.name(), subject, body, pushText, when));
+        // The fields added since are hashed only when set. A row stored before them hashes exactly as it did the
+        // day it was approved (TripReminderTest pins the bytes), so no approval was undone by adding them.
+        addWhenSet(parts, "hours", (offsetHours == 0) ? null : Integer.toString(offsetHours));
+        addWhenSet(parts, "time", (sendTime == null) ? null : sendTime.toString());
+        addWhenSet(parts, "zone", zone);
+        addWhenSet(parts, "action", (action == null) ? null : action.name());
         final StringBuilder all = new StringBuilder();
-        for (final String part : new String[] {kind.name(), anchor.name(), Integer.toString(offsetDays),
-                String.valueOf(fixedDate), audience.name(), subject, body, pushText, sendDate.toString()}) {
+        for (final String part : parts) {
             all.append(part.length()).append(':').append(part).append('|');
         }
         return Digests.sha256Base64(all.toString());
     }
 
+    private static void addWhenSet(final List<String> parts, final String name, final String value) {
+        if (value != null) {
+            parts.add(name + "=" + value);
+        }
+    }
+
     /** Whether a facilitator approved exactly what would go out on this trip today. THE send gate. */
     public boolean isApprovedFor(final Trip trip) {
-        final String now = approvalHash(sendDate(trip));
+        final String now = approvalHashOn(trip);
         return status == Status.APPROVED && now != null && Digests.matches(approvedHash, now);
     }
 
@@ -201,7 +336,7 @@ public class TripReminder implements Serializable {
 
     /** This reminder approved as it stands on this trip; unchanged (still a draft) when it has no send date. */
     public TripReminder approved(final Trip trip, final Person.Id by, final Instant at) {
-        final String hash = approvalHash(sendDate(trip));
+        final String hash = approvalHashOn(trip);
         if (hash == null) {
             return asDraft();
         }
@@ -224,6 +359,9 @@ public class TripReminder implements Serializable {
      */
     @JsonIgnore
     public String getScheduleText() {
+        if (!isDated()) {
+            return eachText();
+        }
         if (anchor == Anchor.FIXED_DATE) {
             return (fixedDate == null) ? Text.get("labels.reminder.schedule.noDate")
                     : Text.get("labels.reminder.schedule.onDate",
@@ -237,5 +375,21 @@ public class TripReminder implements Serializable {
         // with a thousands separator the old text did not have.
         return EnumLabels.of((offsetDays < 0) ? "labels.reminder.schedule.before" : "labels.reminder.schedule.after",
                 anchor, days, Integer.toString(days));
+    }
+
+    /**
+     * "25 hours before their first flight", "Right away when someone registers", "2 days after someone
+     * registers": whole sentences, by unit and by action, for the same reason.
+     */
+    private String eachText() {
+        final boolean hours = offsetHours != 0;
+        final int count = Math.abs(hours ? offsetHours : offsetDays);
+        final String unit = hours ? "Hours" : "Days";
+        if (isPerTraveler()) {
+            return Text.get(hours ? "labels.reminder.schedule.flightHours" : "labels.reminder.schedule.flightDays",
+                    count, Integer.toString(count));
+        }
+        return (count == 0) ? EnumLabels.of("labels.reminder.schedule.now", action)
+                : EnumLabels.of("labels.reminder.schedule.wait" + unit, action, count, Integer.toString(count));
     }
 }

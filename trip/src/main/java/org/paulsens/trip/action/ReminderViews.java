@@ -36,11 +36,89 @@ public final class ReminderViews {
         String statusClass;
         /** One line under the status: who approved it and when, or what a facilitator should do next. */
         String statusNote;
+        /**
+         * {@link #statusNote} as the page shows it, under its own "Sent to x / y people" line: without the count
+         * that line already gives, and blank when there is nothing more to say.
+         */
+        String statusHint;
         boolean approved;
         boolean approvable;
         boolean sendable;
         /** "Send now", or "Send to anyone missed" once a run for the date has happened. */
         String sendLabel;
+        /** Which of the page's two groups the row sits in: true for a message everyone gets on one day. */
+        boolean dated;
+        /** True for a message that answers something one person does: it has no audience and no list today. */
+        boolean triggered;
+        /**
+         * The Sends column's first line: the day and time of a dated message (the server's wording, in the
+         * message's own zone), "Each traveler's own time", or the whole sentence of a triggered one.
+         */
+        String whenMain;
+        /** The moment of a dated message as an ISO instant, for the reader's own clock; "" when there is none. */
+        String whenIso;
+        /** The line under it: the rule the day comes from; "" for a triggered message. */
+        String whenSub;
+        /**
+         * True while this message will NOT go out by itself because scheduled sending is switched off. Never true
+         * for a message that needs no schedule (sent "right away" by an action) or that has already gone.
+         */
+        boolean paused;
+    }
+
+    /** One group of the people under a message: "Needs attention (2)". */
+    @Value
+    public static class Segment {
+        /** all, attention, coming, noflight, held, sent: also the people lines' {@code seg}. */
+        String id;
+        String label;
+        int count;
+    }
+
+    /** One person under a message: where their copy stands, and the one thing a facilitator can do about it. */
+    @Value
+    @Builder
+    public static class PersonLine {
+        String personId;
+        String name;
+        /** When their copy went or goes, in the server's wording; "" when nothing says. */
+        String when;
+        /** The same moment as an ISO instant, for the reader's own clock; "" when there is none. */
+        String whenIso;
+        /** A few words after the time: "as of today", "sent again", "sent by hand"; or what to do, with no time. */
+        String note;
+        /** Where it went, as this viewer may see it; "" before a send. */
+        String to;
+        String stateLabel;
+        /** A stylesheet suffix: sent, failed, sending, noaddress, missed, cleared, coming, off, noflight, held. */
+        String stateClass;
+        /** The {@link Segment} this line is counted in besides "all". */
+        String seg;
+        /** again (a second copy), allow (release a failed send), send (send it now), or "" for nothing. */
+        String action;
+        /** The ledger row's sort key when the line has one: the identity "allow" acts on. */
+        String key;
+    }
+
+    /** Everyone one message touches, and the two numbers the row shows: "Sent to 56 / 57 people". */
+    @Value
+    public static class People {
+        int sent;
+        int total;
+        int attention;
+        List<Segment> segments;
+        List<PersonLine> lines;
+    }
+
+    /** What the message dialog's calendar line draws: the trip's dates and the other messages, as ISO days. */
+    @Value
+    public static class Line {
+        String today;
+        String tripStart;
+        String tripEnd;
+        String balanceDue;
+        /** The other dated messages of the trip, as a JSON array of {@code {"name": ..., "day": ...}}. */
+        String others;
     }
 
     /**
@@ -132,7 +210,20 @@ public final class ReminderViews {
         /** BEFORE, ON or AFTER the anchor; ignored for a fixed date. */
         private String timing = "BEFORE";
         private int days = 7;
+        /** DAYS or HOURS: the unit of {@link #days} for a flight or action message; a dated one counts days. */
+        private String unit = "DAYS";
         private LocalDate fixedDate;
+        /**
+         * A dated message's day as the dialog shows it: where the calendar's marker stands and what the Day box
+         * holds. {@code ReminderCommands.dayChosen} turns it into the anchor and offset that are stored.
+         */
+        private LocalDate day;
+        /** "HH:mm", a dated message's own time of day; blank keeps a stored message on the site's hour. */
+        private String sendTime;
+        /** The IANA zone {@link #sendTime} is read in: the author's browser's for a new message. */
+        private String zone;
+        /** What a triggered message answers: a {@code TripReminder.Action} name. */
+        private String action = "REGISTERED";
         private String audience = "ALL_CONFIRMED";
         private String subject;
         private String body;
@@ -143,6 +234,21 @@ public final class ReminderViews {
         /** Whether the audience is the facilitator's choice (a custom message) or fixed by the kind. */
         public boolean isCustom() {
             return "CUSTOM".equals(kind);
+        }
+
+        /** Each traveler at their own time, counted from their first flight. */
+        public boolean isFlight() {
+            return "FIRST_FLIGHT".equals(anchor);
+        }
+
+        /** To the person something just happened to. */
+        public boolean isTriggered() {
+            return "ACTION".equals(anchor);
+        }
+
+        /** Everyone on one day: the shape the calendar line and the Day box are for. */
+        public boolean isDated() {
+            return !isFlight() && !isTriggered();
         }
     }
 }

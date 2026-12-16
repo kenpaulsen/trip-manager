@@ -27,6 +27,19 @@ public class TripReminderTest {
                 .anchor(TripReminder.Anchor.TRIP_START).offsetDays(-7).subject("Soon").body("<p>Hi</p>").build();
     }
 
+    /**
+     * The hash of a message as rows stored before per-message times, flights and actions hash it. Every approval
+     * in the table carries a hash made this way, so a change to these bytes would turn every approved message
+     * into "Changed, approve again" on the day it deployed.
+     */
+    @Test
+    public void aStoredMessagesApprovalHashNeverChanges() {
+        assertEquals(draft().approvalHash(LocalDate.of(2027, 5, 25)), "ohMIGXHT/1dXxwpIvgJw+V6OWuHIlmz3yCz/yKoDQPA=");
+        final LocalDate fixed = LocalDate.of(2027, 4, 4);
+        assertEquals(draft().withAnchor(TripReminder.Anchor.FIXED_DATE).withFixedDate(fixed).withPushText("Soon!")
+                .approvalHash(fixed), "24R6JDlZ5HtG2KFWKqZtY9JJijsWj+tntQbwn74ruFs=");
+    }
+
     @Test
     public void defaultsAreADraftCustomMessage() {
         final TripReminder blank = TripReminder.builder().build();

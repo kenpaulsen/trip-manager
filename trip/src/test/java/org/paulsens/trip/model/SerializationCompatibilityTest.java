@@ -31,6 +31,7 @@ import org.paulsens.trip.action.PaymentCommands;
 import org.paulsens.trip.action.PrivacyView;
 import org.paulsens.trip.action.ProfilePhotos;
 import org.paulsens.trip.action.RegistrationCommands;
+import org.paulsens.trip.action.ReminderViews;
 import org.paulsens.trip.action.SupportChatCommands;
 import org.paulsens.trip.action.TripEventForm;
 import org.paulsens.trip.model.chat.ChatChannel;
@@ -150,6 +151,7 @@ public class SerializationCompatibilityTest {
                     "https://cdn.example/page.css"), TripPageOptions::getStylesheetUrl),
             of(TripEvent.class, SerializationCompatibilityTest::tripEvent, TripEvent::getId),
             of(TripEventForm.class, SerializationCompatibilityTest::tripEventForm, TripEventForm::getEventId),
+            of(ReminderViews.Form.class, SerializationCompatibilityTest::reminderForm, ReminderViews.Form::getName),
             of(DateSpanForm.class, SerializationCompatibilityTest::dateSpanForm, DateSpanForm::getStart),
             of(Registration.class, () -> new Registration("trip-rome", ADA, AT, Registration.Status.PENDING, null),
                     r -> r.getUserId().getValue()),
@@ -275,6 +277,19 @@ public class SerializationCompatibilityTest {
         form.setStart(AT);
         form.setEnd(AT.plusHours(9));
         form.getParticipants().add(ADA);
+        return form;
+    }
+
+    /** The Communications page's message dialog, parked in its view between the dialog's requests. */
+    private static ReminderViews.Form reminderForm() {
+        final ReminderViews.Form form = new ReminderViews.Form();
+        form.setId("reminder-1");
+        form.setName("Flight check-in");
+        form.setAnchor("FIRST_FLIGHT");
+        form.setUnit("HOURS");
+        form.setDays(25);
+        form.setSubject("Check in");
+        form.setBody("<p>Hi</p>");
         return form;
     }
 

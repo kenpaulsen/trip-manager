@@ -635,10 +635,18 @@ public class CheckinCommands {
     }
 
     static TripBalance balanceOf(final String tripId, final Person.Id personId) {
+        return balanceOf(tripId, personId, Cached.NO);
+    }
+
+    /**
+     * {@link #balanceOf(String, Person.Id)} from a chosen read. {@code Cached.YES} is for a page that SHOWS who
+     * owes (a count, a list); anything that decides whether a person is mailed or charged reads fresh.
+     */
+    static TripBalance balanceOf(final String tripId, final Person.Id personId, final Cached cached) {
         final TransactionsCommands txs = new TransactionsCommands();
         long paid = 0;
         long billed = 0;
-        for (final Transaction tx : DAO.getInstance().getTransactions(personId, Cached.NO)) {
+        for (final Transaction tx : DAO.getInstance().getTransactions(personId, cached)) {
             final Float amount = txs.getUserAmount(tx);
             if (amount != null && boundTo(tripId, personId, tx)) {
                 final long cents = Math.round(amount * 100d);

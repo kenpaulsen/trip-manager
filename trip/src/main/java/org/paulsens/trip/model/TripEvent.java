@@ -136,6 +136,12 @@ public final class TripEvent implements Serializable {
         FLIGHT_NUMBER("flightNumber", true),
         DURATION("duration", true),
         CARRIER("carrier", true),
+        /**
+         * A flight: the IANA time zone its departure time ({@code start}) is read in. An event's times are local
+         * clock times with no zone of their own, so this is the only thing that turns "06:15" into a moment
+         * (a message sent "25 hours before the flight" needs one). Absent on every flight nobody gave one.
+         */
+        FROM_ZONE("fromZone", true),
         /** Agenda: who presents the session. The keys below feed the public schedule (docs/conference.md). */
         PRESENTER("presenter", false),
         /** Agenda: the room or place. */

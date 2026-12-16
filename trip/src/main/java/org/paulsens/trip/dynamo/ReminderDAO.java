@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Predicate;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.ReminderSend;
 import org.paulsens.trip.model.TripReminderPlan;
@@ -104,6 +105,37 @@ public class ReminderDAO {
             return persistence.putItem(b -> b.tableName(REMINDERS_TABLE).item(item)
                     .conditionExpression("attribute_not_exists(#i)")
                     .expressionAttributeNames(Map.of("#i", ITEM)))
+                    .sdkHttpResponse().isSuccessful();
+        } catch (final ConditionalCheckFailedException ex) {
+            return false;
+        }
+    }
+
+    /**
+     * Takes over a send row that exists, for a facilitator's send to ONE traveler: a row nothing went out under
+     * ({@link ReminderSend.Outcome#isOpen}), or (a deliberate second copy) one already sent. The put succeeds only
+     * if the stored row is still byte for byte the one read here AND still has the outcome the caller was shown,
+     * so two clicks, or a click racing the schedule, write one claim and send one mail. The row is never deleted
+     * first: while it was gone, "has this date run?" would answer no.
+     *
+     * @param mayTake which stored outcomes this send may take over.
+     * @return true when {@code claim} now holds the row (the caller may send).
+     */
+    protected boolean takeOverSend(final ReminderSend claim, final Predicate<ReminderSend.Outcome> mayTake)
+            throws IOException {
+        final Map<String, AttributeValue> key = key(claim.getTripId(), claim.getSortKey());
+        final AttributeValue stored = persistence.getItem(b -> b.key(key).consistentRead(true)
+                .tableName(REMINDERS_TABLE)).item().get(CONTENT);
+        final ReminderSend current = (stored == null) ? null : rows.parse(ReminderSend.class, stored.s());
+        if (current == null || !mayTake.test(current.getOutcome())) {
+            return false;
+        }
+        final Map<String, AttributeValue> item = sendItem(claim);
+        try {
+            return persistence.putItem(b -> b.tableName(REMINDERS_TABLE).item(item)
+                    .conditionExpression("#c = :expected")
+                    .expressionAttributeNames(Map.of("#c", CONTENT))
+                    .expressionAttributeValues(Map.of(":expected", stored)))
                     .sdkHttpResponse().isSuccessful();
         } catch (final ConditionalCheckFailedException ex) {
             return false;
