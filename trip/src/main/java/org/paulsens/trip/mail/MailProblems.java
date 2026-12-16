@@ -101,28 +101,39 @@ public class MailProblems {
     }
 
     /**
-     * "Try again": forgets the address's problem and takes it off the mail service's own suppression list, which
-     * would otherwise keep dropping mail to it however many times we forgot. The caller has already decided that
-     * {@code who} may do this. Answers whether the address is now free to receive mail.
+     * "Try again": takes the address off the mail service's own suppression list, which would otherwise keep
+     * dropping mail to it however many times we forgot, and then forgets our record. The caller has already decided
+     * that {@code who} may do this. Answers whether the address is now free to receive mail.
+     *
+     * <p>The two stores must not disagree: when the mail service cannot be reached, our record is KEPT, so the
+     * flag and its button stay until a later press succeeds. Every outcome is audited, a partial one included.
      */
     public boolean tryAgain(final String recipient, final AuditActor who) {
         final String address = MailProblem.addressOf(recipient);
         if (address == null) {
             return false;
         }
-        final boolean unsuppressed = suppression.remove(address);
+        if (!suppression.remove(address)) {
+            audit(who, address, false, "Try again failed: the mail service could not be reached; nothing changed");
+            return false;
+        }
         try {
             store.get().removeMailProblem(address);
         } catch (final RuntimeException ex) {
             log.warn("Could not forget the mail problem for {}", address, ex);
+            audit(who, address, false,
+                    "Try again: taken off the mail service's list, but our record could not be cleared");
             return false;
         }
-        Audit.builder(AuditAction.MAIL_PROBLEM, unsuppressed ? AuditOutcome.SUCCESS : AuditOutcome.FAILURE)
+        audit(who, address, true, "Mail problem cleared: try again");
+        return true;
+    }
+
+    private static void audit(final AuditActor who, final String address, final boolean ok, final String message) {
+        Audit.builder(AuditAction.MAIL_PROBLEM, ok ? AuditOutcome.SUCCESS : AuditOutcome.FAILURE)
                 .actor(who)
                 .targetPerson(address, null)
-                .message(unsuppressed ? "Mail problem cleared: try again"
-                        : "Mail problem cleared, but the mail service still lists the address as suppressed")
+                .message(message)
                 .log();
-        return unsuppressed;
     }
 }

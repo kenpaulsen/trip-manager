@@ -665,8 +665,11 @@ public class AccountDeletionCommands {
                 throw new IllegalStateException("no recipient for the account-deletion notice");
             }
             final Locale locale = ReaderLanguage.ofStaffAddress(to, org);
-            mailSource.get().send(from, to, bcc == null || bcc.isBlank() ? null : bcc, null,
-                    noticeSubject(person, locale), noticeBody(notice, locale), who);
+            if (MailCommands.skipped(mailSource.get().send(from, to, bcc == null || bcc.isBlank() ? null : bcc,
+                    null, noticeSubject(person, locale), noticeBody(notice, locale), who))) {
+                // Every recipient's address has a recorded mail problem: the trail must carry the report instead.
+                throw new IllegalStateException("every recipient's address is not working");
+            }
         } catch (final RuntimeException ex) {
             final String subject = noticeSubject(person, Locale.ENGLISH);
             log.warn("Account-deletion notice not sent ({}); recording it in the audit trail instead", subject, ex);

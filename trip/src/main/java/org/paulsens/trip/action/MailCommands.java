@@ -236,16 +236,34 @@ public class MailCommands {
             final AuditActor who) {
         final AuditActor actor = (who == null) ? AuditActor.current() : who;
         final String reachableTo = reachable(to, subjectStr, actor);
-        if (reachableTo == null) {
-            return SendEmailResponse.builder().build();
+        final String reachableBcc = reachable(bcc, subjectStr, actor);
+        // A working Bcc still gets its copy when every To is dead: the organization's payment copy and the
+        // platform operator's copy of a report are promised whatever happens to the main recipient.
+        if (reachableTo == null && (reachableBcc == null || reachableBcc.isBlank())) {
+            return SKIPPED;
         }
-        return sendNow(from, reachableTo, reachable(bcc, subjectStr, actor), replyTo, subjectStr, bodyStr, actor);
+        return sendNow(from, reachableTo, reachableBcc, replyTo, subjectStr, bodyStr, actor);
+    }
+
+    /**
+     * What {@link #send} answers when it sent nothing because every recipient's address has a recorded problem.
+     * Compared by identity ({@link #skipped}): a caller with a fallback for an unsent notice uses it.
+     */
+    private static final SendEmailResponse SKIPPED = SendEmailResponse.builder().build();
+
+    /** Whether {@code response} is {@link #send}'s answer for "every recipient's address is not working". */
+    public static boolean skipped(final SendEmailResponse response) {
+        return response == SKIPPED;
     }
 
     /**
      * {@link #send}, attempted even to an address with a recorded mail problem: the sign-in code. Sign-in is by
      * emailed code, so skipping it could lock a person out over one report that turned out wrong; a report is
      * advice about mail people can live without, never about the way in.
+     *
+     * <p>It gets past OUR record only. An address on the mail service's own account suppression list is still
+     * dropped there, whatever we send; only "Try again" (which also takes it off that list) lets the code through
+     * ({@code docs/mail-problems.md}).
      */
     public SendEmailResponse sendEssential(
             final String from,
@@ -290,9 +308,11 @@ public class MailCommands {
             return SendEmailResponse.builder().build();
         }
         final Collection<String> toAddresses = splitEmail(to);
-        if (toAddresses.isEmpty()) {
+        final Collection<String> bccAddresses = splitEmail(bcc);
+        if (toAddresses.isEmpty() && bccAddresses.isEmpty()) {
             // Every recipient was unusable. Calling SES with an empty destination is an error, and there is
-            // nothing to retry -- a missing address is a data problem, not a transient failure.
+            // nothing to retry -- a missing address is a data problem, not a transient failure. A Bcc alone is a
+            // destination SES accepts: what is left when every To has a recorded mail problem.
             log.warn("Not sending '{}': no usable recipient address in '{}'", subjectStr, to);
             return SendEmailResponse.builder().build();
         }
@@ -305,7 +325,7 @@ public class MailCommands {
         }
         final Destination dest = Destination.builder()
                 .toAddresses(toAddresses)
-                .bccAddresses(splitEmail(bcc))
+                .bccAddresses(bccAddresses)
                 .build();
         // Reply-To is OPTIONAL, and it must be filtered rather than passed through. replyToAddresses(null)
         // does not mean "no Reply-To": it builds a ONE-element list holding null, which SES rejects as
@@ -784,14 +804,12 @@ public class MailCommands {
             return recipients;
         }
         final List<String> kept = new ArrayList<>();
-        for (final String recipient : recipients.split(",")) {
-            final String trimmed = recipient.trim();
-            final Optional<MailProblem> problem = trimmed.isEmpty() ? Optional.empty()
-                    : MailProblems.getInstance().problemFor(trimmed);
+        for (final String recipient : splitEmail(recipients)) {
+            final Optional<MailProblem> problem = MailProblems.getInstance().problemFor(recipient);
             if (problem.isPresent()) {
                 notSent(actor, problem.get().address(), subject, problem.get());
-            } else if (!trimmed.isEmpty()) {
-                kept.add(trimmed);
+            } else {
+                kept.add(recipient);
             }
         }
         return kept.isEmpty() ? null : String.join(", ", kept);

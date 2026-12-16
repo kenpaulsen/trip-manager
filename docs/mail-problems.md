@@ -56,11 +56,15 @@ like airports: every send looks its recipients up there. A script that writes ro
 
 `MailCommands.send` (and through it every mail merge, notice and digest) and `sendWithAttachment` leave out each
 To and Bcc address with a recorded problem, with an `EMAIL` record saying "not sent: the address is not working".
-When no recipient is left nothing is sent, and the answer is the same as for a missing address: an empty response
-(or false), which callers already read as "nothing to retry".
+A working Bcc still gets its copy when every To is dead (an organization's payment copy, the operator's copy of a
+report). When no recipient is left nothing is sent: `send` answers a non-null response that callers already read
+as "nothing to retry", and `MailCommands.skipped` names it for a caller with a fallback (the account-deletion
+notice then writes its report to the audit trail, as it does for any unsent notice).
 
-- **Never lock anyone out.** Sign-in is by emailed code, so the sign-in code goes through
-  `MailCommands.sendEssential`, which is attempted whatever was reported.
+- **Never lock anyone out (as far as we can).** Sign-in is by emailed code, so the sign-in code goes through
+  `MailCommands.sendEssential`, which is attempted whatever WE recorded. It cannot get past SES's own suppression
+  list (below): a listed address needs "Try again" before a code reaches it, from the person on another device or
+  from a site admin.
 - **A lookup never stops mail by failing.** `mail/MailProblems` answers "no problem" when the store cannot be read
   (a deployment running before its table exists, a cache outage): one more bounce is better than no mail at all.
 - Every send names the configuration set once the setting holds one. It is blank by default, because SES refuses a
@@ -71,8 +75,8 @@ When no recipient is left nothing is sent, and the answer is the same as for a m
 The account's suppression list (bounces and complaints) is ON, and SES drops mail to a listed address before our
 code ever sees the send. So "Try again" also takes the address off that list (`mail/SesSuppression`,
 `ses:DeleteSuppressedDestination`), or the next mail would be dropped exactly as before. If SES cannot be reached,
-our record is still forgotten and the person is told to try again later: the next send to a still-listed address
-comes back as an `OnAccountSuppressionList` bounce and is recorded again.
+nothing changes: our record is KEPT, so the flag and its button stay until a press succeeds and the two lists never
+disagree. Every outcome is audited, a partial one (off SES's list, our record not cleared) included.
 
 Addresses SES had listed before this feature have no record of ours. Their next send is reported back the same
 way and recorded then; nothing needs to be backfilled.
@@ -87,8 +91,11 @@ way and recorded then; nothing needs to be backfilled.
   its own members only (`forOrg`), newest report first.
 - **Where staff pick recipients**, a flag on the person.
 
-"Try again" (`tryAgain`) is for the person themself, anyone who administers them (`OrgCommands.canAdminPerson`), and
-an administrator of an organization they belong to (who sees them on its list). It only lets mail be attempted
+"Try again" (`tryAgain`, `mayTryAgain`) is for the person themself and a site admin. For a BOUNCE it is also for
+anyone who administers them (`OrgCommands.canAdminPerson`) and an administrator of an organization they belong to
+(who sees them on its list). A spam COMPLAINT is not the organization's to undo: the person told their mail service
+they do not want our mail, and a second complaint counts against the one sending account every organization
+depends on, so the organization's staff ask the person to press it. Trying again only lets mail be attempted
 again; it changes nothing about the person. It forgets the record and takes the address off SES's list (above).
 Changing a person's address needs nothing: the record belongs to the old address. Every record and every "Try
 again" is audited (`AuditAction.MAIL_PROBLEM`).

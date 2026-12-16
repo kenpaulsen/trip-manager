@@ -41,14 +41,18 @@ public class MailProblemsTest {
     }
 
     @Test
-    public void anUnreachableSuppressionListStillForgetsButSaysSo() {
+    public void anUnreachableSuppressionListKeepsTheRecord() {
         final MailProblems problems = new MailProblems(address -> false);
         Assert.assertTrue(problems.record(new MailProblem("stuck@example.com", MailProblem.Kind.COMPLAINT,
                 Instant.now(), null, null)));
-        Assert.assertFalse(problems.tryAgain("stuck@example.com", AuditActor.system()));
-        Assert.assertTrue(problems.problemFor("stuck@example.com").isEmpty(),
-                "forgotten: the next send bounces off the list and records it again");
-        Assert.assertFalse(problems.tryAgain(null, AuditActor.system()));
+        try {
+            Assert.assertFalse(problems.tryAgain("stuck@example.com", AuditActor.system()));
+            Assert.assertTrue(problems.problemFor("stuck@example.com").isPresent(),
+                    "kept: the flag and its button stay until the mail service agrees");
+            Assert.assertFalse(problems.tryAgain(null, AuditActor.system()));
+        } finally {
+            MailProblems.getInstance().tryAgain("stuck@example.com", AuditActor.system());
+        }
     }
 
     @Test

@@ -78,10 +78,19 @@ public class MailProblemDAO {
         cache.removeOne(CacheKeys.MAIL_PROBLEM_PARTITION, key);
     }
 
+    /**
+     * The problem for {@code address}, if any. Almost every address has none, so "not found" is the normal answer
+     * here (for airports it is rare), and the hash can say it only once the whole table is loaded: an unloaded
+     * hash sends each miss to the table, one read per recipient of every send. So the first lookup loads the
+     * table (one consistent scan of a handful of rows) and marks the hash complete.
+     */
     protected Optional<MailProblem> getMailProblem(final String address) {
         final String key = MailProblem.addressOf(address);
         if (key == null) {
             return Optional.empty();
+        }
+        if (rebuilds && !cache.isAuthoritative()) {
+            cache.getPartition(CacheKeys.MAIL_PROBLEM_PARTITION);
         }
         return cache.getOne(CacheKeys.MAIL_PROBLEM_PARTITION, key, () -> pointRead(key));
     }

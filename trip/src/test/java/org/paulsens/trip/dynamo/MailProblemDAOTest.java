@@ -1,10 +1,17 @@
 package org.paulsens.trip.dynamo;
 
 import java.time.Instant;
+import java.util.function.Consumer;
+import org.mockito.AdditionalAnswers;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
+import org.paulsens.trip.cache.CacheClient;
 import org.paulsens.trip.cache.InMemoryCacheClient;
 import org.paulsens.trip.model.MailProblem;
 import org.testng.Assert;
 import org.testng.annotations.Test;
+import software.amazon.awssdk.services.dynamodb.model.GetItemRequest;
+import software.amazon.awssdk.services.dynamodb.model.ScanRequest;
 
 /** The mail problems' store and cache ({@code docs/mail-problems.md}). */
 public class MailProblemDAOTest {
@@ -32,5 +39,27 @@ public class MailProblemDAOTest {
         Assert.assertTrue(dao.getMailProblem(null).isEmpty());
         dao.clearCache();
         Assert.assertTrue(dao.getMailProblems().isEmpty());
+    }
+
+    /**
+     * On a shared (rebuilding) cache the first lookup loads the table once, and every later miss is answered by
+     * the hash: a send to many working addresses must not read the table once per recipient.
+     */
+    @Test
+    public void aMissOnALoadedHashNeverReadsTheTable() throws Exception {
+        final InMemoryPersistence store = Mockito.spy(new InMemoryPersistence());
+        final CacheClient shared = Mockito.mock(CacheClient.class,
+                AdditionalAnswers.delegatesTo(new InMemoryCacheClient()));
+        final MailProblemDAO dao = new MailProblemDAO(DAO.getInstance().getMapper(), store, shared);
+        Assert.assertTrue(dao.saveMailProblem(new MailProblem("dead@x.org", MailProblem.Kind.BOUNCE, Instant.now(),
+                null, null)));
+        Mockito.clearInvocations(store);
+
+        for (int i = 0; i < 25; i++) {
+            Assert.assertTrue(dao.getMailProblem("fine" + i + "@x.org").isEmpty());
+        }
+        Assert.assertTrue(dao.getMailProblem("dead@x.org").isPresent());
+        Mockito.verify(store, Mockito.never()).getItem(ArgumentMatchers.<Consumer<GetItemRequest.Builder>>any());
+        Mockito.verify(store, Mockito.times(1)).scanAll(ArgumentMatchers.<Consumer<ScanRequest.Builder>>any());
     }
 }

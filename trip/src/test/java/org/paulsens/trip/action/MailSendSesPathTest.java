@@ -465,6 +465,37 @@ public class MailSendSesPathTest {
         }
     }
 
+    /**
+     * A working Bcc still gets its copy when every To is dead (the organization's payment copy, the operator's
+     * report copy); with no working recipient at all the answer is the one {@link MailCommands#skipped} names.
+     */
+    @Test
+    public void aWorkingBccStillGetsItsCopy() throws Exception {
+        final String dead = "dead.to@example.org";
+        Assert.assertTrue(DAO.getInstance().saveMailProblem(
+                new MailProblem(dead, MailProblem.Kind.BOUNCE, Instant.now(), null, null)));
+        try {
+            Mockito.clearInvocations(ses);
+            Mockito.when(ses.sendEmail(ArgumentMatchers.any(SendEmailRequest.class))).thenReturn(okResponse());
+            Assert.assertFalse(MailCommands.skipped(mail.send("f@example.org", dead, "copy@example.org", null, "S",
+                    "B", AuditActor.system())));
+            final ArgumentCaptor<SendEmailRequest> req = ArgumentCaptor.forClass(SendEmailRequest.class);
+            Mockito.verify(ses).sendEmail(req.capture());
+            Assert.assertEquals(req.getValue().destination().toAddresses(), List.of());
+            Assert.assertEquals(req.getValue().destination().bccAddresses(), List.of("copy@example.org"));
+
+            Mockito.clearInvocations(ses);
+            Assert.assertTrue(MailCommands.skipped(mail.send("f@example.org", dead, dead, null, "S", "B",
+                    AuditActor.system())));
+            Assert.assertTrue(MailCommands.skipped(mail.send("f@example.org", dead, null, null, "S", "B",
+                    AuditActor.system())));
+            Mockito.verify(ses, Mockito.never()).sendEmail(ArgumentMatchers.any(SendEmailRequest.class));
+            Assert.assertFalse(MailCommands.skipped(null));
+        } finally {
+            DAO.getInstance().removeMailProblem(dead);
+        }
+    }
+
     /** The sign-in code is attempted whatever was reported: a wrong report must never lock anyone out. */
     @Test
     public void anEssentialSendIgnoresTheProblem() throws Exception {

@@ -15,6 +15,7 @@ import org.paulsens.trip.mail.MailProblems;
 import org.paulsens.trip.model.MailProblem;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
+import org.paulsens.trip.util.PersonNames;
 
 /**
  * Delivery problems on the pages ({@code docs/mail-problems.md}): whether a person's address is working, an
@@ -59,6 +60,10 @@ public class MailProblemCommands {
     /**
      * The members of {@code orgId} whose address is not working, newest report first; empty for a viewer who may
      * not browse that organization's people.
+     *
+     * <p>Walks the recorded problems, not the organization's members: a problem is removed by "Try again" and the
+     * table holds a handful of rows, while an organization can have thousands of members. Both reads are cache
+     * reads (the problems' one hash, then the email index).
      */
     public List<Row> forOrg(final String orgId) {
         if (orgId == null || orgId.isBlank() || !orgs().canViewOrgPeople(orgId)) {
@@ -69,7 +74,7 @@ public class MailProblemCommands {
         for (final MailProblem problem : problems().all()) {
             final Person person = DAO.getInstance().getPersonByEmail(problem.address(), Cached.YES);
             if (person != null && person.getOrgIds().contains(org)) {
-                rows.add(new Row(person.getId().getValue(), person.getPreferredName() + " " + person.getLast(),
+                rows.add(new Row(person.getId().getValue(), PersonNames.display(person),
                         problem.address(), problem.kind().name(), problem.at()));
             }
         }
@@ -86,24 +91,36 @@ public class MailProblemCommands {
     }
 
     /**
-     * Whether the signed-in person may press "Try again" for this person: themself, whoever administers them
-     * ({@link OrgCommands#canAdminPerson}), or an administrator of an organization they belong to, who sees them on
-     * that organization's list. Trying again only lets mail be attempted; it changes nothing about the person.
+     * Whether the signed-in person may press "Try again" for this person.
+     *
+     * <ul>
+     *   <li>The person themself, always.</li>
+     *   <li>A spam complaint: only the person, and a site admin acting on their request (the one way back in for
+     *       a person whose sign-in code the mail service now drops). They told their mail service they do not
+     *       want our mail, and a second complaint counts against the one sending account every organization
+     *       depends on; an organization's staff can call them and ask them to press it.</li>
+     *   <li>A bounce: also whoever administers them ({@link OrgCommands#canAdminPerson}) and an administrator of an
+     *       organization they belong to, who sees them on that organization's list. Trying again only lets mail be
+     *       attempted; it changes nothing about the person.</li>
+     * </ul>
      */
     public boolean mayTryAgain(final String personId) {
         if (personId == null || personId.isBlank()) {
             return false;
         }
         final Person.Id id = Person.Id.from(personId);
-        if (id.equals(callerSource.get().personId())) {
-            return true;
-        }
-        final OrgCommands orgs = orgs();
-        if (orgs.canAdminPerson(id)) {
+        final Caller caller = callerSource.get();
+        if (id.equals(caller.personId()) || caller.isSiteAdmin()) {
             return true;
         }
         final Person subject = DAO.getInstance().getPerson(id, Cached.YES).orElse(null);
-        return subject != null && subject.getOrgIds().stream().anyMatch(org -> orgs.canManageOrg(org.getValue()));
+        if (subject == null || problems().problemFor(subject)
+                .filter(problem -> problem.kind() == MailProblem.Kind.COMPLAINT).isPresent()) {
+            return false;
+        }
+        final OrgCommands orgs = orgs();
+        return orgs.canAdminPerson(id)
+                || subject.getOrgIds().stream().anyMatch(org -> orgs.canManageOrg(org.getValue()));
     }
 
     /**

@@ -2,9 +2,11 @@ package org.paulsens.trip.action;
 
 import java.time.Instant;
 import java.util.List;
+import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
+import org.paulsens.trip.mail.MailProblems;
 import org.paulsens.trip.model.MailProblem;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
@@ -92,7 +94,7 @@ public class MailProblemCommandsTest {
     public void anOrganizationsAdminMayTryAgainForItsMembers() throws Exception {
         final Person admin = TenancyFixtures.savedPerson("mpoadmin");
         final Organization org = TenancyFixtures.orgWithAdmin(admin);
-        final Person member = withProblem("mpomember", MailProblem.Kind.COMPLAINT, Instant.now());
+        final Person member = withProblem("mpomember", MailProblem.Kind.BOUNCE, Instant.now());
         TenancyFixtures.addMember(org, member);
         final Person elsewhere = withProblem("mpoelsewhere", MailProblem.Kind.BOUNCE, Instant.now());
         final MailProblemCommands asAdmin = new MailProblemCommands(() -> TenancyFixtures.callerFor(admin));
@@ -100,6 +102,24 @@ public class MailProblemCommandsTest {
         Assert.assertTrue(asAdmin.mayTryAgain(member.getId().getValue()));
         Assert.assertFalse(asAdmin.mayTryAgain(elsewhere.getId().getValue()), "not one of the organization's");
         Assert.assertFalse(asAdmin.mayTryAgain("no-such-person"));
+    }
+
+    /** A spam complaint is the person's to undo (or a site admin's on their behalf), never their organization's. */
+    @Test
+    public void onlyThePersonMayUndoASpamComplaint() throws Exception {
+        final Person admin = TenancyFixtures.savedPerson("mpcadmin");
+        final Organization org = TenancyFixtures.orgWithAdmin(admin);
+        TenancyFixtures.grantPeopleAdmin(org, admin);
+        final Person member = withProblem("mpcmember", MailProblem.Kind.COMPLAINT, Instant.now());
+        TenancyFixtures.addMember(org, member);
+        final String id = member.getId().getValue();
+        try {
+            Assert.assertFalse(new MailProblemCommands(() -> TenancyFixtures.callerFor(admin)).mayTryAgain(id));
+            Assert.assertTrue(new MailProblemCommands(TenancyFixtures::siteAdminCaller).mayTryAgain(id));
+            Assert.assertTrue(new MailProblemCommands(() -> TenancyFixtures.callerFor(member)).mayTryAgain(id));
+        } finally {
+            MailProblems.getInstance().tryAgain(member.getEmail(), AuditActor.system());
+        }
     }
 
     @Test
