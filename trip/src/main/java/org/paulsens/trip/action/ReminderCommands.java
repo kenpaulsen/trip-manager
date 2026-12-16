@@ -30,10 +30,10 @@ import org.paulsens.trip.cache.CacheKeys;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.content.ReminderDefaults;
-import org.paulsens.trip.content.StarterTemplates;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.Formats;
 import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.mail.MailCatalog;
 import org.paulsens.trip.model.ContentTemplate;
 import org.paulsens.trip.model.EnumLabels;
 import org.paulsens.trip.model.Language;
@@ -1048,9 +1048,10 @@ public class ReminderCommands {
      */
     private boolean sendToMissed(final Trip trip, final TripReminderPlan plan, final TripReminder reminder) {
         int sent = 0;
+        final LocalDate itsToday = dayOf(reminder);
         for (final ReminderViews.PersonLine line : board(trip.getId()).people(reminder.getId()).getLines()) {
             final ReminderSender.Summary summary = "send".equals(line.getAction())
-                    ? sendTo(trip, plan, reminder, Person.Id.from(line.getPersonId()), false) : null;
+                    ? sendTo(trip, plan, reminder, Person.Id.from(line.getPersonId()), false, itsToday) : null;
             sent += (summary == null) ? 0 : summary.sent();
         }
         if (sent == 0) {
@@ -1098,7 +1099,8 @@ public class ReminderCommands {
         if (reminder.isDated() && reminder.sendDate(trip).isAfter(dayOf(reminder))) {
             return refuse(Text.get("feedback.reminderCommands.scheduledForLater", day(reminder.sendDate(trip))));
         }
-        final ReminderSender.Summary summary = sendTo(trip, plan, reminder, Person.Id.from(personId), again);
+        final ReminderSender.Summary summary = sendTo(trip, plan, reminder, Person.Id.from(personId), again,
+                dayOf(reminder));
         if (summary == null) {
             return refuse(Text.get("feedback.reminderCommands.notInAudience"));
         }
@@ -1121,23 +1123,24 @@ public class ReminderCommands {
         return true;
     }
 
-    /** The send itself; null when the person is not (or no longer) someone this message goes to. */
+    /**
+     * The send itself; null when the person is not (or no longer) someone this message goes to. {@code itsToday} is
+     * the day where the message is read, so the merge says what "Send now" and the sweep say for the same message.
+     */
     private ReminderSender.Summary sendTo(final Trip trip, final TripReminderPlan plan, final TripReminder reminder,
-            final Person.Id personId, final boolean again) {
+            final Person.Id personId, final boolean again, final LocalDate itsToday) {
         final ReminderSender sender = senderSource.get();
         // A triggered message goes only to someone the action still holds for, on THIS trip: the id came from the
         // page, and nobody who left, or who was never on the trip, is written to (the waiting send's own rule).
         final Person person = (!reminder.isTriggered() || !TripTriggers.holds(reminder.getAction(), trip.getId(),
                 personId)) ? null : DAO.getInstance().getPerson(personId, Cached.NO).orElse(null);
         final ReminderRecipients.Target target = reminder.isTriggered()
-                ? ((person == null) ? null : sender.targetOf(trip, person, today()))
-                : sender.targetIn(trip, reminder, personId, today());
+                ? ((person == null) ? null : sender.targetOf(trip, person, itsToday))
+                : sender.targetIn(trip, reminder, personId, itsToday);
         if (target == null) {
             return null;
         }
-        final String slot = reminder.isDated() ? null : reminder.isPerTraveler() ? ReminderSend.EACH
-                : TripTriggers.slotOf(reminder.getAction());
-        return sender.sendToOne(trip, plan, reminder, target, reminder.sendDate(trip), slot, true,
+        return sender.sendToOne(trip, plan, reminder, target, reminder.sendDate(trip), reminder.ledgerSlot(), true,
                 again ? outcome -> outcome == ReminderSend.Outcome.SENT : ReminderSend.Outcome::isOpen,
                 caller().auditActor());
     }
@@ -1616,27 +1619,14 @@ public class ReminderCommands {
         if (trip == null) {
             return List.of();
         }
-        final List<ReminderViews.AutoMail> out = new ArrayList<>();
-        addAuto(out, trip, StarterTemplates.REGISTRATION_RECEIVED_ID,
-                Text.get("feedback.reminderCommands.autoRegistrationReceived"),
-                Text.get("feedback.reminderCommands.autoRegistrationReceivedWhen"));
-        addAuto(out, trip, StarterTemplates.REGISTRATION_APPROVED_ID,
-                Text.get("push.reg.title"),
-                Text.get("feedback.reminderCommands.autoRegistrationApprovedWhen"));
-        if (trip.getCheckout().isOn()) {
-            addAuto(out, trip, StarterTemplates.CHECKOUT_CONFIRMATION_ID,
-                    Text.get("feedback.reminderCommands.autoCheckout"),
-                    Text.get("feedback.reminderCommands.autoCheckoutWhen"));
-        }
         final TripPaymentConfig payments = new OrgCommands(callerSource).effectivePaymentConfig(trip);
-        if (payments.isPayable()) {
-            addAuto(out, trip, (payments.getConfirmationTemplateId() == null)
-                    ? StarterTemplates.PAYMENT_CONFIRMATION_ID : payments.getConfirmationTemplateId(),
-                    Text.get("feedback.reminderCommands.autoPaymentConfirmation"),
-                    Text.get("feedback.reminderCommands.autoPaymentConfirmationWhen"));
-            addAuto(out, trip, StarterTemplates.PAYMENT_FAILED_ID,
-                    Text.get("feedback.reminderCommands.autoPaymentFailed"),
-                    Text.get("feedback.reminderCommands.autoPaymentFailedWhen"));
+        final List<ReminderViews.AutoMail> out = new ArrayList<>();
+        // The catalog says which emails a trip has and in what order; only the confirmation is the trip's choice.
+        for (final MailCatalog entry : MailCatalog.forTrip(trip.getCheckout().isOn(), payments.isPayable())) {
+            final boolean ownConfirmation = entry == MailCatalog.PAYMENT_CONFIRMATION
+                    && payments.getConfirmationTemplateId() != null;
+            addAuto(out, trip, ownConfirmation ? payments.getConfirmationTemplateId() : entry.templateId(),
+                    Text.get(entry.nameKey()), Text.get(entry.whenKey()));
         }
         return out;
     }

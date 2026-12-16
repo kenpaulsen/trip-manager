@@ -215,6 +215,14 @@ everyone), and `saveContent` re-checks every PERSON value (it must exist, and on
 `people-list` is a CONTAINER starter admitting only `person` items (its Add skips the type picker); its row
 markup only names classes (`.peopleList` / `.peopleRow` / `.personCard` in `resources/css/site.css`).
 
+## The mail catalog (2026-12-15)
+
+`mail/MailCatalog` declares each email the system sends on its own about a trip once: its editable email (the
+template id), what a facilitator calls it, when it is sent, and when a trip has it at all (always, with a priced
+checkout, or when payable). The Communications page's "Sent automatically" list reads it, so a new automatic email
+is listed by being declared there. Phase 4 of the email plan grows it to every email the system sends (sign-in
+codes, staff notices, the store's and the chat's mail) for the templates browser.
+
 ## Per-organization email copy (2026-09-02)
 
 An organization customizes the email sent **on its behalf** the same way it customizes page content: by
@@ -314,9 +322,10 @@ Still English (the old signature): the support-request notice (site staff, nobod
 preview on `admin/tripRegistrations.xhtml`. The code-built token values inside these emails (fee notes,
 amounts blocks, dates) are not yet in the recipient's language.
 
-**Shipped versions.** `content/StarterTranslations` holds Spanish and Croatian versions of the seven
+**Shipped versions.** `content/StarterTranslations` holds Spanish and Croatian versions of the nine
 transactional starters and the four reminder starting texts, reviewed and approved by the owner with the bundles
-(`docs/i18n.md`). Each installed row's description names its language and starter ("Español version of
+(`docs/i18n.md`); the `bank-verify` versions (2026-12-15) were written overnight and still await that review.
+Each installed row's description names its language and starter ("Español version of
 registration-received; the tokens are the same."). Rows installed before the review keep their old "DRAFT
 translation, not yet reviewed" description until they are reinstalled (an install never rewrites a row, so the
 old row has to go first) or the description is edited on the Templates page. Their tokens are the English
@@ -1131,7 +1140,7 @@ is the datastore).
    which reach pages as stored: grant like script access; typed values go through the allowlist),
    `eventAdmin`, `mediaAdmin`.
 2. `install-starter-templates.sh` -- every starter (`StarterTemplates.IDS`; JSON generated from `StarterTemplates`
-   by the test-scope `BootstrapScriptJson` tool: the originals, the Spacer, the seven MAIL bodies, the four reminder
+   by the test-scope `BootstrapScriptJson` tool: the originals, the Spacer, the nine MAIL bodies, the four reminder
    texts, the eleven bands, the conference types, the trip page's pictures and details types, and the language
    versions). It never overwrites a row; `refresh-starter-templates.py` brings rows installed earlier up to date in
    place, and since 2026-11-16 that includes the plain band names (only

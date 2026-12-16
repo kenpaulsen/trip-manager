@@ -138,6 +138,29 @@ public final class StarterTranslations {
                     <p style="font-size:0.85em;color:#666;">Procesor: {{processorName}} &middot;
                     referenca {{captureId}}</p>
                     """),
+            // ---------------------------------------------------------------- bank-verify
+            new Version(StarterTemplates.BANK_VERIFY_ID, Language.Spanish,
+                    "Confirma tu cuenta bancaria - {{tripTitle}}",
+                    """
+                    <p>Hola, {{payerName}}:</p>
+                    <p>Tu pago de <b>{{totalPaid}}</b> para <b>{{tripTitle}}</b> espera un último paso.
+                    {{processorName}} enviará un pequeño depósito a tu cuenta bancaria para confirmar que la
+                    cuenta es tuya. Suele llegar en uno o dos días hábiles.</p>
+                    <p>Cuando llegue, abre tu pago e introduce lo que muestra el depósito:
+                    <a href="{{verifyUrl}}">Confirmar mi cuenta bancaria</a>. {{verifyByNote}}</p>
+                    <p>Todavía no se te ha cobrado nada. Responde a este correo si tienes preguntas.</p>
+                    """),
+            new Version(StarterTemplates.BANK_VERIFY_ID, Language.Croatian,
+                    "Potvrdite svoj bankovni račun - {{tripTitle}}",
+                    """
+                    <p>Pozdrav, {{payerName}},</p>
+                    <p>Vaša uplata od <b>{{totalPaid}}</b> za <b>{{tripTitle}}</b> čeka još jedan korak.
+                    {{processorName}} šalje malu uplatu na vaš bankovni račun kako bi potvrdio da je račun
+                    vaš. Obično stigne za jedan do dva radna dana.</p>
+                    <p>Kad stigne, otvorite svoju uplatu i upišite ono što piše uz tu uplatu:
+                    <a href="{{verifyUrl}}">Potvrdi moj bankovni račun</a>. {{verifyByNote}}</p>
+                    <p>Ništa vam još nije naplaćeno. Odgovorite na ovaj e-mail ako imate pitanja.</p>
+                    """),
             // ---------------------------------------------------------------- checkout-confirmation
             new Version(StarterTemplates.CHECKOUT_CONFIRMATION_ID, Language.Spanish,
                     "Inscripción confirmada - {{tripTitle}}",

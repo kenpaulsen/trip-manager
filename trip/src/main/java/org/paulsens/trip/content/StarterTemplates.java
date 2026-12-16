@@ -44,6 +44,8 @@ public final class StarterTemplates {
     public static final String SUPPORT_REQUEST_ID = "support-request";
     public static final String PAYMENT_CONFIRMATION_ID = "payment-confirmation";
     public static final String PAYMENT_FAILED_ID = "payment-failed";
+    /** "Please confirm your bank account": a bank payment waits on the processor's small deposit (docs/payments.md). */
+    public static final String BANK_VERIFY_ID = "bank-verify";
     /** A priced checkout's confirmation: who is registered as what, for how much (docs/checkout.md). */
     public static final String CHECKOUT_CONFIRMATION_ID = "checkout-confirmation";
     /** A paid store order's confirmation: number, seller, items, tax, total, pickup, policies (docs/store.md). */
@@ -100,7 +102,7 @@ public final class StarterTemplates {
             SPACER_ID,
             REGISTRATION_RECEIVED_ID, REGISTRATION_APPROVED_ID, SUPPORT_REQUEST_ID,
             PAYMENT_CONFIRMATION_ID, PAYMENT_FAILED_ID, CHECKOUT_CONFIRMATION_ID, STORE_ORDER_CONFIRMATION_ID,
-            ORG_INVITE_ID,
+            ORG_INVITE_ID, BANK_VERIFY_ID,
             BAND_HERO_ID, BAND_SPLIT_ID, BAND_CTA_ID, BAND_TESTIMONIAL_ID, BAND_TEXT_ID,
             FEATURE_CARD_ID, STAT_ITEM_ID,
             BAND_FEATURES_ID, BAND_STATS_ID, BAND_FAQ_ID, BAND_LOGOS_ID,
@@ -120,7 +122,7 @@ public final class StarterTemplates {
                 tagged(spacer(), "spacer", "space", "layout"),
                 registrationReceived(), registrationApproved(), supportRequest(),
                 paymentConfirmation(), paymentFailed(), checkoutConfirmation(), storeOrderConfirmation(),
-                orgInvite(),
+                orgInvite(), bankVerify(),
                 band(bandHero(), "hero", "header", "banner"), band(bandSplit(), "text", "picture"),
                 band(bandCta(), "button", "invitation", "cta"), band(bandTestimonial(), "testimonial", "quote"),
                 band(bandText(), "text"),
@@ -689,6 +691,22 @@ public final class StarterTemplates {
                 """;
         return mail(PAYMENT_FAILED_ID, "Payment not completed - {{tripTitle}}",
                 "Sent when an accepted payment (a bank debit) later fails; the name doubles as the subject line.",
+                body);
+    }
+
+    private static ContentTemplate bankVerify() {
+        final String body = """
+                <p>Dear {{payerName}},</p>
+                <p>Your payment of <b>{{totalPaid}}</b> for <b>{{tripTitle}}</b> is waiting for one more step.
+                {{processorName}} is sending a small deposit to your bank account to make sure the account is
+                yours. It usually arrives in one or two business days.</p>
+                <p>When it arrives, open your payment and enter what the deposit shows:
+                <a href="{{verifyUrl}}">Confirm my bank account</a>. {{verifyByNote}}</p>
+                <p>Nothing has been charged yet. Reply to this email if you have questions.</p>
+                """;
+        return mail(BANK_VERIFY_ID, "Please confirm your bank account - {{tripTitle}}",
+                "Sent when a bank payment waits for the payer to confirm the bank's small deposit, and again two "
+                        + "days before the deposit expires; the name doubles as the subject line.",
                 body);
     }
 

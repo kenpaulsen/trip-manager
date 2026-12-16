@@ -54,6 +54,39 @@ public class PaymentMailerTest {
                 "The org copy and the site notification ride as bcc");
     }
 
+    /** The bank verification mail links the payment's own page and says by when, in the payer's language. */
+    @Test
+    public void theBankVerifyMailLinksThePaymentAndSaysByWhen() {
+        final MailCommands mail = TestMail.accepting();
+        final Person payer = person("Joe", "joe@example.com");
+        final PaymentMailer mailer = new PaymentMailer(mail, id -> payer);
+        final TripPaymentConfig effective = TripPaymentConfig.builder()
+                .mailFrom("CFPW <no-reply@unitetrip.com>").bcc("books@x.org").build();
+        final Payment payment = payment(payer);
+        payment.setDepositsBy(java.time.LocalDate.of(2027, 3, 5));
+
+        assertTrue(mailer.sendBankVerify(payment, trip(), effective, "CFPW", "Stripe",
+                "https://cfpw.example.org/trip/payment.jsf?trip=golden&payment=p1", AuditActor.system()));
+        @SuppressWarnings("unchecked")
+        final ArgumentCaptor<java.util.Map<String, Object>> values = ArgumentCaptor.forClass(java.util.Map.class);
+        Mockito.verify(mail).sendManagedTemplateForOrg(ArgumentMatchers.eq("bank-verify"),
+                ArgumentMatchers.any(), ArgumentMatchers.any(), values.capture(),
+                ArgumentMatchers.eq("joe@example.com"),
+                ArgumentMatchers.eq("CFPW <no-reply@unitetrip.com>"), ArgumentMatchers.any(),
+                ArgumentMatchers.isNull(), ArgumentMatchers.any());
+        assertEquals(values.getValue().get("verifyUrl"),
+                "https://cfpw.example.org/trip/payment.jsf?trip=golden&payment=p1");
+        assertEquals(values.getValue().get("verifyByNote"), "Please do this by March 5, 2027; after that the "
+                + "payment is canceled and you would need to pay again.");
+
+        payment.setDepositsBy(null);
+        assertTrue(mailer.sendBankVerify(payment, trip(), effective, "CFPW", "Stripe", "u", AuditActor.system()));
+        assertFalse(mailer.sendBankVerify(payment, trip(), TripPaymentConfig.builder().build(), "CFPW", "Stripe",
+                "u", AuditActor.system()), "no From = unsendable, quietly");
+        assertFalse(new PaymentMailer(mail, id -> null).sendBankVerify(payment, trip(), effective, "CFPW",
+                "Stripe", "u", AuditActor.system()), "no payer = unsendable, quietly");
+    }
+
     @Test
     public void theFailureNoticeUsesTheFixedStarterAndCarriesTheReason() {
         final MailCommands mail = TestMail.accepting();

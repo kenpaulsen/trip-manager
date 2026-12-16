@@ -7,7 +7,8 @@ nothing about mail. Read this before adding anything that runs on a timer, and b
 Since 2026-12-15 (phase 1 of the email management plan). Its tenants: the daily chat digest
 (`chat/ChatDigestRun`) and the trip messages' daily run, which each used to carry a copy of the same timer loop;
 since phase 2 that daily run is a quarter-hour sweep (`reminder/ReminderSweep`), and each trip message that
-waits after something a person did is a job of its own (`reminder/TriggeredSend`).
+waits after something a person did is a job of its own (`reminder/TriggeredSend`). Since phase 3 the bank
+verification email is two jobs per payment (`action/BankVerifyMail`, `docs/payments.md`).
 
 ## Why it exists, and what it must stay
 

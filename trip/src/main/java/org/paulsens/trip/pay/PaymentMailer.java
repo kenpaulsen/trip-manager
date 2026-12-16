@@ -57,7 +57,9 @@ public class PaymentMailer {
         /** {@link #sendCheckoutConfirmation}: needs a From only (its template is the managed starter). */
         CHECKOUT_CONFIRMATION,
         /** {@link #sendPaymentFailed}: needs a From only (its template is the managed starter). */
-        PAYMENT_FAILED
+        PAYMENT_FAILED,
+        /** {@link #sendBankVerify}: needs a From only (its template is the managed starter). */
+        BANK_VERIFY
     }
 
     /**
@@ -151,6 +153,33 @@ public class PaymentMailer {
         return mail.sendManagedTemplateForOrg(StarterTemplates.CHECKOUT_CONFIRMATION_ID, orgOf(payment, trip),
                 ReaderLanguage.of(payer, trip), values, payer.getEmail(), fromFor(trip, effective),
                 effective.getReplyTo(), joinAddresses(effective.getBcc(), notifyEmail), actor);
+    }
+
+    /**
+     * "Please confirm your bank account" ({@code bank-verify} MAIL starter, docs/payments.md, "The bank verification
+     * email"): the payer is told a small deposit is on its way and where to enter it ({@code resultUrl}, the
+     * payment's own page, which asks the processor for its verification page on every visit; that page is never
+     * stored), and by when. No copy to the office: nothing has happened that it must act on. Same contract as
+     * {@link #sendConfirmation}: false when unconfigured or unsendable, logged, never thrown.
+     */
+    public boolean sendBankVerify(final Payment payment, final Trip trip, final TripPaymentConfig effective,
+            final String orgName, final String processorName, final String resultUrl, final AuditActor actor) {
+        final Person payer = people.apply(payment.getPayerId());
+        if (!mailable(payer)) {
+            log.warn("Payment {}: payer has no address; bank verification mail not sent", payment.getPaymentId());
+            return false;
+        }
+        if (!configured(effective, Mail.BANK_VERIFY)) {
+            log.warn("Payment {}: bank verification mail unconfigured (no From)", payment.getPaymentId());
+            return false;
+        }
+        final Locale locale = ReaderLanguage.of(payer, trip);
+        final Map<String, Object> values = values(payment, trip, effective, payer, orgName, processorName);
+        values.put("verifyUrl", resultUrl);
+        values.put("verifyByNote", payment.getDepositsBy() == null ? ""
+                : Text.forLocale(locale, "mail.payment.verifyBy", Formats.longDate(payment.getDepositsBy(), locale)));
+        return mail.sendManagedTemplateForOrg(StarterTemplates.BANK_VERIFY_ID, orgOf(payment, trip), locale, values,
+                payer.getEmail(), fromFor(trip, effective), effective.getReplyTo(), null, actor);
     }
 
     /**

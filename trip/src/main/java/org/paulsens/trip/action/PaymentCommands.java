@@ -1075,6 +1075,7 @@ public class PaymentCommands {
                             + "account with " + displayNameOf(config) + "'s deposits"
                             + (next.depositsBy() == null ? "" : " (expected by " + next.depositsBy() + ")"),
                             current.auditActor());
+                    BankVerifyMail.schedule(payment);
                 }
                 yield Completion.of("pending", Text.get("feedback.paymentCommands.verifyBank"))
                         .as(PaymentResults.VERIFY_BANK).withNext(next).withReference(payment);
@@ -2400,7 +2401,7 @@ public class PaymentCommands {
     }
 
     /** The payment's processor as people read it: an offline payment has no config, only its type. */
-    private static String processorNameOf(final Payment payment, final PaymentProcessorConfig config) {
+    static String processorNameOf(final Payment payment, final PaymentProcessorConfig config) {
         return payment.getProcessorType() == ProcessorType.OFFLINE ? ProcessorType.OFFLINE.getLabel()
                 : displayNameOf(config);
     }

@@ -78,11 +78,6 @@ public final class TripTriggers {
         return "trip:" + tripId;
     }
 
-    /** The ledger slot of a triggered send: the action, so each person hears each message once per action. */
-    public static String slotOf(final TripReminder.Action action) {
-        return TripReminder.slotOf(action);
-    }
-
     /**
      * {@code action} just happened to {@code people} on {@code trip}: answers it on a background thread. Call it
      * AFTER the action is saved. Never throws and never waits.
@@ -138,7 +133,7 @@ public final class TripTriggers {
         // The id is the message, the person and the action: the same action fired twice schedules one send.
         scheduler.schedule(Job.builder()
                 .jobId("trip-message:" + reminder.getId() + ":" + person.getId().getValue() + ":"
-                        + slotOf(reminder.getAction()))
+                        + reminder.ledgerSlot())
                 .type(TriggeredSend.TYPE)
                 .payload(Map.of(TRIP_ID, trip.getId(), REMINDER_ID, reminder.getId(),
                         PERSON_ID, person.getId().getValue(), ACTION, reminder.getAction().name()))
@@ -191,7 +186,7 @@ public final class TripTriggers {
             final Person person) {
         final ReminderSender.Summary summary = sender.sendToOne(trip, plan, reminder,
                 sender.targetOf(trip, person, ReminderClock.today(config, clock.get())), null,
-                slotOf(reminder.getAction()), false, null, AuditActor.system());
+                reminder.ledgerSlot(), false, null, AuditActor.system());
         if (summary.isRefused()) {
             log.warn("Message '{}' of trip {} was not sent to {}: {}", reminder.getName(), trip.getId(),
                     person.getId(), summary.text());
@@ -206,7 +201,7 @@ public final class TripTriggers {
     /** The person is listed as missed (Send now beside their name), unless a row for them already exists. */
     private void missed(final Trip trip, final TripReminder reminder, final Person person) {
         try {
-            sender.recordMissed(trip, reminder, person, slotOf(reminder.getAction()));
+            sender.recordMissed(trip, reminder, person, reminder.ledgerSlot());
         } catch (final RuntimeException ex) {
             log.error("Unable to record message '{}' of trip {} as missed for {}", reminder.getName(), trip.getId(),
                     (person == null) ? null : person.getId(), ex);

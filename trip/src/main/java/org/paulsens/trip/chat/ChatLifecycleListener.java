@@ -3,6 +3,7 @@ package org.paulsens.trip.chat;
 import jakarta.servlet.ServletContextEvent;
 import jakarta.servlet.ServletContextListener;
 import lombok.extern.slf4j.Slf4j;
+import org.paulsens.trip.action.BankVerifyMail;
 import org.paulsens.trip.action.ChatPhotos;
 import org.paulsens.trip.action.MediaEvents;
 import org.paulsens.trip.action.PhotoChatCommands;
@@ -37,12 +38,12 @@ public class ChatLifecycleListener implements ServletContextListener {
     @Override
     public void contextInitialized(final ServletContextEvent event) {
         try {
-            // Both handlers need the DAO, which is why this listener sits after the bootstrap in web.xml.
+            // The handlers need the DAO, which is why this listener sits after the bootstrap in web.xml.
             JobTicker.start(new JobHandlers().register(ChatDigestRun.create()).register(ReminderSweep.create())
-                    .register(TriggeredSend.create()));
+                    .register(TriggeredSend.create()).register(BankVerifyMail.create()));
         } catch (final RuntimeException ex) {
-            log.error("Unable to start the job ticker; chat digests and scheduled trip messages will not be sent",
-                    ex);
+            log.error("Unable to start the job ticker; chat digests, scheduled trip messages and bank verification "
+                    + "mail will not be sent", ex);
         }
         // In the background and single-flight like every other reconcile (inline only in local mode). Never throws:
         // a reconcile logs and remembers its own failure, and a spawn that cannot start is logged where it fails.

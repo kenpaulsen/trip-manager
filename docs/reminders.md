@@ -340,7 +340,8 @@ and approves nothing, goes through `ReminderSender`'s mail seam, and is capped a
 button is not a way to mail strangers from the organization's address.
 
 "Sent automatically" lists registration received, registration approved, checkout confirmation (when the
-trip takes checkout) and the payment confirmation and payment failed mail (when the trip is payable), each
+trip takes checkout) and the payment confirmation, payment failed and bank verification mail (when the trip is
+payable), in the order the mail catalog (`mail/MailCatalog`, `docs/content-templates.md`) declares them, each
 with the wording in force for the trip's organization, placeholders left as written. They stay automatic: each
 is a reply to something the traveler just did.
 
