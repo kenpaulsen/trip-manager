@@ -1,5 +1,6 @@
 package org.paulsens.trip.action;
 
+import java.util.Locale;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 
@@ -20,6 +21,9 @@ public final class TestMail {
                 ArgumentMatchers.any(), ArgumentMatchers.anyMap(), ArgumentMatchers.anyString(),
                 ArgumentMatchers.anyString(), ArgumentMatchers.any(), ArgumentMatchers.any(),
                 ArgumentMatchers.any())).thenReturn(true);
+        // Every email is written in English here, as in production while a template has no version in a language.
+        Mockito.when(mail.writtenLocale(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any()))
+                .thenReturn(Locale.ENGLISH);
         return mail;
     }
 }

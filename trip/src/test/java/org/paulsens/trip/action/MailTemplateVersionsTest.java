@@ -363,6 +363,10 @@ public class MailTemplateVersionsTest {
             final ContentTemplate english = starters.get(version.baseId());
             Assert.assertEquals(tokens(version.subject() + version.body()),
                     tokens(english.getName() + english.getBody()), version.id());
+            if (StarterTranslations.AWAITING_REVIEW.contains(version.baseId())) {
+                Assert.assertFalse(StarterTemplates.IDS.contains(version.id()), "not installed until reviewed");
+                continue;
+            }
             final ContentTemplate installed = templates.getTemplate(version.id());
             Assert.assertEquals(installed.getKind(), TemplateKind.MAIL, version.id());
             Assert.assertTrue(installed.getDescription().startsWith(

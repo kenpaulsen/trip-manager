@@ -334,7 +334,9 @@ amounts blocks, dates) are not yet in the recipient's language.
 
 **Shipped versions.** `content/StarterTranslations` holds Spanish and Croatian versions of the nine
 transactional starters and the four reminder starting texts, reviewed and approved by the owner with the bundles
-(`docs/i18n.md`); the `bank-verify` versions (2026-12-15) were written overnight and still await that review.
+(`docs/i18n.md`); the `bank-verify` versions (2026-12-15) were written overnight and still await that review,
+so `StarterTranslations.AWAITING_REVIEW` keeps them out of `StarterTemplates.all()` and `IDS`: nothing installs
+them (the Templates page's button, the generated script, local mode's seed) until a starter leaves that set.
 Each installed row's description names its language and starter ("Español version of
 registration-received; the tokens are the same."). Rows installed before the review keep their old "DRAFT
 translation, not yet reviewed" description until they are reinstalled (an install never rewrites a row, so the

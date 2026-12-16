@@ -192,8 +192,7 @@ public class PaymentMailer {
      * must not be the one Spanish line in an English email.
      */
     private Locale bankMailLocale(final Locale wanted, final Payment payment, final Trip trip) {
-        final Locale written = mail.writtenLocale(StarterTemplates.BANK_VERIFY_ID, orgOf(payment, trip), wanted);
-        return (written == null) ? Locale.ENGLISH : written;
+        return mail.writtenLocale(StarterTemplates.BANK_VERIFY_ID, orgOf(payment, trip), wanted);
     }
 
     /**

@@ -137,7 +137,7 @@ public final class StarterTemplates {
             all.add(mail(text.id(), text.subject(), text.description(), text.body()));
         }
         // Last: the other-language versions of the email starters ({id}@es), each a MAIL row of its own.
-        for (final StarterTranslations.Version version : StarterTranslations.VERSIONS) {
+        for (final StarterTranslations.Version version : StarterTranslations.installed()) {
             all.add(mail(version.id(), version.subject(), StarterTranslations.descriptionOf(version), version.body()));
         }
         return List.copyOf(all);
@@ -146,7 +146,7 @@ public final class StarterTemplates {
     /** The starters' ids followed by their language versions' ids, in the order {@link #all()} lists them. */
     private static List<String> withVersions(final List<String> ids) {
         final List<String> all = new ArrayList<>(ids);
-        StarterTranslations.VERSIONS.forEach(version -> all.add(version.id()));
+        StarterTranslations.installed().forEach(version -> all.add(version.id()));
         return List.copyOf(all);
     }
 

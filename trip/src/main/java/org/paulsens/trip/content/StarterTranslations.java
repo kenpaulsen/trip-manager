@@ -1,6 +1,7 @@
 package org.paulsens.trip.content;
 
 import java.util.List;
+import java.util.Set;
 import org.paulsens.trip.model.Language;
 
 /**
@@ -24,6 +25,19 @@ public final class StarterTranslations {
         public String id() {
             return PageVersions.keyFor(baseId, language);
         }
+    }
+
+    /**
+     * Starters whose versions wait for the owner's review: written and token-checked here, but installed by nothing
+     * (the Templates page's "Install starter templates", the generated install script, local mode's seed), so no
+     * reader gets words nobody has reviewed. Take a starter out once its versions are reviewed (2026-12-16:
+     * {@code bank-verify}, written overnight).
+     */
+    public static final Set<String> AWAITING_REVIEW = Set.of(StarterTemplates.BANK_VERIFY_ID);
+
+    /** The versions that are installed: every one of {@link #VERSIONS} but those {@link #AWAITING_REVIEW}. */
+    public static List<Version> installed() {
+        return VERSIONS.stream().filter(version -> !AWAITING_REVIEW.contains(version.baseId())).toList();
     }
 
     public static final List<Version> VERSIONS = List.of(
