@@ -158,7 +158,7 @@ public final class StarterTranslations {
                     {{processorName}} šalje malu uplatu na vaš bankovni račun kako bi potvrdio da je račun
                     vaš. Obično stigne za jedan do dva radna dana.</p>
                     <p>Kad stigne, otvorite svoju uplatu i upišite ono što piše uz tu uplatu:
-                    <a href="{{verifyUrl}}">Potvrdi moj bankovni račun</a>. {{verifyByNote}}</p>
+                    <a href="{{verifyUrl}}">Potvrdite svoj bankovni račun</a>. {{verifyByNote}}</p>
                     <p>Ništa vam još nije naplaćeno. Odgovorite na ovaj e-mail ako imate pitanja.</p>
                     """),
             // ---------------------------------------------------------------- checkout-confirmation

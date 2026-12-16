@@ -1,5 +1,6 @@
 package org.paulsens.trip.pay;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -40,6 +41,8 @@ import org.paulsens.trip.util.PersonNames;
  */
 @Slf4j
 public class PaymentMailer {
+    /** Days the payer has to confirm the bank's deposit once it arrives (Stripe's window; the result page says so). */
+    public static final int VERIFY_WINDOW_DAYS = 10;
     private final MailCommands mail;
     private final Function<Person.Id, Person> people;
     private final OrgCommands orgs;
@@ -176,10 +179,20 @@ public class PaymentMailer {
         final Locale locale = ReaderLanguage.of(payer, trip);
         final Map<String, Object> values = values(payment, trip, effective, payer, orgName, processorName);
         values.put("verifyUrl", resultUrl);
-        values.put("verifyByNote", payment.getDepositsBy() == null ? ""
-                : Text.forLocale(locale, "mail.payment.verifyBy", Formats.longDate(payment.getDepositsBy(), locale)));
+        final LocalDate lastDay = verifyLastDay(payment.getDepositsBy());
+        values.put("verifyByNote", lastDay == null ? ""
+                : Text.forLocale(locale, "mail.payment.verifyBy", Formats.longDate(lastDay, locale)));
         return mail.sendManagedTemplateForOrg(StarterTemplates.BANK_VERIFY_ID, orgOf(payment, trip), locale, values,
                 payer.getEmail(), fromFor(trip, effective), effective.getReplyTo(), null, actor);
+    }
+
+    /**
+     * The last day a payer can confirm the bank's deposit: {@code depositsBy} is the day the processor said it
+     * ARRIVES, and the payer then has {@link #VERIFY_WINDOW_DAYS} days (what the result page tells them,
+     * {@code feedback.paymentResult.verifyBank.*}). Null without an arrival day.
+     */
+    public static LocalDate verifyLastDay(final LocalDate depositsBy) {
+        return (depositsBy == null) ? null : depositsBy.plusDays(VERIFY_WINDOW_DAYS);
     }
 
     /**

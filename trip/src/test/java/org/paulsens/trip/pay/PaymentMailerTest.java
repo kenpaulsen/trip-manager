@@ -76,8 +76,8 @@ public class PaymentMailerTest {
                 ArgumentMatchers.isNull(), ArgumentMatchers.any());
         assertEquals(values.getValue().get("verifyUrl"),
                 "https://cfpw.example.org/trip/payment.jsf?trip=golden&payment=p1");
-        assertEquals(values.getValue().get("verifyByNote"), "Please do this by March 5, 2027; after that the "
-                + "payment is canceled and you would need to pay again.");
+        assertEquals(values.getValue().get("verifyByNote"), "Please do this by March 15, 2027; after that the "
+                + "payment is canceled and you would need to pay again.", "the deposit arrives Mar 5: ten days on");
 
         payment.setDepositsBy(null);
         assertTrue(mailer.sendBankVerify(payment, trip(), effective, "CFPW", "Stripe", "u", AuditActor.system()));

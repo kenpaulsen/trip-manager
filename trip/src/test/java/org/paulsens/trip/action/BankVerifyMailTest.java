@@ -3,6 +3,7 @@ package org.paulsens.trip.action;
 import java.io.IOException;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -68,6 +69,16 @@ public class BankVerifyMailTest {
         return payment;
     }
 
+    private static Payment stored(final Payment.Status status, final Payment.WaitingOn waitingOn) throws IOException {
+        final Payment payment = Payment.builder().paymentId(UUID.randomUUID().toString())
+                .tripId(FakeData.FAKE2_TRIP_ID).orgId(FakeData.CFPW_ORG_ID).payerId(Person.Id.newInstance())
+                .totalChargedCents(25000L).status(status).build();
+        payment.setWaitingOn(waitingOn);
+        payment.setDepositsBy(LocalDate.of(2027, 3, 10));
+        assertTrue(DAO.getInstance().createPayment(payment));
+        return payment;
+    }
+
     private static Job job(final Payment payment, final String which) {
         return DAO.getInstance().getJob(BankVerifyMail.TYPE + ":" + which + ":" + payment.getPaymentId())
                 .orElse(null);
@@ -83,8 +94,9 @@ public class BankVerifyMailTest {
         assertEquals(first.getRunAt(), NOW);
         assertEquals(first.getType(), "payment.bank-verify", "Stored in the job row: never renamed");
         final Job nudge = job(payment, BankVerifyMail.NUDGE);
-        assertEquals(nudge.getRunAt(), Instant.parse("2027-03-08T17:00:00Z"), "two days before, at 9:00 Pacific");
-        assertEquals(nudge.getNotAfter(), Instant.parse("2027-03-11T08:00:00Z"), "not after the last day");
+        // Arrives Mar 10, so the payer has until Mar 20: the nudge is two days before, at 9:00 Pacific (daylight).
+        assertEquals(nudge.getRunAt(), Instant.parse("2027-03-18T16:00:00Z"), "two days before the last day");
+        assertEquals(nudge.getNotAfter(), Instant.parse("2027-03-21T07:00:00Z"), "not after the last day");
 
         // Noted waiting again (its deadline moved): the jobs are the payment's, so nothing new is scheduled.
         payment.setDepositsBy(LocalDate.of(2027, 3, 12));
@@ -158,6 +170,13 @@ public class BankVerifyMailTest {
         assertFalse(BankVerifyMail.stillWaiting(confirmed), "paid: the deposit was confirmed");
         assertFalse(BankVerifyMail.stillWaiting(null));
 
+        // Through run(): the job re-reads the payment, and one that has moved on (the bank confirmed and the debit is
+        // settling, or it is paid) mails nothing.
+        for (final Payment movedOn : List.of(stored(Payment.Status.CREATED, Payment.WaitingOn.SETTLING),
+                stored(Payment.Status.CAPTURED, null), stored(Payment.Status.RECORDED, null))) {
+            handler.scheduleFor(movedOn);
+            assertEquals(handler.run(job(movedOn, BankVerifyMail.FIRST)).kind(), JobResult.Kind.DONE);
+        }
         final Job gone = Job.builder().jobId("x").type(BankVerifyMail.TYPE)
                 .payload(Map.of(BankVerifyMail.PAYMENT_ID, "no-such-payment")).build();
         handler.run(gone);
@@ -167,10 +186,11 @@ public class BankVerifyMailTest {
     @Test
     public void noNudgeWhenTheDeadlineIsTooCloseOrUnknownAndNoMailForSandboxOrStore() throws IOException {
         final BankVerifyMail handler = handler();
-        final Payment close = waiting(LocalDate.of(2027, 3, 5));
+        // Arrived Feb 22: the last day is Mar 4, so its nudge time (Mar 2) has passed.
+        final Payment close = waiting(LocalDate.of(2027, 2, 22));
         handler.scheduleFor(close);
         assertTrue(job(close, BankVerifyMail.FIRST) != null);
-        assertNull(job(close, BankVerifyMail.NUDGE), "its nudge time (9:00 today) has passed");
+        assertNull(job(close, BankVerifyMail.NUDGE), "its nudge time has passed");
         final Payment unknown = waiting(null);
         handler.scheduleFor(unknown);
         assertNull(job(unknown, BankVerifyMail.NUDGE));

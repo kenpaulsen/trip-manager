@@ -884,13 +884,15 @@ under "Payment processing", with no way off the page. Every outcome now has word
   These fields are also the hook for the bank verification email, below.
 - **The bank verification email** (2026-12-15, email plan phase 3; `action/BankVerifyMail`): the first time a door
   notes a trip payment waiting on VERIFY_BANK, two jobs of the scheduler are scheduled, keyed by the payment
-  (`payment.bank-verify:first:{id}` at once, `payment.bank-verify:nudge:{id}` two days before `depositsBy` at the
-  hour scheduled messages go, never after that day ends; no nudge without a `depositsBy` or once its time has
-  passed). A payment noted again (its deadline moved) schedules nothing new. Each run re-reads the payment and
-  mails only while it is still CREATED and still waiting on the bank, so a payer who confirmed hears nothing more.
+  (`payment.bank-verify:first:{id}` at once, `payment.bank-verify:nudge:{id}` two days before the last day to
+  confirm at the hour scheduled messages go, never after that day ends; no nudge without a `depositsBy` or once its
+  time has passed). `depositsBy` is the day the deposit ARRIVES; the last day is ten days later
+  (`PaymentMailer.verifyLastDay`, the window the result page states). A payment noted again (its deadline moved)
+  schedules nothing new. Each run re-reads the payment and mails only while it is still CREATED and still waiting
+  on the bank, so a payer who confirmed hears nothing more.
   The mail is the `bank-verify` MAIL starter (`PaymentMailer.sendBankVerify`, from the payments' From, no office
   copy): what is coming, a link to the payment's own result page (`resultUrlOf`, on the trip's organization's base
-  URL), which reads Stripe's hosted page fresh, and "by {date}" (`mail.payment.verifyBy`). Delivery is at least
+  URL), which reads Stripe's hosted page fresh, and "by {last day}" (`mail.payment.verifyBy`). Delivery is at least
   once, so a runner that dies between the send and its "done" can mail a second copy; accepted for a notice. A
   sandbox payment and a store order's payment get neither mail (neither gets a trip confirmation either).
   Stripe's own ACH emails still go out beside it.

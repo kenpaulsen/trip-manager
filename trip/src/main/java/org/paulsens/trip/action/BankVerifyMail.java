@@ -23,7 +23,8 @@ import org.paulsens.trip.site.SiteUrls;
 /**
  * "Please confirm your bank account" ({@code docs/payments.md}, "The bank verification email"): when a trip payment
  * starts waiting on the payer to confirm the processor's small deposit, the payer is mailed where to do it, and mailed
- * once more two days before the deposit expires if they still have not. Before this, the payer saw it once on the
+ * once more two days before their time to confirm it runs out ({@link PaymentMailer#verifyLastDay}: the deposit's
+ * arrival day plus the processor's window) if they still have not. Before this, the payer saw it once on the
  * result page, and a payment left there simply expired.
  *
  * <p>Both mails are jobs of the generic scheduler ({@code docs/scheduler.md}) keyed by the payment, so a payment
@@ -42,7 +43,7 @@ public final class BankVerifyMail implements JobHandler {
     static final String WHICH = "which";
     static final String FIRST = "first";
     static final String NUDGE = "nudge";
-    /** How many days before the deposit's last day the second mail goes. */
+    /** How many days before the last day to confirm the deposit the second mail goes. */
     static final int NUDGE_DAYS_BEFORE = 2;
     /** How long the first mail may still go out after the payment started waiting (the ticker down for a deploy). */
     private static final Duration FIRST_WITHIN = Duration.ofDays(1);
@@ -96,24 +97,25 @@ public final class BankVerifyMail implements JobHandler {
             final Scheduler scheduler = new Scheduler();
             final Instant now = clock.get();
             scheduler.schedule(job(payment, FIRST, now, now.plus(FIRST_WITHIN)));
-            final Instant nudge = nudgeAt(payment.getDepositsBy());
+            final LocalDate lastDay = PaymentMailer.verifyLastDay(payment.getDepositsBy());
+            final Instant nudge = nudgeAt(lastDay);
             if (nudge != null && nudge.isAfter(now)) {
-                scheduler.schedule(job(payment, NUDGE, nudge, endOf(payment.getDepositsBy())));
+                scheduler.schedule(job(payment, NUDGE, nudge, endOf(lastDay)));
             }
         } catch (final RuntimeException ex) {
             log.error("Unable to schedule the bank verification mail of payment {}", payment.getPaymentId(), ex);
         }
     }
 
-    /** Two days before the deposit's last day, at the hour scheduled messages go; null without a last day. */
-    Instant nudgeAt(final LocalDate depositsBy) {
-        return (depositsBy == null) ? null : depositsBy.minusDays(NUDGE_DAYS_BEFORE)
+    /** Two days before the last day to confirm, at the hour scheduled messages go; null without a last day. */
+    Instant nudgeAt(final LocalDate lastDay) {
+        return (lastDay == null) ? null : lastDay.minusDays(NUDGE_DAYS_BEFORE)
                 .atTime(ReminderClock.runHour(config), 0).atZone(ReminderClock.zone(config)).toInstant();
     }
 
-    /** The end of the deposit's last day: a nudge after it would point at a deposit that is gone. */
-    private Instant endOf(final LocalDate depositsBy) {
-        return depositsBy.plusDays(1).atStartOfDay(ReminderClock.zone(config)).toInstant();
+    /** The end of the last day to confirm: a nudge after it would point at a payment that is gone. */
+    private Instant endOf(final LocalDate lastDay) {
+        return lastDay.plusDays(1).atStartOfDay(ReminderClock.zone(config)).toInstant();
     }
 
     private static Job job(final Payment payment, final String which, final Instant runAt, final Instant notAfter) {
