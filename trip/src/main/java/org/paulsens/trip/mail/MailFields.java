@@ -105,8 +105,9 @@ public final class MailFields {
         }
 
         /**
-         * The preview's example value. A sentence lives in the mail bundle ({@code mail.fields.sample.*}) so it
-         * reads in the author's language; names, amounts, codes and addresses are data and stay as they are.
+         * The preview's example value. Sentences, titles and dates live in the mail bundle
+         * ({@code mail.fields.sample.*}) and read in the language of the version being previewed; names, amounts,
+         * codes and addresses are data and stay as they are.
          */
         public String getSample() {
             return sample.startsWith(SAMPLE_KEY) ? Text.get(sample) : sample;

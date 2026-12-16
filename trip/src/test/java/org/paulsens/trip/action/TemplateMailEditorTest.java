@@ -1,6 +1,7 @@
 package org.paulsens.trip.action;
 
 import java.util.List;
+import java.util.Locale;
 import org.paulsens.trip.content.StarterTemplates;
 import org.paulsens.trip.dynamo.FakeData;
 import org.paulsens.trip.model.ContentTemplate;
@@ -142,9 +143,18 @@ public class TemplateMailEditorTest {
     public void aVersionPreviewsInItsOwnLanguage() {
         final TemplateCommands commands = admin();
         final String bank = StarterTemplates.BANK_VERIFY_ID;
-        Assert.assertEquals(commands.previewSubject(mail(bank + "@es", "Confirma {{tripTitle}}", ""), null),
+        final ContentTemplate spanish = mail(bank + "@es", "Confirma {{tripTitle}}", "<p>{{verifyByNote}}</p>");
+        final ContentTemplate english = mail(bank, "Confirm {{tripTitle}}", "<p>{{verifyByNote}}</p>");
+        Assert.assertEquals(commands.previewSubject(spanish, null), "Confirma Roma y Asís 2027", "no request bound");
+        // A real request carries the editor's own language: a Croatian editor still sees each version's readers.
+        final Locale croatian = Locale.forLanguageTag("hr");
+        Assert.assertEquals(TenancyFixtures.onSite(null, croatian, () -> commands.previewSubject(spanish, null)),
                 "Confirma Roma y Asís 2027");
-        Assert.assertEquals(commands.previewSubject(mail(bank, "Confirm {{tripTitle}}", ""), null),
-                "Confirm Rome and Assisi 2027");
+        Assert.assertTrue(TenancyFixtures.onSite(null, croatian, () -> commands.previewBody(spanish, null))
+                .contains("Confírmalo antes del 9 de abril."), "a note sample in the version's language");
+        Assert.assertEquals(TenancyFixtures.onSite(null, croatian, () -> commands.previewSubject(english, null)),
+                "Confirm Rome and Assisi 2027", "the email's own row reads English");
+        Assert.assertTrue(TenancyFixtures.onSite(null, croatian, () -> commands.previewBody(english, null))
+                .contains("Please confirm by April 9."));
     }
 }

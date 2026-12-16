@@ -295,8 +295,8 @@ Every other kind keeps the one-column dialog.
   body with `RichTextHtml.clean`, the one value the page writes unescaped. No logo or footer is drawn: real mail
   carries none. The subject is plain text, written escaped. A pause in the typing redraws it
   (`trip-js/templatePreview.js`, a `p:remoteCommand` posting only the subject and the message); Computer and
-  Phone only change how wide it is drawn. The preview is in the language of the version being edited, with the
-  sample values in the author's language.
+  Phone only change how wide it is drawn. The preview is in the language of the version being edited, and so are
+  its sample values (English for the email's own row): a send fills the fields in the reader's language.
 - **Show it as.** Two sample readers (`MailFields.Sample`, chosen by name in a viewScope scalar): one with every
   field filled, and one for whom each optional field (a fee note, a donation note, pickup details) is blank, as a
   sender leaves it blank. A blank field is shown as nothing, exactly as the send writes it, and a note under the
