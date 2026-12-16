@@ -182,7 +182,7 @@ public class AirportCommands {
         }
         // The list is global and nothing in the app edits a row: a name is one short line, or it is refused.
         if (name.strip().length() > MAX_NAME || name.chars().anyMatch(Character::isISOControl)) {
-            return Text.get("feedback.airports.badName");
+            return Text.get("feedback.airports.badName", MAX_NAME);
         }
         if (!FlightTimes.isZone(zone)) {
             return Text.get("feedback.airports.noZone");

@@ -376,6 +376,34 @@ public class ChatDigestSenderTest {
         Assert.assertNull(found.get(0).member().getJoinedAt(), "reads history as an implicit member does");
     }
 
+    /**
+     * A row-less member with no address of their own is NOT digested to their family managers: no switch a manager
+     * can reach turns the member's summary off, so only a stored row (ticked at registration) mails the managers.
+     */
+    @Test
+    public void aRowlessMemberWithNoAddressIsNotDigestedToTheirManagers() throws Exception {
+        final Person mom = Person.builder().first("Mom").last("Rowless")
+                .email("mom-rowless-" + System.nanoTime() + "@example.org").build();
+        Assert.assertTrue(DAO.getInstance().savePerson(mom));
+        final org.paulsens.trip.model.Family family = org.paulsens.trip.model.Family.builder()
+                .id(org.paulsens.trip.model.Family.Id.from("fam-" + System.nanoTime()))
+                .memberIds(List.of(mom.getId(), MEMBER)).managerIds(List.of(mom.getId()))
+                .createdBy(mom.getId()).build();
+        Assert.assertTrue(DAO.getInstance().saveFamily(family));
+        final Person child = new Person();
+        child.setId(MEMBER);
+        child.setFirst("Lucy");
+        child.setFamilyId(family.getId());
+        Mockito.when(dao.getPerson(ArgumentMatchers.eq(MEMBER), ArgumentMatchers.eq(Cached.NO)))
+                .thenReturn(Optional.of(child));
+        tripPipeline(trip(), channel(null), membership(ChatMembership.MemberState.JOINED, true));
+        Assert.assertEquals(sender.candidates(Instant.now()).size(), 1, "a stored row reaches the managers");
+
+        Mockito.when(dao.listChatMembers(ArgumentMatchers.any(), ArgumentMatchers.eq(Cached.NO)))
+                .thenReturn(List.of());
+        Assert.assertTrue(sender.candidates(Instant.now()).isEmpty(), "with no row, nobody is mailed for them");
+    }
+
     /** Someone who turned it off is skipped, and their row decides: they are not also walked as row-less. */
     @Test
     public void aMemberWhoTurnedItOffIsNotACandidate() {

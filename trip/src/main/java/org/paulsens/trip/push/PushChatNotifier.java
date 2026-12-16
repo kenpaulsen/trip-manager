@@ -107,7 +107,7 @@ public final class PushChatNotifier implements ChatNotifier {
      * A person with no phone is answered for by their family managers' phones (OnBehalf): every manager who
      * was not named themselves and has not just been alerted, under the manager's own per-channel choice,
      * with a dedupe key naming the child and copy that says whose mention it is. Not for ALL_MESSAGES: that
-     * is a per-person opt-in to every message, and a manager who wants it opts in as themselves.
+     * is a per-person choice (on by default for the person's own phone), and a manager gets it as themselves.
      */
     private void alertManagers(final ChatNotification notification, final Trip trip, final Person.Id personId,
             final List<Person.Id> alerted) {
@@ -133,7 +133,8 @@ public final class PushChatNotifier implements ChatNotifier {
     /**
      * The per-channel choice, read from the trip channel (photo threads have no preferences of their own).
      * An implicit member has no row and therefore holds the default ({@code ChatNotifyPref.DEFAULT_PUSH}), not
-     * "off"; it is never on an every-message notification, whose recipients are read from rows.
+     * "off". A traveler with no row IS on the every-message notification (ChatNotifications walks the trip's
+     * people too), so a missing row must keep reading as the default here.
      */
     private boolean wantsPush(final ChatNotification notification, final Person.Id recipient) {
         final ChatNotifyPref.PushMode mode = modeFor(prefHome(notification), recipient);

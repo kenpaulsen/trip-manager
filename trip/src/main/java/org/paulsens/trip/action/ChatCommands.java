@@ -1415,8 +1415,8 @@ public class ChatCommands {
      * registration and only applied at approval.
      *
      * <p>Materialising an implicit member's row is required, not incidental: an absent row means JOINED with
-     * defaults, and the default is {@code OFF} — so without writing a row the opt-in would appear to work and
-     * then silently not.
+     * defaults, so without writing a row a choice that differs from them (turning the summary OFF, since it is on
+     * by default from 2026-12-16) would appear to work and then silently not.
      */
     public boolean setEmailPrefs(
             final String tripId, final Person.Id me, final boolean mentionEmail, final boolean dailyDigest) {

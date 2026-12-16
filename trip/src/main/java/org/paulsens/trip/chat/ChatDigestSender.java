@@ -123,10 +123,10 @@ public class ChatDigestSender {
         }
         final List<ChatMembership> rows = dao.listChatMembers(channel.getId(), Cached.NO);
         for (final ChatMembership member : rows) {
-            collectForMember(out, channel, trip, member, now);
+            collectForMember(out, channel, trip, member, now, true);
         }
         for (final ChatMembership member : rowless(trip, channel, rows)) {
-            collectForMember(out, channel, trip, member, now);
+            collectForMember(out, channel, trip, member, now, false);
         }
     }
 
@@ -147,8 +147,9 @@ public class ChatDigestSender {
             final ChatChannel channel,
             final Trip trip,
             final ChatMembership member,
-            final Instant now) {
-        if (!wantsDigest(member)) {
+            final Instant now,
+            final boolean stored) {
+        if (!wantsDigest(member, stored)) {
             return;
         }
         final ChatMessage.Id floor = digestFloor(channel, member, now);
@@ -186,8 +187,13 @@ public class ChatDigestSender {
      *
      * <p>An unusable address counts as opted out. Without this the run would attempt a send per person per day
      * for someone whose email field holds a bare name, and the retry protocol would keep re-attempting it.
+     *
+     * <p>{@code stored} is false for a traveler with no row ({@link #rowless}). Such a person is mailed only at an
+     * address of their own, never through their family managers: nothing a manager can reach turns a member's
+     * digest off (every switch writes the signed-in person's own row), so a summary for the member reaches the
+     * managers only when one ticked it at registration, which stores the row.
      */
-    private boolean wantsDigest(final ChatMembership member) {
+    private boolean wantsDigest(final ChatMembership member, final boolean stored) {
         if (member.getState() == ChatMembership.MemberState.LEFT
                 || member.getState() == ChatMembership.MemberState.REMOVED) {
             return false;
@@ -196,11 +202,11 @@ public class ChatDigestSender {
             return false;
         }
         // this.dao, not DAO.getInstance(): the injected one is what the tests substitute. A person with no
-        // address of their own still gets a digest when a family manager can be mailed for them (OnBehalf):
-        // the daily-digest box is ticked by the parent registering the child.
+        // address of their own still gets a digest when a family manager can be mailed for them (OnBehalf),
+        // but only from a stored row: the daily-digest box ticked by the parent registering the child.
         return dao.getPerson(member.getPersonId(), Cached.NO)
                 .filter(person -> EmailAddresses.isValid(person.getEmail())
-                        || !OnBehalf.mailableManagers(person).isEmpty())
+                        || (stored && !OnBehalf.mailableManagers(person).isEmpty()))
                 .isPresent();
     }
 

@@ -133,8 +133,9 @@ Guard rails:
   misattribute in a spreadsheet.
 - **Chat notifications reach the household (2026-09-14)**: a member with no mailbox and no phone is
   answered for by their managers route by route -- mention/reply/photo-comment mails go to
-  `mailableManagers`, pushes to every manager's phone, the daily digest (ticked at registration) to the
-  mailable managers -- with copy naming the child. `trip/docs/push-notifications.md` "Family-manager
+  `mailableManagers`, pushes to every manager's phone, the daily digest (only when ticked at registration, which
+  stores the member's row; a member with no row gets none, since no switch a manager can reach turns it off)
+  to the mailable managers -- with copy naming the child. `trip/docs/push-notifications.md` "Family-manager
   fallback"; code in `chat/OnBehalf`, `EmailChatNotifier.deliverToManagers`,
   `PushChatNotifier.alertManagers`, `ChatDigestSender.managerAddresses`.
 

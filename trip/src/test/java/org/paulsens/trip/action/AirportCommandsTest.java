@@ -121,7 +121,8 @@ public class AirportCommandsTest {
 
     @Test
     public void aNameIsOneShortLine() {
-        assertTrue(airports.add("QQZ", "x".repeat(AirportCommands.MAX_NAME + 1), "Europe/Rome").contains("80"));
+        assertTrue(airports.add("QQZ", "x".repeat(AirportCommands.MAX_NAME + 1), "Europe/Rome")
+                .contains(String.valueOf(AirportCommands.MAX_NAME)));
         assertTrue(airports.add("QQZ", "Two\nLines", "Europe/Rome").contains("one line"));
         assertTrue(AirportCommands.find("QQZ").isEmpty(), "nothing refused is stored");
     }

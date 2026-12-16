@@ -47,7 +47,9 @@ kept: every picker and the message sweep read it. The table is CDK-declared (`Ap
   and its Apply asks for listed airports.
 - The "Add an airport" link beside each picker opens a panel for that field (`TripEventForm.airportFor`), with the
   typed code carried over when it looks like one. Its Add (`airports.addFor`) adds the airport, or finds it
-  already listed, fills the field and closes the panel; what is wrong shows inside the panel. Its fields are
+  already listed with the same zone, fills the field and closes the panel; what is wrong shows inside the panel,
+  including a code already listed with ANOTHER zone (`feedback.airports.listedOtherZone`: the listed zone stays,
+  and a correction is a site admin's out-of-band write). Its fields are
   not `required="true"`: inside the one page form they would block every other submit.
 
 ## Departure moments
