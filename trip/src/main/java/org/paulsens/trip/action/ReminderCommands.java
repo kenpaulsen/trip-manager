@@ -890,14 +890,14 @@ public class ReminderCommands {
         final ReminderDefaults.Text builtIn = ReminderDefaults.text(templateId, language);
         final ContentTemplate stored = new TemplateCommands().resolveForOrg(templateId, orgId, localeOf(language));
         if (stored == null || stored.getKind() != TemplateKind.MAIL
-                || !ReminderText.unknownTokens(stored.getName() + stored.getBody()).isEmpty()
+                || !ReminderText.unknownTokens(stored.getSubjectLine() + stored.getBody()).isEmpty()
                 || RichTextHtml.hasUnreadableTag(stored.getBody())) {
             // A missing template, one reworded with a placeholder this page cannot fill, or one holding a tag too
             // long to read (a pasted image the save would refuse) falls back to the text that is known to render
             // rather than putting a broken draft in front of the facilitator.
             return builtIn;
         }
-        return new ReminderDefaults.Text(templateId, stored.getName(), builtIn.description(), stored.getBody());
+        return new ReminderDefaults.Text(templateId, stored.getSubjectLine(), builtIn.description(), stored.getBody());
     }
 
     // ================================================================== approve, withdraw, send
@@ -1642,7 +1642,7 @@ public class ReminderCommands {
         out.add(new ReminderViews.AutoMail(templateId, name, trigger,
                 (template.getOrgId() == null) ? Text.get("feedback.reminderCommands.wordingStandard")
                         : Text.get("feedback.reminderCommands.wordingOrganization"),
-                template.getName(), RichTextHtml.cleanTemplatePreview(bracesRestored(template.getBody()))));
+                template.getSubjectLine(), RichTextHtml.cleanTemplatePreview(bracesRestored(template.getBody()))));
     }
 
     // ================================================================== plumbing

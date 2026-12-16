@@ -223,6 +223,16 @@ checkout, or when payable). The Communications page's "Sent automatically" list 
 is listed by being declared there. Phase 4 of the email plan grows it to every email the system sends (sign-in
 codes, staff notices, the store's and the chat's mail) for the templates browser.
 
+## An email's subject line (2026-12-16)
+
+A MAIL template's name has always doubled as its subject line. `ContentTemplate.subject` (phase 4 of the email
+plan) is the subject in its own right; it is null on every row written before it, and `getSubjectLine()` folds
+the two, so no row is migrated and a row saved without one keeps its exact JSON (`NON_NULL`; the DAO's mapper
+ignores unknown properties, so an older build still reads a row that has one). Every sender and preview reads
+`getSubjectLine()` (`MailCommands.renderManagedTemplateForOrg`, the reminder starters' text and the
+Communications page's "Sent automatically" preview). The editor's Subject field comes with the templates
+prototype the owner picks (`prototypes/template-editor/`); until then nothing sets it.
+
 ## Per-organization email copy (2026-09-02)
 
 An organization customizes the email sent **on its behalf** the same way it customizes page content: by

@@ -95,6 +95,15 @@ public final class ContentTemplate implements Serializable {
     @JsonProperty("fullWidth")
     @JsonInclude(JsonInclude.Include.NON_DEFAULT)
     private boolean fullWidth;
+    /**
+     * MAIL only: the email's subject line, {@code {{token}}}s and all. Null on every row written before it existed
+     * (email plan phase 4, 2026-12), where the NAME has always doubled as the subject: {@link #getSubjectLine()}
+     * folds the two, so no row needs migrating. Written only when set, so an older build reading a newer row
+     * and every row saved without one keep their exact JSON.
+     */
+    @JsonProperty("subject")
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String subject;
 
     private ContentTemplate() {
     }
@@ -107,7 +116,7 @@ public final class ContentTemplate implements Serializable {
             final String body, final List<Placeholder> placeholders, final LocalDateTime modified,
             final String modifiedBy) {
         this(id, version, name, description, body, placeholders, modified, modifiedBy,
-                null, null, null, null, null, null, false, false);
+                null, null, null, null, null, null, false, false, null);
     }
 
     /** The v2 shape without an owning organization: a site-level template (the pre-org-sites rows). */
@@ -116,7 +125,18 @@ public final class ContentTemplate implements Serializable {
             final String modifiedBy, final TemplateKind kind, final List<String> allowedChildTemplateIds,
             final Integer maxChildren, final String programmaticTypeId) {
         this(id, version, name, description, body, placeholders, modified, modifiedBy, kind,
-                allowedChildTemplateIds, maxChildren, programmaticTypeId, null, null, false, false);
+                allowedChildTemplateIds, maxChildren, programmaticTypeId, null, null, false, false, null);
+    }
+
+    /** An email's subject line: its own {@link #subject} when it has one, else its name (every row before 2026-12). */
+    @JsonIgnore
+    public String getSubjectLine() {
+        return (subject == null || subject.isBlank()) ? name : subject;
+    }
+
+    /** A blank subject is stored as null, the shape of every row without one, so the name stays the subject. */
+    public void setSubject(final String subject) {
+        this.subject = (subject == null || subject.isBlank()) ? null : subject;
     }
 
     /** Whether this template belongs to one organization's site rather than to every site. */
@@ -163,6 +183,6 @@ public final class ContentTemplate implements Serializable {
         return new ContentTemplate(id, version, name, description, body, copies, modified, modifiedBy,
                 kind, allowedChildTemplateIds == null ? null : new ArrayList<>(allowedChildTemplateIds),
                 maxChildren, programmaticTypeId, orgId, tags == null ? null : new ArrayList<>(tags), childOnly,
-                fullWidth);
+                fullWidth, subject);
     }
 }

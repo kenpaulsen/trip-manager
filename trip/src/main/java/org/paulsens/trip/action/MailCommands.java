@@ -470,7 +470,7 @@ public class MailCommands {
                     + "templates (the ops scripts catalog names how) or create it on the Templates page.", templateId);
             return null;
         }
-        return new ManagedMail(substituteTokens(template.getName(), values),
+        return new ManagedMail(substituteTokens(template.getSubjectLine(), values),
                 substituteTokens(template.getBody(), values));
     }
 
