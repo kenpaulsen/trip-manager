@@ -239,6 +239,60 @@ public class TripTriggersTest {
         assertTrue(DAO.getInstance().getReminderSends(trip.getId()).isEmpty(), "Not even a missed row: they left");
     }
 
+    /** One traveler of a party whose answer fails (here a broken entry in the list) costs the others nothing. */
+    @Test
+    public void oneFailedPersonDoesNotStopTheRestOfTheParty() throws IOException {
+        final Trip trip = newTrip();
+        final Person rae = registered(trip, Registration.Status.PENDING);
+        final Person sam = registered(trip, Registration.Status.PENDING);
+        welcome(trip, 0, false);
+        final List<Person> party = new ArrayList<>();
+        party.add(rae);
+        party.add(null);
+        party.add(sam);
+        triggers(true).answer(TripReminder.Action.REGISTERED, trip, party);
+        assertEquals(mails(rae), 1);
+        assertEquals(mails(sam), 1, "the traveler after the failure is still answered");
+    }
+
+    /** A waiting send scheduled for one action sends nothing once the message answers another. */
+    @Test
+    public void aWaitScheduledForAnotherActionSendsNothing() throws IOException {
+        final Trip trip = newTrip();
+        final Person rae = registered(trip, Registration.Status.CONFIRMED);
+        final TripReminder registered = welcome(trip, 2, false);
+        final TripTriggers triggers = triggers(true);
+        triggers.answer(TripReminder.Action.REGISTERED, trip, List.of(rae));
+        assertEquals(waiting(trip).size(), 1);
+        assertEquals(waiting(trip).get(0).getPayload().get(TripTriggers.ACTION), "REGISTERED");
+        final TripReminder approvedOne = registered.toBuilder().action(TripReminder.Action.APPROVED).build()
+                .approved(trip, APPROVER, NOW);
+        final TripReminderPlan plan = DAO.getInstance().getReminderPlan(trip.getId()).orElseThrow();
+        plan.setReminders(List.of(approvedOne));
+        assertTrue(DAO.getInstance().saveReminderPlan(plan));
+        clock.set(NOW.plus(Duration.ofDays(2)));
+        tick(triggers);
+        assertEquals(mails(rae), 0, "the registration's wait does not send the approval's message");
+        assertTrue(DAO.getInstance().getReminderSends(trip.getId()).isEmpty());
+    }
+
+    /** A send refused at the last moment (here: the trip has no sender address) is listed as missed, not lost. */
+    @Test
+    public void aRefusedSendIsListedAsMissed() throws IOException {
+        final Trip trip = newTrip();
+        final Person rae = registered(trip, Registration.Status.PENDING);
+        welcome(trip, 0, false);
+        new TripTriggers(ReminderSender.forTest((from, to, replyTo, subject, body, who) -> mailedTo.add(to),
+                clock::get, ""), new Scheduler(), sending(true), clock::get)
+                .answer(TripReminder.Action.REGISTERED, trip, List.of(rae));
+        assertEquals(mails(rae), 0);
+        final List<ReminderSend> sends = DAO.getInstance().getReminderSends(trip.getId());
+        assertEquals(sends.size(), 1);
+        assertEquals(sends.get(0).getOutcome(), ReminderSend.Outcome.MISSED, "Send now shows beside their name");
+        assertFalse(TripTriggers.holds(null, trip.getId(), rae.getId()));
+        assertFalse(TripTriggers.holds(TripReminder.Action.REGISTERED, null, rae.getId()));
+    }
+
     @Test
     public void firingNeverThrowsAndNeverNeedsAPlan() throws IOException {
         final Trip trip = newTrip();

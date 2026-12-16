@@ -179,6 +179,11 @@ public class ReminderCommands {
         return ReminderClock.today(configSource.get(), clock.get());
     }
 
+    /** What day it is where {@code reminder} is read: its own zone, as the row, the board and the sweep read it. */
+    private LocalDate dayOf(final TripReminder reminder) {
+        return ReminderClock.dayFor(configSource.get(), reminder, clock.get());
+    }
+
     private Caller caller() {
         return callerSource.get();
     }
@@ -221,15 +226,10 @@ public class ReminderCommands {
         final List<ReminderSend> history = DAO.getInstance().getReminderSends(trip.getId());
         // Only a dated message has a next date; a flight or triggered one goes to each person at their own time.
         return reminders.stream()
-                .filter(r -> r.isDated() && r.isApprovedFor(trip) && !hasRun(history, r, r.sendDate(trip)))
+                .filter(r -> r.isDated() && r.isApprovedFor(trip)
+                        && !ReminderSend.ran(history, r.getId(), r.sendDate(trip)))
                 .map(r -> r.sendDate(trip)).filter(date -> !date.isBefore(today))
                 .min(Comparator.naturalOrder()).orElse(null);
-    }
-
-    private static boolean hasRun(final List<ReminderSend> history, final TripReminder reminder,
-            final LocalDate date) {
-        return history.stream()
-                .anyMatch(s -> reminder.getId().equals(s.getReminderId()) && date.equals(s.getSendDate()));
     }
 
     // ================================================================== the schedule
@@ -302,8 +302,7 @@ public class ReminderCommands {
         final LocalDate date = reminder.sendDate(trip);
         final LocalDate today = ReminderClock.dayFor(configSource.get(), reminder, now);
         final boolean approved = reminder.isApprovedFor(trip);
-        final List<ReminderSend> ran = (date == null) ? List.of() : history.stream()
-                .filter(s -> reminder.getId().equals(s.getReminderId()) && date.equals(s.getSendDate())).toList();
+        final List<ReminderSend> ran = history.stream().filter(s -> s.isDatedSendOf(reminder.getId(), date)).toList();
         final Status status = statusOf(trip, reminder, date, approved, ran, now);
         final Instant at = ReminderClock.momentOf(configSource.get(), trip, reminder);
         return rowBase(reminder, status).dated(true)
@@ -1028,11 +1027,12 @@ public class ReminderCommands {
         if (date == null || !reminder.isApprovedFor(trip)) {
             return refuse(Text.get("feedback.reminderCommands.onlyApprovedSent"));
         }
-        if (date.isAfter(today())) {
+        final LocalDate itsToday = dayOf(reminder);
+        if (date.isAfter(itsToday)) {
             return refuse(Text.get("feedback.reminderCommands.scheduledForLater", day(date)));
         }
         final ReminderSender.Summary summary =
-                senderSource.get().sendAll(trip, plan, reminder, date, today(), true, caller().auditActor());
+                senderSource.get().sendAll(trip, plan, reminder, date, itsToday, true, caller().auditActor());
         if (summary.isRefused()) {
             return refuse(summary.text());
         }
@@ -1095,7 +1095,7 @@ public class ReminderCommands {
         if (reminder == null || !reminder.isApprovedFor(trip) || personId == null || personId.isBlank()) {
             return refuse(Text.get("feedback.reminderCommands.onlyApprovedSent"));
         }
-        if (reminder.isDated() && reminder.sendDate(trip).isAfter(today())) {
+        if (reminder.isDated() && reminder.sendDate(trip).isAfter(dayOf(reminder))) {
             return refuse(Text.get("feedback.reminderCommands.scheduledForLater", day(reminder.sendDate(trip))));
         }
         final ReminderSender.Summary summary = sendTo(trip, plan, reminder, Person.Id.from(personId), again);
@@ -1125,8 +1125,10 @@ public class ReminderCommands {
     private ReminderSender.Summary sendTo(final Trip trip, final TripReminderPlan plan, final TripReminder reminder,
             final Person.Id personId, final boolean again) {
         final ReminderSender sender = senderSource.get();
-        final Person person = !reminder.isTriggered() ? null
-                : DAO.getInstance().getPerson(personId, Cached.NO).orElse(null);
+        // A triggered message goes only to someone the action still holds for, on THIS trip: the id came from the
+        // page, and nobody who left, or who was never on the trip, is written to (the waiting send's own rule).
+        final Person person = (!reminder.isTriggered() || !TripTriggers.holds(reminder.getAction(), trip.getId(),
+                personId)) ? null : DAO.getInstance().getPerson(personId, Cached.NO).orElse(null);
         final ReminderRecipients.Target target = reminder.isTriggered()
                 ? ((person == null) ? null : sender.targetOf(trip, person, today()))
                 : sender.targetIn(trip, reminder, personId, today());

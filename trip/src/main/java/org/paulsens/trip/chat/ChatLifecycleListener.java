@@ -14,12 +14,13 @@ import org.paulsens.trip.schedule.JobTicker;
 
 /**
  * Starts and stops the job ticker with the webapp ({@code schedule/JobTicker}, {@code docs/scheduler.md}), and
- * names the handlers it may run: the chat digest's and the trip reminders' daily run
- * ({@code reminder/ReminderSweep}, {@code docs/reminders.md}). They are registered here, and not from a
- * listener of their own, because the listener order lives in the deployed {@code web.xml} and this listener is
- * already placed after the bootstrap. It also hosts the startup reconcile of the inbound mail forwarding routes
- * ({@code mail/MailRoutes}), for the same reason: a route change made while no server was running (a deploy, a
- * row written by hand) is put right without waiting for the next organization save.
+ * names the handlers it may run: the chat digest's daily run, and the trip messages' quarter-hour sweep and
+ * waiting sends ({@code reminder/ReminderSweep}, {@code reminder/TriggeredSend}, {@code docs/reminders.md}).
+ * They are registered here, and not from a listener of their own, because the listener order lives in the
+ * deployed {@code web.xml} and this listener is already placed after the bootstrap. It also hosts the startup
+ * reconcile of the inbound mail forwarding routes ({@code mail/MailRoutes}), for the same reason: a route
+ * change made while no server was running (a deploy, a row written by hand) is put right without waiting
+ * for the next organization save.
  *
  * <p>Declared by hand in {@code web.xml}, not annotated: {@code metadata-complete="true"} means
  * {@code @WebListener} is ignored outright, which fails silently — the listener simply never runs and nobody ever

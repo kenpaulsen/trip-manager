@@ -41,7 +41,7 @@ public final class JobTicker {
      * than the ten-minute cache locks the first two handlers take, so a run taken over from a dead runner is
      * not turned away by that runner's own lock.
      */
-    static final Duration LEASE = Duration.ofMinutes(15);
+    public static final Duration LEASE = Duration.ofMinutes(15);
     static final Duration RETRY_BASE = Duration.ofMinutes(5);
     /** Spread, so several tasks retrying the same kind of thing do not wake in step. */
     static final Duration RETRY_JITTER = Duration.ofMinutes(2);

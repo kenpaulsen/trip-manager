@@ -179,8 +179,7 @@ public final class ReminderRecipients {
         if (trip == null || reminder == null) {
             return List.of();
         }
-        final Registration.Status wanted = (reminder.getAudience() == TripReminder.Audience.PENDING)
-                ? Registration.Status.PENDING : Registration.Status.CONFIRMED;
+        final Registration.Status wanted = wantedStatus(reminder.getAudience());
         final Map<String, String> tripFacts = tripFacts(trip, today);
         final List<Target> out = new ArrayList<>();
         for (final Registration reg : DAO.getInstance().getRegistrations(trip.getId(), Cached.NO)) {
@@ -195,6 +194,12 @@ public final class ReminderRecipients {
         return out;
     }
 
+    /** The registration status an audience is drawn from: the one mapping for the send, the page and one person. */
+    private static Registration.Status wantedStatus(final TripReminder.Audience audience) {
+        return (audience == TripReminder.Audience.PENDING) ? Registration.Status.PENDING
+                : Registration.Status.CONFIRMED;
+    }
+
     /**
      * Who is in an audience today, for SHOWING on the Communications page: people only, from cached reads, with
      * no token values and no mailbox. It answers "who would this go to" for a list and a count; the send itself
@@ -202,8 +207,7 @@ public final class ReminderRecipients {
      * for what changed in the last seconds.
      */
     public List<Person> audienceShown(final Trip trip, final TripReminder.Audience audience) {
-        final Registration.Status wanted = (audience == TripReminder.Audience.PENDING)
-                ? Registration.Status.PENDING : Registration.Status.CONFIRMED;
+        final Registration.Status wanted = wantedStatus(audience);
         final List<Person> out = new ArrayList<>();
         for (final Registration reg : DAO.getInstance().getRegistrations(trip.getId(), Cached.YES)) {
             final Person traveler = (reg.getStatus() != wanted) ? null
@@ -241,8 +245,7 @@ public final class ReminderRecipients {
      */
     public Target targetIn(final Trip trip, final TripReminder reminder, final Person.Id personId,
             final LocalDate today) {
-        final Registration.Status wanted = (reminder.getAudience() == TripReminder.Audience.PENDING)
-                ? Registration.Status.PENDING : Registration.Status.CONFIRMED;
+        final Registration.Status wanted = wantedStatus(reminder.getAudience());
         final Registration reg = DAO.getInstance().getRegistration(trip.getId(), personId, Cached.NO).orElse(null);
         final Person traveler = (reg == null || reg.getStatus() != wanted) ? null
                 : DAO.getInstance().getPerson(personId, Cached.NO).orElse(null);

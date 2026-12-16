@@ -41,7 +41,7 @@ public final class TriggeredSend implements JobHandler {
     public JobResult run(final Job job) {
         final Map<String, String> payload = job.getPayload();
         triggers.sendWaiting(payload.get(TripTriggers.TRIP_ID), payload.get(TripTriggers.REMINDER_ID),
-                payload.get(TripTriggers.PERSON_ID));
+                payload.get(TripTriggers.PERSON_ID), payload.get(TripTriggers.ACTION));
         return JobResult.done();
     }
 }

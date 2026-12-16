@@ -4,9 +4,10 @@ One generic way to do something at a time: a table of jobs, a registry of handle
 nothing about mail. Read this before adding anything that runs on a timer, and before touching
 `schedule/`, `dynamo/JobDAO` or a `JobHandler`.
 
-Since 2026-12-15 (phase 1 of the email management plan). Its first two tenants are the daily chat digest
-(`chat/ChatDigestRun`) and the daily trip-message run (`reminder/ReminderSweep`), which each used to carry a
-copy of the same timer loop.
+Since 2026-12-15 (phase 1 of the email management plan). Its tenants: the daily chat digest
+(`chat/ChatDigestRun`) and the trip messages' daily run, which each used to carry a copy of the same timer loop;
+since phase 2 that daily run is a quarter-hour sweep (`reminder/ReminderSweep`), and each trip message that
+waits after something a person did is a job of its own (`reminder/TriggeredSend`).
 
 ## Why it exists, and what it must stay
 

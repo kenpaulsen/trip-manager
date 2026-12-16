@@ -7,6 +7,7 @@ import java.io.Serial;
 import java.io.Serializable;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 import lombok.Builder;
 import lombok.Value;
 import lombok.With;
@@ -126,6 +127,25 @@ public class ReminderSend implements Serializable {
     @JsonIgnore
     public String slotKey() {
         return (slot == null) ? String.valueOf(sendDate) : slot;
+    }
+
+    /**
+     * Whether this row is {@code reminderId}'s send on {@code date}: the one test of "a dated message's date has
+     * run", asked by the sweep (catch up or not), the row's status and the people listed under it.
+     */
+    public boolean isDatedSendOf(final String reminderId, final LocalDate date) {
+        return reminderId != null && reminderId.equals(this.reminderId) && date != null && date.equals(sendDate);
+    }
+
+    /** Whether any of {@code history} is {@code reminderId}'s send on {@code date}. */
+    public static boolean ran(final List<ReminderSend> history, final String reminderId, final LocalDate date) {
+        return history.stream().anyMatch(send -> send.isDatedSendOf(reminderId, date));
+    }
+
+    /** Whether this row is a send of {@code reminderId} in {@code ledgerSlot} (a flight or triggered message's). */
+    public boolean isInSlot(final String reminderId, final String ledgerSlot) {
+        return reminderId != null && reminderId.equals(this.reminderId) && ledgerSlot != null
+                && ledgerSlot.equals(slot);
     }
 
     public static String sortKey(final String reminderId, final LocalDate sendDate, final Person.Id personId) {

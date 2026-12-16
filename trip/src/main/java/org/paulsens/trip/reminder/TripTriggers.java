@@ -47,6 +47,8 @@ public final class TripTriggers {
     public static final String TRIP_ID = "tripId";
     public static final String REMINDER_ID = "reminderId";
     public static final String PERSON_ID = "personId";
+    /** The action the job was scheduled for: a message edited to answer another action no longer sends it. */
+    public static final String ACTION = "action";
 
     private static TripTriggers live;
 
@@ -78,7 +80,7 @@ public final class TripTriggers {
 
     /** The ledger slot of a triggered send: the action, so each person hears each message once per action. */
     public static String slotOf(final TripReminder.Action action) {
-        return action.name().toLowerCase(java.util.Locale.ROOT);
+        return TripReminder.slotOf(action);
     }
 
     /**
@@ -111,12 +113,27 @@ public final class TripTriggers {
         }
     }
 
+    /**
+     * One person, on its own: a send or a schedule that fails for one traveler of a party must not cost the
+     * others theirs, and the person it failed for is recorded as missed, so the page lists them with Send now
+     * instead of showing nothing (docs/scheduler.md: nothing is dropped silently).
+     */
     private void answerOne(final Trip trip, final TripReminderPlan plan, final TripReminder reminder,
             final Person person) {
-        if (reminder.isRightAway()) {
-            send(trip, plan, reminder, person);
-            return;
+        try {
+            if (reminder.isRightAway()) {
+                send(trip, plan, reminder, person);
+            } else {
+                schedule(trip, reminder, person);
+            }
+        } catch (final RuntimeException ex) {
+            log.error("Message '{}' of trip {} could not be sent or scheduled for {}", reminder.getName(),
+                    trip.getId(), (person == null) ? null : person.getId(), ex);
+            missed(trip, reminder, person);
         }
+    }
+
+    private void schedule(final Trip trip, final TripReminder reminder, final Person person) {
         final Instant runAt = clock.get().plus(reminder.offset());
         // The id is the message, the person and the action: the same action fired twice schedules one send.
         scheduler.schedule(Job.builder()
@@ -124,7 +141,7 @@ public final class TripTriggers {
                         + slotOf(reminder.getAction()))
                 .type(TriggeredSend.TYPE)
                 .payload(Map.of(TRIP_ID, trip.getId(), REMINDER_ID, reminder.getId(),
-                        PERSON_ID, person.getId().getValue()))
+                        PERSON_ID, person.getId().getValue(), ACTION, reminder.getAction().name()))
                 .runAt(runAt).notAfter(runAt.plus(FlightTimes.LATE_WINDOW))
                 .owner(ownerOf(trip.getId())).orgId(trip.getOrgId()).build());
     }
@@ -134,26 +151,37 @@ public final class TripTriggers {
      * a person the action no longer holds for (they canceled) end quietly; a message that may not go (sending
      * off, approval gone) is recorded as missed, so the page shows it instead of a person silently skipped.
      */
-    void sendWaiting(final String tripId, final String reminderId, final String personId) {
+    void sendWaiting(final String tripId, final String reminderId, final String personId, final String action) {
         final Trip trip = DAO.getInstance().getTrip(tripId, Cached.NO).orElse(null);
         final TripReminderPlan plan = (trip == null) ? null
                 : DAO.getInstance().getReminderPlan(tripId).orElse(null);
         final TripReminder reminder = (plan == null) ? null : plan.reminder(reminderId);
-        final Person person = (reminder == null || !reminder.isTriggered()) ? null
+        // A job from before the message was edited to answer another action (or from before the payload named
+        // its action, which is then taken as the message's own) answers nothing now.
+        final boolean sameAction = reminder != null && reminder.isTriggered()
+                && (action == null || action.equals(reminder.getAction().name()));
+        final Person person = !sameAction ? null
                 : DAO.getInstance().getPerson(Person.Id.from(personId), Cached.NO).orElse(null);
-        if (person == null || !stillHolds(reminder.getAction(), trip, person.getId())) {
+        if (person == null || !holds(reminder.getAction(), trip.getId(), person.getId())) {
             return;
         }
         if (!config.getBoolean(KnownSettings.REMINDERS_ENABLED) || !reminder.isApprovedFor(trip)) {
-            sender.recordMissed(trip, reminder, person, slotOf(reminder.getAction()));
+            missed(trip, reminder, person);
             return;
         }
         send(trip, plan, reminder, person);
     }
 
-    /** Whether what the message answers is still true of the person: nobody who left is written to days later. */
-    private static boolean stillHolds(final TripReminder.Action action, final Trip trip, final Person.Id personId) {
-        final Registration.Status status = DAO.getInstance().getRegistration(trip.getId(), personId, Cached.NO)
+    /**
+     * Whether what a message answering {@code action} answers is true of the person on this trip, read fresh: a
+     * registration on the trip, and for {@code APPROVED} a confirmed one. The one rule for every send of a
+     * triggered message, by the scheduler or by hand: nobody who left, or who was never on the trip, is written to.
+     */
+    public static boolean holds(final TripReminder.Action action, final String tripId, final Person.Id personId) {
+        if (action == null || tripId == null || personId == null) {
+            return false;
+        }
+        final Registration.Status status = DAO.getInstance().getRegistration(tripId, personId, Cached.NO)
                 .map(Registration::getStatus).orElse(Registration.Status.NOT_REGISTERED);
         return (action == TripReminder.Action.APPROVED) ? status == Registration.Status.CONFIRMED
                 : status != Registration.Status.NOT_REGISTERED;
@@ -167,10 +195,21 @@ public final class TripTriggers {
         if (summary.isRefused()) {
             log.warn("Message '{}' of trip {} was not sent to {}: {}", reminder.getName(), trip.getId(),
                     person.getId(), summary.text());
+            missed(trip, reminder, person);
             return;
         }
         new AuditCommands().reminder(trip.getId(), trip.getOrgId(), "Messages of '" + trip.getTitle()
                 + "': sent '" + reminder.getName() + "' to one person (" + reminder.getScheduleText() + "). "
                 + summary.text(), AuditActor.system());
+    }
+
+    /** The person is listed as missed (Send now beside their name), unless a row for them already exists. */
+    private void missed(final Trip trip, final TripReminder reminder, final Person person) {
+        try {
+            sender.recordMissed(trip, reminder, person, slotOf(reminder.getAction()));
+        } catch (final RuntimeException ex) {
+            log.error("Unable to record message '{}' of trip {} as missed for {}", reminder.getName(), trip.getId(),
+                    (person == null) ? null : person.getId(), ex);
+        }
     }
 }

@@ -17,6 +17,8 @@ import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Registration;
 import org.paulsens.trip.model.TemplateKind;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripReminder;
+import org.paulsens.trip.reminder.TriggerProbe;
 import org.paulsens.trip.util.RandomData;
 import org.paulsens.trip.util.TestPeople;
 import org.testng.annotations.BeforeClass;
@@ -405,6 +407,35 @@ public class FamilyRegistrationAndMailTest {
                 ArgumentMatchers.any(), ArgumentMatchers.any()))
                 .thenThrow(new IllegalStateException("SES down"));
         commands.sendRegistrationMail(trip, List.of(owner));
+    }
+
+    /** A registration answers the trip's "when someone registers" messages, for each traveler of the party. */
+    @Test
+    public void aRegistrationFiresTheTripsRegisteredMessages() throws Exception {
+        final Person owner = savedPerson("hook");
+        final Trip trip = savedTrip();
+        TriggerProbe.answers(trip, TripReminder.Action.REGISTERED);
+        final RegistrationCommands commands = new RegistrationCommands(() -> callerFor(owner), TripCommands::new,
+                AuditCommands::new, () -> org.mockito.Mockito.mock(MailCommands.class),
+                () -> org.mockito.Mockito.mock(MailAddressCommands.class));
+        commands.sendRegistrationMail(trip, List.of(owner));
+        TriggerProbe.awaitAnswered(trip, owner.getId(), TripReminder.Action.REGISTERED);
+    }
+
+    /** An approval answers the trip's "when a registration is approved" messages. */
+    @Test
+    public void anApprovalFiresTheTripsApprovedMessages() throws Exception {
+        final Person owner = savedPerson("ok");
+        final Trip trip = savedTrip();
+        TriggerProbe.answers(trip, TripReminder.Action.APPROVED);
+        final Registration confirmed = new Registration(trip.getId(), owner.getId())
+                .withStatus(Registration.Status.CONFIRMED);
+        assertTrue(dao.saveRegistration(confirmed));
+        final RegistrationCommands commands = new RegistrationCommands(() -> callerFor(owner), TripCommands::new,
+                AuditCommands::new, () -> org.mockito.Mockito.mock(MailCommands.class),
+                () -> org.mockito.Mockito.mock(MailAddressCommands.class));
+        commands.afterConfirmed(trip, confirmed);
+        TriggerProbe.awaitAnswered(trip, owner.getId(), TripReminder.Action.APPROVED);
     }
 
     // ------------------------------------------------------------------ helpers

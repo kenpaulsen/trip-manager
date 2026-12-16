@@ -35,6 +35,7 @@ import org.paulsens.trip.schedule.Job;
 import org.paulsens.trip.schedule.JobHandler;
 import org.paulsens.trip.schedule.JobHandlers;
 import org.paulsens.trip.schedule.JobStatus;
+import org.paulsens.trip.schedule.JobTicker;
 import org.paulsens.trip.schedule.TestTicker;
 import org.paulsens.trip.util.RandomData;
 import org.testng.annotations.BeforeClass;
@@ -470,7 +471,10 @@ public class ReminderSweepTest {
         assertEquals(scheduler.nextRun(justAfter), Instant.parse("2027-03-03T17:15:00Z"));
         assertEquals(scheduler.nextRun(Instant.parse("2027-03-03T16:59:59Z")), NOW, "The quarter hour ahead");
         assertEquals(scheduler.nextRun(NOW), NOW.plus(Duration.ofMinutes(15)), "On the quarter: the next one");
-        assertEquals(scheduler.startWithin(), Duration.ofMinutes(14), "Never into the next occurrence");
+        // Longer than the lease plus a retry: a runner that dies mid-send is taken over within the SAME occurrence
+        // (whose "now" is still its own time), so a half-sent dated message is finished, never left as run.
+        assertTrue(scheduler.startWithin().compareTo(JobTicker.LEASE.plus(Duration.ofMinutes(10))) >= 0,
+                "the occurrence outlives a dead runner's lease: " + scheduler.startWithin());
         assertEquals(scheduler.type(), "reminder.sweep", "Stored in the job row: never renamed");
     }
 

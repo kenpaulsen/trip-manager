@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.paulsens.trip.audit.AuditActor;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
 import org.paulsens.trip.model.Person;
@@ -456,6 +457,73 @@ public class ReminderBoardTest {
         people = on().board(trip.getId()).people(id);
         assertEquals(lineOf(people, waits).getStateLabel(), "Not approved");
         assertEquals(lineOf(people, had).getAction(), "");
+    }
+
+    /** By hand, a triggered message goes only to someone on this trip whom its action still holds for. */
+    @Test
+    public void aTriggeredMessageIsSentByHandOnlyToSomeoneItsActionHolds() throws IOException {
+        final Trip trip = newTrip();
+        final Person left = traveler(trip, "Left", Registration.Status.PENDING);
+        final Person stranger = traveler(newTrip(), "Stranger", Registration.Status.CONFIRMED);
+        final Person pending = traveler(trip, "Pending", Registration.Status.PENDING);
+        final String welcome = approved(trip, actionForm("REGISTERED", 0));
+        final String approval = approved(trip, actionForm("APPROVED", 0));
+        assertTrue(DAO.getInstance().saveRegistration(DAO.getInstance()
+                .getRegistration(trip.getId(), left.getId(), Cached.NO).orElseThrow()
+                .withStatus(Registration.Status.NOT_REGISTERED)));
+
+        assertFalse(on().personAction(trip.getId(), "send", welcome, stranger.getId().getValue(), ""),
+                "Someone on another trip, whatever id the page was made to post");
+        assertFalse(on().personAction(trip.getId(), "send", welcome, left.getId().getValue(), ""), "Who left");
+        assertFalse(on().personAction(trip.getId(), "send", approval, pending.getId().getValue(), ""),
+                "Not approved yet: the approval's message is not theirs");
+        assertFalse(on().personAction(trip.getId(), "again", welcome, pending.getId().getValue(), ""),
+                "A second copy only over a first one");
+        assertEquals(mails(stranger) + mails(left) + mails(pending), 0);
+        assertTrue(DAO.getInstance().getReminderSends(trip.getId()).isEmpty(), "and no row names any of them");
+
+        assertTrue(on().personAction(trip.getId(), "send", welcome, pending.getId().getValue(), ""));
+        assertEquals(mails(pending), 1);
+    }
+
+    /** Rows written while the message answered another action belong to Earlier sends, not to it as it is. */
+    @Test
+    public void aSendFromBeforeTheMessageAnsweredAnotherActionIsAnEarlierSend() throws IOException {
+        final Trip trip = newTrip();
+        final Person ann = traveler(trip, "Ann", Registration.Status.CONFIRMED);
+        final String id = approved(trip, actionForm("REGISTERED", 0));
+        assertTrue(on().personAction(trip.getId(), "send", id, ann.getId().getValue(), ""));
+        assertEquals(on().board(trip.getId()).people(id).getSent(), 1);
+
+        final ReminderViews.Form edit = on().formFor(trip.getId(), id);
+        edit.setAction("APPROVED");
+        assertTrue(on().save(trip.getId(), edit), edit.getProblem());
+        assertTrue(on().approve(trip.getId(), id, on().review(trip.getId(), id).getHash()));
+        final ReminderBoard board = on().board(trip.getId());
+        assertEquals(board.people(id).getSent(), 0, "the registration's copy is not the approval's");
+        assertEquals(on().earlierSends(trip.getId(), board).size(), 1, "it is still listed, as an earlier send");
+        assertFalse(on().personAction(trip.getId(), "again", id, ann.getId().getValue(), ""),
+                "nothing of this message went to Ann, so there is no second copy to send");
+        assertEquals(mails(ann), 1);
+    }
+
+    /** "Send now" asks what day it is where the message is read, as its row and the sweep do. */
+    @Test
+    public void sendNowCountsTheDayInTheMessagesOwnZone() throws IOException {
+        final Trip trip = newTrip();
+        final Person ann = traveler(trip, "Ann", Registration.Status.CONFIRMED);
+        final ReminderViews.Form form = dated("Zagreb morning", TODAY.plusDays(1));
+        form.setSendTime("09:00");
+        form.setZone("Europe/Zagreb");
+        final String id = approved(trip, form);
+        // 00:30 UTC: still the 3rd in Los Angeles (the site), already the 4th in Zagreb (the message).
+        final ReminderCommands lateEvening = bean(Instant.parse("2027-03-04T00:30:00Z"), true);
+        assertTrue(lateEvening.sendNow(trip.getId(), id));
+        assertEquals(mails(ann), 1);
+        final ReminderViews.Form early = dated("Phoenix morning", TODAY.plusDays(1));
+        early.setZone("America/Phoenix");
+        final String phoenix = approved(trip, early);
+        assertFalse(lateEvening.sendNow(trip.getId(), phoenix), "not yet its day where it is read");
     }
 
     // ------------------------------------------------------------------ sends that sit under no row

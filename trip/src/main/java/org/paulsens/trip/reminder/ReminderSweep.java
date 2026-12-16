@@ -61,10 +61,13 @@ public final class ReminderSweep implements RecurringJobHandler {
     /** How often the sweep asks; occurrences sit on the quarter hours. */
     static final Duration EVERY = Duration.ofMinutes(15);
     /**
-     * An occurrence may start, or be retried, for this long after its time: two retries, and then the next
-     * quarter hour takes over (a dated message that was not reached is caught up there, or shown as missed).
+     * An occurrence may start, be retried, or be taken over for this long after its time. It must be longer than
+     * the ticker's lease ({@link org.paulsens.trip.schedule.JobTicker#LEASE}) plus a retry: a runner that dies
+     * mid-way (a blue/green deploy stopping the old task) is taken over within the SAME occurrence, whose "now"
+     * is still its own time, so a half-sent dated message is finished. A shorter window expired it instead, and
+     * every later occurrence then saw the date as run (review F3, 2026-12-15).
      */
-    private static final Duration START_WITHIN = Duration.ofMinutes(14);
+    static final Duration START_WITHIN = Duration.ofMinutes(30);
     private static final Duration LOCK_TTL = Duration.ofMinutes(10);
     /**
      * Trips that ended longer ago than this are not read. It is the latest a message may be scheduled after its
@@ -193,7 +196,12 @@ public final class ReminderSweep implements RecurringJobHandler {
             final ReminderSender.Summary summary = !reminder.isApprovedFor(trip) ? null
                     : reminder.isDated() ? sendDated(trip, plan, reminder, at, ledger)
                     : reminder.isPerTraveler() ? sendFlights(trip, plan, reminder, at, ledger) : null;
-            if (summary != null) {
+            if (summary != null && summary.isRefused()) {
+                // Nothing went and no ledger row was written, so the next quarter hour asks again: a log line, not
+                // an audit row every 15 minutes.
+                log.warn("Message '{}' of trip {} was not sent: {}", reminder.getName(), trip.getId(),
+                        summary.text());
+            } else if (summary != null) {
                 new AuditCommands().reminder(trip.getId(), trip.getOrgId(), "Messages of '" + trip.getTitle()
                         + "': sent '" + reminder.getName() + "'" + (reminder.isDated()
                                 ? " for " + reminder.sendDate(trip) : " to the travelers whose time had come")
@@ -222,7 +230,7 @@ public final class ReminderSweep implements RecurringJobHandler {
 
         /** Whether a dated message's date has run: any row at all for it, even "nobody needed it". */
         boolean ran(final TripReminder reminder, final LocalDate sendDate) {
-            return alreadyRan(rows(), reminder, sendDate);
+            return ReminderSend.ran(rows(), reminder.getId(), sendDate);
         }
 
         /** Whether this traveler has a row in this slot, whatever its outcome. */
@@ -290,13 +298,4 @@ public final class ReminderSweep implements RecurringJobHandler {
                 && FlightTimes.windowOf(reminder, first.leaves()).isOpenAt(at);
     }
 
-    static boolean alreadyRan(final List<ReminderSend> history, final TripReminder reminder,
-            final LocalDate sendDate) {
-        for (final ReminderSend send : history) {
-            if (reminder.getId().equals(send.getReminderId()) && sendDate.equals(send.getSendDate())) {
-                return true;
-            }
-        }
-        return false;
-    }
 }

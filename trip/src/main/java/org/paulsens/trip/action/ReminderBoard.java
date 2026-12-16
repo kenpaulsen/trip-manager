@@ -275,8 +275,8 @@ public final class ReminderBoard {
         if (date == null) {
             return List.of();
         }
-        final List<ReminderSend> ran = ledger.stream().filter(send -> reminder.getId().equals(send.getReminderId())
-                && date.equals(send.getSendDate())).toList();
+        final List<ReminderSend> ran = ledger.stream().filter(send -> send.isDatedSendOf(reminder.getId(), date))
+                .toList();
         if (!ran.isEmpty()) {
             return ran.stream().filter(send -> send.getOutcome() != ReminderSend.Outcome.NOBODY).map(Entry::of)
                     .toList();
@@ -318,8 +318,7 @@ public final class ReminderBoard {
         final List<Entry> out = new ArrayList<>(sent.values().stream().map(Entry::of).toList());
         for (final Job job : jobs()) {
             final Person.Id personId = Person.Id.from(job.getPayload().get(TripTriggers.PERSON_ID));
-            final Person person = (!reminder.getId().equals(job.getPayload().get(TripTriggers.REMINDER_ID))
-                    || sent.containsKey(personId)) ? null
+            final Person person = (!isWaitingFor(job, reminder) || sent.containsKey(personId)) ? null
                     : DAO.getInstance().getPerson(personId, Cached.YES).orElse(null);
             final State state = (person == null) ? null : waitingState(job.getStatus(), approved);
             if (state != null) {
@@ -327,6 +326,13 @@ public final class ReminderBoard {
             }
         }
         return out;
+    }
+
+    /** A job waiting to send this message as it stands: scheduled for it, for the action it answers now. */
+    private static boolean isWaitingFor(final Job job, final TripReminder reminder) {
+        final String action = job.getPayload().get(TripTriggers.ACTION);
+        return reminder.getId().equals(job.getPayload().get(TripTriggers.REMINDER_ID))
+                && (action == null || reminder.getAction() == null || action.equals(reminder.getAction().name()));
     }
 
     /** A waiting job as a person's state; null for one that is done with (its send, if any, is in the ledger). */
@@ -353,8 +359,9 @@ public final class ReminderBoard {
         final Map<Person.Id, ReminderSend> out = new LinkedHashMap<>();
         for (final ReminderSend send : ledger) {
             // The ledger is newest first, so the first row seen for a person is the one that stands.
-            if (reminder.getId().equals(send.getReminderId()) && send.getPersonId() != null
-                    && send.getSlot() != null) {
+            // Only the slot the message writes NOW: a row from before it changed shape or action is not a send
+            // of this message as it stands, and is listed under "Earlier sends" instead.
+            if (send.getPersonId() != null && send.isInSlot(reminder.getId(), reminder.ledgerSlot())) {
                 out.putIfAbsent(send.getPersonId(), send);
             }
         }
@@ -381,8 +388,7 @@ public final class ReminderBoard {
 
     private boolean isOnARow(final ReminderSend send) {
         final TripReminder reminder = (plan == null) ? null : plan.reminder(send.getReminderId());
-        return reminder != null && (!reminder.isDated() ? send.getSlot() != null
-                : send.getSlot() == null && send.getSendDate() != null
-                        && send.getSendDate().equals(reminder.sendDate(trip)));
+        return reminder != null && (!reminder.isDated() ? send.isInSlot(reminder.getId(), reminder.ledgerSlot())
+                : send.getSlot() == null && send.isDatedSendOf(reminder.getId(), reminder.sendDate(trip)));
     }
 }

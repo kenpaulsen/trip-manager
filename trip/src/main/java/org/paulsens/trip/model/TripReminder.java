@@ -90,7 +90,7 @@ public class TripReminder implements Serializable {
 
     /**
      * What a person does that a triggered message answers. Only actions whose call site fires
-     * ({@code MailTriggers}) are listed, so the page can never offer one that would stay silent.
+     * ({@code reminder/TripTriggers}) are listed, so the page can never offer one that would stay silent.
      */
     public enum Action {
         REGISTERED,
@@ -120,7 +120,7 @@ public class TripReminder implements Serializable {
     }
 
     /**
-     * The latest a message may be scheduled: this many days after the trip ends. The daily run reads trips that
+     * The latest a message may be scheduled: this many days after the trip ends. The sweep reads trips that
      * ended within this window ({@code ReminderSweep}), so a later date would be approved and never sent.
      */
     public static final int MAX_DAYS_AFTER_END = 365;
@@ -221,6 +221,20 @@ public class TripReminder implements Serializable {
         return isTriggered() && offset().isZero();
     }
 
+    /**
+     * The ledger slot this message's sends are written in as it is now: null for a dated message (its send date
+     * is the slot), {@code each} for a flight message, the action's name for a triggered one. A row in another
+     * slot was written while the message had another shape, and belongs to "Earlier sends", not to this row.
+     */
+    public String ledgerSlot() {
+        return isPerTraveler() ? ReminderSend.EACH : (isTriggered() && action != null) ? slotOf(action) : null;
+    }
+
+    /** The ledger slot of a message answering {@code action}: each person hears it once per action. */
+    public static String slotOf(final Action action) {
+        return action.name().toLowerCase(java.util.Locale.ROOT);
+    }
+
     /** How far from its anchor the message goes: negative before, positive after. */
     public Duration offset() {
         return Duration.ofDays(offsetDays).plusHours(offsetHours);
@@ -278,7 +292,7 @@ public class TripReminder implements Serializable {
     }
 
     /**
-     * Whether this trip's daily run can ever reach the send date: not later than {@link #MAX_DAYS_AFTER_END} days
+     * Whether the sweep can ever reach this trip's send date: not later than {@link #MAX_DAYS_AFTER_END} days
      * after the trip ends. True when there is no send date or no end date to compare.
      */
     public boolean isReachable(final Trip trip) {

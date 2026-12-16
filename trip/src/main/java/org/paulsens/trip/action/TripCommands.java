@@ -903,12 +903,15 @@ public class TripCommands {
     }
 
     /**
-     * The departure airport was typed: when the zone is still blank and another flight of this trip leaves the
-     * same airport, its zone is offered. Never overwrites a zone, and never guesses one nobody chose.
+     * The departure airport was typed: when another flight of this trip leaves the same airport, its zone is
+     * offered. Only over a blank zone or one the page offered itself (a corrected airport must not keep the first
+     * airport's clock); a zone a person picked is never overwritten, and none is ever guessed.
      */
     public void suggestFlightZone(final Trip trip, final TripEventForm form) {
-        if (form != null && blank(form.getFromZone())) {
-            form.setFromZone(FlightTimes.zoneUsedFor(trip, form.getFrom()));
+        if (form != null && (blank(form.getFromZone()) || form.getFromZone().equals(form.getSuggestedZone()))) {
+            final String offered = FlightTimes.zoneUsedFor(trip, form.getFrom());
+            form.setFromZone(offered);
+            form.setSuggestedZone(offered);
         }
     }
 

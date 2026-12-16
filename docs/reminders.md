@@ -357,6 +357,17 @@ is a reply to something the traveler just did.
   is why a task still on the old image leaves the sweep's and the waiting sends' rows alone during a deploy.
 - A message's new fields and the two new ledger outcomes are read by the new code only: during a blue/green
   deploy, do not create a flight or triggered message until the old task is gone.
+- **Roll forward only, once a new row exists (2026-12).** The build before this one cannot read the new
+  `Anchor` values (`FIRST_FLIGHT`, `ACTION`) inside a trip's PLAN row, nor the new outcomes (`MISSED`,
+  `CLEARED`) in its SEND rows, and an unreadable row reads as no row. Rolled back after a flight or triggered
+  message was saved, that trip shows no messages at all and none of its dated messages is sent; every dated
+  message saved with its own time and zone hashes differently there and reads "Changed, approve again". No error
+  says why. Fix forward instead. The next time a stored enum grows, ship enum-tolerant reading one release
+  ahead.
+- **The sweep's reads.** Every quarter hour the sweep reads the (uncached) plan of every trip that ended within
+  `ENDED_WITHIN_DAYS`: about 29,000 one-item reads a day for 300 such trips, a few cents a month at on-demand
+  prices. Accepted as it stands (2026-12-15, during the push of phase 2). If it grows, skip the plan read for a
+  trip that has none (a cached set of trip ids with a plan, invalidated by `saveReminderPlan`).
 - Rerun `install-starter-templates.sh` to install the four starter texts (optional, see above).
 - Turn on `reminders.enabled` under Settings, "Scheduled trip messages", when ready.
 

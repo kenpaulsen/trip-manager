@@ -57,6 +57,11 @@ public class TripEventForm extends DateSpanForm implements Serializable {
     private String flightNumber;
     /** A flight's departure time zone (an IANA id); blank is "not given". */
     private String fromZone;
+    /**
+     * The zone the page last OFFERED for the typed airport (never stored on the event): while {@link #fromZone}
+     * still equals it, nobody chose it, so a corrected airport replaces it rather than keeping a wrong clock.
+     */
+    private String suggestedZone;
     private String carrier;
     private String duration;
     private List<Person.Id> participants;

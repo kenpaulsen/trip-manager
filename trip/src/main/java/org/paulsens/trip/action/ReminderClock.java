@@ -37,7 +37,10 @@ public final class ReminderClock {
         return LocalDate.ofInstant(now, zone(config));
     }
 
-    /** The hour of the day (in {@link #zone}) the daily run sends: the {@code reminders.hour} setting. */
+    /**
+     * The site's hour of the day (in {@link #zone}): the {@code reminders.hour} setting, the time of a dated
+     * message that has none of its own (one saved before 2026-12) and the time a new message starts at.
+     */
     public static int runHour(final ConfigCommands config) {
         return config.getInt(KnownSettings.REMINDERS_HOUR, 0, 23);
     }
@@ -75,10 +78,5 @@ public final class ReminderClock {
     public static boolean isPastCatchUp(final ConfigCommands config, final TripReminder reminder,
             final LocalDate sendDate, final Instant now) {
         return sendDate.isBefore(dayFor(config, reminder, now).minusDays(CATCH_UP_DAYS));
-    }
-
-    /** Whether today's run is still to come at {@code now}; at the run hour itself it has started. */
-    public static boolean isBeforeTodaysRun(final ConfigCommands config, final Instant now) {
-        return now.atZone(zone(config)).getHour() < runHour(config);
     }
 }

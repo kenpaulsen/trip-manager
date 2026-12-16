@@ -134,6 +134,13 @@ public class FlightTimesTest {
         form.setFrom("PHX");
         trips.suggestFlightZone(trip, form);
         assertEquals(form.getFromZone(), "America/Phoenix");
+        // The airport was mistyped: the zone the page offered for it goes with it, as nobody chose it.
+        form.setFrom("ZAG");
+        trips.suggestFlightZone(trip, form);
+        assertNull(form.getFromZone(), "a corrected airport does not keep the first airport's clock");
+        form.setFrom("PHX");
+        trips.suggestFlightZone(trip, form);
+        assertEquals(form.getFromZone(), "America/Phoenix");
         form.setFromZone("Europe/Zagreb");
         trips.suggestFlightZone(trip, form);
         assertEquals(form.getFromZone(), "Europe/Zagreb", "A zone someone chose is never overwritten");

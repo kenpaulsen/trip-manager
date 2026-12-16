@@ -28,9 +28,11 @@ import org.paulsens.trip.model.RegistrationOption;
 import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripKind;
+import org.paulsens.trip.model.TripReminder;
 import org.paulsens.trip.pay.PaymentMailer;
 import org.paulsens.trip.pay.PaymentProcessors;
 import org.paulsens.trip.pay.PaymentRecorder;
+import org.paulsens.trip.reminder.TriggerProbe;
 import org.paulsens.trip.util.RandomData;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
@@ -496,6 +498,21 @@ public class CheckoutCommandsTest {
         final PendingParty party = DAO.getInstance().getPayment(paymentId).orElseThrow().getCheckout();
         assertTrue(party.getWarnings().get(0).contains("was already registered"), party.getWarnings().toString());
         assertEquals(txCmds.getBalance(person.getId()), 0.0, "money moved, so the bill is still written");
+    }
+
+    /** Paying IS registering here: a finished checkout answers the trip's "when someone registers" messages. */
+    @Test
+    public void aPaidCheckoutFiresTheTripsRegisteredMessages() throws Exception {
+        final Trip trip = pricedTrip(true);
+        TriggerProbe.answers(trip, TripReminder.Action.REGISTERED);
+        final Person person = savedPerson(LocalDate.of(1980, 1, 1));
+        final RegistrationDraft draft = new RegistrationDraft();
+        pick(draft, person, "full", null);
+        final Flow flow = flowFor(person, false);
+        final String paymentId = flow.checkout.start(trip, draft, List.of(person), null, false,
+                "http://localhost/trip/joinTrip.jsf").start().getPaymentId();
+        assertEquals(flow.payments.completePayment(paymentId, null).getStatus(), "recorded");
+        TriggerProbe.awaitAnswered(trip, person.getId(), TripReminder.Action.REGISTERED);
     }
 
     @Test

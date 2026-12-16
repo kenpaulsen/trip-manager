@@ -14,6 +14,7 @@ import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.ReminderSend;
 import org.paulsens.trip.model.Trip;
@@ -115,8 +116,13 @@ public class ReminderSender {
      * {@code mailer}, no push, a fixed From.
      */
     public static ReminderSender forTest(final Mailer mailer, final Supplier<Instant> clock) {
+        return forTest(mailer, clock, "Trip Team <trips@example.com>");
+    }
+
+    /** As {@link #forTest(Mailer, Supplier)}, sending from {@code from} (blank: a trip with no sender). */
+    public static ReminderSender forTest(final Mailer mailer, final Supplier<Instant> clock, final String from) {
         return new ReminderSender(new ReminderRecipients(), mailer, (trip, reminder, to, title, text) -> { },
-                (trip, plan) -> "Trip Team <trips@example.com>", (trip, plan) -> null, clock);
+                (trip, plan) -> from, (trip, plan) -> null, clock);
     }
 
     private static boolean sesSend(final String from, final String to, final String replyTo, final String subject,
@@ -204,14 +210,14 @@ public class ReminderSender {
 
     private Ready ready(final Trip trip, final TripReminderPlan plan, final TripReminder reminder) {
         if (trip == null || plan == null || reminder == null) {
-            return new Ready("Nothing to send.", null, null, null);
+            return new Ready(Text.get("feedback.reminderCommands.nothingToSend"), null, null, null);
         }
         if (!reminder.isApprovedFor(trip)) {
-            return new Ready("This message is not approved as it stands, so it was not sent.", null, null, null);
+            return new Ready(Text.get("feedback.reminderCommands.notApprovedNotSent"), null, null, null);
         }
         final String from = fromSource.apply(trip, plan);
         if (from == null || from.isBlank()) {
-            return new Ready("No From address is set for this trip's messages, so it was not sent.", null, null,
+            return new Ready(Text.get("feedback.reminderCommands.noFromNotSent"), null, null,
                     null);
         }
         // Cleaned ONCE here, on the way out, and merged per traveler in sendOne with ReminderText.render: the
@@ -237,8 +243,8 @@ public class ReminderSender {
     public Summary sendAll(final Trip trip, final TripReminderPlan plan, final TripReminder reminder,
             final LocalDate sendDate, final LocalDate today, final boolean manual, final AuditActor who) {
         if (reminder == null || sendDate == null || !sendDate.equals(reminder.sendDate(trip))) {
-            return Summary.refusedBecause((reminder == null || sendDate == null) ? "Nothing to send."
-                    : "This message is not approved as it stands, so it was not sent.");
+            return Summary.refusedBecause(Text.get((reminder == null || sendDate == null)
+                    ? "feedback.reminderCommands.nothingToSend" : "feedback.reminderCommands.notApprovedNotSent"));
         }
         final Ready ready = ready(trip, plan, reminder);
         if (ready.refused() != null) {
@@ -262,7 +268,7 @@ public class ReminderSender {
     public Summary sendEach(final Trip trip, final TripReminderPlan plan, final TripReminder reminder,
             final List<ReminderRecipients.Target> due, final AuditActor who) {
         final Ready ready = (reminder != null && reminder.isPerTraveler()) ? ready(trip, plan, reminder)
-                : new Ready("Nothing to send.", null, null, null);
+                : new Ready(Text.get("feedback.reminderCommands.nothingToSend"), null, null, null);
         if (ready.refused() != null) {
             return Summary.refusedBecause(ready.refused());
         }
@@ -281,7 +287,8 @@ public class ReminderSender {
     public Summary sendToOne(final Trip trip, final TripReminderPlan plan, final TripReminder reminder,
             final ReminderRecipients.Target target, final LocalDate sendDate, final String slot,
             final boolean manual, final Predicate<ReminderSend.Outcome> retake, final AuditActor who) {
-        final Ready ready = (target == null) ? new Ready("Nothing to send.", null, null, null)
+        final Ready ready = (target == null)
+                ? new Ready(Text.get("feedback.reminderCommands.nothingToSend"), null, null, null)
                 : ready(trip, plan, reminder);
         if (ready.refused() != null) {
             return Summary.refusedBecause(ready.refused());
@@ -300,7 +307,7 @@ public class ReminderSender {
         claim(ReminderSend.builder().tripId(trip.getId()).reminderId(reminder.getId()).slot(slot)
                 .personId(person.getId()).reminderName(reminder.getName())
                 .personName(CheckinCommands.displayName(person)).subject(reminder.getSubject())
-                .outcome(ReminderSend.Outcome.MISSED).at(clock.get()).build(), null);
+                .outcome(ReminderSend.Outcome.MISSED).at(clock.get()).build(), null, false);
     }
 
     private List<ReminderSend.Outcome> fanOut(final Trip trip, final Ready ready, final Claim how,
@@ -358,7 +365,7 @@ public class ReminderSender {
                 .toEmail(String.join(", ", addresses)).subject(reminder.getSubject())
                 .outcome(ReminderSend.Outcome.CLAIMED).manual(how.manual()).again(how.again())
                 .at(clock.get()).build();
-        if (!claim(claim, how.retake())) {
+        if (!claim(claim, how.retake(), how.again())) {
             return null;
         }
         if (target.mailTo().isEmpty()) {
@@ -384,9 +391,12 @@ public class ReminderSender {
      * The claim: a row that did not exist, or (only for a send that says which outcomes it may take over) one
      * that did and still has one of those outcomes.
      */
-    private static boolean claim(final ReminderSend claim, final Predicate<ReminderSend.Outcome> retake) {
+    private static boolean claim(final ReminderSend claim, final Predicate<ReminderSend.Outcome> retake,
+            final boolean again) {
         try {
-            return DAO.getInstance().claimReminderSend(claim)
+            // A second copy is only ever a take-over of the row the page showed as sent: with no row, there is
+            // nothing to send "again", and a fresh row would be counted as a first copy it never was.
+            return (!again && DAO.getInstance().claimReminderSend(claim))
                     || (retake != null && DAO.getInstance().takeOverReminderSend(claim, retake));
         } catch (final IOException ex) {
             // No claim, no mail: an unrecorded send could be repeated by the next run.
@@ -414,7 +424,7 @@ public class ReminderSender {
         claim(ReminderSend.builder().tripId(trip.getId()).reminderId(reminder.getId()).sendDate(sendDate)
                 .reminderName(reminder.getName()).personName("(nobody needed this message)")
                 .subject(reminder.getSubject()).outcome(ReminderSend.Outcome.NOBODY).manual(manual)
-                .at(clock.get()).build(), null);
+                .at(clock.get()).build(), null, false);
     }
 
     private static Summary summarize(final List<ReminderSend.Outcome> outcomes) {
