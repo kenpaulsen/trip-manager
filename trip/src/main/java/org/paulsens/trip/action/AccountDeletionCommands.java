@@ -27,6 +27,7 @@ import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.TripWindow;
 import org.paulsens.trip.i18n.ReaderLanguage;
 import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.mail.MailProblems;
 import org.paulsens.trip.model.AuditAction;
 import org.paulsens.trip.model.AuditOutcome;
 import org.paulsens.trip.model.Creds;
@@ -669,6 +670,11 @@ public class AccountDeletionCommands {
                     null, noticeSubject(person, locale), noticeBody(notice, locale), who))) {
                 // Refused, failed, or no usable working recipient or From: the trail must carry the report instead.
                 throw new IllegalStateException("the mail was not sent");
+            }
+            if (MailProblems.getInstance().problemFor(to).isPresent()) {
+                // Only the operator's Bcc copy went out, and it reads like a routine copy: the organization was
+                // never told (what is owed included), so the trail carries the report as for an unsent notice.
+                throw new IllegalStateException("the organization's address is not working");
             }
         } catch (final RuntimeException ex) {
             final String subject = noticeSubject(person, Locale.ENGLISH);

@@ -1,6 +1,7 @@
 package org.paulsens.trip.action;
 
 import java.io.IOException;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -18,6 +19,7 @@ import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.Creds;
 import org.paulsens.trip.model.Family;
+import org.paulsens.trip.model.MailProblem;
 import org.paulsens.trip.model.MediaItem;
 import org.paulsens.trip.model.OrgMember;
 import org.paulsens.trip.model.Organization;
@@ -39,6 +41,7 @@ import org.paulsens.trip.util.RandomData;
 import org.testng.Assert;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
+import software.amazon.awssdk.services.ses.model.SendEmailResponse;
 
 import static org.paulsens.trip.util.TestWaits.captureStdout;
 
@@ -61,6 +64,11 @@ public class AccountDeletionCommandsTest {
         chat = new ChatCommands(new ChatRateLimiter(new InMemoryCacheClient()));
         final PhotoChatCommands photoChat = new PhotoChatCommands(new ChatRateLimiter(new InMemoryCacheClient()));
         mail = Mockito.mock(MailCommands.class);
+        // A delivered notice by default; an unstubbed send answers null, which is a refused one.
+        Mockito.when(mail.send(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any(AuditActor.class)))
+                .thenReturn(SendEmailResponse.builder().messageId("m").build());
         profilePhotos = Mockito.mock(ProfilePhotoCommands.class);
         config = Mockito.spy(new ConfigCommands());
         deletion = new AccountDeletionCommands(config, () -> mail, () -> new MailAddressCommands(config),
@@ -92,9 +100,11 @@ public class AccountDeletionCommandsTest {
         Assert.assertEquals(preview.amountOwedCents(), 0L);
         Assert.assertEquals(preview.contactEmail(), "office@example.org");
 
-        final AccountDeletionCommands.Outcome outcome = deletion.deleteOwnAccount(me.getId(),
-                AccountDeletionCommands.CONFIRMATION, actor(me));
-        Assert.assertTrue(outcome.ok(), outcome.message());
+        final AccountDeletionCommands.Outcome[] outcome = new AccountDeletionCommands.Outcome[1];
+        final String trail = captureStdout(() -> outcome[0] = deletion.deleteOwnAccount(me.getId(),
+                AccountDeletionCommands.CONFIRMATION, actor(me)));
+        Assert.assertTrue(outcome[0].ok(), outcome[0].message());
+        Assert.assertFalse(trail.contains("notice NOT mailed"), "a delivered notice raises no alarm: " + trail);
 
         // The notice: one per organization, composed before the scrub, with the ledger and a settled line.
         final ArgumentCaptor<String> to = ArgumentCaptor.forClass(String.class);
@@ -490,6 +500,24 @@ public class AccountDeletionCommandsTest {
                 "no actor and no mail: still deleted, recorded in the trail instead"));
         Assert.assertTrue(trail.contains("notice NOT mailed (the mail was not sent)"), trail);
         Assert.assertTrue(dao.getPerson(me.getId(), Cached.NO).isEmpty());
+    }
+
+    /** Only the operator's copy goes out when the organization's address is dead: the trail carries the report. */
+    @Test
+    public void aDeadOrganizationAddressStillRaisesTheAlarm() throws IOException {
+        final Person me = saved("Orphaned");
+        final Organization org = savedOrg("Dead Office Inc", "dead.office@example.org", null);
+        join(me, org);
+        Assert.assertTrue(dao.saveMailProblem(new MailProblem("dead.office@example.org", MailProblem.Kind.BOUNCE,
+                Instant.now(), null, null)));
+        try {
+            final String trail = captureStdout(() -> Assert.assertTrue(
+                    deletion.deleteOwnAccount(me.getId(), "DELETE", null).ok()));
+            Assert.assertTrue(trail.contains("notice NOT mailed (the organization's address is not working)"),
+                    trail);
+        } finally {
+            dao.removeMailProblem("dead.office@example.org");
+        }
     }
 
     // ------------------------------------------------------------------ family

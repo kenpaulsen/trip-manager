@@ -815,7 +815,7 @@ public class MailCommands {
         for (final String recipient : splitEmail(recipients)) {
             final Optional<MailProblem> problem = MailProblems.getInstance().problemFor(recipient);
             if (problem.isPresent()) {
-                notSent(actor, problem.get().address(), subject, problem.get());
+                recordNotSent(actor, problem.get().address(), subject, problem.get());
             } else {
                 kept.add(recipient);
             }
@@ -823,7 +823,7 @@ public class MailCommands {
         return kept.isEmpty() ? null : String.join(", ", kept);
     }
 
-    private static void notSent(final AuditActor actor, final String to, final String subject,
+    private static void recordNotSent(final AuditActor actor, final String to, final String subject,
             final MailProblem problem) {
         Audit.builder(AuditAction.EMAIL, AuditOutcome.FAILURE)
                 .actor(actor)
