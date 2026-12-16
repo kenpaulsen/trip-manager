@@ -424,7 +424,7 @@ public class MailCommands {
         return Optional.ofNullable(formatEmail(person));
     }
 
-    /** A rendered managed mail: subject from the template's NAME, body from its body, same tokens. */
+    /** A rendered managed mail: subject from the template's subject line (its name when it has none), same tokens. */
     public record ManagedMail(String subject, String body) {
     }
 

@@ -16,6 +16,7 @@ import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.cache.NoopCacheClient;
 import org.paulsens.trip.content.ReminderDefaults;
+import org.paulsens.trip.content.StarterTemplates;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
 import org.paulsens.trip.model.BindingType;
@@ -1340,6 +1341,41 @@ public class ReminderCommandsTest {
             assertFalse(ReminderCommands.cleanBody(text.body()).contains("&lt;img"));
         } finally {
             DAO.getInstance().deleteTemplate(copyId);
+        }
+    }
+
+    /** An email's own subject line, not its name, is the subject of a suggested draft and of the automatic list. */
+    @Test
+    public void theSubjectLineNotTheNameIsWhatTheDraftsAndTheListShow() throws IOException {
+        final Organization org = DAO.getInstance().getOrganization(Organization.Id.from(orgId), Cached.NO)
+                .orElseThrow();
+        final String balanceCopy = TemplateCommands.orgCopyId(ReminderDefaults.BALANCE_DUE_ID, org);
+        final String receivedCopy = TemplateCommands.orgCopyId(StarterTemplates.REGISTRATION_RECEIVED_ID, org);
+        final ContentTemplate balance = new ContentTemplate(balanceCopy, 0, "Internal: balance", "x",
+                "<p>Pay soon</p>", List.of(), null, null, TemplateKind.MAIL, null, null, null);
+        balance.setOrgId(orgId);
+        balance.setSubject("Your balance for {{tripTitle}}");
+        final ContentTemplate received = new ContentTemplate(receivedCopy, 0, "Internal: received", "x",
+                "<p>Thanks</p>", List.of(), null, null, TemplateKind.MAIL, null, null, null);
+        received.setOrgId(orgId);
+        received.setSubject("We have your registration");
+        try {
+            assertTrue(DAO.getInstance().saveTemplate(balance, 5));
+            assertTrue(DAO.getInstance().saveTemplate(received, 5));
+            assertEquals(ReminderCommands.startingText(ReminderDefaults.BALANCE_DUE_ID, orgId).subject(),
+                    "Your balance for {{tripTitle}}");
+            final ReminderViews.AutoMail listed = admin().automaticMails(newTrip().getId()).stream()
+                    .filter(mail -> "Registration received".equals(mail.getName())).findFirst().orElseThrow();
+            assertEquals(listed.getSubject(), "We have your registration");
+
+            balance.setSubject("Your balance {{noSuchField}}");
+            assertTrue(DAO.getInstance().saveTemplate(balance, 5));
+            assertEquals(ReminderCommands.startingText(ReminderDefaults.BALANCE_DUE_ID, orgId),
+                    ReminderDefaults.text(ReminderDefaults.BALANCE_DUE_ID),
+                    "a field the page cannot fill, in the subject line, falls back to the built-in text");
+        } finally {
+            DAO.getInstance().deleteTemplate(balanceCopy);
+            DAO.getInstance().deleteTemplate(receivedCopy);
         }
     }
 

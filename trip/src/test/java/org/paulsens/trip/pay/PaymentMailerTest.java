@@ -15,6 +15,7 @@ import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.chat.MailTemplates;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
+import org.paulsens.trip.i18n.ReaderLanguage;
 import org.paulsens.trip.model.FeesPaidBy;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Payment;
@@ -79,15 +80,35 @@ public class PaymentMailerTest {
         assertEquals(values.getValue().get("verifyByNote"), "Please do this by March 15, 2027; after that the "
                 + "payment is canceled and you would need to pay again.", "the deposit arrives Mar 5: ten days on");
 
-        // Written in the payer's language only when that version is: the sentence follows the email it sits in.
+        // The question asked is the payer's own language, and the send uses the answer: a Spanish reader on a trip
+        // whose organization offers Spanish gets Spanish only when that version is written, else English throughout.
+        DAO.getInstance();
+        FakeData.addFakeData();
+        final Trip spanishTrip = trip();
+        spanishTrip.setOrgId(FakeData.BETA_ORG_ID);
+        payer.setLanguage("es");
+        final Locale spanish = ReaderLanguage.of(payer, spanishTrip);
+        assertEquals(spanish.getLanguage(), "es", "Beta offers Spanish");
+        final ArgumentCaptor<Locale> sentIn = ArgumentCaptor.forClass(Locale.class);
         Mockito.when(mail.writtenLocale(ArgumentMatchers.eq("bank-verify"), ArgumentMatchers.any(),
-                ArgumentMatchers.any())).thenReturn(Locale.forLanguageTag("es"));
-        assertTrue(mailer.sendBankVerify(payment, trip(), effective, "CFPW", "Stripe", "u", AuditActor.system()));
+                ArgumentMatchers.eq(spanish))).thenReturn(spanish);
+        assertTrue(mailer.sendBankVerify(payment, spanishTrip, effective, "CFPW", "Stripe", "u", AuditActor.system()));
         Mockito.verify(mail, Mockito.times(2)).sendManagedTemplateForOrg(ArgumentMatchers.eq("bank-verify"),
-                ArgumentMatchers.any(), ArgumentMatchers.any(), values.capture(), ArgumentMatchers.any(),
+                ArgumentMatchers.any(), sentIn.capture(), values.capture(), ArgumentMatchers.any(),
                 ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any());
-        assertTrue(values.getValue().get("verifyByNote").toString().contains("2027"), "a Spanish date sentence");
-        assertFalse(values.getValue().get("verifyByNote").toString().startsWith("Please"), "not the English one");
+        assertEquals(sentIn.getValue(), spanish, "the Spanish version is asked for");
+        assertTrue(values.getValue().get("verifyByNote").toString().contains("15 de marzo de 2027"),
+                String.valueOf(values.getValue().get("verifyByNote")));
+
+        Mockito.when(mail.writtenLocale(ArgumentMatchers.eq("bank-verify"), ArgumentMatchers.any(),
+                ArgumentMatchers.eq(spanish))).thenReturn(Locale.ENGLISH);
+        assertTrue(mailer.sendBankVerify(payment, spanishTrip, effective, "CFPW", "Stripe", "u", AuditActor.system()));
+        Mockito.verify(mail, Mockito.times(3)).sendManagedTemplateForOrg(ArgumentMatchers.eq("bank-verify"),
+                ArgumentMatchers.any(), sentIn.capture(), values.capture(), ArgumentMatchers.any(),
+                ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any());
+        assertEquals(sentIn.getValue(), Locale.ENGLISH, "no Spanish version yet: the English row");
+        assertTrue(values.getValue().get("verifyByNote").toString().startsWith("Please do this by March 15, 2027"),
+                "and its sentence in English too");
 
         payment.setDepositsBy(null);
         assertTrue(mailer.sendBankVerify(payment, trip(), effective, "CFPW", "Stripe", "u", AuditActor.system()));
