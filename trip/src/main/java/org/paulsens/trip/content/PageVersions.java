@@ -33,6 +33,11 @@ public final class PageVersions {
         return LanguageMark.baseOf(key);
     }
 
+    /** Whether {@code key} names a page or one of its versions (every page key starts {@code page:}), not a row. */
+    public static boolean isPageKey(final String key) {
+        return key != null && key.startsWith("page:");
+    }
+
     /** The language a version key names; empty for a page's own key and for anything that is not a key. */
     public static Optional<Language> languageOf(final String key) {
         return LanguageMark.languageOf(key);

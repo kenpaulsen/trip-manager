@@ -9,21 +9,23 @@ paths:
 
 Java 25 · Jakarta EE 10 (Servlet 6.1, Faces 4.1 / Mojarra, CDI 4.1 / Weld) · PrimeFaces 15 + extensions (`jakarta`
 classifier) · Jersey 3.1 (REST) · MapStruct · Lombok · Jackson · AWS SDK v2, sync clients blocking on virtual threads
-(DynamoDB, SES, Secrets Manager, CloudWatch Logs, S3, CloudFront, CodePipeline; every SDK artifact excludes
+(DynamoDB, SES, Secrets Manager, CloudWatch Logs, S3, CloudFront, CodePipeline, STS for page translation's
+identity token; every SDK artifact excludes
 `netty-nio-client` AND `apache5-client`, so the one sync `apache-client` makes client discovery unambiguous and the only
 Netty in the WAR is Lettuce's) · Lettuce (**must stay 6.x** -- the build pins Netty 4.1; Lettuce 7 needs Netty 4.2) ·
 BCrypt (`at.favre.lib`) · PayPal server SDK · Stripe Java SDK (blocking HttpURLConnection; the key travels per call in
-`RequestOptions`, never the global `Stripe.apiKey`) · Apache POI · SLF4J with Log4j 2 as its backend
-(`log4j-slf4j2-impl` + `log4j-core`, Apache-2.0; config `log4j2.xml`; it replaced logback, EPL-2.0 / LGPL-2.1, on
-2026-11-29) · TestNG · NightMonkeys `imageio-heif` (chat-photo HEIC decode over the SYSTEM libheif via FFM -- needs
-`--enable-native-access` plus an unversioned `libheif.so` on `java.library.path`; without it HEIC uploads get a clean
-"convert to JPEG" rejection and everything else works) · metadata-extractor (EXIF orientation) · OWASP Java HTML
-Sanitizer (Apache-2.0 or BSD-2-Clause, no runtime dependencies; parses and writes hand-authored page HTML for
-`content/PageHtml`, `docs/migrations/html-clean.md`; keep it current, its 2026 releases are bypass fixes) · jsoup (MIT,
-no runtime dependencies; the HTML5 parser behind `content/HtmlCheck`, which validates HTML stored and shown as written;
-moving the cleaners onto it and dropping OWASP is medjugorje#180) · ICU4J (Unicode License v3, MIT-style, no runtime
-dependencies; plural-aware message formatting for `i18n/MessageText`, since the JDK's `MessageFormat` cannot express
-Croatian's three plural forms, `docs/i18n.md`) · Micrometer `micrometer-core` 1.18 (Apache-2.0, with
+`RequestOptions`, never the global `Stripe.apiKey`) · Anthropic Java SDK (`com.anthropic:anthropic-java`, the page
+translation engine only, `translate/ClaudeTranslator`; its OkHttp already ships through PayPal) · Apache POI · SLF4J
+with Log4j 2 as its backend (`log4j-slf4j2-impl` + `log4j-core`, Apache-2.0; config `log4j2.xml`; it replaced logback,
+EPL-2.0 / LGPL-2.1, on 2026-11-29) · TestNG · NightMonkeys `imageio-heif` (chat-photo HEIC decode over the SYSTEM
+libheif via FFM -- needs `--enable-native-access` plus an unversioned `libheif.so` on `java.library.path`; without it
+HEIC uploads get a clean "convert to JPEG" rejection and everything else works) · metadata-extractor (EXIF orientation)
+· OWASP Java HTML Sanitizer (Apache-2.0 or BSD-2-Clause, no runtime dependencies; parses and writes hand-authored page
+HTML for `content/PageHtml`, `docs/migrations/html-clean.md`; keep it current, its 2026 releases are bypass fixes) ·
+jsoup (MIT, no runtime dependencies; the HTML5 parser behind `content/HtmlCheck`, which validates HTML stored and shown
+as written; moving the cleaners onto it and dropping OWASP is medjugorje#180) · ICU4J (Unicode License v3, MIT-style, no
+runtime dependencies; plural-aware message formatting for `i18n/MessageText`, since the JDK's `MessageFormat` cannot
+express Croatian's three plural forms, `docs/i18n.md`) · Micrometer `micrometer-core` 1.18 (Apache-2.0, with
 `micrometer-commons`, `micrometer-observation` and `jspecify`, Apache-2.0, and `HdrHistogram`, CC0 or BSD-2-Clause; the
 meters and JVM binders behind the app's own metrics, published by our own `ValkeyMeterRegistry`, `docs/metrics.md`;
 owner-approved 2026-11-24).

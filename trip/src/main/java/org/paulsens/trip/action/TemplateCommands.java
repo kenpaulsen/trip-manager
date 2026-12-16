@@ -23,6 +23,7 @@ import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.content.ContentRenderer;
 import org.paulsens.trip.content.HtmlCheck;
 import org.paulsens.trip.content.PageVersions;
+import org.paulsens.trip.content.PlaceholderRows;
 import org.paulsens.trip.content.ProgrammaticContentTemplate;
 import org.paulsens.trip.content.ProgrammaticTypes;
 import org.paulsens.trip.content.RichTextRules;
@@ -1142,31 +1143,80 @@ public class TemplateCommands {
         return List.of(Placeholder.FORMAT_CSS_LENGTH);
     }
 
-    /** Appends an empty placeholder row for the dialog's Add button (JSFT expressions cannot use new). */
-    public void addPlaceholder(final ContentTemplate template) {
-        if (template != null) {
-            template.getPlaceholders().add(new Placeholder("", Placeholder.Type.TEXT, "", null, false));
-        }
+    /**
+     * Appends an empty placeholder row for the dialog's Add button (JSFT expressions cannot use new).
+     *
+     * @return its index, the row the dialog then opens
+     */
+    public int addPlaceholder(final ContentTemplate template) {
+        return PlaceholderRows.add(template);
     }
 
-    /** Removes one placeholder row, for the dialog's per-row remove button. */
-    public void removePlaceholder(final ContentTemplate template, final Placeholder placeholder) {
-        if (template != null) {
-            template.getPlaceholders().remove(placeholder);
-        }
+    // The placeholder rows' other actions (WEB-INF/templateDialog.xhtml, "Summary rows"): content/PlaceholderRows.
+
+    /** The open row the page holds, as a number: EL would read a blank as 0, the first row. */
+    public int placeholderRow(final Object open) {
+        return PlaceholderRows.index(open);
     }
 
-    /** Dialog rows arrive as raw typed text: trim names, drop nameless rows, default missing types. */
+    /** The bundle key of a placeholder type's plain name. */
+    public String placeholderTypeKey(final Placeholder.Type type) {
+        return PlaceholderRows.typeKey(type);
+    }
+
+    /** Moves a placeholder up (-1) or down (+1); answers the row open afterwards. */
+    public int movePlaceholder(final ContentTemplate template, final Object from, final int delta, final Object open) {
+        return PlaceholderRows.move(template, from, delta, open);
+    }
+
+    /** Removes a placeholder by its row; answers it as text for the undo (a view holds scalars only). */
+    public String removePlaceholderAt(final ContentTemplate template, final Object at) {
+        return PlaceholderRows.remove(template, at);
+    }
+
+    /** Puts back what {@link #removePlaceholderAt} answered; answers its row. */
+    public int restorePlaceholder(final ContentTemplate template, final String removed) {
+        return PlaceholderRows.restore(template, removed);
+    }
+
+    /** The name of what {@link #removePlaceholderAt} answered, for the undo line. */
+    public String removedPlaceholderName(final String removed) {
+        return PlaceholderRows.removedName(removed);
+    }
+
+    /** The body's tokens with no placeholder yet. */
+    public List<String> undeclaredTokens(final ContentTemplate template) {
+        return PlaceholderRows.undeclared(template);
+    }
+
+    /** What a placeholder's summary line flags. */
+    public List<PlaceholderRows.Note> placeholderNotes(final ContentTemplate template, final Placeholder placeholder) {
+        return PlaceholderRows.notes(template, placeholder);
+    }
+
+    /**
+     * Dialog rows arrive as raw typed text: trim names, drop nameless rows, default missing types. A setting its
+     * type cannot use is dropped: the dialog shows a placeholder's Options only for a menu and its length check only
+     * for plain text, so one left from an earlier type would be stored where no one can see it, and a length check
+     * on a link would refuse every address. The Translate box keeps only a real choice (nothing when it matches
+     * what the type does anyway).
+     */
     private static void normalizePlaceholders(final ContentTemplate template) {
         final List<Placeholder> cleaned = new ArrayList<>();
         for (final Placeholder ph : template.getPlaceholders()) {
             final Placeholder normalized = new Placeholder(ph.getName(), ph.getType(), ph.getLabel(), ph.getHint(),
-                    ph.isRequired(), ph.getSample(), ph.getOptions(), knownFormat(ph.getFormat()));
+                    ph.isRequired(), ph.getSample(), isMenu(ph.getType()) ? ph.getOptions() : null,
+                    ph.getType() == Placeholder.Type.TEXT ? knownFormat(ph.getFormat()) : null, ph.getTranslate());
+            normalized.setTranslateChecked(normalized.isTranslateChecked());
             if (!normalized.getName().isEmpty()) {
                 cleaned.add(normalized);
             }
         }
         template.setPlaceholders(cleaned);
+    }
+
+    private static boolean isMenu(final Placeholder.Type type) {
+        return type == Placeholder.Type.CHOICE || type == Placeholder.Type.MULTI_CHOICE;
     }
 
     /** A format the renderer knows, or null: a typed or stale one must not pass for a check that is not made. */

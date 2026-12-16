@@ -53,10 +53,10 @@ final class PhotoAlbumsType implements ProgrammaticContentTemplate {
         return List.of(
                 new Placeholder(PROP_WINDOW_DAYS, Placeholder.Type.TEXT,
                         Text.get("server.types.photoAlbums.windowDaysLabel"),
-                        Text.get("server.types.photoAlbums.windowDaysHint"), false),
+                        Text.get("server.types.photoAlbums.windowDaysHint"), false).notTranslated(),
                 new Placeholder(PROP_MIN_PHOTOS, Placeholder.Type.TEXT,
                         Text.get("server.types.photoAlbums.minPhotosLabel"),
-                        Text.get("server.types.photoAlbums.minPhotosHint"), false),
+                        Text.get("server.types.photoAlbums.minPhotosHint"), false).notTranslated(),
                 new Placeholder(PROP_EVENT, Placeholder.Type.CHOICE, Text.get("common.event"),
                         Text.get("server.types.photoAlbums.eventHint"), false),
                 SharedSiteOrgChoices.property());

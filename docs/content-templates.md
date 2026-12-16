@@ -569,7 +569,7 @@ registry never changes at runtime.
   the starters themselves say Content now). **The template picker** lists a row per template
   (`content.templateCards`: name, description, a Group or Live badge) and draws the selected one in the page
   from its SAMPLE render (a section template's placeholders' `sample` values: `Placeholder.sample`, the label
-  when a prompt has none, never a URL; the template manager's placeholder table has a Sample column). It has
+  when a prompt has none, never a URL; each placeholder in the template editor has a Sample). It has
   been a drawer at the side of the page, with no card grid and no thumbnails, since 2026-11-16: "The content
   drawer", below.
 - **Reordering**: the shared arrange dialog (`p:orderList`, drag or buttons) calls
@@ -580,6 +580,30 @@ registry never changes at runtime.
   contract in `contentSections.xhtml`): the include iterates viewScope-frozen lists, so in-place ajax
   cannot reflect adds/deletes/reorders.
 
+
+### The template editor's placeholders (2026-12-15)
+
+`templateDialog.xhtml` lists a template's placeholders as "Summary rows" (the owner's pick of three prototypes; they
+replaced a ten-column table whose fields shrank to nothing at the dialog's width). Each placeholder is one summary
+line: its `{{name}}`, its label, and tags for its type (in plain words, `content.template.type.*`), Required,
+Translated or Not translated, a CSS length, and what is wrong with it (`PlaceholderRows.notes`: no name, a name the
+renderer cannot read as a token, a name used twice, a name not in the body, a menu with no choices). A click opens
+that row's fields under it and closes any other; only the fields a type can use are shown (Options for a menu,
+the length check for plain text; Required off for formatted text, Translate only for words), and a new type or
+format redraws the list. The up and down arrows move a placeholder (the order is the order the content drawer asks
+for them in), Remove takes it out with a "Put it back", Add opens a blank one at the end, and the body's tokens
+that have no placeholder yet are named above "Detect from body". A save drops a setting the placeholder's type
+cannot use (`TemplateCommands.normalizePlaceholders`: Options only on a menu, the length check only on plain text, a
+Translate choice only on words and only when it differs from the type's default): the dialog hides those fields for
+other types, so a value left from an earlier type would otherwise be stored where no one sees it.
+
+The logic is `content/PlaceholderRows`, reached through `#{contentTemplate}`; opening, closing and focus after a
+redraw are `trip-js/templatePlaceholders.js`. Nothing is kept in the view: every row's fields are always rendered
+(a closed row is only hidden), so every postback carries every row, and the open row and the removed placeholder
+ride two hidden fields in `requestScope` (`phOpen`, `phRemoved`, the latter as JSON). The Undo bar is always
+rendered and only hidden, because a `rendered=` test would read `phRemoved` before the postback set it. Webtests
+reach the rows only through `pw/TemplatePlaceholders`, which finds a row by its place: its summary follows the name
+as it is typed.
 
 ### Fixed choices and lengths (2026-11-25)
 
@@ -597,6 +621,10 @@ byte for byte (and `ContentTemplate.ser` keeps its `serialVersionUID`):
   a value is the only kind a template may write inside a `style` attribute: the renderer writes it only when it is a
   length and writes nothing otherwise (escaping alone would let `1px;position:fixed` restyle the page), and a save
   refuses a changed value that is not one. The Spacer and the Opening banner's width use it.
+- **`translate`** (2026-12-15), true, false or unset: whether a page's automatic translation sends the prompt's
+  value (`docs/i18n.md`, "Automatic translation"). Unset takes the type's default: rich text and plain TEXT are
+  translated, a TEXT with a `format` is not, and a link, picture, video, choice or person never is. A programmatic
+  type marks a TEXT property that holds a setting `notTranslated()`.
 
 **Required** (owner, 2026-11-25): a section's Title is optional for every kind, and a rich-text prompt is never
 required whatever its template says (`content.isRequired`, the one rule for the drawer's `required=` and
@@ -833,7 +861,7 @@ picture and button must differ between two sections that share a template, and a
 text for every one of them. So a CONTAINER template declares placeholders exactly as a STANDARD one does, and
 each container instance fills them in.
 
-- **The template editor** shows the placeholder table for a CONTAINER (`templateDialog.xhtml`, `dlgPhPanel`), with
+- **The template editor** shows the placeholder list for a CONTAINER (`templateDialog.xhtml`, `dlgPhPanel`), with
   the same types, menus (`options`), lengths (`format`), samples and Required box. "Detect from body" offers the
   body's plain `{{name}}` tokens and never `child` (`ContentRenderer.containerTokenNames`). A save applies a
   section's prompt rules (`TemplateCommands.promptsProblem`: a menu needs options, its sample is one of them) and

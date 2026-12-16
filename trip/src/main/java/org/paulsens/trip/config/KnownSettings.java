@@ -257,6 +257,21 @@ public final class KnownSettings {
     public static final SettingDef CONTENT_VERSIONS_RETAINED = new SettingDef(
             "content.versions.retained", Config.Type.INT, "5");
 
+    // --- automatic page translation (docs/i18n.md, "Automatic translation") ---
+
+    public static final SettingDef TRANSLATE_ENABLED = new SettingDef(
+            "translate.enabled", Config.Type.BOOLEAN, "false");
+
+    /** The engine's model; changing it is a priced decision (owner, 2026-12-15). */
+    public static final SettingDef TRANSLATE_MODEL = new SettingDef(
+            "translate.model", Config.Type.STRING, "claude-haiku-5-5");
+
+    public static final SettingDef TRANSLATE_ORG_MONTHLY_CHARS = new SettingDef(
+            "translate.org.monthlyChars", Config.Type.INT, "300000");
+
+    public static final SettingDef TRANSLATE_SITE_MONTHLY_CHARS = new SettingDef(
+            "translate.site.monthlyChars", Config.Type.INT, "2000000");
+
     public static final SettingDef HOME_BANNER_ENABLED = new SettingDef(
             "home.banner.enabled", Config.Type.BOOLEAN, "false");
 
@@ -667,6 +682,9 @@ public final class KnownSettings {
                             SITE_PAGES_SIDEBAR)),
             new SettingSection("Content templates",
                     List.of(CONTENT_VERSIONS_RETAINED)),
+            new SettingSection("Automatic translation",
+                    List.of(TRANSLATE_ENABLED, TRANSLATE_MODEL, TRANSLATE_ORG_MONTHLY_CHARS,
+                            TRANSLATE_SITE_MONTHLY_CHARS)),
             new SettingSection("Chat email",
                     List.of(CHAT_MAIL_ENABLED, CHAT_MAIL_BASE_URL)),
             new SettingSection("Chat daily digest",

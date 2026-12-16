@@ -272,6 +272,28 @@ public final class CacheKeys {
     public static final String PUBLIC_RATE_PREFIX = "pub:v1:rl:";
 
     /**
+     * A page's automatic translation ({@code PageTranslateCommands}): each version's job (its claim and its progress)
+     * and each month's character counts. Outside the entity {@link #FORMAT_VERSION} namespace on purpose: "clear all
+     * caches" must neither reset a month's allowance nor release a running job's claim.
+     */
+    public static final String TRANSLATE_PREFIX = "tr:v1:";
+
+    /** The progress of the translation job of one language version of a page. */
+    public static String translateJobKey(final String versionKey) {
+        return TRANSLATE_PREFIX + "job:" + versionKey;
+    }
+
+    /** The claim that only one translation job runs on one language version at a time. */
+    public static String translateLockKey(final String versionKey) {
+        return TRANSLATE_PREFIX + "lock:" + versionKey;
+    }
+
+    /** Characters sent for translation in one UTC month ({@code yyyy-MM}) by one organization, or the whole site. */
+    public static String translateCharsKey(final String month, final String bucket) {
+        return TRANSLATE_PREFIX + "chars:" + month + ":" + bucket;
+    }
+
+    /**
      * One address's counter for one public surface in one window. As with {@link #chatRateLimitKey}, the window
      * length is part of the key, so changing the setting starts a fresh count instead of colliding with a live one.
      */

@@ -20,19 +20,20 @@ report pages' scalar rows; see `docs/reports.md`), `profilePhotos`, `chatPhotos`
 storage/staging/album), `photoChat` (PhotoChatCommands -- per-photo comment threads/reactions; see
 `docs/photo-comments.md` before touching), `chatAlbum` (ChatAlbumAccess -- a trip's chat album as a reader admitted only
 through the chat sees it, the trip photos page's guest door), `content` (ContentCommands -- template-driven page
-sections) and `contentTemplate` (TemplateCommands -- the template manager; see `docs/content-templates.md` before
-touching either -- MAIL-kind templates are runtime-editable email copy rendered by `MailCommands.sendManagedTemplate`,
-tokens filled by Java only), `family` (FamilyCommands -- family accounts; the create-and-link security boundary, see
-`docs/family-accounts.md`), `support` (SupportChatCommands -- the support:main channel; requests post without
-membership), `orgPages` (SitePageCommands -- an org site's menu tree, its pages and links: Menus & Pages
-(`admin/orgPages.xhtml`), the site menu (`WEB-INF/menu.xhtml`), `page.xhtml`; `canView`/`hostFor`, the Editable
-Pages view gate; `docs/org-admin.md` "The menu tree"), `metrics` (MetricsCommands -- the metrics
-dashboard: who may see it, the hub card's link, each `metric-graph`'s data; `docs/metrics.md`), `legacyPages`
-(LegacyPageCommands -- the shared menu's links to the hand-written pages another organization now holds as Editable
-Pages, from `web/LegacyPages`; see `docs/org-admin.md` "Hand-written shared pages"), `payPage` (PayPageCommands -- the
-org-aware "How to pay" page, `trip/pay.xhtml`: `destination` / `inApp` is THE in-app-or-how-to decision that `pay.xhtml`
-and `payment.xhtml` both redirect on, `orgIdFor` and `payPageKey` say whose page a request is for, `ensurePage` seeds
-its starter text once per organization; `docs/org-admin.md`, "The pay
+sections), `pageTranslate` (PageTranslateCommands -- a page's automatic translation into a language version and
+its per-section updates; see `docs/i18n.md`, "Automatic translation") and `contentTemplate` (TemplateCommands --
+the template manager; see `docs/content-templates.md` before touching either -- MAIL-kind templates are
+runtime-editable email copy rendered by `MailCommands.sendManagedTemplate`, tokens filled by Java only), `family`
+(FamilyCommands -- family accounts; the create-and-link security boundary, see `docs/family-accounts.md`), `support`
+(SupportChatCommands -- the support:main channel; requests post without membership), `orgPages` (SitePageCommands -- an
+org site's menu tree, its pages and links: Menus & Pages (`admin/orgPages.xhtml`), the site menu (`WEB-INF/menu.xhtml`),
+`page.xhtml`; `canView`/`hostFor`, the Editable Pages view gate; `docs/org-admin.md` "The menu tree"), `metrics`
+(MetricsCommands -- the metrics dashboard: who may see it, the hub card's link, each `metric-graph`'s data;
+`docs/metrics.md`), `legacyPages` (LegacyPageCommands -- the shared menu's links to the hand-written pages another
+organization now holds as Editable Pages, from `web/LegacyPages`; see `docs/org-admin.md` "Hand-written shared pages"),
+`payPage` (PayPageCommands -- the org-aware "How to pay" page, `trip/pay.xhtml`: `destination` / `inApp` is THE
+in-app-or-how-to decision that `pay.xhtml` and `payment.xhtml` both redirect on, `orgIdFor` and `payPageKey` say whose
+page a request is for, `ensurePage` seeds its starter text once per organization; `docs/org-admin.md`, "The pay
 page"), `org` (OrgCommands -- organizations, THE tenancy boundary: membership, org-scoped privileges + the
 per-org allow-list, processor configs, the payment-config ladder; see `docs/org-admin.md` and `docs/payments.md` before
 touching), `procSetup` (ProcessorSetupCommands -- the org processor page's setup checklist, `pay/ProcessorSetup`, and

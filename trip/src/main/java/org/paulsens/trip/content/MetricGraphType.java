@@ -210,7 +210,10 @@ public final class MetricGraphType implements ProgrammaticContentTemplate {
     }
 
     private static Placeholder text(final String name) {
-        return new Placeholder(name, Placeholder.Type.TEXT, label(name), hint(name), false);
+        final Placeholder property = new Placeholder(name, Placeholder.Type.TEXT, label(name), hint(name), false);
+        // The description is the one sentence a reader reads; every other text property is a setting (a name, a
+        // list of targets, a bound), which a page's translation must copy exactly.
+        return PROP_DESCRIPTION.equals(name) ? property : property.notTranslated();
     }
 
     private static String label(final String name) {

@@ -71,7 +71,7 @@ final class PilgrimagesType implements ProgrammaticContentTemplate {
                         Text.get("server.types.pilgrimages.providersHint"), false),
                 new Placeholder(PROP_MAX_COUNT, Placeholder.Type.TEXT,
                         Text.get("server.types.pilgrimages.maxCountLabel"),
-                        Text.get("server.types.pilgrimages.maxCountHint"), false),
+                        Text.get("server.types.pilgrimages.maxCountHint"), false).notTranslated(),
                 SharedSiteOrgChoices.property(),
                 new Placeholder(PROP_INCLUDE_PARTNERS, Placeholder.Type.MULTI_CHOICE,
                         Text.get("server.types.pilgrimages.partnersLabel"),

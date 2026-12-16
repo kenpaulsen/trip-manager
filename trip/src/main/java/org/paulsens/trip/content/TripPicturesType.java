@@ -53,7 +53,7 @@ final class TripPicturesType implements ProgrammaticContentTemplate {
                         false),
                 new Placeholder(TripPageCommands.PROP_PICTURES_AUTOPLAY, Placeholder.Type.TEXT,
                         Text.get("server.types.tripPictures.autoplay"),
-                        Text.get("server.types.tripPictures.autoplayHint"), false),
+                        Text.get("server.types.tripPictures.autoplayHint"), false).notTranslated(),
                 new Placeholder(TripLayout.PROP_TONE, Placeholder.Type.CHOICE, Text.get("server.types.tone"),
                         Text.get("server.types.toneHint"), false));
     }

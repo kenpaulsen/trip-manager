@@ -89,6 +89,14 @@ public final class Placeholder implements Serializable {
     /** A check on the typed value ({@link #FORMAT_CSS_LENGTH}), or null for none. */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String format;
+    /**
+     * Whether a page's automatic translation translates this prompt's value (2026-12): null takes the type's
+     * default ({@link #isTranslatable}), so every older row and every hand-written prompt that never chose stays as
+     * it was stored. A programmatic type marks a TEXT property that is really a setting (a number, an address, a
+     * flag) {@code false}; a template author may choose either way in the template dialog.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Boolean translate;
 
     private Placeholder() {
     }
@@ -105,6 +113,12 @@ public final class Placeholder implements Serializable {
         this(name, type, label, hint, required, sample, null, null);
     }
 
+    /** The shape before {@link #translate} existed. */
+    public Placeholder(final String name, final Type type, final String label, final String hint,
+            final boolean required, final String sample, final List<String> options, final String format) {
+        this(name, type, label, hint, required, sample, options, format, null);
+    }
+
     @JsonCreator
     public Placeholder(
             @JsonProperty("name") final String name,
@@ -114,7 +128,8 @@ public final class Placeholder implements Serializable {
             @JsonProperty("required") final boolean required,
             @JsonProperty("sample") final String sample,
             @JsonProperty("options") final List<String> options,
-            @JsonProperty("format") final String format) {
+            @JsonProperty("format") final String format,
+            @JsonProperty("translate") final Boolean translate) {
         this.name = name == null ? "" : name.trim();
         this.type = type == null ? Type.TEXT : type;
         this.label = (label == null || label.isBlank()) ? this.name : label;
@@ -123,11 +138,59 @@ public final class Placeholder implements Serializable {
         this.sample = (sample == null || sample.isBlank()) ? null : sample;
         this.options = cleanOptions(options);
         this.format = Util.trimToNull(format);
+        this.translate = translate;
     }
 
     /** @return an independent copy, so editing a template copy cannot mutate the cached original's rows. */
     public Placeholder copy() {
-        return new Placeholder(name, type, label, hint, required, sample, options, format);
+        return new Placeholder(name, type, label, hint, required, sample, options, format, translate);
+    }
+
+    /**
+     * Marks this prompt's value as never translated (a programmatic type's TEXT property that holds a number, an
+     * address or a flag), for use where the property list is declared.
+     *
+     * @return this placeholder
+     */
+    public Placeholder notTranslated() {
+        this.translate = Boolean.FALSE;
+        return this;
+    }
+
+    /**
+     * Whether a page's automatic translation sends this prompt's value (on its own; where the template body uses the
+     * token is the caller's further check, {@code TranslatableFields}). The stored choice wins; otherwise rich text
+     * is prose, a plain TEXT prompt is prose unless it carries a {@link #format} (a length is never words), and
+     * every link, picture, video, choice and person is a reference that must stay exactly as it is.
+     */
+    @JsonIgnore
+    public boolean isTranslatable() {
+        if (translate != null) {
+            return translate && (type == Type.TEXT || type == Type.RICH_TEXT);
+        }
+        return translatesByDefault();
+    }
+
+    /** What a prompt of this type and format does when no one chose: rich text and plain words are prose. */
+    private boolean translatesByDefault() {
+        return type == Type.RICH_TEXT || (type == Type.TEXT && format == null);
+    }
+
+    /** The template dialog's "Translate this field" box: what {@link #isTranslatable} answers now. */
+    @JsonIgnore
+    public boolean isTranslateChecked() {
+        return isTranslatable();
+    }
+
+    /**
+     * The template dialog's "Translate this field" box. Only a real choice is stored: a box left at its type's
+     * default stores nothing (null), so saving a template never freezes a choice its author did not make. The
+     * template body's own check still applies to a checked box (a token used inside a style or a link is never
+     * sent: {@code TranslatableFields}).
+     */
+    @JsonIgnore
+    public void setTranslateChecked(final boolean checked) {
+        this.translate = checked == translatesByDefault() ? null : checked;
     }
 
     /** The fixed choices, in order; empty (never null) when there are none. */

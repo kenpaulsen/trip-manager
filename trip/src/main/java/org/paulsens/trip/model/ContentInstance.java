@@ -104,6 +104,25 @@ public final class ContentInstance implements Serializable {
     @JsonProperty("inLinks")
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private Boolean inLinks;
+    /**
+     * A language version's link to the row of the page's own version it was copied from (2026-12, automatic
+     * translation, {@code docs/i18n.md}): set only by the page-version copy, never by Clone, so a section cloned inside
+     * a version starts unlinked. Null on every other row. Written only when set, like the two below.
+     */
+    @JsonProperty("sourceId")
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String sourceId;
+    /** What the source row held when this one was made from it ({@code PageTranslation.sourceHash}). */
+    @JsonProperty("sourceHash")
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String sourceHash;
+    /**
+     * What this row's own words were when the translation engine wrote them ({@code PageTranslation.wordsHash}):
+     * when the row no longer matches it, a person has corrected the translation, and an update asks first.
+     */
+    @JsonProperty("machineHash")
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String machineHash;
 
     /**
      * The templates whose sections are left out of the section links unless an editor ticks them: a spacer draws
@@ -123,6 +142,17 @@ public final class ContentInstance implements Serializable {
             final int position, final int version, final LocalDateTime modified, final String modifiedBy) {
         this(id, section, title, templateId, templateVersion, values, eventDate, position, version,
                 modified, modifiedBy, null, null, false);
+    }
+
+    /** Compatibility constructor for call sites that predate {@link #sourceId}: an unlinked row. */
+    public ContentInstance(final String id, final String section, final String title, final String templateId,
+            final int templateVersion, final Map<String, String> values, final LocalDateTime eventDate,
+            final int position, final int version, final LocalDateTime modified, final String modifiedBy,
+            final List<String> editorPrivileges, final List<String> allowedChildTemplateIds,
+            final boolean stayOnLatest, final Boolean inLinks) {
+        this(id, section, title, templateId, templateVersion, values, eventDate, position, version,
+                modified, modifiedBy, editorPrivileges, allowedChildTemplateIds, stayOnLatest, inLinks,
+                null, null, null);
     }
 
     /** Compatibility constructor for call sites that predate {@link #inLinks}: the template's default applies. */
@@ -283,6 +313,6 @@ public final class ContentInstance implements Serializable {
                 new HashMap<>(getValues()), eventDate, position, version, modified, modifiedBy,
                 editorPrivileges == null ? null : new ArrayList<>(editorPrivileges),
                 allowedChildTemplateIds == null ? null : new ArrayList<>(allowedChildTemplateIds), stayOnLatest,
-                inLinks);
+                inLinks, sourceId, sourceHash, machineHash);
     }
 }

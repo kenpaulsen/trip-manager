@@ -54,6 +54,8 @@ import org.paulsens.trip.model.TemplateKind;
 import org.paulsens.trip.model.TemplateRecord;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.site.SiteContext;
+import org.paulsens.trip.translate.PageTranslation;
+import org.paulsens.trip.translate.TranslatableFields;
 import org.paulsens.trip.util.ScopeUtil;
 
 /**
@@ -480,7 +482,7 @@ public class ContentCommands {
     }
 
     /** Every write of a content row: what {@link #wouldRemove} answered was compared with the row as it was. */
-    private boolean storeContent(final ContentInstance instance, final int retain) {
+    boolean storeContent(final ContentInstance instance, final int retain) {
         RequestMemo.forget(requestMemo(), WOULD_REMOVE_MEMO);
         return DAO.getInstance().saveContent(instance, retain);
     }
@@ -1465,7 +1467,7 @@ public class ContentCommands {
      * The template an instance renders with: a Stay on Latest instance's CURRENT version, when it may follow it
      * ({@link #mayFollow}); otherwise, and whenever that finds nothing, {@link #resolvePinned}.
      */
-    private ContentTemplate resolveTemplate(final ContentInstance instance) {
+    ContentTemplate resolveTemplate(final ContentInstance instance) {
         if (instance.getTemplateId() == null) {
             return null;
         }
@@ -1691,7 +1693,8 @@ public class ContentCommands {
      * ({@code content/PageVersions}): every top-level row and every container's children, each a new row with
      * a new id and its own history from version 1. Refused unless the caller may edit the target, the two keys
      * are versions of one page, and the target is still empty: copying over written content would silently
-     * double it. Rows keep their template and pinned version; nothing links the copy back to its source.
+     * double it. Rows keep their template and pinned version, and each records the row it was copied from
+     * ({@code sourceId}, {@code sourceHash}), which is how the version later offers updates when the page changes.
      *
      * @return whether every row was copied
      */
@@ -1724,6 +1727,11 @@ public class ContentCommands {
             final String copiedFrom, final boolean keepGrants) {
         final ContentInstance copy = copyOf(caller, row, UUID.randomUUID().toString(), section, row.getPosition(),
                 new HashMap<>(row.getValues()), keepGrants);
+        if (keepGrants) {
+            // Only a language version of the same page keeps grants, and only it is linked to its source: a Clone
+            // inside a version starts unlinked, so two rows never claim one source (PageTranslation).
+            PageTranslation.link(copy, row, TranslatableFields.of(resolveTemplate(row)));
+        }
         if (!storeContent(copy, retainCount())) {
             return false;
         }
@@ -2235,7 +2243,7 @@ public class ContentCommands {
      * -- {@link #orgOf} answers null for the shared and marketing pages, so an org grant can never reach
      * them, or another org's page; a container's editor-privilege holders edit that container's children.
      */
-    private boolean mayEdit(final Caller caller, final String section) {
+    boolean mayEdit(final Caller caller, final String section) {
         if (caller.has(PrivilegeCommands.CONTENT_ADMIN)) {
             return true;
         }
@@ -2907,7 +2915,7 @@ public class ContentCommands {
         }
     }
 
-    private int retainCount() {
+    int retainCount() {
         return retainCount(config);
     }
 
@@ -2916,7 +2924,7 @@ public class ContentCommands {
         return config.getInt(KnownSettings.CONTENT_VERSIONS_RETAINED, 0, MAX_RETAINED_VERSIONS);
     }
 
-    private static void audit(final Caller caller, final String id, final String message) {
+    static void audit(final Caller caller, final String id, final String message) {
         Audit.builder(AuditAction.CONTENT, AuditOutcome.SUCCESS)
                 .actor(caller.auditActor())
                 .target(AuditEventBuilder.TARGET_CONTENT, id)

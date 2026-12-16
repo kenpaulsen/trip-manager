@@ -85,6 +85,23 @@
                 </exclusion>
             </exclusions>
         </dependency>
+        <!-- STS: the task's own short-lived identity token (GetWebIdentityToken), which page translation exchanges
+             with Anthropic through Workload Identity Federation instead of a stored API key (owner, 2026-12-15). -->
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>sts</artifactId>
+            <exclusions>
+                <!-- See the dynamodb entry: one sync http client, no SDK Netty. -->
+                <exclusion>
+                    <groupId>software.amazon.awssdk</groupId>
+                    <artifactId>netty-nio-client</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>software.amazon.awssdk</groupId>
+                    <artifactId>apache5-client</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
         <!-- CloudWatch Logs: the audit trail ships to its own log group. A container-local file is not durable
              (the task's disk dies with it), and the app log group's short retention is wrong for an audit
              trail. Async (Netty) client, same http stack as the above. -->
@@ -205,6 +222,17 @@
             <groupId>com.stripe</groupId>
             <artifactId>stripe-java</artifactId>
             <version>34.1.0</version>
+        </dependency>
+        <dependency>
+            <!--
+                Anthropic's Java SDK (MIT), for a page's automatic translation (org.paulsens.trip.translate,
+                docs/i18n.md). Its OkHttp client blocks the calling virtual thread like every other client here.
+                It brings Kotlin's standard library, OkHttp, the OpenTelemetry API and the victools JSON schema
+                generator, all Apache-2.0 or MIT; its Jackson is managed to ours by the BOM.
+            -->
+            <groupId>com.anthropic</groupId>
+            <artifactId>anthropic-java</artifactId>
+            <version>3.22.0</version>
         </dependency>
         <dependency>
             <!--

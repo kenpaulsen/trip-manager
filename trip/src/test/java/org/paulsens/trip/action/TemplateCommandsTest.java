@@ -144,6 +144,36 @@ public class TemplateCommandsTest {
     }
 
     @Test
+    public void aSettingItsTypeCannotUseIsNotStored() {
+        final TemplateCommands admin = as(true);
+        final Placeholder link = new Placeholder("link", Placeholder.Type.URL, "Link", null, false, null,
+                List.of("a", "b"), Placeholder.FORMAT_CSS_LENGTH);
+        link.setTranslate(Boolean.TRUE);
+        final Placeholder words = new Placeholder("words", Placeholder.Type.TEXT, "Words", null, false, null,
+                List.of("left", "over"), null);
+        words.setTranslate(Boolean.TRUE);
+        final Placeholder menu = new Placeholder("tone", Placeholder.Type.CHOICE, "Tone", null, false, "dark",
+                List.of("light", "dark"), Placeholder.FORMAT_CSS_LENGTH);
+        final Placeholder height = new Placeholder("height", Placeholder.Type.TEXT, "Height", null, false, null,
+                null, Placeholder.FORMAT_CSS_LENGTH);
+        height.setTranslate(Boolean.FALSE);
+        Assert.assertTrue(admin.saveTemplate(new ContentTemplate("tc-type-settings", 0, "T", null,
+                "<a href=\"{{link}}\">{{words}}</a> {{tone}} {{height}}",
+                new ArrayList<>(List.of(link, words, menu, height)), null, null)));
+
+        final List<Placeholder> stored = admin.getTemplate("tc-type-settings").getPlaceholders();
+        Assert.assertNull(stored.get(0).getFormat(), "a link never carries the length check it had as text");
+        Assert.assertEquals(stored.get(0).getOptions(), List.of(), "nor a menu's choices");
+        Assert.assertNull(stored.get(0).getTranslate(), "nor a Translate choice: a link is never words");
+        Assert.assertEquals(stored.get(1).getOptions(), List.of(), "plain text keeps no choices");
+        Assert.assertNull(stored.get(1).getTranslate(), "a box left at its default stores nothing");
+        Assert.assertEquals(stored.get(2).getOptions(), List.of("light", "dark"), "a menu keeps its choices");
+        Assert.assertNull(stored.get(2).getFormat(), "and drops a length check");
+        Assert.assertEquals(stored.get(3).getFormat(), Placeholder.FORMAT_CSS_LENGTH, "plain text keeps its length");
+        Assert.assertNull(stored.get(3).getTranslate(), "and a length is not translated by default");
+    }
+
+    @Test
     public void historyAndRestore() {
         final TemplateCommands admin = as(true);
         final ContentTemplate tpl = new ContentTemplate("tc-history", 0, "H", null, "one {{a}}",

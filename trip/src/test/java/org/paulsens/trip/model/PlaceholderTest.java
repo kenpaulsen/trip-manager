@@ -57,4 +57,24 @@ public class PlaceholderTest {
         copy.setOptions(new ArrayList<>(List.of(" ")));
         Assert.assertEquals(copy.getOptions(), List.of(), "nothing left is none");
     }
+
+    @Test
+    public void theTranslateBoxStoresOnlyARealChoice() {
+        final Placeholder words = new Placeholder("caption", Placeholder.Type.TEXT, "Caption", null, false);
+        Assert.assertTrue(words.isTranslateChecked());
+        words.setTranslateChecked(true);
+        Assert.assertNull(words.getTranslate(), "left at its default: nothing stored");
+        words.setTranslateChecked(false);
+        Assert.assertEquals(words.getTranslate(), Boolean.FALSE);
+        Assert.assertFalse(words.isTranslateChecked());
+
+        final Placeholder length = new Placeholder("height", Placeholder.Type.TEXT, "Height", null, false, null,
+                null, Placeholder.FORMAT_CSS_LENGTH);
+        Assert.assertFalse(length.isTranslateChecked());
+        length.setTranslateChecked(false);
+        Assert.assertNull(length.getTranslate());
+        length.setTranslateChecked(true);
+        Assert.assertEquals(length.getTranslate(), Boolean.TRUE);
+        Assert.assertTrue(length.isTranslateChecked());
+    }
 }
