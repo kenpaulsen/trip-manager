@@ -62,12 +62,12 @@ Three shapes, told apart by `TripReminder.Anchor`:
   it was (`TripReminderTest` pins two). The zone arrives from a browser, so it is input: one that is not a zone
   is replaced by the site's.
 - **Flight times.** An event's start is a clock time with no zone. A flight's is read at its departure airport,
-  in the zone a person CHOSE for that flight in the trip editor (`TripEvent.Detail.FROM_ZONE`; the menu offers
-  the zone another flight of the trip already has for the same airport). There is no airport table and no
-  guessing: a flight with no zone has no moment, and its travelers are listed under the message as "No flight
-  time" instead of being written to hours early or late. `FlightTimes` is the one reading of this, asked by the
-  sweep and by the page. A traveler's first flight is their earliest by its own clock; a first flight with no
-  zone is never replaced by a later one that has one.
+  in that airport's zone from the airport list (`docs/airports.md`, since 2026-12-16: a person chose it once,
+  when the airport was added), else in a zone stored on the flight (`TripEvent.Detail.FROM_ZONE`, which the
+  editor asked for directly before the list). There is no guessing: a flight with neither has no moment, and its
+  travelers are listed under the message as "No flight time" instead of being written to hours early or late.
+  `FlightTimes` is the one reading of this, asked by the sweep and by the page. A traveler's first flight is
+  their earliest by its own clock; a first flight with no zone is never replaced by a later one that has one.
 - **A flight message's window** opens at the flight plus the offset and stays open 24 hours
   (`FlightTimes.LATE_WINDOW`), never past the flight itself. A sweep inside the window sends; after it the
   traveler is "Missed" and only a facilitator sends. A flight that moves moves the send; one that moves after

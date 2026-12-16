@@ -86,6 +86,11 @@ public final class CacheKeys {
     public static final String ORG_PARTITION = "__all__";
     public static final String ORG_LOADED = FORMAT_VERSION + "org_loaded";
     public static final String ORG_MEMBER_PREFIX = FORMAT_VERSION + "org_member:";
+    // Airports: the whole (small, global) list in ONE hash, like organizations: every flight editor's picker and
+    // the message sweep read it.
+    public static final String AIRPORT_PREFIX = FORMAT_VERSION + "airport:";
+    public static final String AIRPORT_PARTITION = "__all__";
+    public static final String AIRPORT_LOADED = FORMAT_VERSION + "airport_loaded";
     // Payment-processor configs: per-org partition hash (append the orgId) -- the org IS the tenancy boundary.
     public static final String PROCESSOR_PREFIX = FORMAT_VERSION + "processor:";
     /**

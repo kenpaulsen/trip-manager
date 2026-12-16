@@ -38,6 +38,9 @@ public class TripEventForm extends DateSpanForm implements Serializable {
 
     public static final String ADD = "ADD";
     public static final String EDIT = "EDIT";
+    /** {@link #airportFor} values: the field a new airport goes into. */
+    public static final String FROM = "from";
+    public static final String TO = "to";
 
     /** {@link #ADD} or {@link #EDIT}. */
     private String mode;
@@ -55,13 +58,15 @@ public class TripEventForm extends DateSpanForm implements Serializable {
     private String from;
     private String to;
     private String flightNumber;
-    /** A flight's departure time zone (an IANA id); blank is "not given". */
-    private String fromZone;
     /**
-     * The zone the page last OFFERED for the typed airport (never stored on the event): while {@link #fromZone}
-     * still equals it, nobody chose it, so a corrected airport replaces it rather than keeping a wrong clock.
+     * The flight editor's "add an airport" panel (docs/airports.md): which of From and To it fills ({@link #FROM}
+     * or {@link #TO}; null while it is closed), the new airport's three parts, and what is wrong with them.
      */
-    private String suggestedZone;
+    private String airportFor;
+    private String newAirportCode;
+    private String newAirportName;
+    private String newAirportZone;
+    private String airportProblem;
     private String carrier;
     private String duration;
     private List<Person.Id> participants;

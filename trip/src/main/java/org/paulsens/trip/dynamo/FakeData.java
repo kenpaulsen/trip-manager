@@ -31,6 +31,7 @@ import org.paulsens.trip.content.SiteMenu;
 import org.paulsens.trip.content.StarterTemplates;
 import org.paulsens.trip.metrics.DemoMetrics;
 import org.paulsens.trip.model.Address;
+import org.paulsens.trip.model.Airport;
 import org.paulsens.trip.model.ContentInstance;
 import org.paulsens.trip.model.ContentTemplate;
 import org.paulsens.trip.model.Family;
@@ -120,6 +121,7 @@ public final class FakeData {
         if (isLocal()) {
             // Setup some sample data
             FakeData.getFakePeople().forEach(FakeData::seedPerson);
+            addFakeAirports();
             addFakeMedia();
             addFakePrivileges();
             addFakeContent();
@@ -138,6 +140,37 @@ public final class FakeData {
             addEndedAlbumChatGuest();
             // The metrics dashboard's demo week (two servers, a deploy two days ago); once per JVM, outside t1:.
             DemoMetrics.seedOnce(DAO.getInstance().getCacheClient(), Instant.now());
+        }
+    }
+
+    /**
+     * The airports the seeded flights and the browser tests fly between, each with its real zone, so the flight
+     * editor's picker has something to offer locally. Rows a re-seed finds are kept.
+     */
+    private static void addFakeAirports() {
+        final List<Airport> airports = List.of(
+                new Airport("SEA", "Seattle-Tacoma International", "America/Los_Angeles", null, null),
+                new Airport("PDX", "Portland International", "America/Los_Angeles", null, null),
+                new Airport("SFO", "San Francisco International", "America/Los_Angeles", null, null),
+                new Airport("PHX", "Phoenix Sky Harbor International", "America/Phoenix", null, null),
+                new Airport("EWR", "Newark Liberty International", "America/New_York", null, null),
+                new Airport("JFK", "John F. Kennedy International", "America/New_York", null, null),
+                new Airport("LHR", "London Heathrow", "Europe/London", null, null),
+                new Airport("LGW", "London Gatwick", "Europe/London", null, null),
+                new Airport("KEF", "Keflavik International", "Atlantic/Reykjavik", null, null),
+                new Airport("FRA", "Frankfurt am Main", "Europe/Berlin", null, null),
+                new Airport("FCO", "Rome Fiumicino", "Europe/Rome", null, null),
+                new Airport("IST", "Istanbul", "Europe/Istanbul", null, null),
+                new Airport("ZAG", "Zagreb Franjo Tudman", "Europe/Zagreb", null, null),
+                new Airport("SPU", "Split", "Europe/Zagreb", null, null),
+                new Airport("DBV", "Dubrovnik", "Europe/Zagreb", null, null),
+                new Airport("SJJ", "Sarajevo International", "Europe/Sarajevo", null, null));
+        for (final Airport airport : airports) {
+            try {
+                DAO.getInstance().addAirport(airport);
+            } catch (final IOException ex) {
+                throw new IllegalStateException("Fake airport seed: could not save " + airport.code(), ex);
+            }
         }
     }
 

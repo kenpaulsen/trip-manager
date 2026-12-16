@@ -57,7 +57,9 @@ paths:
   versioned conditional put, which IS the ticker's claim, answering empty rather than throwing on a lost check;
   a sparse `due` index (PK `due`, SK `dueAt`, the attribute present only on a PENDING or RUNNING job) and a
   `by-owner` index (PK `owner`, SK `runAt`); index sort keys are fixed-width UTC strings, never
-  `Instant.toString`) -- `docs/scheduler.md`.
+  `Instant.toString`) -- `docs/scheduler.md`. Airports add `AirportDAO` (`airports`, PK `code`; the whole small,
+  GLOBAL table in one `PartitionScanCache` hash like organizations; rows are only ever created, a put conditional
+  on a new code) -- `docs/airports.md`.
 - Row plumbing is shared, never re-spelled in a DAO: `JsonRows` is the one JSON row codec (`parse`, `parseAll`,
   `scanAll` for a consistent table scan, `get`/`tryGet` point reads).
 - `Persistence.queryPartition(table, pkName, pk)` is the one whole-partition query; it follows pagination.

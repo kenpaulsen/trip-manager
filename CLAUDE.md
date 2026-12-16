@@ -151,6 +151,7 @@ caveat, is `.claude/rules/dependencies.md` (it loads with any `pom.xml`).
 | `migrations/` | one-time data migrations (`conference-import.md` holds the owner's rules) |
 | `code-map.md` | finding a bean by EL name; the conference / trip page / checkout / check-in overview |
 | `moderation.md`, `shared-itineraries.md`, `trip-delete.md` | those features |
+| `airports.md` | the airport list behind a flight's From and To: `AirportDAO`, `AirportCommands`, `FlightTimes` |
 | `trip-pictures.md` | a trip's pictures, destination, country and tags; `TripPictureCommands` |
 | `i18n.md` (required) | any user-visible text; `model/Language`, `i18n/`, the `site.languages` setting; a new language |
 | `metrics.md` | the app's own 7-day metrics: `metrics/`, `MetricsCommands`, `MetricGraphType`, the `metrics:v1:` keys, the dashboard page |

@@ -33,6 +33,7 @@ import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.TripWindow;
 import org.paulsens.trip.i18n.Formats;
 import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.model.Airport;
 import org.paulsens.trip.model.BindingType;
 import org.paulsens.trip.model.CompositeKey;
 import org.paulsens.trip.model.ContentInstance;
@@ -883,10 +884,14 @@ public class TripCommands {
         form.setNotes(RichTextHtml.cleanEventNote(event.getNotes()));
         form.setStart(event.getStart());
         form.setEnd(event.getEnd());
-        form.setFrom(event.detail(TripEvent.Detail.FROM));
-        form.setTo(event.detail(TripEvent.Detail.TO));
+        // A flight's airports open as the picker reads them ("SJJ, Sarajevo International"); a ground leg's places
+        // and an airport the list does not have open as stored.
+        final boolean flight = event.getType() == TripEvent.Type.FLIGHT;
+        form.setFrom(flight ? AirportCommands.labelOf(event.detail(TripEvent.Detail.FROM))
+                : event.detail(TripEvent.Detail.FROM));
+        form.setTo(flight ? AirportCommands.labelOf(event.detail(TripEvent.Detail.TO))
+                : event.detail(TripEvent.Detail.TO));
         form.setFlightNumber(event.detail(TripEvent.Detail.FLIGHT_NUMBER));
-        form.setFromZone(event.detail(TripEvent.Detail.FROM_ZONE));
         form.setDuration(event.detail(TripEvent.Detail.DURATION));
         form.setCarrier(event.detail(TripEvent.Detail.CARRIER));
         form.setPresenter(event.detail(TripEvent.Detail.PRESENTER));
@@ -895,24 +900,6 @@ public class TripCommands {
         form.setAgendaHidden(event.isAgendaHidden());
         form.setParticipants(new ArrayList<>(event.getParticipants()));
         return form;
-    }
-
-    /** The flight editor's time zone menu, in the reader's language ({@link FlightTimes#zoneChoices}). */
-    public List<FlightTimes.ZoneChoice> flightZoneChoices() {
-        return FlightTimes.zoneChoices(RequestContext.currentLocale());
-    }
-
-    /**
-     * The departure airport was typed: when another flight of this trip leaves the same airport, its zone is
-     * offered. Only over a blank zone or one the page offered itself (a corrected airport must not keep the first
-     * airport's clock); a zone a person picked is never overwritten, and none is ever guessed.
-     */
-    public void suggestFlightZone(final Trip trip, final TripEventForm form) {
-        if (form != null && (blank(form.getFromZone()) || form.getFromZone().equals(form.getSuggestedZone()))) {
-            final String offered = FlightTimes.zoneUsedFor(trip, form.getFrom());
-            form.setFromZone(offered);
-            form.setSuggestedZone(offered);
-        }
     }
 
     /**
@@ -967,10 +954,18 @@ public class TripCommands {
             if (blank(form.getFrom()) || blank(form.getTo()) || blank(form.getFlightNumber())) {
                 return refuseEvent(Text.get("feedback.tripCommands.flightIncomplete"));
             }
-            title = TripEventComposer.composeRouteTitle(form.getFrom(), form.getTo(), true);
+            // From the airport list only (owner, 2026-12-16): the airport is what gives the flight its time zone.
+            // A flight entered before the list keeps its typed text until someone picks the airport. The form is
+            // left as typed, so a refusal further on shows the person what they entered.
+            final Airport from = airportOf(form.getFrom());
+            final Airport to = airportOf(form.getTo());
+            if (from == null || to == null) {
+                return refuseEvent(Text.get("feedback.tripCommands.flightAirportsUnlisted"));
+            }
+            title = TripEventComposer.composeRouteTitle(from.code(), to.code(), true);
             notes = TripEventComposer.composeFlightNotes(form.getFlightNumber(), form.getStart(), form.getEnd(),
                     form.getDuration());
-            details = flightDetails(form);
+            details = flightDetails(form, from, to);
         } else if (form.isGround()) {
             if (blank(form.getFrom()) || blank(form.getTo())) {
                 return refuseEvent(Text.get("feedback.tripCommands.groundIncomplete"));
@@ -998,19 +993,26 @@ public class TripCommands {
         return true;
     }
 
-    private static Map<String, String> flightDetails(final TripEventForm form) {
+    private static Map<String, String> flightDetails(final TripEventForm form, final Airport from,
+            final Airport to) {
         final Map<String, String> details = new LinkedHashMap<>();
-        details.put(TripEvent.Detail.FROM.key(), form.getFrom().trim());
-        details.put(TripEvent.Detail.TO.key(), form.getTo().trim());
+        details.put(TripEvent.Detail.FROM.key(), from.code());
+        details.put(TripEvent.Detail.TO.key(), to.code());
         details.put(TripEvent.Detail.FLIGHT_NUMBER.key(), form.getFlightNumber().trim());
         if (!blank(form.getDuration())) {
             details.put(TripEvent.Detail.DURATION.key(), form.getDuration().trim());
         }
-        // Stored only when it names a real zone: the menu offers nothing else, and a posted value is input.
-        if (FlightTimes.isZone(form.getFromZone())) {
-            details.put(TripEvent.Detail.FROM_ZONE.key(), form.getFromZone().trim());
+        // A copy of the departure airport's zone, for readers of the event's details (the native apps); the
+        // sweep reads the airport list itself (FlightTimes.leavesAt), so a corrected airport counts at once.
+        if (FlightTimes.isZone(from.zone())) {
+            details.put(TripEvent.Detail.FROM_ZONE.key(), from.zone());
         }
         return details;
+    }
+
+    /** The listed airport a flight's From or To names (a code, or the picker's "SJJ, Sarajevo ..."), or null. */
+    private static Airport airportOf(final String text) {
+        return AirportCommands.find(text).orElse(null);
     }
 
     private static Map<String, String> groundDetails(final TripEventForm form) {

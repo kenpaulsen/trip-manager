@@ -32,6 +32,7 @@ import org.paulsens.trip.cache.ValkeyCacheClient;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.mail.MailRoutes;
 import org.paulsens.trip.model.Accommodation;
+import org.paulsens.trip.model.Airport;
 import org.paulsens.trip.model.AuditEvent;
 import org.paulsens.trip.model.AuditPage;
 import org.paulsens.trip.model.AuditQuery;
@@ -99,6 +100,7 @@ public final class DAO {
     private final PersonDAO personDao;
     private final FamilyDAO familyDao;
     private final OrganizationDAO orgDao;
+    private final AirportDAO airportDao;
     private final OrgMemberDAO orgMemberDao;
     private final PaymentProcessorDAO paymentProcessorDao;
     private final LodgingDAO lodgingDao;
@@ -144,6 +146,7 @@ public final class DAO {
         this.personDao = new PersonDAO(mapper, persistence, cacheClient);
         this.familyDao = new FamilyDAO(mapper, persistence, cacheClient);
         this.orgDao = new OrganizationDAO(mapper, persistence, cacheClient);
+        this.airportDao = new AirportDAO(mapper, persistence, cacheClient);
         this.orgMemberDao = new OrgMemberDAO(mapper, persistence, cacheClient);
         this.paymentProcessorDao = new PaymentProcessorDAO(mapper, persistence, cacheClient);
         this.lodgingDao = new LodgingDAO(mapper, persistence, cacheClient);
@@ -355,6 +358,18 @@ public final class DAO {
     /** Same escape hatch as {@link #clearMediaCache()}, for rows written behind the DAO's back (migration). */
     public void clearOrganizationCache() {
         orgDao.clearCache();
+    }
+
+    // Airports: one list for every organization (docs/airports.md); a row is only ever created.
+    /** Adds an airport; false when its code is already in the list (the stored one is kept). */
+    public boolean addAirport(final Airport airport) throws IOException {
+        return airportDao.addAirport(airport);
+    }
+    public Optional<Airport> getAirport(final String code, final Cached cached) {
+        return NearCacheContext.call(cached, () -> airportDao.getAirport(code));
+    }
+    public List<Airport> getAirports(final Cached cached) {
+        return NearCacheContext.call(cached, () -> airportDao.getAirports());
     }
 
     // Org membership rows (source of truth; Person.orgIds is the derived reverse edge).
@@ -1217,7 +1232,7 @@ public final class DAO {
      */
     public enum CacheScope {
         PERSON, FAMILY, TRIP, TRIP_EVENT, REG, TX, TODO, PDV, PRIV, CONFIG, MEDIA, TEMPLATE, CONTENT,
-        ORG, BINDING, LODGING, BUDGET, EXPENSE, WAIVER, STORE, CHAT_MEMBERS, ALL
+        ORG, BINDING, LODGING, BUDGET, EXPENSE, WAIVER, STORE, CHAT_MEMBERS, AIRPORT, ALL
     }
 
     /**
@@ -1273,6 +1288,7 @@ public final class DAO {
             case WAIVER -> clearWaiverScope();
             case STORE -> clearStoreScope();
             case CHAT_MEMBERS -> clearChatMembersScope();
+            case AIRPORT -> clearAirportScope();
             case ALL -> clearAllScope();
         };
     }
@@ -1359,6 +1375,12 @@ public final class DAO {
     private List<String> clearContentScope() {
         contentDao.clearCache();
         return List.of(CacheKeys.CONTENT_PREFIX, CacheKeys.CONTENT_LOADED);
+    }
+
+    /** The airport list: after a script loads or corrects rows ({@code docs/airports.md}). */
+    private List<String> clearAirportScope() {
+        airportDao.clearCache();
+        return List.of(CacheKeys.AIRPORT_PREFIX, CacheKeys.AIRPORT_LOADED);
     }
 
     /** Organizations, their memberships, and processor configs move together (one tenancy boundary). */

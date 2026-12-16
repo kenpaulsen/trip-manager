@@ -9,6 +9,8 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import org.paulsens.trip.cache.Cached;
+import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripEvent;
@@ -16,13 +18,14 @@ import org.paulsens.trip.model.TripReminder;
 
 /**
  * When a traveler's first flight leaves, as a moment. ONE reading of it, asked by the sweep (who is due), by the
- * Communications page (who is still to come, who has no flight time) and by the flight editor (the zone menu), so
+ * Communications page (who is still to come, who has no flight time) and by the airport form (the zone menu), so
  * the page can never promise a send the sweep would not make. See {@code docs/reminders.md}, "Flight times".
  *
  * <p>An event's {@code start} is a local clock time with no zone. A flight's is read as the clock at the
- * departure airport, in the zone someone CHOSE for that flight ({@code TripEvent.Detail.FROM_ZONE}). There is no
- * guessing: a flight with no zone has no moment, and its travelers are listed as having no flight time instead
- * of being sent a message hours early or late.
+ * departure airport, in that airport's zone from the airport list ({@code docs/airports.md}), where a person chose
+ * it once for every flight from there. A flight saved before the list falls back to the zone stored on it
+ * ({@code TripEvent.Detail.FROM_ZONE}). There is no guessing: a flight with neither has no moment, and its
+ * travelers are listed as having no flight time instead of being sent a message hours early or late.
  */
 public final class FlightTimes {
     /** How long after its moment a per-traveler send may still go by itself; never past the flight. */
@@ -71,8 +74,15 @@ public final class FlightTimes {
 
     /** The moment a flight leaves; null when it has no start or no (known) departure zone. */
     public static Instant leavesAt(final TripEvent flight) {
-        final ZoneId zone = (flight == null) ? null : zoneOf(flight.detail(TripEvent.Detail.FROM_ZONE));
+        final ZoneId zone = (flight == null) ? null : departureZone(flight);
         return (zone == null || flight.getStart() == null) ? null : flight.getStart().atZone(zone).toInstant();
+    }
+
+    /** The listed departure airport's zone, else the zone stored on the flight, else null. */
+    private static ZoneId departureZone(final TripEvent flight) {
+        final ZoneId listed = DAO.getInstance().getAirport(flight.detail(TripEvent.Detail.FROM), Cached.YES)
+                .map(airport -> zoneOf(airport.zone())).orElse(null);
+        return (listed != null) ? listed : zoneOf(flight.detail(TripEvent.Detail.FROM_ZONE));
     }
 
     /**
@@ -139,23 +149,5 @@ public final class FlightTimes {
         }
         final String city = id.substring(id.lastIndexOf('/') + 1).replace('_', ' ');
         return city + ", " + zone.getDisplayName(TextStyle.FULL, (locale == null) ? Locale.ENGLISH : locale);
-    }
-
-    /**
-     * The zone another flight of this trip already has for the same departure airport, or null: what the editor
-     * offers when a known airport is typed again. Only ever a zone a person chose for that airport on this trip.
-     */
-    public static String zoneUsedFor(final Trip trip, final String from) {
-        if (trip == null || from == null || from.isBlank()) {
-            return null;
-        }
-        for (final TripEvent event : trip.getTripEvents()) {
-            final String zone = event.detail(TripEvent.Detail.FROM_ZONE);
-            if (event.getType() == TripEvent.Type.FLIGHT && isZone(zone)
-                    && from.trim().equalsIgnoreCase(event.detail(TripEvent.Detail.FROM))) {
-                return zone;
-            }
-        }
-        return null;
     }
 }

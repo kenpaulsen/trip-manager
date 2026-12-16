@@ -137,8 +137,10 @@ organization only, so a move joins everyone on the roster who is not yet a membe
 must be a member of the organization the trip ends up in, or is silently dropped.
 `TripEventDto`: id, type (EVENT|FLIGHT|GROUND|LODGING), title, notes, start, end, participants[ids],
 participating, privNote, details{from,to,flightNumber,duration,carrier,fromZone} (backend phase). `fromZone`
-(since 2026-12) is a flight's departure time zone as an IANA id ("America/Phoenix"), present only when someone
-chose one: `start` is a clock time with no zone, and this is what makes it a moment. Absent on most flights.
+(since 2026-12) is a flight's departure time zone as an IANA id ("America/Phoenix"): `start` is a clock time with
+no zone, and this is what makes it a moment. Since 2026-12-16 a flight saved on the site copies it from its
+departure airport in the airport list (`docs/airports.md`), and `from`/`to` are that list's codes; a flight saved
+before then has it only when someone chose one.
 `notes` and `privNote` are HTML from the site's rich editor, and both are CLEANED through an allowlist
 (`RichTextHtml.cleanEventNote` / `cleanNote`) where they are stored and again where they are read, so a client may
 render them as HTML: tags off the list are removed, scripts and event handlers never survive, and text is escaped

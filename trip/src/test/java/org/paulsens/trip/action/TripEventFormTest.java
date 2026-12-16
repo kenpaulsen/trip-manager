@@ -84,8 +84,8 @@ public class TripEventFormTest {
         Assert.assertEquals(edit.getEventId(), flight.getId());
         Assert.assertTrue(edit.isFlight(), "components present: the bespoke editor");
         Assert.assertFalse(edit.isGeneric());
-        Assert.assertEquals(edit.getFrom(), "pdx");
-        Assert.assertEquals(edit.getTo(), "fco");
+        Assert.assertEquals(edit.getFrom(), "PDX, Portland International", "as the airport picker reads");
+        Assert.assertEquals(edit.getTo(), "FCO, Rome Fiumicino");
         Assert.assertEquals(edit.getFlightNumber(), "Alaska Airlines AS 123");
         Assert.assertEquals(edit.getDuration(), "9h 10m");
         Assert.assertEquals(edit.getStart(), DEPART);
@@ -197,7 +197,7 @@ public class TripEventFormTest {
         Assert.assertEquals(added.getTitle(), "PDX -> FCO");
         // Stored cleaned (medjugorje#156): the arrow is escaped, and a page writes it out as the same "->".
         Assert.assertEquals(added.getNotes(), "Alaska Airlines AS 123: 8:15am -&gt; 5:25pm (9h 10m)");
-        Assert.assertEquals(added.detail(TripEvent.Detail.FROM), "pdx");
+        Assert.assertEquals(added.detail(TripEvent.Detail.FROM), "PDX", "the airport list's code");
         Assert.assertEquals(added.detail(TripEvent.Detail.DURATION), "9h 10m");
         Assert.assertNull(added.detail(TripEvent.Detail.CARRIER));
     }
@@ -257,6 +257,7 @@ public class TripEventFormTest {
         Assert.assertFalse(trip.saveEventForm(theTrip, noStart));
 
         Assert.assertFalse(trip.saveEventForm(theTrip, flightForm("", "fco")), "a flight needs both airports");
+        Assert.assertFalse(trip.saveEventForm(theTrip, flightForm("Lisbon", "fco")), "from the airport list");
         final TripEventForm noNumber = flightForm("pdx", "fco");
         noNumber.setFlightNumber(" ");
         Assert.assertFalse(trip.saveEventForm(theTrip, noNumber), "and its flight number");
@@ -298,7 +299,7 @@ public class TripEventFormTest {
         Assert.assertSame(theTrip.getTripEvent(flight.getId()), flight, "edited in place");
         Assert.assertEquals(flight.getTitle(), "PDX -> LHR");
         Assert.assertEquals(flight.getNotes(), "Alaska Airlines AS 123: 8:15am -&gt; 5:25pm", "no duration now");
-        Assert.assertEquals(flight.detail(TripEvent.Detail.TO), "lhr");
+        Assert.assertEquals(flight.detail(TripEvent.Detail.TO), "LHR");
         Assert.assertNull(flight.detail(TripEvent.Detail.DURATION));
         Assert.assertEquals(flight.getParticipants(), List.of(Person.Id.from("ada"), Person.Id.from("bob")));
     }

@@ -24,8 +24,9 @@ import static org.testng.Assert.assertTrue;
 
 /**
  * When a flight leaves, as a moment ({@code docs/reminders.md}, "Flight times"): only ever from a time zone a
- * person chose for that flight, in the flight editor's menu. The sweep's own use of these is in
- * {@code ReminderSweepTest}.
+ * person chose, for the departure airport in the airport list ({@code docs/airports.md}) or, before the list,
+ * for the flight itself. The sweep's own use of these is in {@code ReminderSweepTest}. "QPH" is a code the local
+ * airport list does not hold; PHX, SPU and ZAG are seeded.
  */
 public class FlightTimesTest {
     private static final LocalDateTime LEAVES = LocalDateTime.of(2027, 5, 31, 6, 15);
@@ -59,11 +60,11 @@ public class FlightTimesTest {
 
     @Test
     public void aFlightLeavesAtItsClockTimeInTheZoneSomeoneChose() {
-        assertEquals(FlightTimes.leavesAt(flight(LEAVES, "PHX", "America/Phoenix")),
+        assertEquals(FlightTimes.leavesAt(flight(LEAVES, "QPH", "America/Phoenix")),
                 Instant.parse("2027-05-31T13:15:00Z"));
-        assertNull(FlightTimes.leavesAt(flight(LEAVES, "PHX", null)), "No zone, no moment: never a guess");
-        assertNull(FlightTimes.leavesAt(flight(LEAVES, "PHX", "Mars/Olympus")));
-        assertNull(FlightTimes.leavesAt(flight(LEAVES, "PHX", " ")));
+        assertNull(FlightTimes.leavesAt(flight(LEAVES, "QPH", null)), "No zone, no moment: never a guess");
+        assertNull(FlightTimes.leavesAt(flight(LEAVES, "QPH", "Mars/Olympus")));
+        assertNull(FlightTimes.leavesAt(flight(LEAVES, "QPH", " ")));
         assertNull(FlightTimes.leavesAt(null));
         assertTrue(FlightTimes.isZone(" Europe/Zagreb "));
         assertFalse(FlightTimes.isZone(null));
@@ -72,7 +73,7 @@ public class FlightTimesTest {
 
     @Test
     public void theFirstFlightIsTheEarliestByItsClockWhateverItsZone() {
-        final TripEvent unzoned = flight(LEAVES, "PHX", null);
+        final TripEvent unzoned = flight(LEAVES, "QPH", null);
         final TripEvent later = flight(LEAVES.plusHours(5), "DFW", "America/Chicago");
         final Trip trip = tripWith(later, unzoned);
         final FlightTimes.First first = FlightTimes.firstFlight(trip, ANN);
@@ -95,7 +96,7 @@ public class FlightTimesTest {
         assertTrue(window.isPastAt(leaves));
         assertFalse(window.isPastAt(leaves.minusSeconds(1)));
 
-        final Trip trip = tripWith(flight(LEAVES, "PHX", "America/Phoenix"), flight(LEAVES, "PHX", null),
+        final Trip trip = tripWith(flight(LEAVES, "QPH", "America/Phoenix"), flight(LEAVES, "QPH", null),
                 new TripEvent(UUID.randomUUID().toString(), TripEvent.Type.EVENT, "Mass", null, LEAVES,
                         LEAVES.plusHours(1), List.of(ANN), null));
         assertTrue(FlightTimes.anyWindowOpen(trip, before, leaves.minus(Duration.ofHours(2))));
@@ -115,59 +116,49 @@ public class FlightTimesTest {
         assertTrue(FlightTimes.labelOf("Europe/Zagreb", Locale.forLanguageTag("es")).startsWith("Zagreb, "));
         assertEquals(FlightTimes.labelOf("Nowhere", Locale.ENGLISH), "Nowhere");
         assertEquals(FlightTimes.labelOf(null, Locale.ENGLISH), "");
-        assertEquals(trips.flightZoneChoices().size(), choices.size());
+        assertEquals(new AirportCommands().zoneChoices().size(), choices.size());
     }
 
     @Test
-    public void aKnownAirportOffersTheZoneAlreadyChosenForItOnThisTrip() {
-        final Trip trip = tripWith(flight(LEAVES, "PHX", "America/Phoenix"), flight(LEAVES, "DFW", "Nonsense"),
-                new TripEvent(UUID.randomUUID().toString(), TripEvent.Type.GROUND, "Bus", null, LEAVES,
-                        LEAVES.plusHours(1), List.of(ANN), null));
-        assertEquals(FlightTimes.zoneUsedFor(trip, " phx "), "America/Phoenix");
-        assertNull(FlightTimes.zoneUsedFor(trip, "DFW"), "Only a real zone is ever offered");
-        assertNull(FlightTimes.zoneUsedFor(trip, "ZAG"));
-        assertNull(FlightTimes.zoneUsedFor(trip, " "));
-        assertNull(FlightTimes.zoneUsedFor(trip, null));
-        assertNull(FlightTimes.zoneUsedFor(null, "PHX"));
-
-        final TripEventForm form = trips.eventFormFor(trip, "FLIGHT", null);
-        form.setFrom("PHX");
-        trips.suggestFlightZone(trip, form);
-        assertEquals(form.getFromZone(), "America/Phoenix");
-        // The airport was mistyped: the zone the page offered for it goes with it, as nobody chose it.
-        form.setFrom("ZAG");
-        trips.suggestFlightZone(trip, form);
-        assertNull(form.getFromZone(), "a corrected airport does not keep the first airport's clock");
-        form.setFrom("PHX");
-        trips.suggestFlightZone(trip, form);
-        assertEquals(form.getFromZone(), "America/Phoenix");
-        form.setFromZone("Europe/Zagreb");
-        trips.suggestFlightZone(trip, form);
-        assertEquals(form.getFromZone(), "Europe/Zagreb", "A zone someone chose is never overwritten");
-        trips.suggestFlightZone(trip, null);
+    public void aListedAirportsZoneIsTheFlightsAndWinsOverAStoredOne() {
+        assertEquals(FlightTimes.leavesAt(flight(LEAVES, "PHX", null)), Instant.parse("2027-05-31T13:15:00Z"),
+                "the list's America/Phoenix");
+        assertEquals(FlightTimes.leavesAt(flight(LEAVES, " phx ", "Europe/Zagreb")),
+                Instant.parse("2027-05-31T13:15:00Z"), "the airport's zone, so a corrected one counts at once");
+        assertEquals(FlightTimes.leavesAt(flight(LEAVES, "ZAG", null)), Instant.parse("2027-05-31T04:15:00Z"));
     }
 
     @Test
-    public void theEditorStoresTheZoneOnlyWhenItIsOne() {
+    public void theEditorStoresListedCodesAndTheAirportsZone() {
         final Trip trip = tripWith();
         final TripEventForm form = trips.eventFormFor(trip, "FLIGHT", null);
-        form.setTitle("PHX to SPU");
         form.setStart(LEAVES);
         form.setEnd(LEAVES.plusHours(11));
-        form.setFrom("PHX");
-        form.setTo("SPU");
+        form.setFrom(" phx ");
+        form.setTo("SPU, Split");
         form.setFlightNumber("AA 100");
-        form.setFromZone("America/Phoenix");
         TestFaces.growlsOf(new HashMap<>(), () -> assertTrue(trips.saveEventForm(trip, form)));
         final TripEvent stored = trip.getTripEvents().get(0);
-        assertEquals(stored.detail(TripEvent.Detail.FROM_ZONE), "America/Phoenix");
+        assertEquals(stored.detail(TripEvent.Detail.FROM), "PHX", "a typed code counts without picking");
+        assertEquals(stored.detail(TripEvent.Detail.TO), "SPU", "the picker's text gives its code");
+        assertEquals(stored.getTitle(), "PHX -> SPU");
+        assertEquals(stored.detail(TripEvent.Detail.FROM_ZONE), "America/Phoenix", "copied for the apps");
         assertEquals(FlightTimes.leavesAt(stored), Instant.parse("2027-05-31T13:15:00Z"));
 
         final TripEventForm edit = trips.eventFormFor(trip, null, stored.getId());
-        assertEquals(edit.getFromZone(), "America/Phoenix", "The editor reopens on the stored zone");
-        edit.setFromZone("<script>");
-        TestFaces.growlsOf(new HashMap<>(), () -> assertTrue(trips.saveEventForm(trip, edit)));
-        assertNull(trip.getTripEvents().get(0).detail(TripEvent.Detail.FROM_ZONE), "A posted value is input");
+        assertEquals(edit.getFrom(), "PHX, Phoenix Sky Harbor International", "it reopens as the picker reads");
+        assertEquals(edit.getTo(), "SPU, Split");
+        edit.setTo("Lisbon");
+        assertFalse(trips.saveEventForm(trip, edit), "an airport the list does not have is refused");
+        assertEquals(trip.getTripEvents().get(0).detail(TripEvent.Detail.TO), "SPU",
+                "a refused edit changes nothing");
+    }
+
+    @Test
+    public void aFlightFromBeforeTheListOpensShowingWhatItSaid() {
+        final TripEvent old = flight(LEAVES, "Lisbon", null);
+        final Trip trip = tripWith(old);
+        assertEquals(trips.eventFormFor(trip, null, old.getId()).getFrom(), "Lisbon");
     }
 
     /** Every ledger outcome has a place on the page; one that is new to an old page reads as "Sending". */

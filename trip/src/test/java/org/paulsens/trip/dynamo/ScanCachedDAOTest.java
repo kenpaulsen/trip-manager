@@ -52,7 +52,7 @@ public class ScanCachedDAOTest {
 
     /**
      * A rebuild removes a cached row its scan does not return, so the scan has to see a row written a moment
-     * ago: all eight loaders behind a scan cache ask for a strongly consistent scan. The engines the tests
+     * ago: all nine loaders behind a scan cache ask for a strongly consistent scan. The engines the tests
      * run on are always consistent, so only the requests can show it.
      */
     @Test
@@ -61,8 +61,8 @@ public class ScanCachedDAOTest {
 
         Assert.assertEquals(scans.stream().map(ScanRequest::tableName).toList(),
                 List.of("privs", "config", MediaDAO.MEDIA_TABLE, TemplateDAO.TEMPLATES_TABLE,
-                        ContentDAO.CONTENT_TABLE, OrganizationDAO.ORG_TABLE, LodgingDAO.ACCOMMODATIONS_TABLE,
-                        TripDAO.TRIP_TABLE));
+                        ContentDAO.CONTENT_TABLE, OrganizationDAO.ORG_TABLE, AirportDAO.AIRPORTS_TABLE,
+                        LodgingDAO.ACCOMMODATIONS_TABLE, TripDAO.TRIP_TABLE));
         Assert.assertTrue(scans.stream().allMatch(scan -> Boolean.TRUE.equals(scan.consistentRead())),
                 "every one of them is consistent: " + scans);
     }
@@ -101,6 +101,7 @@ public class ScanCachedDAOTest {
         new TemplateDAO(mapper, store, valkeyLike()).getAllTemplates();
         new ContentDAO(mapper, store, valkeyLike()).getContentForSection("home");
         new OrganizationDAO(mapper, store, valkeyLike()).getOrganizations();
+        new AirportDAO(mapper, store, valkeyLike()).getAirports();
         new LodgingDAO(mapper, store, valkeyLike()).getAccommodations();
         new TripDAO(mapper, store, new TripEventDAO(mapper, store), valkeyLike(), (org, person) -> true)
                 .tripListsReady();

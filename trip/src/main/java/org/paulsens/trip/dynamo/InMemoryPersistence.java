@@ -105,6 +105,8 @@ public class InMemoryPersistence implements Persistence {
             // Organizations follow the family rules (seeded + edited locally, version races must be real);
             // membership rows must round-trip so the org pages and the migration tooling are testable.
             Map.entry(OrganizationDAO.ORG_TABLE, new TableKeys("id", null)),
+            // Airports: scan-cached like organizations, and written in local mode by the flight editor.
+            Map.entry(AirportDAO.AIRPORTS_TABLE, new TableKeys(AirportDAO.CODE, null)),
             Map.entry(OrgMemberDAO.ORG_MEMBERS_TABLE,
                     new TableKeys(OrgMemberDAO.ORG_ID, OrgMemberDAO.PERSON_ID)),
             // Processor configs round-trip locally (FakeData seeds FAKE configs; orgSettings edits them),
