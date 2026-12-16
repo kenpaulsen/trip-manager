@@ -2,6 +2,7 @@ package org.paulsens.trip.action;
 
 import java.util.List;
 import org.paulsens.trip.content.StarterTemplates;
+import org.paulsens.trip.dynamo.FakeData;
 import org.paulsens.trip.model.ContentTemplate;
 import org.paulsens.trip.model.TemplateKind;
 import org.testng.Assert;
@@ -9,6 +10,7 @@ import org.testng.annotations.Test;
 
 /** The side-by-side email editor's server side: the field menu, the preview and the required-field save check. */
 public class TemplateMailEditorTest {
+    private static final String ACME = FakeData.ACME_ORG_ID;
 
     private static TemplateCommands admin() {
         final TemplateCommands commands = new TemplateCommands();
@@ -70,10 +72,13 @@ public class TemplateMailEditorTest {
         // A language version needs its email stored; this test removes the email only if it added it.
         final boolean added = commands.editableTemplate(bank) == null;
         if (added) {
-            Assert.assertFalse(commands.saveTemplate(mail(bank, "Confirm", "<p>Please confirm.</p>")),
-                    "the confirm link is required");
             Assert.assertTrue(commands.saveTemplate(mail(bank, "Confirm", link)));
         }
+        // A refused save writes nothing, so the stored email (a starter, or the one just added) needs no restore.
+        final ContentTemplate base = commands.editableTemplate(bank);
+        base.setSubject("Confirm");
+        base.setBody("<p>Please confirm.</p>");
+        Assert.assertFalse(commands.saveTemplate(base), "the confirm link is required");
         // The Croatian version is a starter since 2026-12-16 (StarterTranslations), so it is edited in place, and
         // its own words are put back afterwards; one this test had to add is removed instead.
         final String version = bank + "@hr";
@@ -99,5 +104,47 @@ public class TemplateMailEditorTest {
                 commands.deleteTemplate(bank);
             }
         }
+    }
+
+    /** An organization's copy of the bank email, and a language version of that copy, keep its required link. */
+    @Test
+    public void anOrganizationsCopyKeepsTheRequiredLink() {
+        final TemplateCommands commands = admin();
+        final String bank = StarterTemplates.BANK_VERIFY_ID;
+        final String link = "<p><a href=\"{{verifyUrl}}\">Confirm my bank account</a></p>";
+        final boolean added = commands.editableTemplate(bank) == null;
+        if (added) {
+            Assert.assertTrue(commands.saveTemplate(mail(bank, "Confirm", link)));
+        }
+        final String copyId = commands.customize(bank, ACME);
+        try {
+            Assert.assertFalse(copyId.isEmpty(), "the copy was made");
+            final ContentTemplate copy = commands.editableTemplate(copyId);
+            Assert.assertEquals(commands.mailFieldsId(copy), bank, "the copy holds the bank email's fields");
+            final ContentTemplate version = mail(copyId + "@es", null, "");
+            version.setOrgId(ACME);
+            Assert.assertEquals(commands.mailFieldsId(version), bank, "and so does a language version of it");
+
+            copy.setBody("<p>Please confirm.</p>");
+            Assert.assertFalse(commands.saveTemplate(copy), "the copy cannot drop the link");
+            copy.setBody(link);
+            Assert.assertTrue(commands.saveTemplate(copy), "with the link it saves");
+        } finally {
+            commands.revertToSiteDefault(copyId, ACME);
+            if (added) {
+                commands.deleteTemplate(bank);
+            }
+        }
+    }
+
+    /** A language version's preview is filled the way its readers get it: Spanish samples for the Spanish one. */
+    @Test
+    public void aVersionPreviewsInItsOwnLanguage() {
+        final TemplateCommands commands = admin();
+        final String bank = StarterTemplates.BANK_VERIFY_ID;
+        Assert.assertEquals(commands.previewSubject(mail(bank + "@es", "Confirma {{tripTitle}}", ""), null),
+                "Confirma Roma y Asís 2027");
+        Assert.assertEquals(commands.previewSubject(mail(bank, "Confirm {{tripTitle}}", ""), null),
+                "Confirm Rome and Assisi 2027");
     }
 }

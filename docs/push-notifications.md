@@ -293,7 +293,8 @@ problems first, one open at a time. It stores nothing of its own (`action/MyEmai
   person's open browser must not be able to take the account over with one edit.
 - **What language is my email in?** Read from `Person.language`; it links to the profile, its one editor.
 - **When does the trip chat email me?** Each trip chat's mention email and daily summary only, flipped through
-  `ChatCommands.setEmailPrefs` (the current value is read server-side, so a stale page still means "the other way").
+  `ChatCommands.setEmailPrefs`. Each button posts the value it shows ("Turn off" posts off), so a page drawn
+  before a change in the chat dialog, or a second press, never flips the choice back.
 - **When do my phone and browser alert me?** The ONE place on the page for each chat's `pushMode` (the owner: the email
   question must not repeat it), through `ChatCommands.setPushMode`. The master switch, quiet hours and devices stay on
   the profile and are linked from here.

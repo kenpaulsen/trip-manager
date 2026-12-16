@@ -175,14 +175,14 @@ public final class MailFields {
     private static final Field PAYER = text("payerName", Group.PERSON, "Ann Lee");
     private static final Field FIRST_NAME = text(FIRST, Group.PERSON, "Ann");
     private static final Field BUYER = text("buyerName", Group.PERSON, "Ann Lee");
-    private static final Field TRIP_TITLE = text("tripTitle", Group.TRIP, "Rome and Assisi 2027");
-    private static final Field TRIP_DATES = text("tripDates", Group.TRIP, "May 3 - May 12, 2027");
-    private static final Field ORG_NAME = text("orgName", Group.TRIP, "Saint Anne Parish");
+    private static final Field TRIP_TITLE = text("tripTitle", Group.TRIP, SAMPLE_KEY + "tripTitle");
+    private static final Field TRIP_DATES = text("tripDates", Group.TRIP, SAMPLE_KEY + "tripDates");
+    private static final Field ORG_NAME = text("orgName", Group.TRIP, SAMPLE_KEY + "orgName");
     private static final Field TOTAL = text("totalPaid", Group.MONEY, "$1,250.00");
     private static final Field PROCESSOR = text("processorName", Group.MONEY, "Stripe");
     private static final Field CAPTURE = text("captureId", Group.MONEY, "ch_3PQ7x2");
-    private static final Field PAID_ON = text("paymentDate", Group.MONEY, "April 2, 2027");
-    private static final Field METHOD = text("paymentMethod", Group.MONEY, "Visa ending 4242");
+    private static final Field PAID_ON = text("paymentDate", Group.MONEY, SAMPLE_KEY + "paymentDate");
+    private static final Field METHOD = text("paymentMethod", Group.MONEY, SAMPLE_KEY + "paymentMethod");
     private static final Field FEE_NOTE = note("feeNote", Group.MONEY, 0);
 
     private static final Map<String, List<Field>> BY_EMAIL = byEmail();
@@ -200,7 +200,7 @@ public final class MailFields {
                 link("itineraryUrl", "/trip/itinerary.jsf", false),
                 link("profileUrl", "/account/person.jsf", false)));
         all.put(StarterTemplates.PAYMENT_CONFIRMATION_ID, List.of(PAYER, TOTAL, TRIP_TITLE, ORG_NAME,
-                html("amountsBlock", Group.MONEY, "<p>Trip deposit: $1,250.00</p>"), FEE_NOTE,
+                html("amountsBlock", Group.MONEY, SAMPLE_KEY + "amountsBlock"), FEE_NOTE,
                 note("donationNote", Group.MONEY, 0), PROCESSOR, CAPTURE, PAID_ON));
         all.put(StarterTemplates.CHECKOUT_CONFIRMATION_ID, List.of(PAYER, TRIP_TITLE, TRIP_DATES,
                 html("registrantsBlock", Group.PERSON, "<ul><li>Ann Lee</li><li>Ben Lee</li></ul>"),
@@ -213,7 +213,7 @@ public final class MailFields {
                 note("verifyByNote", Group.MONEY, 0)));
         all.put(StarterTemplates.STORE_ORDER_CONFIRMATION_ID, List.of(BUYER, ORG_NAME,
                 text("orderNumber", Group.MONEY, "1042"),
-                html("itemsBlock", Group.MONEY, "<ul><li>Rosary, 2 x $15.00</li></ul>"),
+                html("itemsBlock", Group.MONEY, SAMPLE_KEY + "itemsBlock"),
                 text("subtotal", Group.MONEY, "$30.00"), note("taxLine", Group.MONEY, 0),
                 TOTAL, METHOD, note("pickupBlock", Group.TRIP, HTML),
                 link("orderUrl", "/store/order.jsf", false), link("policyUrl", "/p/store-policy", false),

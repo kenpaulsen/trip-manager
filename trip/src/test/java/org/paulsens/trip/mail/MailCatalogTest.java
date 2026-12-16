@@ -3,8 +3,11 @@ package org.paulsens.trip.mail;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import org.paulsens.trip.content.PageVersions;
 import org.paulsens.trip.content.StarterTemplates;
 import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.model.ContentTemplate;
+import org.paulsens.trip.model.TemplateKind;
 import org.testng.annotations.Test;
 
 import static org.testng.Assert.assertEquals;
@@ -63,9 +66,12 @@ public class MailCatalogTest {
         final List<String> ids = Arrays.stream(MailCatalog.values()).map(MailCatalog::templateId)
                 .filter(id -> id != null).toList();
         assertEquals(ids.stream().distinct().count(), ids.size(), ids.toString());
-        for (final String id : List.of(StarterTemplates.ORG_INVITE_ID, StarterTemplates.SUPPORT_REQUEST_ID,
-                StarterTemplates.STORE_ORDER_CONFIRMATION_ID)) {
-            assertEquals(MailCatalog.forTemplate(id).templateId(), id);
+        final List<String> shipped = StarterTemplates.all().stream()
+                .filter(template -> template.getKind() == TemplateKind.MAIL).map(ContentTemplate::getId)
+                .filter(id -> PageVersions.languageOf(id).isEmpty()).toList();
+        assertFalse(shipped.isEmpty());
+        for (final String id : shipped) {
+            assertTrue(MailCatalog.forTemplate(id) != null, id + " is a shipped email with no stop on the journey");
         }
         assertNull(MailCatalog.forTemplate(null));
         assertNull(MailCatalog.forTemplate("no-such-email"));

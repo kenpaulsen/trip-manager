@@ -65,25 +65,16 @@ public class MyEmailCommands {
         return new ChatRow(tripId, title, pref.isMentionEmail(), pref.isDailyDigest(), pref.getPushMode().name());
     }
 
-    /**
-     * Flips "email me when I am named" for one trip chat. The current value is read here, not taken from the
-     * page, so a second press from a page rendered before the first one landed still means "the other way".
-     */
-    public boolean toggleMention(final String tripId, final Person.Id me) {
-        return setMention(tripId, me, !chat().mentionEmailForTrip(tripId, me));
-    }
-
-    /** Flips the daily summary for one trip chat, reading the current value the same way. */
-    public boolean toggleDigest(final String tripId, final Person.Id me) {
-        return setDigest(tripId, me, !chat().dailyDigestForTrip(tripId, me));
-    }
-
     /** The saved language's own name ("Español"), or null when none is saved and the browser's language is used. */
     public String languageName(final String tag) {
         return Language.forTag(tag).map(Language::getDisplayName).orElse(null);
     }
 
-    /** Turns "email me when I am named" on or off for one trip chat, keeping the daily summary as it is. */
+    /**
+     * Turns "email me when I am named" on or off for one trip chat, keeping the daily summary as it is. The page
+     * posts the value its button shows ("Turn off" posts false), never "the other way": a flip would undo a change
+     * made in the chat's own dialog since this page was drawn, or a second press of the same button.
+     */
     public boolean setMention(final String tripId, final Person.Id me, final boolean on) {
         return chat().setEmailPrefs(tripId, me, on, chat().dailyDigestForTrip(tripId, me));
     }
@@ -95,16 +86,7 @@ public class MyEmailCommands {
 
     /** Stores one trip chat's phone and browser choice; an unknown value is refused, never guessed. */
     public boolean setPush(final String tripId, final Person.Id me, final String mode) {
-        return chat().setPushMode(tripId, me, pushModeOf(mode));
-    }
-
-    private static ChatNotifyPref.PushMode pushModeOf(final String mode) {
-        for (final ChatNotifyPref.PushMode candidate : ChatNotifyPref.PushMode.values()) {
-            if (candidate.name().equals(mode)) {
-                return candidate;
-            }
-        }
-        return null;
+        return chat().setPushMode(tripId, me, ChatCommands.pushModeOf(mode));
     }
 
     /** Whether every chat shares one email answer, so the page can say it once instead of chat by chat. */

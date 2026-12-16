@@ -6,15 +6,13 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
-import java.util.stream.Collectors;
 import org.paulsens.trip.action.TemplateCommands;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.ContentTemplate;
 import org.paulsens.trip.model.Organization;
+import org.paulsens.trip.model.TemplateKind;
 import org.paulsens.trip.util.Util;
 
 /**
@@ -30,8 +28,6 @@ import org.paulsens.trip.util.Util;
 @Named("mailJourney")
 @ApplicationScoped
 public class MailJourney {
-    private static final String MAIL = "MAIL";
-
     private final TemplateCommands templates;
 
     public MailJourney() {
@@ -92,10 +88,8 @@ public class MailJourney {
 
     /** The scope's emails the catalog does not name (an organization's own), by name: never left unreachable. */
     public List<Card> others(final String orgScope) {
-        final Set<String> named = Arrays.stream(MailCatalog.values()).map(MailCatalog::templateId)
-                .filter(Objects::nonNull).collect(Collectors.toSet());
         return rowsByUseCase(orgScope).entrySet().stream()
-                .filter(row -> !named.contains(row.getKey()))
+                .filter(row -> MailCatalog.forTemplate(row.getKey()) == null)
                 .map(row -> new Card(row.getValue().getId(), row.getValue().getName(),
                         row.getValue().getDescription(), null, row.getValue()))
                 .toList();
@@ -128,7 +122,7 @@ public class MailJourney {
      */
     private Map<String, ContentTemplate> rowsByUseCase(final String orgScope) {
         final Map<String, ContentTemplate> rows = new LinkedHashMap<>();
-        templates.getTemplatesFor(MAIL, orgScope).forEach(row -> rows.put(useCaseOf(row), row));
+        templates.getTemplatesFor(TemplateKind.MAIL.name(), orgScope).forEach(row -> rows.put(useCaseOf(row), row));
         return rows;
     }
 

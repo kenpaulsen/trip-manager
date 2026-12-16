@@ -52,20 +52,23 @@ public class MyEmailCommandsTest {
 
     @Test(dependsOnMethods = "aTravelerWithNoChatSettingsSeesTheDefaults")
     public void eachSwitchFlipsOnlyItselfAndIsWhatTheChatReads() {
-        assertTrue(myEmail.toggleDigest(tripId, me));
+        assertTrue(myEmail.setDigest(tripId, me, false));
         assertFalse(row().digest());
         assertTrue(row().mention(), "the other email switch is kept");
         assertFalse(ChatCommands.getChatCommands().dailyDigestForTrip(tripId, me), "the chat page reads the same");
+        assertTrue(myEmail.setDigest(tripId, me, false));
+        assertFalse(row().digest(), "a second press of Turn off stays off, never flips back");
 
-        assertTrue(myEmail.toggleMention(tripId, me));
+        assertTrue(myEmail.setMention(tripId, me, false));
         assertFalse(row().mention());
         assertFalse(row().digest(), "still off");
-        assertTrue(myEmail.toggleMention(tripId, me));
+        assertTrue(myEmail.setMention(tripId, me, true));
         assertTrue(row().mention());
 
         assertTrue(myEmail.setPush(tripId, me, "MENTIONS"));
         assertEquals(row().pushMode(), "MENTIONS");
         assertFalse(myEmail.setPush(tripId, me, "sometimes"), "an unknown choice is refused, never guessed");
+        assertFalse(myEmail.setPush(tripId, me, null));
         assertEquals(row().pushMode(), "MENTIONS");
     }
 

@@ -19,6 +19,7 @@ import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.audit.Audit;
 import org.paulsens.trip.audit.AuditEventBuilder;
+import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.content.ContentRenderer;
 import org.paulsens.trip.content.HtmlCheck;
@@ -1447,14 +1448,27 @@ public class TemplateCommands {
      * full sample.
      */
     public String previewSubject(final ContentTemplate template, final String sample) {
-        return template == null ? "" : MailPreview.subject(mailFieldsId(template), MailFields.Sample.of(sample),
-                template.getSubject(), template.getName());
+        return template == null ? "" : inVersionLanguage(template, () -> MailPreview.subject(mailFieldsId(template),
+                MailFields.Sample.of(sample), template.getSubject(), template.getName()));
     }
 
     /** The preview's body of the UNSAVED text, cleaned: the one value the page writes unescaped. */
     public String previewBody(final ContentTemplate template, final String sample) {
-        return template == null ? ""
-                : MailPreview.body(mailFieldsId(template), MailFields.Sample.of(sample), template.getBody());
+        return template == null ? "" : inVersionLanguage(template,
+                () -> MailPreview.body(mailFieldsId(template), MailFields.Sample.of(sample), template.getBody()));
+    }
+
+    /**
+     * Runs {@code preview} as a reader of the version being edited: a send fills the fields in the recipient's
+     * language, so the Spanish version's sample notes and dates read in Spanish whatever the editor's own language.
+     */
+    private static String inVersionLanguage(final ContentTemplate template,
+            final ScopedValue.CallableOp<String, RuntimeException> preview) {
+        final Language language = PageVersions.languageOf(template.getId()).orElse(Language.English);
+        final RequestContext reader = RequestContext.SCOPE.isBound()
+                ? RequestContext.SCOPE.get().withLocale(language.getLocale())
+                : RequestContext.system().withLocale(language.getLocale());
+        return ScopedValue.where(RequestContext.SCOPE, reader).call(preview);
     }
 
     /** The preview's note on the fields the chosen reader gets blank; empty when they get every one. */
