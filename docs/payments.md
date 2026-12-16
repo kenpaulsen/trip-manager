@@ -892,7 +892,9 @@ under "Payment processing", with no way off the page. Every outcome now has word
   on the bank, so a payer who confirmed hears nothing more.
   The mail is the `bank-verify` MAIL starter (`PaymentMailer.sendBankVerify`, from the payments' From, no office
   copy): what is coming, a link to the payment's own result page (`resultUrlOf`, on the trip's organization's base
-  URL), which reads Stripe's hosted page fresh, and "by {last day}" (`mail.payment.verifyBy`). Delivery is at least
+  URL), which reads Stripe's hosted page fresh, and "by {last day}" (`mail.payment.verifyBy`), written in the
+  language of the version actually sent (`MailCommands.writtenLocale`: English until a `bank-verify@es`/`@hr` row
+  is installed, so no English email carries one translated sentence). Delivery is at least
   once, so a runner that dies between the send and its "done" can mail a second copy; accepted for a notice. A
   sandbox payment and a store order's payment get neither mail (neither gets a trip confirmation either).
   Stripe's own ACH emails still go out beside it.

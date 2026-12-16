@@ -186,11 +186,11 @@ public class BankVerifyMailTest {
     @Test
     public void noNudgeWhenTheDeadlineIsTooCloseOrUnknownAndNoMailForSandboxOrStore() throws IOException {
         final BankVerifyMail handler = handler();
-        // Arrived Feb 22: the last day is Mar 4, so its nudge time (Mar 2) has passed.
-        final Payment close = waiting(LocalDate.of(2027, 2, 22));
+        // Arrived Feb 23: the last day is Mar 5, so its nudge falls on Mar 3 at 9:00, exactly NOW: not after it.
+        final Payment close = waiting(LocalDate.of(2027, 2, 23));
         handler.scheduleFor(close);
         assertTrue(job(close, BankVerifyMail.FIRST) != null);
-        assertNull(job(close, BankVerifyMail.NUDGE), "its nudge time has passed");
+        assertNull(job(close, BankVerifyMail.NUDGE), "its nudge time (9:00 today) has passed");
         final Payment unknown = waiting(null);
         handler.scheduleFor(unknown);
         assertNull(job(unknown, BankVerifyMail.NUDGE));

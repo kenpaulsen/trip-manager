@@ -176,7 +176,7 @@ public class PaymentMailer {
             log.warn("Payment {}: bank verification mail unconfigured (no From)", payment.getPaymentId());
             return false;
         }
-        final Locale locale = ReaderLanguage.of(payer, trip);
+        final Locale locale = bankMailLocale(ReaderLanguage.of(payer, trip), payment, trip);
         final Map<String, Object> values = values(payment, trip, effective, payer, orgName, processorName);
         values.put("verifyUrl", resultUrl);
         final LocalDate lastDay = verifyLastDay(payment.getDepositsBy());
@@ -184,6 +184,16 @@ public class PaymentMailer {
                 : Text.forLocale(locale, "mail.payment.verifyBy", Formats.longDate(lastDay, locale)));
         return mail.sendManagedTemplateForOrg(StarterTemplates.BANK_VERIFY_ID, orgOf(payment, trip), locale, values,
                 payer.getEmail(), fromFor(trip, effective), effective.getReplyTo(), null, actor);
+    }
+
+    /**
+     * The payer's language when the bank email is written in it, else English ({@link MailCommands#writtenLocale}):
+     * its Spanish and Croatian versions wait for the owner's review, and until they are installed the "by" sentence
+     * must not be the one Spanish line in an English email.
+     */
+    private Locale bankMailLocale(final Locale wanted, final Payment payment, final Trip trip) {
+        final Locale written = mail.writtenLocale(StarterTemplates.BANK_VERIFY_ID, orgOf(payment, trip), wanted);
+        return (written == null) ? Locale.ENGLISH : written;
     }
 
     /**

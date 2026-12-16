@@ -79,6 +79,16 @@ public class PaymentMailerTest {
         assertEquals(values.getValue().get("verifyByNote"), "Please do this by March 15, 2027; after that the "
                 + "payment is canceled and you would need to pay again.", "the deposit arrives Mar 5: ten days on");
 
+        // Written in the payer's language only when that version is: the sentence follows the email it sits in.
+        Mockito.when(mail.writtenLocale(ArgumentMatchers.eq("bank-verify"), ArgumentMatchers.any(),
+                ArgumentMatchers.any())).thenReturn(Locale.forLanguageTag("es"));
+        assertTrue(mailer.sendBankVerify(payment, trip(), effective, "CFPW", "Stripe", "u", AuditActor.system()));
+        Mockito.verify(mail, Mockito.times(2)).sendManagedTemplateForOrg(ArgumentMatchers.eq("bank-verify"),
+                ArgumentMatchers.any(), ArgumentMatchers.any(), values.capture(), ArgumentMatchers.any(),
+                ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any());
+        assertTrue(values.getValue().get("verifyByNote").toString().contains("2027"), "a Spanish date sentence");
+        assertFalse(values.getValue().get("verifyByNote").toString().startsWith("Please"), "not the English one");
+
         payment.setDepositsBy(null);
         assertTrue(mailer.sendBankVerify(payment, trip(), effective, "CFPW", "Stripe", "u", AuditActor.system()));
         assertFalse(mailer.sendBankVerify(payment, trip(), TripPaymentConfig.builder().build(), "CFPW", "Stripe",

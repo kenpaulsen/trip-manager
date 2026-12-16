@@ -706,7 +706,7 @@ public final class StarterTemplates {
                 """;
         return mail(BANK_VERIFY_ID, "Please confirm your bank account - {{tripTitle}}",
                 "Sent when a bank payment waits for the payer to confirm the bank's small deposit, and again two "
-                        + "days before the deposit expires; the name doubles as the subject line.",
+                        + "days before the time to confirm it runs out; the name doubles as the subject line.",
                 body);
     }
 

@@ -18,6 +18,7 @@ import org.paulsens.trip.api.Beans;
 import org.paulsens.trip.audit.Audit;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.Cached;
+import org.paulsens.trip.content.PageVersions;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
 import org.paulsens.trip.model.AuditAction;
@@ -465,12 +466,24 @@ public class MailCommands {
             final Map<String, Object> values) {
         final org.paulsens.trip.model.ContentTemplate template = templates.resolveForOrg(templateId, orgId, locale);
         if (template == null || template.getKind() != org.paulsens.trip.model.TemplateKind.MAIL) {
-            log.error("No MAIL template '{}' (missing, or not MAIL kind); mail skipped. Run "
-                    + "install-starter-templates.sh or create it on the Templates page.", templateId);
+            log.error("No MAIL template '{}' (missing, or not MAIL kind); mail skipped. Install the starter "
+                    + "templates (the ops scripts catalog names how) or create it on the Templates page.", templateId);
             return null;
         }
         return new ManagedMail(substituteTokens(template.getName(), values),
                 substituteTokens(template.getBody(), values));
+    }
+
+    /**
+     * The language a reader of {@code locale} actually gets {@code templateId} in: {@code locale} when that
+     * version is written (for the organization's copy or the shared row), else English. Words the SENDER fills
+     * in (a date, a sentence from the bundles) follow it, so an email whose translation is not installed yet
+     * reads in one language throughout instead of English with one translated sentence.
+     */
+    public Locale writtenLocale(final String templateId, final String orgId, final Locale locale) {
+        final org.paulsens.trip.model.ContentTemplate template =
+                (locale == null) ? null : templates.resolveForOrg(templateId, orgId, locale);
+        return (template != null && PageVersions.languageOf(template.getId()).isPresent()) ? locale : Locale.ENGLISH;
     }
 
     /**

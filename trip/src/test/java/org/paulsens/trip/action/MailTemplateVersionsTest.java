@@ -176,6 +176,24 @@ public class MailTemplateVersionsTest {
                 Map.of("tripTitle", "Roma")).subject(), "Uplata nije izvršena - Roma");
     }
 
+    /** The words a sender fills in follow the version actually sent: the reader's language only when it is written. */
+    @Test
+    public void theWrittenLanguageIsTheReadersOnlyWhenThatVersionExists() {
+        final MailCommands mail = new MailCommands();
+        final String id = uniqueId();
+        try {
+            mail(id, "Shared", null);
+            Assert.assertEquals(mail.writtenLocale(id, BETA, ES), Locale.ENGLISH, "no Spanish version: English");
+            mail(id + "@es", "Compartida", null);
+            Assert.assertEquals(mail.writtenLocale(id, BETA, ES), ES);
+            Assert.assertEquals(mail.writtenLocale(id, BETA, HR), Locale.ENGLISH);
+            Assert.assertEquals(mail.writtenLocale(id, BETA, null), Locale.ENGLISH);
+            Assert.assertEquals(mail.writtenLocale("no-such-" + id, BETA, ES), Locale.ENGLISH);
+        } finally {
+            delete(id + "@es", id);
+        }
+    }
+
     // ================================================================ the manager page
 
     @Test
