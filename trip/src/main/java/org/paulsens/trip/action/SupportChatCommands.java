@@ -66,6 +66,7 @@ public class SupportChatCommands {
     static final String LIMIT_MARKER = "[support:family-limit]";
     static final String EMAIL_CONFLICT_MARKER = "[support:email-conflict]";
     static final String TRIP_ROLES_MARKER = "[support:trip-roles]";
+    static final String EMAIL_CHANGE_MARKER = "[support:email-change]";
 
     private final ChatRateLimiter rateLimiter;
     private final ConfigCommands config;
@@ -383,6 +384,40 @@ public class SupportChatCommands {
                 locale -> "<p>" + html(locale, "mail.support.emailConflict.intro", describe(me), address,
                         describe(subject)) + "</p>" + detailsBlock(details) + "<p>"
                         + html(locale, "mail.support.emailConflict.action", page) + "</p>");
+    }
+
+    /**
+     * Files a "please change my email address" request for the signed-in person (the My email page).
+     *
+     * <p>A person never changes their own address: it is also their sign-in, so someone at another person's
+     * open browser could take the account over with one edit (the owner, 2026-12-16). An admin makes the change
+     * on the person's admin page instead. The new address is optional (they may not know it yet), and checked
+     * only when given; the one-open-request guard keeps repeated presses from stacking requests.
+     */
+    public boolean fileEmailChangeRequest(final String newEmail, final String details) {
+        final Caller caller = callerSource.get();
+        final Person me = personOf(caller);
+        if (me == null) {
+            return fail(Text.get("feedback.shared.notSignedIn"),
+                    Text.get("feedback.supportChatCommands.signInToRequest"));
+        }
+        final String wanted = (newEmail == null) ? "" : newEmail.trim();
+        if (!wanted.isEmpty() && !EmailAddresses.isValid(wanted)) {
+            return fail(Text.get("feedback.supportChatCommands.notAValidEmail"),
+                    Text.get("feedback.supportChatCommands.checkNewEmail"));
+        }
+        final String asked = wanted.isEmpty() ? "a new address (not given yet)" : wanted;
+        final String chatBody = EMAIL_CHANGE_MARKER + "\n@all " + describe(me) + " asks to change their email"
+                + " address to " + asked + ".\n\nDetails: " + clean(details)
+                + "\n\nAdmin: confirm the request with them, then change it on /admin/adminManagePerson.jsf?id="
+                + me.getId().getValue();
+        final String page = baseUrl() + "/admin/adminManagePerson.jsf?id=" + me.getId().getValue();
+        return postRequest(me, caller, EMAIL_CHANGE_MARKER, chatBody,
+                locale -> Text.forLocale(locale, "mail.support.emailChange.subject", describe(me)),
+                locale -> "<p>" + html(locale, "mail.support.emailChange.intro", describe(me),
+                        wanted.isEmpty() ? Text.forLocale(locale, "mail.support.emailChange.notGiven") : wanted)
+                        + "</p>" + detailsBlock(details) + "<p>"
+                        + html(locale, "mail.support.emailChange.action", page) + "</p>");
     }
 
     /**

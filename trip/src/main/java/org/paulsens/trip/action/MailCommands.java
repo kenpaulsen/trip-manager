@@ -570,8 +570,12 @@ public class MailCommands {
         }
     }
 
-    /** {@code {{token}}} substitution with the MailTemplates value semantics (escape unless Raw). */
-    private static String substituteTokens(final String template, final Map<String, Object> values) {
+    /**
+     * {@code {{token}}} substitution with the MailTemplates value semantics (escape unless Raw). Public because the
+     * template editor's preview ({@code mail/MailPreview}) fills unsaved text with exactly this, so the preview and
+     * the send cannot fill a field differently.
+     */
+    public static String substituteTokens(final String template, final Map<String, Object> values) {
         if (template == null) {
             return "";
         }

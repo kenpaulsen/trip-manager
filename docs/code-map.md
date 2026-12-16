@@ -23,9 +23,14 @@ through the chat sees it, the trip photos page's guest door), `content` (Content
 sections), `pageTranslate` (PageTranslateCommands -- a page's automatic translation into a language version and
 its per-section updates; see `docs/i18n.md`, "Automatic translation") and `contentTemplate` (TemplateCommands --
 the template manager; see `docs/content-templates.md` before touching either -- MAIL-kind templates are
-runtime-editable email copy rendered by `MailCommands.sendManagedTemplate`, tokens filled by Java only), `family`
+runtime-editable email copy rendered by `MailCommands.sendManagedTemplate`, tokens filled by Java only),
+`mailJourney` (MailJourney -- the templates page's emails along a trip, read from `mail/MailCatalog`; see
+`docs/content-templates.md`, "The email journey"), `family`
 (FamilyCommands -- family accounts; the create-and-link security boundary, see `docs/family-accounts.md`), `support`
-(SupportChatCommands -- the support:main channel; requests post without membership), `orgPages` (SitePageCommands -- an
+(SupportChatCommands -- the support:main channel; requests post without membership), `myEmail` (MyEmailCommands --
+the My email page, `account/email.xhtml`: gathers each trip chat's email and alert choices and writes them through
+ChatCommands; stores nothing of its own, and never changes the address, see `docs/push-notifications.md` "My
+email"), `orgPages` (SitePageCommands -- an
 org site's menu tree, its pages and links: Menus & Pages (`admin/orgPages.xhtml`), the site menu (`WEB-INF/menu.xhtml`),
 `page.xhtml`; `canView`/`hostFor`, the Editable Pages view gate; `docs/org-admin.md` "The menu tree"), `metrics`
 (MetricsCommands -- the metrics dashboard: who may see it, the hub card's link, each `metric-graph`'s data;

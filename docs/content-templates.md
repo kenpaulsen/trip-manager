@@ -217,11 +217,51 @@ markup only names classes (`.peopleList` / `.peopleRow` / `.personCard` in `reso
 
 ## The mail catalog (2026-12-15)
 
-`mail/MailCatalog` declares each email the system sends on its own about a trip once: its editable email (the
-template id), what a facilitator calls it, when it is sent, and when a trip has it at all (always, with a priced
-checkout, or when payable). The Communications page's "Sent automatically" list reads it, so a new automatic email
-is listed by being declared there. Phase 4 of the email plan grows it to every email the system sends (sign-in
-codes, staff notices, the store's and the chat's mail) for the templates browser.
+`mail/MailCatalog` declares every email the system sends, each once: its editable email (the template id, or null
+for one the code builds), what a facilitator calls it, when it is sent, when a trip has it at all (always, with a
+priced checkout, when payable, or `OTHER` for an email that is not one of a trip's own automatic emails), the stop
+along a trip it belongs to (`Stage`) and who reads it (`Lane`: the traveler, the organization's office, or the site's
+support team for a notice a site setting addresses whatever the organization: the new-account notice and support
+requests). Two pages read it:
+
+- the Communications page's "Sent automatically" list (`forTrip`): a trip's own automatic emails only, in the order
+  declared, so a new automatic email is listed by being declared there with `ALWAYS`, `CHECKOUT` or `PAYABLE`;
+- the templates page's journey (`mail/MailJourney`, next section): every entry.
+
+An entry with no template is BUILT BY THE CODE and listed read only: the sign-in code (never an organization's
+wording: the code carries no organization, and a wrong word there locks people out), the office notices (new
+registration, registration removed, new account, account deleted, content report, new store order, the expense
+report's mail) and the chat's mail (mentions and replies, photo comments, the daily summary; their blocks repeat in
+ways a template cannot loop over). The four suggested trip messages (`ReminderDefaults`) are listed at "gets ready to
+leave": they are MAIL templates an organization rewords, though a trip's staff schedule and approve each send.
+Not listed, because nothing sends them: saved messages, office notes that are not emails, trip-level wording,
+private templates and "Send later" (prototype rows with no backend).
+
+## The email journey (2026-12-16)
+
+The owner's pick of the templates browser prototypes (`prototypes/template-browser/`, "Journey"). On
+`admin/templates.xhtml` with the Email kind, the emails show along a trip instead of as a table: one stop per
+`MailCatalog.Stage` that has an email (invited or signs in, registers, pays, gets ready to leave, talks in the
+chat, buys from the store, asks for help), each with two lanes, "The traveler gets" and the office's (plus "The
+site's support team gets" at a stop that has such a notice). The office
+lane is named by the organization's short name (`Organization.getShortName()`: its abbreviation, else its name);
+the site-wide page, which edits the default every organization sends, says "Each organization's office".
+
+- `mail/MailJourney` (`#{mailJourney}`) builds the stops per request from `TemplateCommands.getTemplatesFor("MAIL",
+  scope)`, the same one-row-per-use-case list the table shows; an organization's copy is matched to the card of the
+  shared email it customizes. It decides nothing about privileges: a card's commands are the table row's own.
+- Each email is a `details` card (`WEB-INF/templateJourneyCard.xhtml`): closed, it says when it is sent, its name,
+  its badges (Site default, Customized, Built in, or Not installed yet when its starter is missing) and the languages
+  it is written in; open, its id, its language versions' commands and its own. The table and the cards share
+  those commands through `WEB-INF/templateVersions.xhtml` (language versions) and `WEB-INF/templateRowActions.xhtml`
+  (Edit, History, Delete, Customize, View site default, Revert), and the list commands (New template, Install
+  starter templates, Show usage) through `WEB-INF/templateListTools.xhtml`. The journey leaves out Show usage: no
+  content item is built on an email, so it never showed a count for one (the list view keeps it).
+- An email the catalog does not name (one an organization wrote itself) is listed under "Other emails", so nothing
+  the table shows is out of reach.
+- Every command refreshes `tplListArea`, the always-rendered wrapper around both views. "Show as a list" keeps the
+  table (`viewScope.mailView`, or `?view=list`, which the page declares as a return parameter); every other kind is
+  the table, unchanged.
 
 ## An email's subject line (2026-12-16)
 
@@ -230,9 +270,43 @@ plan) is the subject in its own right; it is null on every row written before it
 the two, so no row is migrated and a row saved without one keeps its exact JSON (`NON_NULL`; the DAO's mapper
 ignores unknown properties, so an older build still reads a row that has one). Every sender reads
 `getSubjectLine()` (`MailCommands.renderManagedTemplateForOrg`), and so do the reminder starters' text and the
-Communications page's "Sent automatically" preview. The Templates page still shows the name (its "Subject / name"
-field and the site-default dialog): the editor's Subject field comes with the templates prototype the owner picks
-(`prototypes/template-editor/`), and until then nothing sets a subject.
+Communications page's "Sent automatically" preview. The template editor sets it (its Subject field, below); a
+blank Subject is stored as null, so the Name stays the subject line.
+
+## The side-by-side editor (2026-12-16)
+
+The owner's pick of the templates prototype (`prototypes/template-editor/`, "Side by side"). For a MAIL template
+the edit dialog (`WEB-INF/templateDialog.xhtml`) is two columns: on the left the Subject field, an "Insert field"
+menu and the message in the one rich-text editor; on the right a preview of the UNSAVED subject and message.
+Every other kind keeps the one-column dialog.
+
+- **Fields.** `mail/MailFields` declares each email's `{{fields}}` once, keyed by the email's own id: what an
+  author calls it (`mail.fields.name.*`), its menu group (the person, the trip, payment, links), a sample value
+  and whether the email needs it. A language version (`@es`) and an organization's copy (`-acme`) use the fields
+  of the email they copy (`TemplateCommands.mailFieldsId`). An email not declared there gets no menu and no
+  check, as before. `MailFieldsTest` holds every starter email to its declaration both ways.
+- **Required fields.** A field whose absence breaks the email's purpose, not its looks, is required: the bank
+  email's confirm link (`verifyUrl`), the invitation's sign-up link (`createAccountUrl`), the support request's
+  own words (`requestBlock`). A save whose subject and message both lack one is refused with what to put back
+  (`TemplateCommands.mailProblem`, `feedback.templateCommands.mailFieldMissing`). Nothing else about the wording
+  is checked.
+- **The preview equals the send.** `mail/MailPreview` fills the text with the same substitution the send uses
+  (`MailCommands.substituteTokens`: a String escaped, a sender-built block written verbatim) and cleans the
+  body with `RichTextHtml.clean`, the one value the page writes unescaped. No logo or footer is drawn: real mail
+  carries none. The subject is plain text, written escaped. A pause in the typing redraws it
+  (`trip-js/templatePreview.js`, a `p:remoteCommand` posting only the subject and the message); Computer and
+  Phone only change how wide it is drawn. The preview is in the language of the version being edited, with the
+  sample values in the author's language.
+- **Show it as.** Two sample readers (`MailFields.Sample`, chosen by name in a viewScope scalar): one with every
+  field filled, and one for whom each optional field (a fee note, a donation note, pickup details) is blank, as a
+  sender leaves it blank. A blank field is shown as nothing, exactly as the send writes it, and a note under the
+  preview names the fields that reader gets blank.
+- **Left out, on purpose.** "Send a test to me": the only capped test send is a trip reminder's
+  (`ReminderCommands.sendTest`), which needs a trip and a reminder, so the editor has none until a capped path of
+  its own exists. A Language choice in the preview: a version is opened from its own row, so the preview shows
+  the version being edited. A required link is not locked in the editor (the editor has no locked text of an
+  author's own); removing it is refused at save instead. Also not built: saved messages, private templates,
+  trip-level wording, "Send later", a mail wrapper.
 
 ## Per-organization email copy (2026-09-02)
 

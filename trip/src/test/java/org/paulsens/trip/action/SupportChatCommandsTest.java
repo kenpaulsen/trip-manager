@@ -431,6 +431,37 @@ public class SupportChatCommandsTest {
                 "The other account's id must not ride along: " + body);
     }
 
+    // ------------------------------------------------------------------ email change (My email page)
+
+    /**
+     * A person never changes their own address (it is also the sign-in): the My email page files a request, the
+     * person's own record is untouched, and pressing again does not stack a second request.
+     */
+    @Test
+    public void anEmailChangeRequestAsksAnAdminAndChangesNothing() throws IOException {
+        final Person me = savedPerson("mover");
+        final String before = dao.getPerson(me.getId(), Cached.NO).orElseThrow().getEmail();
+        final SupportChatCommands commands = supportFor(me, false);
+        final String wanted = "new." + RandomData.genAlpha(6) + "@example.com";
+
+        assertFalse(commands.fileEmailChangeRequest("not an address", null), "A given address must be real");
+        assertTrue(commands.fileEmailChangeRequest(" " + wanted + " ", "New job"));
+        final String body = asReader().recentMessages(10).get(0).body();
+        assertTrue(body.startsWith(SupportChatCommands.EMAIL_CHANGE_MARKER), body);
+        assertTrue(body.contains(wanted) && body.contains("New job"), body);
+        assertTrue(body.contains(me.getId().getValue()), "The admin link names the person");
+        assertEquals(dao.getPerson(me.getId(), Cached.NO).orElseThrow().getEmail(), before, "Nothing is changed");
+
+        assertFalse(commands.fileEmailChangeRequest(wanted, "again"), "One open request per person");
+    }
+
+    @Test
+    public void anEmailChangeRequestMayLeaveTheNewAddressForLater() throws IOException {
+        final Person me = savedPerson("unsure");
+        assertTrue(supportFor(me, false).fileEmailChangeRequest("  ", "I am getting a new one next week"));
+        assertTrue(asReader().recentMessages(10).get(0).body().contains("not given yet"));
+    }
+
     // ------------------------------------------------------------------ trip-roles notices
 
     @Test

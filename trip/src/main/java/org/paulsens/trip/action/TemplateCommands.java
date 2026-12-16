@@ -33,6 +33,8 @@ import org.paulsens.trip.content.TemplateScript;
 import org.paulsens.trip.content.TripLayout;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.mail.MailFields;
+import org.paulsens.trip.mail.MailPreview;
 import org.paulsens.trip.model.AuditAction;
 import org.paulsens.trip.model.AuditOutcome;
 import org.paulsens.trip.model.ContentInstance;
@@ -985,7 +987,8 @@ public class TemplateCommands {
             return Text.get("feedback.templateCommands.kindFixed");
         }
         return switch (template.getKind()) {
-            case STANDARD, MAIL -> standardProblem(template);
+            case STANDARD -> standardProblem(template);
+            case MAIL -> mailProblem(template);
             case CONTAINER -> normalizeContainer(template);
             case PROGRAMMATIC -> normalizeProgrammatic(template);
         };
@@ -999,6 +1002,21 @@ public class TemplateCommands {
     private static String standardProblem(final ContentTemplate template) {
         final String body = HtmlCheck.templateProblem(template.getBody());
         return body != null ? body : promptsProblem(template);
+    }
+
+    /**
+     * An email's body check, then its required fields ({@link MailFields}): the bank email without its "Confirm my
+     * bank account" link, say, would go out and ask for something nobody could do. Refused with what to put back.
+     */
+    private String mailProblem(final ContentTemplate template) {
+        final String body = standardProblem(template);
+        if (body != null) {
+            return body;
+        }
+        final List<MailFields.Field> missing =
+                MailFields.missingRequired(mailFieldsId(template), template.getSubject(), template.getBody());
+        return missing.isEmpty() ? null : Text.get("feedback.templateCommands.mailFieldMissing",
+                missing.get(0).getLabel(), missing.get(0).getMarkup());
     }
 
     /** What is wrong with a template's own prompts, a hand-written section's and a group's alike; null when fine. */
@@ -1389,6 +1407,68 @@ public class TemplateCommands {
     public List<ContentTemplate> editableHistory(final String id) {
         final String trimmed = Util.trimToNull(id);
         return trimmed != null && mayAuthor(storedTemplate(trimmed)) ? getHistory(trimmed) : List.of();
+    }
+
+    // --- the side-by-side email editor (docs/content-templates.md, "The side-by-side editor") ---
+
+    /**
+     * The id {@link MailFields} declares an email under: a language version and an organization's copy hold the
+     * fields of the email they copy, so the mark ({@code @es}) and the copy's suffix ({@code -acme}) come off.
+     */
+    public String mailFieldsId(final ContentTemplate template) {
+        if (template == null || template.getId() == null) {
+            return null;
+        }
+        final String base = PageVersions.baseOf(template.getId());
+        final Organization org = template.isOrgOwned() ? findOrg(template.getOrgId()) : null;
+        final String suffix = (org == null) ? null : "-" + copySuffix(org);
+        return (suffix != null && base.endsWith(suffix) && base.length() > suffix.length())
+                ? base.substring(0, base.length() - suffix.length()) : base;
+    }
+
+    /** The "Insert field" menu of the email being edited: empty for an email that declares no fields. */
+    public List<MailFields.FieldGroup> mailFieldGroups(final ContentTemplate template) {
+        return MailFields.groupsOf(mailFieldsId(template));
+    }
+
+    /** Whether the email being edited has a field it cannot be saved without: the menu then explains the mark. */
+    public boolean mailFieldsHaveRequired(final ContentTemplate template) {
+        return MailFields.of(mailFieldsId(template)).stream().anyMatch(MailFields.Field::isRequired);
+    }
+
+    /** The preview's "Show it as" choices: a reader with every field filled, and one with the optional ones blank. */
+    public List<MailFields.Sample> getMailSamples() {
+        return List.of(MailFields.Sample.values());
+    }
+
+    /**
+     * The preview's subject line of the UNSAVED text, filled with the chosen sample reader's values
+     * ({@link MailPreview}). {@code sample} is the posted choice's name (a viewScope scalar); anything else is the
+     * full sample.
+     */
+    public String previewSubject(final ContentTemplate template, final String sample) {
+        return template == null ? "" : MailPreview.subject(mailFieldsId(template), MailFields.Sample.of(sample),
+                template.getSubject(), template.getName());
+    }
+
+    /** The preview's body of the UNSAVED text, cleaned: the one value the page writes unescaped. */
+    public String previewBody(final ContentTemplate template, final String sample) {
+        return template == null ? ""
+                : MailPreview.body(mailFieldsId(template), MailFields.Sample.of(sample), template.getBody());
+    }
+
+    /** The preview's note on the fields the chosen reader gets blank; empty when they get every one. */
+    public String previewBlankNote(final ContentTemplate template, final String sample) {
+        final List<MailFields.Field> blank = MailFields.blankFor(mailFieldsId(template), MailFields.Sample.of(sample));
+        return blank.isEmpty() ? "" : Text.get("mail.fields.blankNote",
+                String.join(", ", blank.stream().map(MailFields.Field::getLabel).toList()));
+    }
+
+    /** The language the version being edited is written in: its mark's language, else English. */
+    public String previewLanguageName(final ContentTemplate template) {
+        final Language language = (template == null) ? Language.English
+                : PageVersions.languageOf(template.getId()).orElse(Language.English);
+        return language.getDisplayName();
     }
 
     /**

@@ -1475,7 +1475,7 @@ public class ChatCommands {
      * <p>An implicit member has no row and therefore holds the DEFAULTS -- not "everything off". Reporting off
      * would make the settings screen disagree with the notifier, which reads the same defaults and mails them.
      */
-    private ChatNotifyPref notifyPrefFor(final String tripId, final Person.Id personId) {
+    ChatNotifyPref notifyPrefFor(final String tripId, final Person.Id personId) {
         return membershipRow(ChatChannel.Id.forTrip(tripId), personId)
                 .map(ChatMembership::getNotify)
                 .orElseGet(ChatNotifyPref::defaults);
