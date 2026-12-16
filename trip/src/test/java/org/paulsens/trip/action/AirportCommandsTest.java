@@ -11,6 +11,7 @@ import org.paulsens.trip.dynamo.FakeData;
 import org.paulsens.trip.model.Airport;
 import org.paulsens.trip.model.AuditAction;
 import org.paulsens.trip.model.AuditQuery;
+import org.paulsens.trip.model.TripEvent;
 import org.paulsens.trip.util.TestWaits;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
@@ -106,9 +107,38 @@ public class AirportCommandsTest {
                 .action(AuditAction.AIRPORT).text(code).limit(50).build(), Cached.NO).getEvents().isEmpty(),
                 "adding an airport is audited");
 
-        // Already listed: the stored one is kept and the add is not refused (the field can use it).
-        assertNull(airports.add(code, "Another Name", "Asia/Tokyo"));
+        // Already listed with the same zone: the stored one is used, nothing refused.
+        assertNull(airports.add(code, "Another Name", "Europe/Rome"));
+        // With another zone: the stored zone stays, and the person is told so rather than left believing it changed.
+        final String otherZone = airports.add(code, "Another Name", "Asia/Tokyo");
+        assertTrue(otherZone.contains(code) && otherZone.contains("Rome"), otherZone);
         assertEquals(DAO.getInstance().getAirport(code, Cached.NO).orElseThrow().zone(), "Europe/Rome");
+
+        // The DAO's own refusal of a second create keeps the first row.
+        assertFalse(DAO.getInstance().addAirport(new Airport(code, "Third", "Asia/Tokyo", "p", Instant.now())));
+        assertEquals(DAO.getInstance().getAirport(code, Cached.YES).orElseThrow().name(), "Test Field");
+    }
+
+    @Test
+    public void aNameIsOneShortLine() {
+        assertTrue(airports.add("QQZ", "x".repeat(AirportCommands.MAX_NAME + 1), "Europe/Rome").contains("80"));
+        assertTrue(airports.add("QQZ", "Two\nLines", "Europe/Rome").contains("one line"));
+        assertTrue(AirportCommands.find("QQZ").isEmpty(), "nothing refused is stored");
+    }
+
+    @Test
+    public void aFlightTurnedIntoAGroundLegKeepsItsShortRoute() {
+        final TripEventForm form = new TripEventForm();
+        form.setType(TripEvent.Type.GROUND.name());
+        form.setFrom("SJJ, Sarajevo International");
+        form.setTo("Medjugorje");
+        new TripCommands().retypeEventForm(form);
+        assertEquals(form.getFrom(), "SJJ");
+        assertEquals(form.getTo(), "Medjugorje", "a place that is not a listed airport stays as typed");
+        form.setType(TripEvent.Type.FLIGHT.name());
+        form.setFrom("SJJ, Sarajevo International");
+        new TripCommands().retypeEventForm(form);
+        assertEquals(form.getFrom(), "SJJ, Sarajevo International", "still a flight: the picker's label stays");
     }
 
     @Test

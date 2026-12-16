@@ -10,6 +10,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.action.ChatOnBehalf;
 import org.paulsens.trip.action.ConfigCommands;
@@ -39,8 +41,8 @@ import software.amazon.awssdk.services.ses.model.SendEmailResponse;
 /**
  * Works out who is owed a digest and sends it.
  *
- * <p>Two conditions, both required, both checked per person per run: they <b>opted in</b> ({@code DIGEST_DAILY} —
- * the email default is {@code MENTIONS}, never a digest, so silence is never consent to a daily rollup), and they
+ * <p>Two conditions, both required, both checked per person per run: they <b>want it</b> (the daily summary is on
+ * by default since 2026-12-16, the owner's call, so only someone who turned it off is skipped), and they
  * <b>have something to receive</b>. An empty digest is never sent — "here is your nothing" is the fastest way to
  * make someone turn off a thing they asked for. A third, quieter condition: they must have a usable email address.
  */
@@ -119,9 +121,25 @@ public class ChatDigestSender {
         if (ChatVisibility.isArchived(channel, trip, now)) {
             return;
         }
-        for (final ChatMembership member : dao.listChatMembers(channel.getId(), Cached.NO)) {
+        final List<ChatMembership> rows = dao.listChatMembers(channel.getId(), Cached.NO);
+        for (final ChatMembership member : rows) {
             collectForMember(out, channel, trip, member, now);
         }
+        for (final ChatMembership member : rowless(trip, channel, rows)) {
+            collectForMember(out, channel, trip, member, now);
+        }
+    }
+
+    /**
+     * The trip's travelers with no membership row, each as the row they would have: JOINED with the default
+     * preferences (the digest on since 2026-12-16) and no join date, which reads history as an implicit member
+     * does. Nothing is written: the watermark that keeps a digest from repeating lives in the cache.
+     */
+    private static List<ChatMembership> rowless(final Trip trip, final ChatChannel channel,
+            final List<ChatMembership> rows) {
+        final Set<Person.Id> withRows = rows.stream().map(ChatMembership::getPersonId).collect(Collectors.toSet());
+        return trip.getPeople().stream().filter(id -> id != null && !withRows.contains(id)).distinct()
+                .map(id -> ChatMembership.joining(channel.getId(), id, null)).toList();
     }
 
     private void collectForMember(
@@ -162,8 +180,9 @@ public class ChatDigestSender {
     }
 
     /**
-     * The digest defaults on (2026-12-16; before, it was an opt-in). Only member ROWS are read, so an implicit
-     * member (whole-family access, no row) gets none until a row is written for them.
+     * The digest defaults on (2026-12-16; before, it was an opt-in): a row that stores no choice, and a traveler with
+     * no row at all ({@link #rowless}), get it. A family manager reading through whole-family access, with no row
+     * and not on the roster, is not walked.
      *
      * <p>An unusable address counts as opted out. Without this the run would attempt a send per person per day
      * for someone whose email field holds a bare name, and the retry protocol would keep re-attempting it.

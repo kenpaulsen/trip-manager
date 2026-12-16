@@ -2,8 +2,10 @@ package org.paulsens.trip.chat;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.action.ConfigCommands;
 import org.paulsens.trip.audit.AuditActor;
@@ -102,10 +104,10 @@ public final class ChatNotifications {
     }
 
     /**
-     * The "a message was posted" event, for the routes that want every message: recipients are the member
-     * rows whose push choice is ALL, stored or by default ({@code listChatMembers}: an implicit member, with no
-     * row, is not on it), minus the
-     * author and minus everyone already on this message's mention or reply notification. Dispatched for every
+     * The "a message was posted" event, for the routes that want every message: recipients are the JOINED rows
+     * whose push choice is ALL, plus the trip's travelers who have no row at all and so hold the default
+     * ({@code ChatNotifyPref.DEFAULT_PUSH}, every message since 2026-12-16), minus the author and minus everyone
+     * already on this message's mention or reply notification. Dispatched for every
      * trip-channel message, recipients or not: the push route also runs its silent-refresh walk off it, so
      * a phone nobody named still learns there is something unread. Mail ignores the reason entirely.
      */
@@ -115,12 +117,9 @@ public final class ChatNotifications {
             return;
         }
         final List<Person.Id> everyMessage = new ArrayList<>();
-        for (final ChatMembership row : DAO.getInstance().listChatMembers(channel.getId(), Cached.NO)) {
-            if (row.getState() == ChatMembership.MemberState.JOINED
-                    && row.getNotify().getPushMode() == ChatNotifyPref.PushMode.ALL
-                    && row.getPersonId() != null && !row.getPersonId().equals(message.getAuthorId())
-                    && !alerted.contains(row.getPersonId()) && !everyMessage.contains(row.getPersonId())) {
-                everyMessage.add(row.getPersonId());
+        for (final Person.Id person : wantingEveryMessage(channel, trip)) {
+            if (!person.equals(message.getAuthorId()) && !alerted.contains(person)) {
+                everyMessage.add(person);
             }
         }
         final ChatNotification notification = new ChatNotification(
@@ -215,6 +214,27 @@ public final class ChatNotifications {
                 List.of(photoOwner), includeContent(photoChannel) ? snippet(comment.getBody()) : null,
                 ChatNotification.Reason.PHOTO_COMMENT, null, comment.getSentAt(), image);
         TripThreads.startAs(AuditActor.system(), () -> dispatch(ownerNote));
+    }
+
+    /**
+     * Who wants a push for every message: each JOINED row whose choice is ALL, and each traveler on the trip with no
+     * row (they never chose, so the default decides). A row that left or was removed decides for its person too.
+     */
+    private static List<Person.Id> wantingEveryMessage(final ChatChannel channel, final Trip trip) {
+        final Set<Person.Id> withRows = new HashSet<>();
+        final List<Person.Id> out = new ArrayList<>();
+        for (final ChatMembership row : DAO.getInstance().listChatMembers(channel.getId(), Cached.NO)) {
+            withRows.add(row.getPersonId());
+            if (row.getState() == ChatMembership.MemberState.JOINED && row.getPersonId() != null
+                    && row.getNotify().getPushMode() == ChatNotifyPref.PushMode.ALL) {
+                out.add(row.getPersonId());
+            }
+        }
+        if (trip != null && ChatNotifyPref.DEFAULT_PUSH == ChatNotifyPref.PushMode.ALL) {
+            trip.getPeople().stream().filter(id -> id != null && !withRows.contains(id) && !out.contains(id))
+                    .forEach(out::add);
+        }
+        return out;
     }
 
     /**

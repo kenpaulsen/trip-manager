@@ -64,9 +64,11 @@ person-data row). Content is a `PushPrefs`:
   id or (a phone) the full token. `PushDevice.isPhone()` / `PushPrefs.phones()` name the two app kinds
   together: they get the badge and the silent refresh.
 - **Per-channel choice** lives on the chat membership row: `ChatNotifyPref.pushMode` = `OFF | MENTIONS |
-  ALL`, absent → `MENTIONS` (the getter normalises too, for Java-serialized sessions written before the
-  field). The OLD `push` field (`DeliveryMode`) is read-only-legacy: `defaults()`/`withEmail` wrote
-  `"push":"OFF"` into every row while push was inert, so it is never interpreted.
+  ALL`, absent → `ALL` since 2026-12-16, the owner's default (the getter normalises too, for
+  Java-serialized sessions written before the field). A traveler with no row at all holds the default too:
+  the every-message fan-out walks the trip's people as well as the rows. The OLD `push` field
+  (`DeliveryMode`) is read-only-legacy: `defaults()`/`withEmail` wrote `"push":"OFF"` into every row while
+  push was inert, so it is never interpreted.
 
 ### Pruning -- who removes a device
 
@@ -135,7 +137,7 @@ the reachability test, as for approvals). Digest: no address ⇒ the mailable ma
 manager is gated by their OWN preference, skipped when they were named directly (told once, as
 themselves), and deduped under a key naming the child (`EMAIL:for:{childId}`), so two children in one
 message mean two mails. Copy names the child ("Ada mentioned Lucy", "New messages … for Lucy") and the
-footer says why the manager got it. Not for `ALL_MESSAGES` (a per-person opt-in) and never for `OFF`
+footer says why the manager got it. Not for `ALL_MESSAGES` (a per-person choice) and never for `OFF`
 (the person's own choice). Announcements follow the same fallback.
 
 `ChatNotification.imageUrl` carries the display rendition of a media message's first attachment (or the

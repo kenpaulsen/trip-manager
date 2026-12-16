@@ -1443,7 +1443,7 @@ public class ChatCommands {
     }
 
     /**
-     * Stores this person's push choice for a trip's chat: OFF, MENTIONS (the default) or ALL (every message).
+     * Stores this person's push choice for a trip's chat: OFF, MENTIONS or ALL (every message, the default).
      * Same shape and gates as {@link #setEmailPrefs}: the channel is created if needed, the caller must be
      * able to read it, and an implicit member's row is materialised -- an absent row means the default, so
      * OFF and ALL only exist as a stored row.
@@ -1464,7 +1464,7 @@ public class ChatCommands {
         return notifyPrefFor(tripId, personId).isMentionEmail();
     }
 
-    /** Whether this person gets the daily summary. A positive opt-in, so off unless they asked. */
+    /** Whether this person gets the daily summary. On unless they turned it off (the default since 2026-12-16). */
     public boolean dailyDigestForTrip(final String tripId, final Person.Id personId) {
         return notifyPrefFor(tripId, personId).isDailyDigest();
     }

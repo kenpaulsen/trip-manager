@@ -14,14 +14,14 @@ import lombok.Value;
  *
  * <p><b>Two independent choices, not one ladder.</b> "Tell me when I am named" and "send me a daily summary" are
  * different questions with different answers — plenty of people want both, and plenty want only the first — so a
- * single mode forced a false exclusive choice between them. There is deliberately <b>no "every message" option</b>:
- * for a 200-person trip that is the setting that makes someone abandon email entirely.
+ * single mode forced a false exclusive choice between them. There is deliberately <b>no "every message" EMAIL</b>:
+ * for a 200-person trip that is the setting that makes someone abandon email entirely. Push has one, below.
  *
  * <p>Defaults: mention email <b>on</b>, daily summary <b>on</b>, push for <b>every message</b> (the owner,
  * 2026-12-16, reversing "digest off, push for mentions": a traveler who never opens the chat should still hear what
  * the group is saying). Because a null normalises to the default, this holds for rows written before the fields
- * existed <em>and</em> for implicit members who have no row at all; a value a row stores is kept, since a stored
- * row cannot say whether its person chose it.
+ * existed <em>and</em> for the trip's travelers who have no row at all (the digest and every-message fan-outs walk
+ * them too); a value a row stores is kept, since a stored row cannot say whether its person chose it.
  */
 @Value
 public class ChatNotifyPref implements Serializable {

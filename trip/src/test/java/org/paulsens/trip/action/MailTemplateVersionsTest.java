@@ -363,6 +363,12 @@ public class MailTemplateVersionsTest {
             final ContentTemplate english = starters.get(version.baseId());
             Assert.assertEquals(tokens(version.subject() + version.body()),
                     tokens(english.getName() + english.getBody()), version.id());
+            // The text checks come first: an unreviewed version is still never allowed an em dash or "ti".
+            Assert.assertFalse((version.subject() + version.body()).contains("—"), "no em dash: " + version.id());
+            if (version.language() == Language.Croatian) {
+                Assert.assertFalse(INFORMAL_CROATIAN.matcher(version.subject() + version.body()).find(),
+                        "Croatian mail says \"vi\" (docs/i18n.md): " + version.id());
+            }
             if (StarterTranslations.AWAITING_REVIEW.contains(version.baseId())) {
                 Assert.assertFalse(StarterTemplates.IDS.contains(version.id()), "not installed until reviewed");
                 continue;
@@ -372,11 +378,6 @@ public class MailTemplateVersionsTest {
             Assert.assertTrue(installed.getDescription().startsWith(
                     version.language().getDisplayName() + " version of " + version.baseId()), version.id());
             Assert.assertFalse(installed.getDescription().contains("DRAFT"), version.id());
-            Assert.assertFalse((version.subject() + version.body()).contains("—"), "no em dash: " + version.id());
-            if (version.language() == Language.Croatian) {
-                Assert.assertFalse(INFORMAL_CROATIAN.matcher(version.subject() + version.body()).find(),
-                        "Croatian mail says \"vi\" (docs/i18n.md): " + version.id());
-            }
         }
         // The store's order confirmation is the twelfth: both of its versions ship, so the loop above held them.
         for (final Language language : List.of(Language.Spanish, Language.Croatian)) {

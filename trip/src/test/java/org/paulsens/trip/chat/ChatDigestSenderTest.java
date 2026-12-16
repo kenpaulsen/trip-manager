@@ -360,9 +360,25 @@ public class ChatDigestSenderTest {
         Assert.assertEquals(found.get(0).trip().getId(), "t1");
     }
 
-    /** The digest is a positive opt-in: the default preference must never produce a candidate. */
+    /** On by default since 2026-12-16: a traveler with no row at all is a candidate, as the row-less default. */
     @Test
-    public void aMemberWhoNeverOptedInIsNotACandidate() {
+    public void aTravelerWithNoRowGetsTheDefaultDigest() {
+        personIsReachable();
+        tripPipeline(trip(), channel(null), membership(ChatMembership.MemberState.JOINED, true));
+        Mockito.when(dao.listChatMembers(ArgumentMatchers.any(), ArgumentMatchers.eq(Cached.NO)))
+                .thenReturn(List.of());
+
+        final List<ChatDigestSender.Candidate> found = sender.candidates(Instant.now());
+
+        Assert.assertEquals(found.size(), 1);
+        Assert.assertEquals(found.get(0).personId(), MEMBER);
+        Assert.assertTrue(found.get(0).member().getNotify().isDailyDigest());
+        Assert.assertNull(found.get(0).member().getJoinedAt(), "reads history as an implicit member does");
+    }
+
+    /** Someone who turned it off is skipped, and their row decides: they are not also walked as row-less. */
+    @Test
+    public void aMemberWhoTurnedItOffIsNotACandidate() {
         personIsReachable();
         tripPipeline(trip(), channel(null), membership(ChatMembership.MemberState.JOINED, false));
 

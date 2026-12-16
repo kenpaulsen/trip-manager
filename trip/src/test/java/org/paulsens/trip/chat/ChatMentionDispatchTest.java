@@ -248,12 +248,18 @@ public class ChatMentionDispatchTest {
      * opt-ins ride it, and so does the push route's silent refresh for everyone else.
      */
     @Test
-    public void everyMessageEventCarriesOnlyTheAllOptInsMinusThoseAlreadyAlerted() throws Exception {
+    public void everyMessageEventCarriesEveryoneOnAllMinusThoseAlreadyAlerted() throws Exception {
         final String tripId = "mention-" + System.nanoTime();
         final Person.Id subscribed = person("Subscribed");
         final Person.Id left = person("Left");
+        final Person.Id quiet = person("Quiet");
+        final Person.Id rowless = person("Rowless");
         final ChatChannel channel = channel(tripId);
-        final Trip trip = trip(tripId, author, mentioned, subscribed, left);
+        final Trip trip = trip(tripId, author, mentioned, subscribed, left, quiet, rowless);
+        final org.paulsens.trip.model.chat.ChatMembership quietRow = org.paulsens.trip.model.chat.ChatMembership
+                .joining(channel.getId(), quiet, Instant.now());
+        Assert.assertTrue(DAO.getInstance().saveChatMembership(quietRow.withNotify(
+                quietRow.getNotify().withPushMode(org.paulsens.trip.model.chat.ChatNotifyPref.PushMode.MENTIONS))));
         for (final Person.Id who : List.of(mentioned, subscribed, left, author)) {
             final org.paulsens.trip.model.chat.ChatMembership row = org.paulsens.trip.model.chat.ChatMembership
                     .joining(channel.getId(), who, Instant.now());
@@ -270,19 +276,20 @@ public class ChatMentionDispatchTest {
         Assert.assertTrue(everyMessageSeen.await(10, TimeUnit.SECONDS), "the every-message event dispatches");
         final ChatNotification event = everyMessage.get(0);
         Assert.assertEquals(event.getReason(), ChatNotification.Reason.ALL_MESSAGES);
-        Assert.assertEquals(event.getRecipients(), List.of(subscribed),
-                "the mentioned person is already alerted, the author never is, LEFT rows are out");
+        Assert.assertEquals(event.getRecipients(), List.of(subscribed, rowless), "the mentioned person is already"
+                + " alerted, the author never is, LEFT and MENTIONS rows are out, and a traveler with no row holds the"
+                + " default, every message");
         Assert.assertEquals(event.getTripTitle(), "Rome 2027");
     }
 
     @Test
-    public void aPlainMessageStillRaisesTheEveryMessageEventWithNobodyOnIt() throws Exception {
+    public void aPlainMessageRaisesTheEveryMessageEventForTheRestOfTheTrip() throws Exception {
         final String tripId = "mention-" + System.nanoTime();
         ChatNotifications.mentionsFor(message("just chatting", tripId), channel(tripId),
                 trip(tripId, author, mentioned), "Author Notified");
 
         Assert.assertTrue(everyMessageSeen.await(10, TimeUnit.SECONDS));
-        Assert.assertEquals(everyMessage.get(0).getRecipients(), List.of());
+        Assert.assertEquals(everyMessage.get(0).getRecipients(), List.of(mentioned), "the default reaches them");
         assertNothingDispatched();
     }
 

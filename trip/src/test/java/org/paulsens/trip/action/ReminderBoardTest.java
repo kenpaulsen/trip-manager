@@ -352,7 +352,7 @@ public class ReminderBoardTest {
         assertEquals(lineOf(people, ann).getWhenIso(), "2027-05-30T12:15:00Z");
         assertEquals(lineOf(people, ann).getNote(), "as of today");
         assertEquals(lineOf(people, bob).getStateLabel(), "No flight time");
-        assertTrue(lineOf(people, bob).getNote().startsWith("Add a time zone"));
+        assertTrue(lineOf(people, bob).getNote().startsWith("Pick a listed departure airport"));
         assertEquals(lineOf(people, cal).getWhen(), "");
         assertTrue(on().sendNow(trip.getId(), id), "Nobody is waiting: it says so and sends nothing");
         assertTrue(mailedTo.isEmpty());

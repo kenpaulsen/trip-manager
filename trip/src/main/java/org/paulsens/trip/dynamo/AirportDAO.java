@@ -45,11 +45,12 @@ public class AirportDAO {
                 .cache(cacheClient)
                 .keyPrefix(CacheKeys.AIRPORT_PREFIX)
                 .loadedKey(CacheKeys.AIRPORT_LOADED)
-                .softRevalidate(CacheSupport.softRevalidateEnabled(cacheClient))
+                .softRevalidate(rebuilds)
                 .loader(this::loadAll)
                 .partitioner(airport -> CacheKeys.AIRPORT_PARTITION)
                 .fielder(Airport::code)
-                .serializer(rows::toJson)
+                // A lambda, not rows::toJson: a method reference null-checks rows here, a throw SpotBugs flags.
+                .serializer(value -> rows.toJson(value))
                 .deserializer(json -> rows.parse(Airport.class, json))
                 .build();
     }
@@ -72,6 +73,10 @@ public class AirportDAO {
             }
             return saved;
         } catch (final ConditionalCheckFailedException taken) {
+            // The code is listed, perhaps by a script the cache has not seen yet: cache the stored row, so the
+            // caller's next read finds it rather than "not listed" until the next rebuild.
+            VersionedWrites.recacheStored(persistence, AIRPORTS_TABLE, Map.of(CODE, item.get(CODE)),
+                    json -> rows.parse(Airport.class, json), cache::put);
             return false;
         }
     }

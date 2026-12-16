@@ -197,8 +197,9 @@ public class ChatMailLanguageTest {
                 + "<div><p style=\"margin:0.5rem 0;\"><b>"), own[1]);
         Assert.assertTrue(own[1].endsWith("</p></div>\n\n<p><a href=\"" + url + "\">Open the chat</a></p>\n\n"
                 + "<hr style=\"border:none;border-top:1px solid #ddd;margin-top:1.5rem;\" />\n"
-                + "<p style=\"font-size:0.85em;color:#666;\">You are receiving this daily summary because you "
-                + "asked for it on this trip&#39;s chat page. You can turn it off there at any time.</p>\n"),
+                + "<p style=\"font-size:0.85em;color:#666;\">You are receiving this daily summary because it "
+                + "is on for you in this trip&#39;s chat. You can turn it off on the trip&#39;s chat page at any time."
+                + "</p>\n"),
                 own[1]);
 
         final String[] one = digest(reader, trip, 0L, 1);
@@ -214,7 +215,7 @@ public class ChatMailLanguageTest {
                 + "\">Rome &amp; Assisi chat</a>.</p>\n\n<p style=\"color:#666;\">1 new message(s).</p>\n\n"),
                 forLucy[1]);
         Assert.assertTrue(forLucy[1].endsWith("<p style=\"font-size:0.85em;color:#666;\">You are receiving "
-                + "Lucy&#39;s daily summary as their family manager: it was asked for when they were registered, "
+                + "Lucy&#39;s daily summary as their family manager: it is on for them, "
                 + "and they have no email address of their own. It can be turned off on the trip&#39;s chat "
                 + "page.</p>\n"), forLucy[1]);
     }
@@ -285,7 +286,7 @@ public class ChatMailLanguageTest {
         Assert.assertTrue(two[1].contains(">chat de Roma 2027</a>.</p>"), two[1]);
         Assert.assertTrue(two[1].contains("<p style=\"color:#666;\">2 mensajes nuevos.</p>"), two[1]);
         Assert.assertTrue(two[1].contains(">Abrir el chat</a>"), two[1]);
-        Assert.assertTrue(two[1].contains("Recibes este resumen diario porque lo pediste"), two[1]);
+        Assert.assertTrue(two[1].contains("Recibes este resumen diario porque está activado para ti"), two[1]);
         Assert.assertTrue(digest(reader, spanish, 0L, 1)[1].contains("<p style=\"color:#666;\">1 mensaje nuevo.</p>"
                 + "\n\n<p style=\"color:#666;\">Abre el chat para leerlos;"));
 

@@ -904,12 +904,22 @@ public class TripCommands {
 
     /**
      * The Type menu changed mid-entry: a legacy event opts INTO the bespoke editor for its new type. The typed
-     * values stay on the form; the sections simply re-render for the new type.
+     * values stay on the form; the sections simply re-render for the new type. Leaving a flight turns a picked
+     * airport ("PDX, Portland International") back into its code, so a ground leg keeps the short route it always had.
      */
     public void retypeEventForm(final TripEventForm form) {
         if (form != null) {
             form.setGeneric(false);
+            if (!form.isFlight()) {
+                form.setFrom(codeIfListed(form.getFrom()));
+                form.setTo(codeIfListed(form.getTo()));
+            }
         }
+    }
+
+    /** The code of the listed airport the text names, or the text as typed. */
+    private static String codeIfListed(final String text) {
+        return AirportCommands.find(text).map(Airport::code).orElse(text);
     }
 
     /**

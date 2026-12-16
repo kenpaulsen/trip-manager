@@ -31,6 +31,8 @@ import org.paulsens.trip.model.AuditOutcome;
 public class AirportCommands {
     /** How many airports a picker offers at once: enough for a city with several, short enough to read. */
     static final int MAX_MATCHES = 12;
+    /** The longest airport name: "Madrid-Barajas Adolfo Suarez" style names fit with room to spare. */
+    static final int MAX_NAME = 80;
 
     /**
      * The picker's matches for what has been typed, as they read ("SJJ, Sarajevo International"): codes starting
@@ -131,16 +133,19 @@ public class AirportCommands {
     /**
      * Adds an airport from the flight editor, as the signed-in person.
      *
-     * @return null when the airport is in the list afterwards (added now, or already there: then the stored one is
-     *         kept and used); otherwise what is wrong, in the reader's language, for the form to show.
+     * @return null when the airport is in the list afterwards (added now, or already there with the same zone: then
+     *         the stored one is kept and used); otherwise what is wrong, in the reader's language, for the form to
+     *         show. An airport already listed with ANOTHER zone is said so: nothing here changes a listed zone, and
+     *         a person typing one may be trying to correct it (docs/airports.md).
      */
     public String add(final String code, final String name, final String zone) {
         final String problem = problemWith(code, name, zone);
         if (problem != null) {
             return problem;
         }
-        if (find(code).isPresent()) {
-            return null;
+        final Optional<Airport> listed = find(code);
+        if (listed.isPresent()) {
+            return sameZone(listed.get(), zone);
         }
         final AuditActor actor = AuditActor.current();
         final Airport airport = new Airport(code, name, zone, actor.id(), Instant.now());
@@ -151,12 +156,20 @@ public class AirportCommands {
                         .target(AuditEventBuilder.TARGET_AIRPORT, airport.code())
                         .message("added " + airport.label() + " in " + airport.zone())
                         .build());
+                return null;
             }
-            return null;
+            // Someone added the same code a moment ago: theirs is the listed one.
+            return find(code).map(stored -> sameZone(stored, zone)).orElse(null);
         } catch (final IOException ex) {
             log.warn("Could not add airport {}", airport.code(), ex);
             return Text.get("feedback.airports.notSaved");
         }
+    }
+
+    /** Null when the listed airport keeps the typed zone; otherwise the notice that it keeps its own. */
+    private static String sameZone(final Airport listed, final String typedZone) {
+        return listed.zone().equals(typedZone.trim()) ? null : Text.get("feedback.airports.listedOtherZone",
+                listed.code(), FlightTimes.labelOf(listed.zone(), RequestContext.currentLocale()));
     }
 
     /** What is wrong with a new airport's three parts, or null when nothing is. */
@@ -166,6 +179,10 @@ public class AirportCommands {
         }
         if (name == null || name.isBlank()) {
             return Text.get("feedback.airports.noName");
+        }
+        // The list is global and nothing in the app edits a row: a name is one short line, or it is refused.
+        if (name.strip().length() > MAX_NAME || name.chars().anyMatch(Character::isISOControl)) {
+            return Text.get("feedback.airports.badName");
         }
         if (!FlightTimes.isZone(zone)) {
             return Text.get("feedback.airports.noZone");

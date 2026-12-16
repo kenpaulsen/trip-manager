@@ -1,12 +1,15 @@
 package org.paulsens.trip.action;
 
 import java.util.HashMap;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.cache.InMemoryCacheClient;
 import org.paulsens.trip.chat.ChatRateLimiter;
+import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Registration;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.chat.ChatChannel;
 import org.testng.Assert;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
@@ -71,8 +74,10 @@ public class RegistrationDigestChoiceTest {
 
         Assert.assertFalse(chat.applyRegistrationDigestChoice(trip(), reg),
                 "an unapproved registrant is not on the trip, so no preference may be written for them");
-        Assert.assertFalse(chat.dailyDigestForTrip(trip().getId(), outsider),
-                "and they must not be signed up for the digest");
+        // The digest is on by default (2026-12-16), so the check is that nothing was stored for them: the sender
+        // walks rows and the trip's own travelers, and an unapproved registrant is neither.
+        Assert.assertTrue(DAO.getInstance().listChatMembers(ChatChannel.Id.forTrip(trip().getId()), Cached.NO)
+                .stream().noneMatch(row -> outsider.equals(row.getPersonId())), "no row is written for them");
     }
 
     @Test
