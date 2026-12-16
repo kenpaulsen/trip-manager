@@ -97,8 +97,11 @@ the Site email); From `account.delete.notify.from`; BCC `moderation.platform.ema
 registration status, upcoming/past), the complete transaction list (date, type, description, the person's share),
 and a bold **AMOUNT OWED BY TRAVELER** / **AMOUNT OWED TO TRAVELER** / **Balance: settled** line.
 
-If SES fails, the same text is written to the audit trail as an `ALARM` and the deletion proceeds: a mail outage
-must not block a person's right to leave, and the record must never be lost.
+If the mail is not sent (SES fails or refuses it, or there is no working recipient or From), the same text is
+written to the audit trail as an `ALARM` and the deletion proceeds: a mail outage must not block a person's right
+to leave, and the record must never be lost. The same happens when the recipient has a recorded mail problem
+(`docs/mail-problems.md`): only the operator's Bcc copy goes out, which reads like a routine copy, so the trail
+carries the report too, next to that send's `EMAIL` record.
 
 ### Audit
 

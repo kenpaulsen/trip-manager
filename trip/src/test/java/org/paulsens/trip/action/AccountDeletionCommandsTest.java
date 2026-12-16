@@ -513,8 +513,8 @@ public class AccountDeletionCommandsTest {
         try {
             final String trail = captureStdout(() -> Assert.assertTrue(
                     deletion.deleteOwnAccount(me.getId(), "DELETE", null).ok()));
-            Assert.assertTrue(trail.contains("notice NOT mailed (the organization's address is not working)"),
-                    trail);
+            Assert.assertTrue(
+                    trail.contains("notice NOT mailed (the recipient dead.office@example.org is not working)"), trail);
         } finally {
             dao.removeMailProblem("dead.office@example.org");
         }

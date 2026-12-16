@@ -81,9 +81,10 @@ import org.paulsens.trip.util.Util;
  * <p><b>Notice first.</b> Before anything is erased, one email per organization the person belonged to goes
  * to that organization's contact (the {@code account.delete.notify.email} slot): who left, every trip they
  * were on, their complete transaction history, and the amount owed by or to them in bold. Composed before
- * the scrub because after it the name and email no longer exist. If the mail cannot be sent, the same
- * report goes to the audit trail as an ALARM and the deletion proceeds: a mail outage must not block a
- * person's right to leave, and the record must never be lost.
+ * the scrub because after it the name and email no longer exist. If the mail is not sent, or its recipient has
+ * a recorded mail problem (only the operator's Bcc copy went out), the same report goes to the audit trail as an
+ * ALARM and the deletion proceeds: a mail outage must not block a person's right to leave, and the record must
+ * never be lost.
  */
 @Slf4j
 @Named("accountDeletion")
@@ -598,7 +599,8 @@ public class AccountDeletionCommands {
     /**
      * One notice per organization the person (or a dependent) had trips or money with, each limited to that
      * organization's rows; a person with neither gets one notice to the Site email. Best effort with a
-     * fallback: a failed send is written to the trail as an ALARM carrying the whole report.
+     * fallback: a send that did not reach the recipient (not sent, or a recorded mail problem on its address) is
+     * written to the trail as an ALARM carrying the whole report.
      */
     private void notifyOrganizations(final Person person, final List<Person> dependents, final AuditActor who) {
         final List<Person> everyone = new ArrayList<>();
@@ -672,9 +674,10 @@ public class AccountDeletionCommands {
                 throw new IllegalStateException("the mail was not sent");
             }
             if (MailProblems.getInstance().problemFor(to).isPresent()) {
-                // Only the operator's Bcc copy went out, and it reads like a routine copy: the organization was
-                // never told (what is owed included), so the trail carries the report as for an unsent notice.
-                throw new IllegalStateException("the organization's address is not working");
+                // Only the operator's Bcc copy went out, and it reads like a routine copy: the recipient (the
+                // organization's contact, or the Site email) was never told what is owed, so the trail carries
+                // the report as for an unsent notice.
+                throw new IllegalStateException("the recipient " + to + " is not working");
             }
         } catch (final RuntimeException ex) {
             final String subject = noticeSubject(person, Locale.ENGLISH);
