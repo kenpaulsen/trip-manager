@@ -91,6 +91,10 @@ public final class CacheKeys {
     public static final String AIRPORT_PREFIX = FORMAT_VERSION + "airport:";
     public static final String AIRPORT_PARTITION = "__all__";
     public static final String AIRPORT_LOADED = FORMAT_VERSION + "airport_loaded";
+    // Mail problems: the addresses our mail cannot reach, in ONE hash; every send looks its recipient up here.
+    public static final String MAIL_PROBLEM_PREFIX = FORMAT_VERSION + "mail_problem:";
+    public static final String MAIL_PROBLEM_PARTITION = "__all__";
+    public static final String MAIL_PROBLEM_LOADED = FORMAT_VERSION + "mail_problem_loaded";
     // Payment-processor configs: per-org partition hash (append the orgId) -- the org IS the tenancy boundary.
     public static final String PROCESSOR_PREFIX = FORMAT_VERSION + "processor:";
     /**

@@ -2,16 +2,21 @@ package org.paulsens.trip.action;
 
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.audit.RequestContext;
+import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.LocalMode;
+import org.paulsens.trip.model.Config;
+import org.paulsens.trip.model.MailProblem;
 import org.paulsens.trip.model.Person;
 import org.testng.Assert;
 import org.testng.annotations.AfterClass;
@@ -425,5 +430,86 @@ public class MailSendSesPathTest {
 
     private static MailCommands.Merged merged(final Person to) {
         return new MailCommands.Merged(to, "S", "B");
+    }
+
+    // ------------------------------------------------------------------ delivery problems (docs/mail-problems.md)
+
+    /**
+     * An address with a recorded problem is left out of the request and the rest still go; with none left, SES is
+     * never called and the answer is the empty response a missing address gets (nothing to retry).
+     */
+    @Test
+    public void aProblemAddressIsLeftOutAndAloneSendsNothing() throws Exception {
+        final String dead = "dead.ses.path@example.org";
+        Assert.assertTrue(DAO.getInstance().saveMailProblem(
+                new MailProblem(dead, MailProblem.Kind.BOUNCE, Instant.now(), "General", "m-1")));
+        try {
+            Mockito.clearInvocations(ses);
+            Mockito.when(ses.sendEmail(ArgumentMatchers.any(SendEmailRequest.class))).thenReturn(okResponse());
+            mail.send("f@example.org", "ok@example.org, Dead One <" + dead.toUpperCase(Locale.ROOT) + ">",
+                    dead, null, "S", "B", AuditActor.system());
+            final ArgumentCaptor<SendEmailRequest> req = ArgumentCaptor.forClass(SendEmailRequest.class);
+            Mockito.verify(ses).sendEmail(req.capture());
+            Assert.assertEquals(req.getValue().destination().toAddresses(), List.of("ok@example.org"));
+            Assert.assertEquals(req.getValue().destination().bccAddresses(), List.of(), "a dead Bcc is left out too");
+
+            Mockito.clearInvocations(ses);
+            final String audit = captureStdout(() -> Assert.assertNotNull(
+                    mail.send("f@example.org", dead, null, null, "Lonely", "B", AuditActor.system())));
+            Mockito.verify(ses, Mockito.never()).sendEmail(ArgumentMatchers.any(SendEmailRequest.class));
+            Assert.assertTrue(audit.contains("not sent: the address is not working"), audit);
+            Assert.assertFalse(mail.sendWithAttachment("f@example.org", dead, null, "S", "<p>B</p>", "a.pdf",
+                    new byte[] {1}, "application/pdf", AuditActor.system()), "an attachment to it is not sent");
+        } finally {
+            DAO.getInstance().removeMailProblem(dead);
+        }
+    }
+
+    /** The sign-in code is attempted whatever was reported: a wrong report must never lock anyone out. */
+    @Test
+    public void anEssentialSendIgnoresTheProblem() throws Exception {
+        final String dead = "dead.essential@example.org";
+        Assert.assertTrue(DAO.getInstance().saveMailProblem(
+                new MailProblem(dead, MailProblem.Kind.COMPLAINT, Instant.now(), "abuse", null)));
+        try {
+            Mockito.clearInvocations(ses);
+            Mockito.when(ses.sendEmail(ArgumentMatchers.any(SendEmailRequest.class))).thenReturn(okResponse());
+            Assert.assertEquals(mail.sendEssential("f@example.org", dead, null, null, "Code", "123456", null)
+                    .messageId(), "ses-99");
+            Mockito.verify(ses).sendEmail(ArgumentMatchers.any(SendEmailRequest.class));
+        } finally {
+            DAO.getInstance().removeMailProblem(dead);
+        }
+    }
+
+    /** Every send names the configuration set once one is set, and none while the setting is blank. */
+    @Test
+    public void theConfigurationSetIsNamedOnlyWhenSet() {
+        final String key = KnownSettings.MAIL_CONFIGURATION_SET.getName();
+        Mockito.when(ses.sendEmail(ArgumentMatchers.any(SendEmailRequest.class))).thenReturn(okResponse());
+        Mockito.when(ses.sendRawEmail(ArgumentMatchers.any(SendRawEmailRequest.class))).thenReturn(
+                (SendRawEmailResponse) SendRawEmailResponse.builder().messageId("raw-1").sdkHttpResponse(
+                        software.amazon.awssdk.http.SdkHttpResponse.builder().statusCode(200).build()).build());
+        try {
+            Mockito.clearInvocations(ses);
+            mail.send("f@example.org", "a@example.org", null, null, "S", "B", AuditActor.system());
+            final ArgumentCaptor<SendEmailRequest> blank = ArgumentCaptor.forClass(SendEmailRequest.class);
+            Mockito.verify(ses).sendEmail(blank.capture());
+            Assert.assertNull(blank.getValue().configurationSetName());
+
+            Assert.assertTrue(DAO.getInstance().saveConfig(new Config(key, " trip-mail ", null, null, null, null)));
+            Mockito.clearInvocations(ses);
+            mail.send("f@example.org", "a@example.org", null, null, "S", "B", AuditActor.system());
+            mail.sendWithAttachment("f@example.org", "a@example.org", null, "S", "<p>B</p>", "a.pdf",
+                    new byte[] {1}, "application/pdf", AuditActor.system());
+            final ArgumentCaptor<SendEmailRequest> named = ArgumentCaptor.forClass(SendEmailRequest.class);
+            Mockito.verify(ses).sendEmail(named.capture());
+            Assert.assertEquals(named.getValue().configurationSetName(), "trip-mail");
+            final ArgumentCaptor<SendRawEmailRequest> raw = ArgumentCaptor.forClass(SendRawEmailRequest.class);
+            Mockito.verify(ses).sendRawEmail(raw.capture());
+            Assert.assertEquals(raw.getValue().configurationSetName(), "trip-mail");
+        } finally {
+            DAO.getInstance().saveConfig(new Config(key, "", null, null, null, null));
+        }
     }
 }

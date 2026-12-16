@@ -59,7 +59,8 @@ paths:
   `by-owner` index (PK `owner`, SK `runAt`); index sort keys are fixed-width UTC strings, never
   `Instant.toString`) -- `docs/scheduler.md`. Airports add `AirportDAO` (`airports`, PK `code`; the whole small,
   GLOBAL table in one `PartitionScanCache` hash like organizations; rows are only ever created, a put conditional
-  on a new code) -- `docs/airports.md`.
+  on a new code) -- `docs/airports.md`. Delivery problems add `MailProblemDAO` (`mail_problems`, PK `address`; the
+  same one-hash shape, read on every send, a later report replacing an earlier one) -- `docs/mail-problems.md`.
 - Row plumbing is shared, never re-spelled in a DAO: `JsonRows` is the one JSON row codec (`parse`, `parseAll`,
   `scanAll` for a consistent table scan, `get`/`tryGet` point reads).
 - `Persistence.queryPartition(table, pkName, pk)` is the one whole-partition query; it follows pagination.

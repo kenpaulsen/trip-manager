@@ -115,7 +115,8 @@ public class LoginCodeCommands {
         }
         final MailAddressCommands addresses = new MailAddressCommands(config);
         final Locale locale = readerLanguage(person);
-        mail.send(addresses.from(KnownSettings.LOGIN_MAIL_FROM), lowEmail, null,
+        // Essential: attempted even to an address with a recorded mail problem (docs/mail-problems.md).
+        mail.sendEssential(addresses.from(KnownSettings.LOGIN_MAIL_FROM), lowEmail, null,
                 addresses.replyTo(KnownSettings.LOGIN_MAIL_REPLY_TO, null),
                 Text.forLocale(locale, "mail.loginCode.subject"), codeEmail(locale, code, ttl),
                 AuditActor.current());

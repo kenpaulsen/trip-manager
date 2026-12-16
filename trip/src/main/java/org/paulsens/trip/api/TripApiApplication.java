@@ -48,6 +48,7 @@ public class TripApiApplication extends Application {
                 StorefrontResource.class,
                 StoreResource.class,
                 StripeWebhookResource.class,
+                SesWebhookResource.class,
                 TodosResource.class,
                 TransactionsResource.class,
                 TripsResource.class,

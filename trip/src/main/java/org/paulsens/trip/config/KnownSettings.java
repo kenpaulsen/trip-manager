@@ -529,6 +529,14 @@ public final class KnownSettings {
     public static final SettingDef SUPPORT_MAIL_REPLY_TO = new SettingDef(
             "support.mail.replyTo", Config.Type.STRING, "site");
 
+    /**
+     * The SES configuration set every send names, which is what reports a bounce or a complaint back to the app
+     * ({@code docs/mail-problems.md}). Blank until the set exists: SES refuses a send that names a set it does not
+     * have, so a deployment names it only after the infrastructure that creates it is in place.
+     */
+    public static final SettingDef MAIL_CONFIGURATION_SET = new SettingDef(
+            "mail.configurationSet", Config.Type.STRING, "");
+
     // --- support requests ---
 
     public static final SettingDef SUPPORT_MAIL_ENABLED = new SettingDef(
@@ -669,7 +677,7 @@ public final class KnownSettings {
                             REG_MAIL_FROM, REG_MAIL_REPLY_TO, REG_NOTIFY_EMAIL, REG_NOTIFY_FROM,
                             ACCOUNT_NOTIFY_EMAIL, ACCOUNT_NOTIFY_FROM, TX_NOTIFY_EMAIL, TX_NOTIFY_FROM,
                             LOGIN_MAIL_FROM, LOGIN_MAIL_REPLY_TO, CHAT_MAIL_FROM, CHAT_MAIL_REPLY_TO,
-                            SUPPORT_MAIL_FROM, SUPPORT_MAIL_REPLY_TO)),
+                            SUPPORT_MAIL_FROM, SUPPORT_MAIL_REPLY_TO, MAIL_CONFIGURATION_SET)),
             new SettingSection("Performance",
                     List.of(CACHE_NEAR_TTL_SECONDS, CACHE_NEAR_CHECK_SECONDS, METRICS_ENABLED)),
             new SettingSection("Push notifications",

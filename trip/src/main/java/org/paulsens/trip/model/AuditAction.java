@@ -149,6 +149,9 @@ public enum AuditAction {
     PUSH_DEVICE_REMOVE,
     /** An airport was added to the one airport list (code, name and time zone; docs/airports.md). */
     AIRPORT,
+    /** The mail service reported an address our mail cannot reach, or someone asked to try it again
+     *  (docs/mail-problems.md). */
+    MAIL_PROBLEM,
     /** Unrecognised: the record is kept, the original type text is preserved in the message. */
     UNKNOWN;
 

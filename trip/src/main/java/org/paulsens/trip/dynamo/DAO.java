@@ -45,6 +45,7 @@ import org.paulsens.trip.model.ContentTemplate;
 import org.paulsens.trip.model.Creds;
 import org.paulsens.trip.model.DataId;
 import org.paulsens.trip.model.Family;
+import org.paulsens.trip.model.MailProblem;
 import org.paulsens.trip.model.MediaItem;
 import org.paulsens.trip.model.OrgMember;
 import org.paulsens.trip.model.Organization;
@@ -101,6 +102,7 @@ public final class DAO {
     private final FamilyDAO familyDao;
     private final OrganizationDAO orgDao;
     private final AirportDAO airportDao;
+    private final MailProblemDAO mailProblemDao;
     private final OrgMemberDAO orgMemberDao;
     private final PaymentProcessorDAO paymentProcessorDao;
     private final LodgingDAO lodgingDao;
@@ -147,6 +149,7 @@ public final class DAO {
         this.familyDao = new FamilyDAO(mapper, persistence, cacheClient);
         this.orgDao = new OrganizationDAO(mapper, persistence, cacheClient);
         this.airportDao = new AirportDAO(mapper, persistence, cacheClient);
+        this.mailProblemDao = new MailProblemDAO(mapper, persistence, cacheClient);
         this.orgMemberDao = new OrgMemberDAO(mapper, persistence, cacheClient);
         this.paymentProcessorDao = new PaymentProcessorDAO(mapper, persistence, cacheClient);
         this.lodgingDao = new LodgingDAO(mapper, persistence, cacheClient);
@@ -370,6 +373,21 @@ public final class DAO {
     }
     public List<Airport> getAirports(final Cached cached) {
         return NearCacheContext.call(cached, () -> airportDao.getAirports());
+    }
+
+    // Mail problems: the addresses our mail cannot reach (docs/mail-problems.md), keyed by address.
+    /** Stores or replaces the problem recorded for its address. */
+    public boolean saveMailProblem(final MailProblem problem) throws IOException {
+        return mailProblemDao.saveMailProblem(problem);
+    }
+    public void removeMailProblem(final String address) {
+        mailProblemDao.removeMailProblem(address);
+    }
+    public Optional<MailProblem> getMailProblem(final String address, final Cached cached) {
+        return NearCacheContext.call(cached, () -> mailProblemDao.getMailProblem(address));
+    }
+    public List<MailProblem> getMailProblems(final Cached cached) {
+        return NearCacheContext.call(cached, () -> mailProblemDao.getMailProblems());
     }
 
     // Org membership rows (source of truth; Person.orgIds is the derived reverse edge).
@@ -1232,7 +1250,7 @@ public final class DAO {
      */
     public enum CacheScope {
         PERSON, FAMILY, TRIP, TRIP_EVENT, REG, TX, TODO, PDV, PRIV, CONFIG, MEDIA, TEMPLATE, CONTENT,
-        ORG, BINDING, LODGING, BUDGET, EXPENSE, WAIVER, STORE, CHAT_MEMBERS, AIRPORT, ALL
+        ORG, BINDING, LODGING, BUDGET, EXPENSE, WAIVER, STORE, CHAT_MEMBERS, AIRPORT, MAIL_PROBLEM, ALL
     }
 
     /**
@@ -1289,6 +1307,7 @@ public final class DAO {
             case STORE -> clearStoreScope();
             case CHAT_MEMBERS -> clearChatMembersScope();
             case AIRPORT -> clearAirportScope();
+            case MAIL_PROBLEM -> clearMailProblemScope();
             case ALL -> clearAllScope();
         };
     }
@@ -1381,6 +1400,12 @@ public final class DAO {
     private List<String> clearAirportScope() {
         airportDao.clearCache();
         return List.of(CacheKeys.AIRPORT_PREFIX, CacheKeys.AIRPORT_LOADED);
+    }
+
+    /** The mail problems: after a script records or removes rows ({@code docs/mail-problems.md}). */
+    private List<String> clearMailProblemScope() {
+        mailProblemDao.clearCache();
+        return List.of(CacheKeys.MAIL_PROBLEM_PREFIX, CacheKeys.MAIL_PROBLEM_LOADED);
     }
 
     /** Organizations, their memberships, and processor configs move together (one tenancy boundary). */

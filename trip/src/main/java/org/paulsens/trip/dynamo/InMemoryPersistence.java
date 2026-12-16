@@ -107,6 +107,8 @@ public class InMemoryPersistence implements Persistence {
             Map.entry(OrganizationDAO.ORG_TABLE, new TableKeys("id", null)),
             // Airports: scan-cached like organizations, and written in local mode by the flight editor.
             Map.entry(AirportDAO.AIRPORTS_TABLE, new TableKeys(AirportDAO.CODE, null)),
+            // Mail problems: scan-cached the same way, and written locally by the bounce webhook and "Try again".
+            Map.entry(MailProblemDAO.MAIL_PROBLEMS_TABLE, new TableKeys(MailProblemDAO.ADDRESS, null)),
             Map.entry(OrgMemberDAO.ORG_MEMBERS_TABLE,
                     new TableKeys(OrgMemberDAO.ORG_ID, OrgMemberDAO.PERSON_ID)),
             // Processor configs round-trip locally (FakeData seeds FAKE configs; orgSettings edits them),

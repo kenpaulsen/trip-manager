@@ -31,7 +31,7 @@ public class ApiSurfaceTest {
             PasskeyResource.class, PaymentsResource.class, PeopleResource.class, PrivilegesResource.class,
             PushResource.class,
             RegistrationsResource.class, StorefrontResource.class, StoreResource.class,
-            StripeWebhookResource.class, TodosResource.class,
+            SesWebhookResource.class, StripeWebhookResource.class, TodosResource.class,
             TransactionsResource.class, TripsResource.class, TripWaiversResource.class);
 
     @Test
@@ -68,13 +68,15 @@ public class ApiSurfaceTest {
         for (final Class<?> resource : RESOURCES) {
             if (resource == AuthResource.class || resource == PasskeyResource.class
                     || resource == StripeWebhookResource.class || resource == DiscoverResource.class
-                    || resource == StorefrontResource.class) {
+                    || resource == StorefrontResource.class || resource == SesWebhookResource.class) {
                 // The webhook's caller is Stripe's server: no session exists; its authority is the HMAC
                 // signature over the body, verified against the config's stored secret (see the class).
                 // Discover is open ON PURPOSE (medjugorje#155): it answers callers with no account, with a
                 // public shape only; theDiscoverResourceIsOpenAndReadOnly pins what "open" may mean there.
                 // The storefront is open on purpose too (docs/store.md): one organization's public catalog,
                 // GET only, in allow-list shapes (docs/discover-tenancy-review.md, "Storefront").
+                // The SES webhook's caller is SNS: its authority is SNS's signature and the pinned topic
+                // (docs/mail-problems.md), and all it may do is record that an address cannot take mail.
                 continue;
             }
             Assert.assertNotNull(resource.getAnnotation(TripApi.class),
@@ -92,6 +94,20 @@ public class ApiSurfaceTest {
         Assert.assertEquals(endpoints, List.of("receive"), "the webhook resource must stay a single POST");
         Assert.assertNotNull(StripeWebhookResource.class.getDeclaredMethods()[0]);
         Assert.assertNull(StripeWebhookResource.class.getAnnotation(TripApi.class));
+    }
+
+    /** The SES webhook is one POST at its class path, and nothing on it is bound to the auth filter. */
+    @Test
+    public void theSesWebhookIsOneOpenPost() {
+        final List<Method> endpoints = Arrays.stream(SesWebhookResource.class.getDeclaredMethods())
+                .filter(method -> method.getAnnotation(POST.class) != null
+                        || method.getAnnotation(GET.class) != null
+                        || method.getAnnotation(Path.class) != null)
+                .toList();
+        Assert.assertEquals(endpoints.size(), 1, "the SES webhook must stay a single POST");
+        Assert.assertNotNull(endpoints.getFirst().getAnnotation(POST.class));
+        Assert.assertNull(SesWebhookResource.class.getAnnotation(TripApi.class));
+        Assert.assertEquals(SesWebhookResource.class.getAnnotation(Path.class).value(), "webhooks/ses");
     }
 
     /**

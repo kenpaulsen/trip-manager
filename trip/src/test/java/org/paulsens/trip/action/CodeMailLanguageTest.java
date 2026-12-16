@@ -49,7 +49,7 @@ public class CodeMailLanguageTest {
     public void theSignInCodeIsByteForByteWhatItWasInEnglish() {
         final MailCommands mail = Mockito.mock(MailCommands.class);
         new LoginCodeCommands(new InMemoryCacheClient(), new ConfigCommands(), mail).requestCode("user2");
-        final String[] sent = sentBy(mail);
+        final String[] sent = signInCodeSentBy(mail);
         final long minutes = new ConfigCommands().getInt(KnownSettings.LOGIN_CODE_TTL_SECONDS, 60, 1800) / 60;
         Assert.assertEquals(sent[0], "Your sign-in code");
         Assert.assertEquals(sent[1], "<p>Your sign-in code is:</p>"
@@ -68,7 +68,7 @@ public class CodeMailLanguageTest {
                 mail);
         ScopedValue.where(RequestContext.SCOPE, new RequestContext(AuditActor.system(), null, null, ES))
                 .run(() -> commands.requestCode("user2"));
-        final String[] sent = sentBy(mail);
+        final String[] sent = signInCodeSentBy(mail);
         Assert.assertEquals(sent[0], "Tu código de inicio de sesión");
         Assert.assertTrue(sent[1].startsWith("<p>Tu código de inicio de sesión es:</p>"), sent[1]);
         Assert.assertTrue(sent[1].contains("una sola vez"), sent[1]);
@@ -222,6 +222,15 @@ public class CodeMailLanguageTest {
     }
 
     // ------------------------------------------------------------------ fixtures
+
+    /** The sign-in code goes out as essential mail: attempted even to an address with a recorded problem. */
+    private static String[] signInCodeSentBy(final MailCommands mail) {
+        final ArgumentCaptor<String> subject = ArgumentCaptor.forClass(String.class);
+        final ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        Mockito.verify(mail).sendEssential(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any(), subject.capture(), body.capture(), ArgumentMatchers.any());
+        return new String[] {subject.getValue(), body.getValue()};
+    }
 
     private static String[] sentBy(final MailCommands mail) {
         final ArgumentCaptor<String> subject = ArgumentCaptor.forClass(String.class);

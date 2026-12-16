@@ -18,13 +18,17 @@ import org.paulsens.trip.api.Beans;
 import org.paulsens.trip.audit.Audit;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.Cached;
+import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.content.PageVersions;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
+import org.paulsens.trip.mail.MailProblems;
 import org.paulsens.trip.model.AuditAction;
 import org.paulsens.trip.model.AuditOutcome;
+import org.paulsens.trip.model.MailProblem;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.util.EmailAddresses;
+import org.paulsens.trip.util.Util;
 import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
 import software.amazon.awssdk.core.SdkBytes;
 import software.amazon.awssdk.regions.Region;
@@ -215,6 +219,11 @@ public class MailCommands {
      * <p>The caller always knows who is asking. When nobody is -- the daily digest, a scheduled job -- the
      * answer is {@link AuditActor#system()}, which says so, rather than an empty actor, which does not.
      *
+     * <p>An address the mail service has reported as not working ({@code docs/mail-problems.md}) is left out, with
+     * an {@code EMAIL} record saying so; when no recipient is left, nothing is sent and the answer is the same
+     * empty response a missing address gets: there is nothing to retry. Mail that must reach the person whatever
+     * was reported goes through {@link #sendEssential}.
+     *
      * <p>NOTE: a mail merge (one personalized message per person) goes through {@link #sendMerged}.
      */
     public SendEmailResponse send(
@@ -225,6 +234,38 @@ public class MailCommands {
             final String subjectStr,
             final String bodyStr,
             final AuditActor who) {
+        final AuditActor actor = (who == null) ? AuditActor.current() : who;
+        final String reachableTo = reachable(to, subjectStr, actor);
+        if (reachableTo == null) {
+            return SendEmailResponse.builder().build();
+        }
+        return sendNow(from, reachableTo, reachable(bcc, subjectStr, actor), replyTo, subjectStr, bodyStr, actor);
+    }
+
+    /**
+     * {@link #send}, attempted even to an address with a recorded mail problem: the sign-in code. Sign-in is by
+     * emailed code, so skipping it could lock a person out over one report that turned out wrong; a report is
+     * advice about mail people can live without, never about the way in.
+     */
+    public SendEmailResponse sendEssential(
+            final String from,
+            final String to,
+            final String bcc,
+            final String replyTo,
+            final String subjectStr,
+            final String bodyStr,
+            final AuditActor who) {
+        return sendNow(from, to, bcc, replyTo, subjectStr, bodyStr, (who == null) ? AuditActor.current() : who);
+    }
+
+    private SendEmailResponse sendNow(
+            final String from,
+            final String to,
+            final String bcc,
+            final String replyTo,
+            final String subjectStr,
+            final String bodyStr,
+            final AuditActor actor) {
         final Content subject = Content.builder()
                 .data(subjectStr)
                 .build();
@@ -283,13 +324,13 @@ public class MailCommands {
                 .destination(dest)
                 .message(Message.builder().body(body).subject(subject).build())
                 .replyToAddresses(replyTos)
+                .configurationSetName(configurationSet())
                 .build();
         final String envelope = envelope(from, replyTos);
-        // The explicit parameter wins; current() is only the fallback. It resolves correctly here because the
-        // send now blocks on the calling thread -- the audit below is written on this same thread, so the
-        // capture-before-the-async-boundary dance the CF era needed (and once got wrong, anonymizing every
-        // EMAIL record) no longer has a boundary to get wrong.
-        final AuditActor actor = (who == null) ? AuditActor.current() : who;
+        // The explicit parameter wins; current() is only the fallback, resolved by the public entry points. It
+        // resolves correctly because the send blocks on the calling thread -- the audit below is written on this
+        // same thread, so the capture-before-the-async-boundary dance the CF era needed (and once got wrong,
+        // anonymizing every EMAIL record) no longer has a boundary to get wrong.
         try {
             final SendEmailResponse response = client.sendEmail(req);
             return logAndReturn(actor, response, to, "Email '" + subjectStr + "' sent. Response: "
@@ -694,6 +735,18 @@ public class MailCommands {
     public boolean sendWithAttachment(final String from, final String to, final String replyTo,
             final String subject, final String htmlBody, final String fileName, final byte[] attachment,
             final String contentType, final AuditActor who) {
+        final AuditActor actor = (who == null) ? AuditActor.current() : who;
+        final String reachableTo = reachable(to, subject, actor);
+        if (reachableTo == null) {
+            return false;
+        }
+        return sendWithAttachmentNow(from, reachableTo, replyTo, subject, htmlBody, fileName, attachment,
+                contentType, actor);
+    }
+
+    private boolean sendWithAttachmentNow(final String from, final String to, final String replyTo,
+            final String subject, final String htmlBody, final String fileName, final byte[] attachment,
+            final String contentType, final AuditActor actor) {
         if (FakeData.isLocal()) {
             log.info("LOCAL MODE: not sending '{}' with '{}' ({} bytes) to '{}'", subject, fileName,
                     (attachment == null) ? 0 : attachment.length, to);
@@ -704,20 +757,66 @@ public class MailCommands {
             log.warn("Not sending '{}': no usable recipient in '{}' or no From address", subject, to);
             return false;
         }
-        final AuditActor actor = (who == null) ? AuditActor.current() : who;
         final Collection<String> replyTos = splitEmail(replyTo);
         final String envelope = envelope(from, replyTos);
         try {
             final byte[] mime = RawMime.multipart(from.trim(), toAddresses, replyTos, subject, htmlBody,
                     fileName, attachment, contentType);
             final SendRawEmailResponse response = client.sendRawEmail(SendRawEmailRequest.builder()
-                    .rawMessage(RawMessage.builder().data(SdkBytes.fromByteArray(mime)).build()).build());
+                    .rawMessage(RawMessage.builder().data(SdkBytes.fromByteArray(mime)).build())
+                    .configurationSetName(configurationSet()).build());
             logAndReturn(actor, response, to, "Email '" + subject + "' sent with '" + fileName + "'. Response: "
                     + response.sdkHttpResponse().statusCode() + ". " + envelope);
             return true;
         } catch (final RuntimeException ex) {
             logException(actor, to, ex, envelope);
             return false;
+        }
+    }
+
+    /**
+     * {@code recipients} (a comma-separated list, as {@link #send} takes it) less every address with a recorded
+     * mail problem, each one left out recorded as an {@code EMAIL} failure; null when recipients were named and
+     * none is left. A null or blank list comes back as it was: an absent Bcc is not a refused one.
+     */
+    String reachable(final String recipients, final String subject, final AuditActor actor) {
+        if (recipients == null || recipients.isBlank()) {
+            return recipients;
+        }
+        final List<String> kept = new ArrayList<>();
+        for (final String recipient : recipients.split(",")) {
+            final String trimmed = recipient.trim();
+            final Optional<MailProblem> problem = trimmed.isEmpty() ? Optional.empty()
+                    : MailProblems.getInstance().problemFor(trimmed);
+            if (problem.isPresent()) {
+                notSent(actor, problem.get().address(), subject, problem.get());
+            } else if (!trimmed.isEmpty()) {
+                kept.add(trimmed);
+            }
+        }
+        return kept.isEmpty() ? null : String.join(", ", kept);
+    }
+
+    private static void notSent(final AuditActor actor, final String to, final String subject,
+            final MailProblem problem) {
+        Audit.builder(AuditAction.EMAIL, AuditOutcome.FAILURE)
+                .actor(actor)
+                .targetPerson(to, null)
+                .message("Email '" + subject + "' not sent: the address is not working (" + problem.kind()
+                        + " reported " + problem.at() + ")")
+                .log();
+    }
+
+    /**
+     * The SES configuration set to name, or null for none ({@code KnownSettings.MAIL_CONFIGURATION_SET}). A setting
+     * that cannot be read names none: the send must not fail over the reports that follow it.
+     */
+    static String configurationSet() {
+        try {
+            return Util.trimToNull(new ConfigCommands().getString(KnownSettings.MAIL_CONFIGURATION_SET));
+        } catch (final RuntimeException ex) {
+            log.warn("Could not read the mail configuration set; sending without one", ex);
+            return null;
         }
     }
 

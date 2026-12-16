@@ -52,7 +52,7 @@ public class LoginCodeCommandsTest {
     @Test
     public void aRequestedCodeSignsTheUserInOnce() {
         Assert.assertTrue(commands.requestCode("user2"));
-        Mockito.verify(mail).send(ArgumentMatchers.anyString(), ArgumentMatchers.eq("user2"),
+        Mockito.verify(mail).sendEssential(ArgumentMatchers.anyString(), ArgumentMatchers.eq("user2"),
                 ArgumentMatchers.isNull(), ArgumentMatchers.anyString(), ArgumentMatchers.anyString(),
                 ArgumentMatchers.contains(LoginCodeCommands.LOCAL_MODE_CODE), ArgumentMatchers.any());
 
@@ -115,7 +115,7 @@ public class LoginCodeCommandsTest {
         for (int sends = 0; sends < maxSends + 3; sends++) {
             Assert.assertTrue(commands.requestCode("user2"));
         }
-        Mockito.verify(mail, Mockito.times(maxSends)).send(ArgumentMatchers.anyString(),
+        Mockito.verify(mail, Mockito.times(maxSends)).sendEssential(ArgumentMatchers.anyString(),
                 ArgumentMatchers.anyString(), ArgumentMatchers.isNull(), ArgumentMatchers.anyString(),
                 ArgumentMatchers.anyString(), ArgumentMatchers.anyString(), ArgumentMatchers.any());
     }

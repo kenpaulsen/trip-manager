@@ -30,7 +30,8 @@ runtime-editable email copy rendered by `MailCommands.sendManagedTemplate`, toke
 (SupportChatCommands -- the support:main channel; requests post without membership), `myEmail` (MyEmailCommands --
 the My email page, `account/email.xhtml`: gathers each trip chat's email and alert choices and writes them through
 ChatCommands; stores nothing of its own, and never changes the address, see `docs/push-notifications.md` "My
-email"), `orgPages` (SitePageCommands -- an
+email"), `mailProblems` (MailProblemCommands -- delivery problems on the pages: a person's own address, an
+organization's Delivery problems list, "Try again"; `docs/mail-problems.md`), `orgPages` (SitePageCommands -- an
 org site's menu tree, its pages and links: Menus & Pages (`admin/orgPages.xhtml`), the site menu (`WEB-INF/menu.xhtml`),
 `page.xhtml`; `canView`/`hostFor`, the Editable Pages view gate; `docs/org-admin.md` "The menu tree"), `metrics`
 (MetricsCommands -- the metrics dashboard: who may see it, the hub card's link, each `metric-graph`'s data;

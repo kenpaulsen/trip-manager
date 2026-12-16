@@ -11,8 +11,9 @@ registered **explicitly** in `getClasses()`, no package scanning; a new resource
 `ApiSurfaceTest.RESOURCES`). Resources include auth, people, trips, registrations, transactions, todos,
 privileges, chat, chat-admin, photo-chat, audit, config, mail, payments, the Stripe webhook
 (`webhooks/stripe/{configId}`, deliberately not `@TripApi`: its authority is Stripe's HMAC signature over the
-body, verified with that config's stored signing secret; `docs/payments.md`), deploy, lodging, family, budget and
-expenses (`getClasses()` is the authoritative list) +
+body, verified with that config's stored signing secret; `docs/payments.md`), the SES webhook (`webhooks/ses`,
+not `@TripApi` either: SNS's signature and the pinned topic; `docs/mail-problems.md`), deploy, lodging, family,
+budget and expenses (`getClasses()` is the authoritative list) +
 `TripAuthFilter`, `JsonExceptionMapper`, `ObjectMapperProvider`. DTOs in `api/dto`, MapStruct mappers in
 `api/mapper`. Versioning is via the `Accept` media type, not a URL segment.
 
