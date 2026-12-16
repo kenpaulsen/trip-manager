@@ -220,9 +220,10 @@ public class MailCommands {
      * answer is {@link AuditActor#system()}, which says so, rather than an empty actor, which does not.
      *
      * <p>An address the mail service has reported as not working ({@code docs/mail-problems.md}) is left out, with
-     * an {@code EMAIL} record saying so; when no recipient is left, nothing is sent and the answer is the same
-     * empty response a missing address gets: there is nothing to retry. Mail that must reach the person whatever
-     * was reported goes through {@link #sendEssential}.
+     * an {@code EMAIL} record saying so; a working Bcc still gets its copy. When no usable, working recipient is
+     * left, or no From is configured, nothing is sent and the answer is one {@link #notSent} recognizes: there is
+     * nothing to retry. A refused or failed send answers null. Mail that must reach the person whatever was
+     * reported goes through {@link #sendEssential}.
      *
      * <p>NOTE: a mail merge (one personalized message per person) goes through {@link #sendMerged}.
      */
@@ -240,20 +241,24 @@ public class MailCommands {
         // A working Bcc still gets its copy when every To is dead: the organization's payment copy and the
         // platform operator's copy of a report are promised whatever happens to the main recipient.
         if (reachableTo == null && (reachableBcc == null || reachableBcc.isBlank())) {
-            return SKIPPED;
+            return NOT_SENT;
         }
         return sendNow(from, reachableTo, reachableBcc, replyTo, subjectStr, bodyStr, actor);
     }
 
     /**
-     * What {@link #send} answers when it sent nothing because every recipient's address has a recorded problem.
-     * Compared by identity ({@link #skipped}): a caller with a fallback for an unsent notice uses it.
+     * What {@link #send} answers when it sent nothing and there is nothing to retry: no usable, working recipient
+     * (every address unusable or with a recorded mail problem), or no From configured. Compared by identity
+     * ({@link #notSent}). Local mode's deliberate no-send answers a different, fresh response: it is not a failure.
      */
-    private static final SendEmailResponse SKIPPED = SendEmailResponse.builder().build();
+    private static final SendEmailResponse NOT_SENT = SendEmailResponse.builder().build();
 
-    /** Whether {@code response} is {@link #send}'s answer for "every recipient's address is not working". */
-    public static boolean skipped(final SendEmailResponse response) {
-        return response == SKIPPED;
+    /**
+     * Whether {@code response} says {@link #send} sent nothing: null (SES refused it, or failed) or the "nothing
+     * to send to" answer. A caller with a fallback for an unsent notice uses it.
+     */
+    public static boolean notSent(final SendEmailResponse response) {
+        return response == null || response == NOT_SENT;
     }
 
     /**
@@ -314,14 +319,14 @@ public class MailCommands {
             // nothing to retry -- a missing address is a data problem, not a transient failure. A Bcc alone is a
             // destination SES accepts: what is left when every To has a recorded mail problem.
             log.warn("Not sending '{}': no usable recipient address in '{}'", subjectStr, to);
-            return SendEmailResponse.builder().build();
+            return NOT_SENT;
         }
         if (from == null || from.isBlank()) {
             // Same reasoning as the empty destination above: a blank From is a configuration problem, and
             // SES answers it with "Invalid email address ." -- a message that says nothing about which of
             // the addresses was blank. Fail here, where the log can name the slot.
             log.warn("Not sending '{}' to '{}': no From address configured", subjectStr, to);
-            return SendEmailResponse.builder().build();
+            return NOT_SENT;
         }
         final Destination dest = Destination.builder()
                 .toAddresses(toAddresses)
@@ -351,14 +356,17 @@ public class MailCommands {
         // resolves correctly because the send blocks on the calling thread -- the audit below is written on this
         // same thread, so the capture-before-the-async-boundary dance the CF era needed (and once got wrong,
         // anonymizing every EMAIL record) no longer has a boundary to get wrong.
+        // A Bcc-only send (every To had a recorded problem) is recorded against its Bcc: a record naming no
+        // recipient cannot be found by the address it went to.
+        final String auditTo = toAddresses.isEmpty() ? bcc : to;
         try {
             final SendEmailResponse response = client.sendEmail(req);
-            return logAndReturn(actor, response, to, "Email '" + subjectStr + "' sent. Response: "
+            return logAndReturn(actor, response, auditTo, "Email '" + subjectStr + "' sent. Response: "
                     + response.sdkHttpResponse().statusCode() + ". " + envelope);
         } catch (final RuntimeException ex) {
             // Mapped to null, never rethrown: one refused recipient must not cost the rest of a merge theirs.
             // The digest sender relies on the null to know a send is retry-worthy.
-            return logException(actor, to, ex, envelope);
+            return logException(actor, auditTo, ex, envelope);
         }
     }
 

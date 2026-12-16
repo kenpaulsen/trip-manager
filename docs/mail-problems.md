@@ -57,9 +57,10 @@ like airports: every send looks its recipients up there. A script that writes ro
 `MailCommands.send` (and through it every mail merge, notice and digest) and `sendWithAttachment` leave out each
 To and Bcc address with a recorded problem, with an `EMAIL` record saying "not sent: the address is not working".
 A working Bcc still gets its copy when every To is dead (an organization's payment copy, the operator's copy of a
-report). When no recipient is left nothing is sent: `send` answers a non-null response that callers already read
-as "nothing to retry", and `MailCommands.skipped` names it for a caller with a fallback (the account-deletion
-notice then writes its report to the audit trail, as it does for any unsent notice).
+report), and the send is recorded against the Bcc. When no usable, working recipient is left nothing is sent:
+`send` answers a non-null response that callers already read as "nothing to retry" (as for a missing From), and
+`MailCommands.notSent` says yes to it and to a refused send's null, for a caller with a fallback (the
+account-deletion notice then writes its report to the audit trail).
 
 - **Never lock anyone out (as far as we can).** Sign-in is by emailed code, so the sign-in code goes through
   `MailCommands.sendEssential`, which is attempted whatever WE recorded. It cannot get past SES's own suppression

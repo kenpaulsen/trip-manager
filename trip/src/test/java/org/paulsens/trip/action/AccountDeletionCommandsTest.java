@@ -40,6 +40,8 @@ import org.testng.Assert;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
 
+import static org.paulsens.trip.util.TestWaits.captureStdout;
+
 /**
  * Self-service account deletion against the real fake-persistence DAO: what goes, what stays, what blocks,
  * and what the organization is told. Mail and profile pictures are the only stand-ins.
@@ -479,11 +481,14 @@ public class AccountDeletionCommandsTest {
     @Test
     public void aMailOutageDoesNotBlockTheDeletion() throws IOException {
         final Person me = saved("Unmailed");
+        // MailCommands.send never throws: a refused or failed send answers null.
         Mockito.when(mail.send(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
                 ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
-                ArgumentMatchers.any(AuditActor.class))).thenThrow(new IllegalStateException("SES down"));
-        Assert.assertTrue(deletion.deleteOwnAccount(me.getId(), "DELETE", null).ok(),
-                "no actor and no mail: still deleted, recorded in the trail instead");
+                ArgumentMatchers.any(AuditActor.class))).thenReturn(null);
+        final String trail = captureStdout(() -> Assert.assertTrue(
+                deletion.deleteOwnAccount(me.getId(), "DELETE", null).ok(),
+                "no actor and no mail: still deleted, recorded in the trail instead"));
+        Assert.assertTrue(trail.contains("notice NOT mailed (the mail was not sent)"), trail);
         Assert.assertTrue(dao.getPerson(me.getId(), Cached.NO).isEmpty());
     }
 
