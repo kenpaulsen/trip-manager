@@ -32,7 +32,7 @@ public class ValkeyCacheClientTest {
 
     @BeforeClass
     public void start() throws Exception {
-        server = RedisServer.newRedisServer().start();
+        server = LoopbackRedis.start();
         System.setProperty("trip.cache.mode", "valkey");
         System.setProperty("trip.valkey.uri", "redis://" + server.getHost() + ":" + server.getBindPort());
         client = new ValkeyCacheClient(CacheConfig.resolve());

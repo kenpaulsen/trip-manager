@@ -17,7 +17,7 @@ import org.paulsens.trip.model.TemplateKind;
  * template's. The chat emails are therefore all fields: their sentences change with every variant.
  *
  * <p>The Spanish and Croatian versions are written from the same sentences of the {@code mail} bundles; the
- * owner approved them on 2026-12-17, so every installer carries them.
+ * owner approved them on 2026-12-17, so the Templates page's Install button and local mode's seed carry them.
  */
 public final class NoticeStarters {
 

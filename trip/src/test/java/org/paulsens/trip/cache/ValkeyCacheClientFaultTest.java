@@ -36,9 +36,7 @@ public class ValkeyCacheClientFaultTest {
 
     @BeforeClass
     public void start() throws Exception {
-        server = RedisServer.newRedisServer()
-                .setOptions(ServiceOptions.withInterceptor(ValkeyCacheClientFaultTest::intercept))
-                .start();
+        server = LoopbackRedis.start(ServiceOptions.withInterceptor(ValkeyCacheClientFaultTest::intercept));
         System.setProperty("trip.valkey.uri", "redis://" + server.getHost() + ":" + server.getBindPort());
         client = new ValkeyCacheClient(CacheConfig.resolve());
     }
@@ -163,7 +161,7 @@ public class ValkeyCacheClientFaultTest {
     /** After close, a subscribe attempt degrades to a no-op handle -- long-polls ride their timeout instead. */
     @Test
     public void subscribeOnAClosedClientDegradesToANoop() throws Exception {
-        final RedisServer own = RedisServer.newRedisServer().start();
+        final RedisServer own = LoopbackRedis.start();
         System.setProperty("trip.valkey.uri", "redis://" + own.getHost() + ":" + own.getBindPort());
         final ValkeyCacheClient closed = new ValkeyCacheClient(CacheConfig.resolve());
         System.setProperty("trip.valkey.uri", "redis://" + server.getHost() + ":" + server.getBindPort());

@@ -261,7 +261,8 @@ each sender asks `mail/EditableMail` for its words:
   account has no organization yet; `action/AccountNotices` serves both the create-account page and the app's
   sign-up); every other notice is the organization's of the trip, order or account it is about.
 - **The Spanish and Croatian versions** are written from the same bundle sentences; the owner approved them on
-  2026-12-17, so every installer carries them.
+  2026-12-17, so the Templates page's Install button and local mode's seed carry them. The generated
+  `install-starter-templates.sh` predates the notices and holds none of them, English or translated.
 - The account-deletion notice's audit fallback (when the mail could not go) still carries the built-in English
   words: the trail is English, and it is the report, not a message.
 
@@ -447,9 +448,10 @@ registration-received; the tokens are the same."). Rows installed before the rev
 translation, not yet reviewed" description until they are reinstalled (an install never rewrites a row, so the
 old row has to go first) or the description is edited on the Templates page. Their tokens are the English
 starters' character for character (`MailTemplateVersionsTest` checks). They install exactly as the starters do,
-after them (`StarterTemplates.all()` / `IDS`, so the Install button, `FakeData` and
-`install-starter-templates.sh`), and a later install never rewrites one. A count inside a sentence cannot use
-plural rules through a `{{token}}`, so the countdown versions put `{{daysUntilDeparture}}` after a label.
+after them (`StarterTemplates.all()` / `IDS`, so the Install button and `FakeData`; also
+`install-starter-templates.sh`, except the notices it predates), and a later install never rewrites one. A count
+inside a sentence cannot use plural rules through a `{{token}}`, so the countdown versions put
+`{{daysUntilDeparture}}` after a label.
 `ReminderDefaults.text(id, language)` is the built-in fallback in a language.
 
 **Customize and Revert take the versions along.** Customizing copies the shared versions into the
@@ -1256,11 +1258,12 @@ is the datastore).
 1. Privilege rows (hand-created in `/admin/editPrivs.jsf`): `contentAdmin` (writes template BODIES,
    which reach pages as stored: grant like script access; typed values go through the allowlist),
    `eventAdmin`, `mediaAdmin`.
-2. `install-starter-templates.sh` -- every starter (`StarterTemplates.IDS`; JSON generated from `StarterTemplates`
-   by the test-scope `BootstrapScriptJson` tool: the originals, the Spacer, the nine MAIL bodies, the four reminder
-   texts, the eleven bands, the conference types, the trip page's pictures and details types, and the language
-   versions). It never overwrites a row; `refresh-starter-templates.py` brings rows installed earlier up to date in
-   place, and since 2026-11-16 that includes the plain band names (only
+2. `install-starter-templates.sh` -- the starters as of its last generation (`StarterTemplates.IDS` less the ten
+   notices and chat emails and their versions, which the Templates page's Install button adds; JSON generated from
+   `StarterTemplates` by the test-scope `BootstrapScriptJson` tool: the originals, the Spacer, the nine MAIL bodies,
+   the four reminder texts, the eleven bands, the conference types, the trip page's pictures and details types, and
+   the language versions). It never overwrites a row; `refresh-starter-templates.py` brings rows installed earlier
+   up to date in place, and since 2026-11-16 that includes the plain band names (only
    where the stored name is still the shipped one), the tags and the two flags (only where the row has none), and
    since 2026-11-25 the band menus (tone, side) and the Opening banner's picture size, each only where the stored
    prompt or body is still exactly what the starter shipped, and the two live sections' starter layouts (only into a
