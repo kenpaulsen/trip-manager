@@ -7,6 +7,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -17,13 +18,19 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.mockito.Mockito;
 import org.paulsens.trip.action.ConfigCommands;
 import org.paulsens.trip.action.FlightTimes;
+import org.paulsens.trip.action.OrgCommands;
+import org.paulsens.trip.action.OrgOutreachSender;
 import org.paulsens.trip.action.ReminderClock;
 import org.paulsens.trip.action.ReminderSender;
+import org.paulsens.trip.action.TestCallers;
 import org.paulsens.trip.cache.CacheClient;
 import org.paulsens.trip.cache.InMemoryCacheClient;
 import org.paulsens.trip.cache.NoopCacheClient;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
+import org.paulsens.trip.model.OrgMember;
+import org.paulsens.trip.model.OrgOutreach;
+import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Registration;
 import org.paulsens.trip.model.ReminderSend;
@@ -671,4 +678,32 @@ public class ReminderSweepTest {
         scheduler(enabled).sweepAt(Instant.parse("2027-05-30T13:15:00Z"));
         assertEquals(mails(flyer), 0);
     }
+
+    // ------------------------------------------------------------------ the organizations' outreach
+
+    @Test
+    public void theSweepAlsoSendsAnOrganizationsOutreachUnderTheSameSwitch() throws IOException {
+        final Organization org = new OrgCommands(TestCallers::siteAdmin)
+                .createOrganization("Sweep outreach " + RandomData.genAlpha(8), null, null);
+        final Instant approvedAt = nine(TODAY).minus(Duration.ofDays(2));
+        assertTrue(DAO.getInstance().saveOrgOutreach(OrgOutreach.builder().orgId(org.getId().getValue())
+                .daysAfterJoining(1).subject("Hi").body("<p>Hello</p>").build().approved(APPROVER, approvedAt)));
+        final Person joiner = new Person();
+        joiner.setFirst("Jo");
+        joiner.setLast("Iner");
+        joiner.setEmail("jo." + RandomData.genAlpha(10) + "@example.com");
+        assertTrue(DAO.getInstance().savePerson(joiner));
+        assertTrue(DAO.getInstance().saveOrgMember(new OrgMember(org.getId(), joiner.getId(),
+                LocalDateTime.ofInstant(nine(TODAY).minus(Duration.ofDays(1)), ZoneOffset.UTC))));
+        final OrgOutreachSender outreach = OrgOutreachSender.forTest(
+                (from, to, replyTo, subject, body, who) -> mailedTo.add(to), "Org <org@example.org>");
+
+        ReminderSweep.forTest(new InMemoryCacheClient(), new ConfigCommands(), sender(), outreach)
+                .attemptOnce(nine(TODAY));
+        assertEquals(mails(joiner.getEmail()), 0, "Switched off: nothing, the outreach included");
+
+        ReminderSweep.forTest(new InMemoryCacheClient(), enabled, sender(), outreach).sweepAt(nine(TODAY));
+        assertEquals(mails(joiner.getEmail()), 1);
+    }
 }
+

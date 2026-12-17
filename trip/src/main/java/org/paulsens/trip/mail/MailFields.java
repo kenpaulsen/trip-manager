@@ -1,5 +1,6 @@
 package org.paulsens.trip.mail;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -7,6 +8,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.paulsens.trip.chat.MailTemplates;
+import org.paulsens.trip.content.NoticeStarters;
 import org.paulsens.trip.content.StarterTemplates;
 import org.paulsens.trip.i18n.Text;
 
@@ -32,7 +34,8 @@ public final class MailFields {
         PERSON("mail.fields.group.person"),
         TRIP("mail.fields.group.trip"),
         MONEY("mail.fields.group.money"),
-        LINKS("mail.fields.group.links");
+        LINKS("mail.fields.group.links"),
+        CHAT("mail.fields.group.chat");
 
         private final String labelKey;
 
@@ -106,11 +109,12 @@ public final class MailFields {
 
         /**
          * The preview's example value. Sentences, titles and dates live in the mail bundle
-         * ({@code mail.fields.sample.*}) and read in the language of the version being previewed; names, amounts,
+         * ({@code mail.fields.sample.*}, or the sender's own sentence when the email sends exactly that one, such
+         * as a chat email's footer) and read in the language of the version being previewed; names, amounts,
          * codes and addresses are data and stay as they are.
          */
         public String getSample() {
-            return sample.startsWith(SAMPLE_KEY) ? Text.get(sample) : sample;
+            return sample.startsWith(SAMPLE_KEY) || Text.has(sample) ? Text.get(sample) : sample;
         }
     }
 
@@ -163,7 +167,7 @@ public final class MailFields {
     private static final int HTML = 1;
     private static final int REQUIRED = 2;
     private static final int OPTIONAL = 4;
-    private static final Set<String> FULL_NAMES = Set.of("payerName", "buyerName");
+    private static final Set<String> FULL_NAMES = Set.of("payerName", "buyerName", "personName");
     private static final String FIRST = "firstName";
     // Key families, read by a computed key: BundlePolicyTest checks only a literal key handed to Text.
     private static final String SAMPLE_KEY = "mail.fields.sample.";
@@ -185,6 +189,11 @@ public final class MailFields {
     private static final Field PAID_ON = text("paymentDate", Group.MONEY, SAMPLE_KEY + "paymentDate");
     private static final Field METHOD = text("paymentMethod", Group.MONEY, SAMPLE_KEY + "paymentMethod");
     private static final Field FEE_NOTE = note("feeNote", Group.MONEY, 0);
+    private static final Field ORDER_NUMBER = text("orderNumber", Group.MONEY, "1042");
+    private static final Field ITEMS = html("itemsBlock", Group.MONEY, SAMPLE_KEY + "itemsBlock");
+    private static final Field PERSON_NAME = text("personName", Group.PERSON, "Ann Lee");
+    private static final Field PERSON_EMAIL = new Field("personEmail", Group.PERSON, "ann.lee@example.org", REQUIRED);
+    private static final Field CHAT_URL = link("chatUrl", "/trip/chat.jsf", true);
 
     private static final Map<String, List<Field>> BY_EMAIL = byEmail();
 
@@ -212,9 +221,7 @@ public final class MailFields {
         all.put(StarterTemplates.BANK_VERIFY_ID, List.of(PAYER, TOTAL, TRIP_TITLE, PROCESSOR,
                 link("verifyUrl", "/pay/verify.jsf", true),
                 note("verifyByNote", Group.MONEY, 0)));
-        all.put(StarterTemplates.STORE_ORDER_CONFIRMATION_ID, List.of(BUYER, ORG_NAME,
-                text("orderNumber", Group.MONEY, "1042"),
-                html("itemsBlock", Group.MONEY, SAMPLE_KEY + "itemsBlock"),
+        all.put(StarterTemplates.STORE_ORDER_CONFIRMATION_ID, List.of(BUYER, ORG_NAME, ORDER_NUMBER, ITEMS,
                 text("subtotal", Group.MONEY, "$30.00"), note("taxLine", Group.MONEY, 0),
                 TOTAL, METHOD, note("pickupBlock", Group.TRIP, HTML),
                 link("orderUrl", "/store/order.jsf", false), link("policyUrl", "/p/store-policy", false),
@@ -225,7 +232,72 @@ public final class MailFields {
         all.put(StarterTemplates.SUPPORT_REQUEST_ID, List.of(
                 text("subject", Group.PERSON, SAMPLE_KEY + "subject"),
                 new Field("requestBlock", Group.PERSON, SAMPLE_KEY + "requestBlock", HTML | REQUIRED)));
+        notices(all);
         return all;
+    }
+
+    /**
+     * The office notices and the chat's mail ({@code NoticeStarters}). A part the sender varies or repeats is one
+     * field (the day's messages, a deletion's tables), and the chat emails' sentences are fields too, already in
+     * the reader's language: the same name may therefore read differently per email, so each email's samples are
+     * its own ({@code photoLead}, {@code digestLead}).
+     */
+    private static void notices(final Map<String, List<Field>> all) {
+        all.put(NoticeStarters.ACCOUNT_CREATED_NOTICE_ID, List.of(PERSON_NAME, PERSON_EMAIL,
+                text("createdWhere", Group.PERSON, "mail.account.whereApp")));
+        all.put(NoticeStarters.NEW_REGISTRATION_NOTICE_ID, List.of(TRIP_TITLE,
+                new Field("travelerLines", Group.PERSON, " - Ann Lee [ann.lee@example.org]\n - Ben Lee", REQUIRED)));
+        all.put(NoticeStarters.REGISTRATION_REMOVED_NOTICE_ID, List.of(
+                new Field("travelerName", Group.PERSON, "Ann Lee [ann.lee@example.org]", REQUIRED), TRIP_TITLE));
+        all.put(NoticeStarters.EXPENSE_REPORT_ID, List.of(TRIP_TITLE,
+                new Field("submittedByNote", Group.PERSON, "(Ann Lee)", OPTIONAL),
+                text("submittedBy", Group.PERSON, "Ann Lee"),
+                new Field("tripDatesNote", Group.TRIP, " (May 3 - May 12, 2027)", OPTIONAL),
+                new Field("totalsBlock", Group.MONEY, SAMPLE_KEY + "totalsBlock", HTML | REQUIRED),
+                note("instructionsBlock", Group.MONEY, HTML),
+                text("attachmentNote", Group.TRIP, "mail.expenseReport.attachedWithReceipts")));
+        all.put(NoticeStarters.CHAT_MENTION_ID, chat("", "snippetBlock", "mail.chat.openChat",
+                "mail.chat.footer.mention"));
+        all.put(NoticeStarters.CHAT_PHOTO_ID, chat("photo", "snippetBlock", "mail.chat.viewPhoto",
+                "mail.chat.footer.photoComment"));
+        all.put(NoticeStarters.CHAT_DIGEST_ID, chat("digest", "messageBlock", "mail.chat.openChat",
+                "mail.digest.footerSelf"));
+        all.put(NoticeStarters.CONTENT_REPORT_ID, List.of(TRIP_TITLE,
+                new Field("reportTable", Group.CHAT, SAMPLE_KEY + "reportTable", HTML | REQUIRED)));
+        all.put(NoticeStarters.STORE_ORDER_NOTICE_ID, List.of(ORDER_NUMBER,
+                text("sellerName", Group.TRIP, SAMPLE_KEY + "orgName"), BUYER,
+                text("buyerEmail", Group.PERSON, "ann.lee@example.org"), TOTAL, ITEMS,
+                note("pickupNote", Group.TRIP, HTML), link("ordersUrl", "/admin/orgStore.jsf", true)));
+        all.put(NoticeStarters.ACCOUNT_DELETED_NOTICE_ID, List.of(PERSON_NAME, PERSON_EMAIL,
+                text("personId", Group.PERSON, "8f14e45f-ceea-467a-9575-3a1f6b0e2c41"),
+                text("deletedOn", Group.PERSON, SAMPLE_KEY + "paymentDate"),
+                note("coversOrgNote", Group.TRIP, HTML), note("dependentsNote", Group.PERSON, HTML),
+                new Field("historyBlock", Group.MONEY, SAMPLE_KEY + "historyBlock", HTML | REQUIRED)));
+    }
+
+    /**
+     * A chat email's fields: its sentences (the sender words them per reason and reader), the message or the
+     * day's messages ({@code block}, what the email is for), the link and why it came. The samples are the
+     * email's own ({@code prefix}); the link's words and the footer sample the sentences the sender sends
+     * ({@code linkKey}, {@code footerKey}), and the count line is only the summary's.
+     */
+    private static List<Field> chat(final String prefix, final String block, final String linkKey,
+            final String footerKey) {
+        final List<Field> fields = new ArrayList<>(List.of(
+                text("subjectLine", Group.CHAT, sampleOf(prefix, "subjectLine")),
+                html("lead", Group.CHAT, sampleOf(prefix, "lead")),
+                new Field(block, Group.CHAT, sampleOf(prefix, block), HTML | REQUIRED), CHAT_URL,
+                text("linkLabel", Group.LINKS, linkKey), text("footerNote", Group.CHAT, footerKey)));
+        if ("messageBlock".equals(block)) {
+            fields.add(text("countLine", Group.CHAT, SAMPLE_KEY + "countLine"));
+        }
+        return List.copyOf(fields);
+    }
+
+    /** {@code mail.fields.sample.photoLead} for the prefix {@code photo}; the plain key for no prefix. */
+    private static String sampleOf(final String prefix, final String name) {
+        return SAMPLE_KEY + (prefix.isEmpty() ? name : prefix + Character.toUpperCase(name.charAt(0))
+                + name.substring(1));
     }
 
     private static Field text(final String name, final Group group, final String sample) {

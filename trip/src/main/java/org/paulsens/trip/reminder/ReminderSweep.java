@@ -11,6 +11,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.action.AuditCommands;
 import org.paulsens.trip.action.ConfigCommands;
 import org.paulsens.trip.action.FlightTimes;
+import org.paulsens.trip.action.OrgOutreachSender;
 import org.paulsens.trip.action.OrgSet;
 import org.paulsens.trip.action.ReminderClock;
 import org.paulsens.trip.action.ReminderRecipients;
@@ -79,32 +80,42 @@ public final class ReminderSweep implements RecurringJobHandler {
     private final CacheClient cacheClient;
     private final ConfigCommands config;
     private final ReminderSender sender;
+    private final OrgOutreachSender outreach;
     private final Function<LocalDateTime, List<Trip>> tripsEndedAfter;
 
     private ReminderSweep(final CacheClient cacheClient, final ConfigCommands config,
-            final ReminderSender sender, final Function<LocalDateTime, List<Trip>> tripsEndedAfter) {
+            final ReminderSender sender, final OrgOutreachSender outreach,
+            final Function<LocalDateTime, List<Trip>> tripsEndedAfter) {
         this.cacheClient = cacheClient;
         this.config = config;
         this.sender = sender;
+        this.outreach = outreach;
         this.tripsEndedAfter = tripsEndedAfter;
     }
 
     /** The handler the application registers. */
     public static ReminderSweep create() {
         return new ReminderSweep(DAO.getInstance().getCacheClient(), new ConfigCommands(), new ReminderSender(),
-                ReminderSweep::activeTrips);
+                new OrgOutreachSender(), ReminderSweep::activeTrips);
     }
 
-    /** Test seam: its own cache, settings and sender. */
+    /** Test seam: its own cache, settings and sender; organizations' outreach mail goes nowhere. */
     static ReminderSweep forTest(final CacheClient cacheClient, final ConfigCommands config,
             final ReminderSender sender) {
-        return new ReminderSweep(cacheClient, config, sender, ReminderSweep::activeTrips);
+        return forTest(cacheClient, config, sender, OrgOutreachSender.forTest((f, t, r, s, b, w) -> true, null));
+    }
+
+    /** {@link #forTest} with the organizations' outreach sender too. */
+    static ReminderSweep forTest(final CacheClient cacheClient, final ConfigCommands config,
+            final ReminderSender sender, final OrgOutreachSender outreach) {
+        return new ReminderSweep(cacheClient, config, sender, outreach, ReminderSweep::activeTrips);
     }
 
     /** {@link #forTest} with the trip read replaced, for a sweep whose first read fails. */
     static ReminderSweep forTest(final CacheClient cacheClient, final ConfigCommands config,
             final ReminderSender sender, final Function<LocalDateTime, List<Trip>> tripsEndedAfter) {
-        return new ReminderSweep(cacheClient, config, sender, tripsEndedAfter);
+        return new ReminderSweep(cacheClient, config, sender,
+                OrgOutreachSender.forTest((f, t, r, s, b, w) -> true, null), tripsEndedAfter);
     }
 
     private static List<Trip> activeTrips(final LocalDateTime endedAfter) {
@@ -170,7 +181,8 @@ public final class ReminderSweep implements RecurringJobHandler {
     int sweepAt(final Instant at) {
         final LocalDate day = ReminderClock.today(config, at);
         int sent = 0;
-        for (final Trip trip : tripsEndedAfter.apply(day.minusDays(ENDED_WITHIN_DAYS).atStartOfDay())) {
+        final List<Trip> trips = tripsEndedAfter.apply(day.minusDays(ENDED_WITHIN_DAYS).atStartOfDay());
+        for (final Trip trip : trips) {
             try {
                 sent += sweepTrip(trip, at);
             } catch (final RuntimeException ex) {
@@ -178,6 +190,9 @@ public final class ReminderSweep implements RecurringJobHandler {
                 log.error("Trip messages for trip {} failed at {}", trip.getId(), at, ex);
             }
         }
+        // The organizations' "Can we help you?" email rides the same quarter hours, the same switch and the same
+        // trip read: whose registrations count is these trips' (docs/reminders.md, "Organization messages").
+        sent += outreach.sweep(at, trips);
         if (sent > 0) {
             log.info("Trip message sweep for {}: {} message(s) sent", at, sent);
         }

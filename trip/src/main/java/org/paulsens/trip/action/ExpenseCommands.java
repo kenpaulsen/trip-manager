@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -34,11 +35,14 @@ import org.paulsens.trip.action.ExpenseViews.PaymentRow;
 import org.paulsens.trip.action.ExpenseViews.ReceiptRow;
 import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
+import org.paulsens.trip.chat.MailTemplates;
 import org.paulsens.trip.config.KnownSettings;
+import org.paulsens.trip.content.NoticeStarters;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.Formats;
 import org.paulsens.trip.i18n.ReaderLanguage;
 import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.mail.EditableMail;
 import org.paulsens.trip.model.AdvanceEntry;
 import org.paulsens.trip.model.AdvanceType;
 import org.paulsens.trip.model.BindingType;
@@ -1399,12 +1403,10 @@ public class ExpenseCommands {
             pdf = reportPdf(tripId, false, locale);
         }
         final TripExpenseReport report = reportOrDefault(trip, Cached.NO);
-        final String subject = (report.getSubmittedBy() == null)
-                ? Text.forLocale(locale, "mail.expenseReport.subject", trip.getTitle())
-                : Text.forLocale(locale, "mail.expenseReport.subjectBy", trip.getTitle(), report.getSubmittedBy());
+        final EditableMail.Words words = treasurerWords(trip, report, receiptsLeftOut, locale);
         final boolean sent = mailSource.get().sendWithAttachment(
-                new MailAddressCommands(configSource.get()).tripSender(trip), treasurer, callerEmail(), subject,
-                treasurerBody(trip, report, receiptsLeftOut, locale), ExpenseReportPdf.fileName(trip.getTitle()),
+                new MailAddressCommands(configSource.get()).tripSender(trip), treasurer, callerEmail(),
+                words.subject(), words.body(), ExpenseReportPdf.fileName(trip.getTitle()),
                 pdf, ExpenseReceipts.PDF, caller().auditActor());
         if (!sent) {
             return refuse(Text.get("feedback.expenseCommands.notEmailed", treasurer));
@@ -1421,15 +1423,43 @@ public class ExpenseCommands {
      * The message to the treasurer: who, what trip, the bottom line, and what is attached. Every label and line
      * comes from the same locale-explicit page the PDF is drawn from, so the two read alike.
      */
-    private String treasurerBody(final Trip trip, final TripExpenseReport report, final boolean receiptsLeftOut,
-            final Locale locale) {
+    private EditableMail.Words treasurerWords(final Trip trip, final TripExpenseReport report,
+            final boolean receiptsLeftOut, final Locale locale) {
         final ExpensePage page = reportPageIn(trip.getId(), locale);
-        final String who = esc(nameOr(report.getSubmittedBy(), Text.forLocale(locale, "common.someone")));
+        final String who = nameOr(report.getSubmittedBy(), Text.forLocale(locale, "common.someone"));
+        final boolean dated = page.getTripDates() != null && !page.getTripDates().isBlank();
+        final String title = Util.orDefault(trip.getTitle(), "");
+        final String totals = treasurerBody(page, locale);
+        final String instructions = instructionsBlock(report, locale);
+        final String attached = Text.forLocale(locale, receiptsLeftOut ? "mail.expenseReport.attachedAlone"
+                : "mail.expenseReport.attachedWithReceipts");
+        final Map<String, Object> values = new LinkedHashMap<>();
+        values.put("tripTitle", title);
+        values.put("submittedBy", who);
+        values.put("submittedByNote", report.getSubmittedBy() == null ? "" : "(" + report.getSubmittedBy() + ")");
+        values.put("tripDatesNote", dated ? " (" + page.getTripDates() + ")" : "");
+        values.put("totalsBlock", new MailTemplates.Raw(totals));
+        values.put("instructionsBlock", new MailTemplates.Raw(instructions));
+        values.put("attachmentNote", attached);
+        final String subject = (report.getSubmittedBy() == null)
+                ? Text.forLocale(locale, "mail.expenseReport.subject", trip.getTitle())
+                : Text.forLocale(locale, "mail.expenseReport.subjectBy", trip.getTitle(), report.getSubmittedBy());
+        final String opening = dated
+                ? Text.forLocale(locale, "mail.expenseReport.submittedDates", esc(who), esc(trip.getTitle()),
+                        esc(page.getTripDates()))
+                : Text.forLocale(locale, "mail.expenseReport.submitted", esc(who), esc(trip.getTitle()));
+        return EditableMail.of(NoticeStarters.EXPENSE_REPORT_ID, trip.getOrgId(), locale, values,
+                () -> new EditableMail.Words(subject,
+                        "<p>" + opening + "</p>" + totals + instructions + "<p>" + esc(attached) + "</p>"));
+    }
+
+    /**
+     * The bottom line: what was spent, settled and advanced, and what is still due. Its name is the one the
+     * accepted SpotBugs finding names ({@code spotbugs-exclude.xml}: every value goes through {@link #esc}); it held
+     * the whole body before the body's words became editable.
+     */
+    private String treasurerBody(final ExpensePage page, final Locale locale) {
         final StringBuilder html = new StringBuilder();
-        html.append("<p>").append((page.getTripDates() == null || page.getTripDates().isBlank())
-                ? Text.forLocale(locale, "mail.expenseReport.submitted", who, esc(trip.getTitle()))
-                : Text.forLocale(locale, "mail.expenseReport.submittedDates", who, esc(trip.getTitle()),
-                        esc(page.getTripDates()))).append("</p>");
         html.append("<p>").append(labeled(locale, "pdf.expenseReport.totalSpent", page.getTotal()));
         if (page.isHasSettled()) {
             html.append("<br/>").append(labeled(ExpensePaidStatus.ORG.getLabel(locale), page.getPaidByOrg()))
@@ -1446,13 +1476,13 @@ public class ExpenseCommands {
                     .append("</b>");
         }
         html.append("</p>");
-        if (report.getPaymentInstructions() != null) {
-            html.append("<p>").append(labeled(locale, "pdf.expenseReport.paymentInstructions",
-                    report.getPaymentInstructions())).append("</p>");
-        }
-        html.append("<p>").append(esc(Text.forLocale(locale, receiptsLeftOut ? "mail.expenseReport.attachedAlone"
-                : "mail.expenseReport.attachedWithReceipts"))).append("</p>");
         return html.toString();
+    }
+
+    /** The submitter's payment instructions as a paragraph; empty when they gave none. */
+    private static String instructionsBlock(final TripExpenseReport report, final Locale locale) {
+        return report.getPaymentInstructions() == null ? "" : "<p>" + labeled(locale,
+                "pdf.expenseReport.paymentInstructions", report.getPaymentInstructions()) + "</p>";
     }
 
     /** "Total spent: $1,234.00": a label read from {@code key}, a colon, and the value, escaped. */

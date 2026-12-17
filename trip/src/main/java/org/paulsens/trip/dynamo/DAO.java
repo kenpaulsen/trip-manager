@@ -48,7 +48,9 @@ import org.paulsens.trip.model.Family;
 import org.paulsens.trip.model.MailProblem;
 import org.paulsens.trip.model.MediaItem;
 import org.paulsens.trip.model.OrgMember;
+import org.paulsens.trip.model.OrgOutreach;
 import org.paulsens.trip.model.Organization;
+import org.paulsens.trip.model.OutreachStop;
 import org.paulsens.trip.model.PasskeyCredential;
 import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.PaymentProcessorConfig;
@@ -621,6 +623,33 @@ public final class DAO {
     }
     public Boolean deleteRemindersForTrip(final String tripId) {
         return reminderDao.deleteTrip(tripId);
+    }
+
+    // An organization's outreach (see ReminderDAO, OrgOutreach): its one message (a versioned put answering false
+    // on a lost race) and the people who asked it to stop. UNCACHED, like the rest of trip_reminders. Its sends
+    // are ReminderSend rows of the organization's partition (TripReminderPlan.orgKey), read with
+    // getReminderSends.
+    public boolean saveOrgOutreach(final OrgOutreach outreach) throws IOException {
+        return reminderDao.saveOutreach(outreach);
+    }
+    public Optional<OrgOutreach> getOrgOutreach(final String orgId) {
+        return reminderDao.getOutreach(orgId);
+    }
+    /** True when this call wrote the person's stop row; false when they already had one. */
+    public boolean createOutreachStop(final OutreachStop stop) throws IOException {
+        return reminderDao.createStop(stop);
+    }
+    public boolean saveOutreachStop(final OutreachStop stop) throws IOException {
+        return reminderDao.saveStop(stop);
+    }
+    public Optional<OutreachStop> getOutreachStop(final String orgId, final Person.Id personId) {
+        return reminderDao.getStop(orgId, personId);
+    }
+    public List<OutreachStop> getOutreachStops(final String orgId) {
+        return reminderDao.getStops(orgId);
+    }
+    public boolean deleteOutreachStop(final String orgId, final Person.Id personId) {
+        return reminderDao.deleteStop(orgId, personId);
     }
 
     // Scheduled jobs (see JobDAO and docs/scheduler.md): the generic scheduler's rows. UNCACHED. A save answers

@@ -4,6 +4,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Named;
 import java.time.Instant;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
@@ -11,10 +12,13 @@ import org.paulsens.trip.audit.Audit;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.audit.AuditEventBuilder;
 import org.paulsens.trip.cache.Cached;
+import org.paulsens.trip.chat.MailTemplates;
 import org.paulsens.trip.config.KnownSettings;
+import org.paulsens.trip.content.NoticeStarters;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.ReaderLanguage;
 import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.mail.EditableMail;
 import org.paulsens.trip.media.UploadRateLimiter;
 import org.paulsens.trip.model.AuditAction;
 import org.paulsens.trip.model.AuditOutcome;
@@ -224,9 +228,14 @@ public class ModerationCommands {
             final Locale locale = ReaderLanguage.ofStaffAddress(to, trip);
             final String tripTitle = trip == null ? Text.forLocale(locale, "common.unknownTrip")
                     : Util.orDefault(trip.getTitle(), "");
-            mailSource.get().send(from, to, bcc == null || bcc.isBlank() ? null : bcc, null,
-                    Text.forLocale(locale, "mail.moderation.subject", tripTitle),
-                    body(new Report(target, subject, reason, trip, caller), locale), caller.auditActor());
+            final String table = table(new Report(target, subject, reason, trip, caller), locale);
+            final EditableMail.Words words = EditableMail.of(NoticeStarters.CONTENT_REPORT_ID,
+                    trip == null ? null : trip.getOrgId(), locale,
+                    Map.of("tripTitle", tripTitle, "reportTable", new MailTemplates.Raw(table)),
+                    () -> new EditableMail.Words(Text.forLocale(locale, "mail.moderation.subject", tripTitle),
+                            body(table, locale)));
+            mailSource.get().send(from, to, bcc == null || bcc.isBlank() ? null : bcc, null, words.subject(),
+                    words.body(), caller.auditActor());
         } catch (final RuntimeException ex) {
             log.warn("Content report not mailed ({})", describe(target, subject), ex);
         }
@@ -241,11 +250,16 @@ public class ModerationCommands {
      * The report mail's body. Its two paragraphs were always written as they are (an apostrophe stays one), so
      * they are markup values; the table's labels are plain text and every value is escaped.
      */
-    private String body(final Report report, final Locale locale) {
+    private static String body(final String table, final Locale locale) {
+        return "<p>" + Text.forLocale(locale, "mail.moderation.intro") + "</p>" + table
+                + "<p>" + Text.forLocale(locale, "mail.moderation.howToAct") + "</p>";
+    }
+
+    /** What was reported, by whom and why: the one part of the report mail its template cannot word. */
+    private String table(final Report report, final Locale locale) {
         final ReportTarget target = report.target();
         final Person reporter = DAO.getInstance().getPerson(report.caller().personId(), Cached.YES).orElse(null);
         final StringBuilder html = new StringBuilder(1024);
-        html.append("<p>").append(Text.forLocale(locale, "mail.moderation.intro")).append("</p>");
         html.append("<table cellpadding=\"4\">");
         row(html, locale, "common.trip", report.trip() == null ? escape(target.tripId())
                 : escape(report.trip().getTitle()));
@@ -275,7 +289,6 @@ public class ModerationCommands {
                 ? Text.forLocale(locale, "mail.moderation.noReason") : report.reason()));
         row(html, locale, "mail.moderation.reportedAt", Instant.now().toString());
         html.append("</table>");
-        html.append("<p>").append(Text.forLocale(locale, "mail.moderation.howToAct")).append("</p>");
         return html.toString();
     }
 

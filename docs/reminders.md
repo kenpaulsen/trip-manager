@@ -10,8 +10,8 @@ dashboard) shows a facilitator everything the trip says to its travelers and whe
 4. **Earlier sends**: sends that sit under no message any more (a deleted message, a date a message was moved
    from). Empty for most trips.
 
-Issue: medjugorje#44. The org-level "created an account, never registered" outreach is a separate issue
-(medjugorje#125) and is not built.
+Issue: medjugorje#44. An organization's own messages (the "Can we help you?" email of medjugorje#125, and the
+suggested messages its new trips start from) are on its Messages page: "Organization messages" below.
 
 ## The rule: nothing unapproved is ever sent
 
@@ -345,6 +345,62 @@ payable), in the order the mail catalog (`mail/MailCatalog`, `docs/content-templ
 with the wording in force for the trip's organization, placeholders left as written. They stay automatic: each
 is a reply to something the traveler just did.
 
+## Organization messages
+
+An organization's **Messages** page (`admin/orgMessages.jsf?orgId=`, a card on the organization hub, `#{orgMessages}`
+= `action/OrgMessageCommands`) holds two things. Its gate is the organization's own admins
+(`OrgCommands.canManageOrg`): whoever answers for what the organization mails decides both.
+
+**The "Can we help you?" email** (medjugorje#125, owner decisions 2026-12-16). ONE per organization
+(`model/OrgOutreach`): a wait (1 to 90 days after joining), a subject and a body. It goes once to a person who:
+
+- joined the organization (`org_members.joined`, read as UTC) AFTER the email was approved: approving never mails
+  a backlog of old members (owner). Re-approving after an edit moves that moment to the new approval;
+- is due: their day (joined plus the wait) has come and is less than `OrgOutreachSender.CATCH_UP` (2 days) old. A
+  day the sweep never reached in that window is not mailed late, and nothing is recorded for it;
+- holds no registration (pending or confirmed) on any of the organization's trips the sweep reads (current, or
+  ended within `ReminderSweep.ENDED_WITHIN_DAYS`), and is not a family manager whose member holds one;
+- has an address of their own (a created family member with no login has none, so never gets it), and
+- has not stopped these emails.
+
+It keeps the trip messages' rule. Save stores a DRAFT. Approve covers what the review dialog showed: the button
+carries the stored email's `approvalHash` (the wait and the words), and an email changed since is refused. The
+sender (`action/OrgOutreachSender`) asks the approval and the From again itself. It is sent from the
+organization's own address (`OrgSendingAddress.sendingAddress`); an organization with none can neither approve
+nor send. The words come from their own small vocabulary (`OrgOutreachSender.TOKENS`: first name, name,
+organization, a link to its site); trip words are refused at save. The test goes to the admin's OWN address only,
+never a typed one, and writes no ledger row.
+
+It rides the trip-message sweep: the same quarter hours, the same `reminders.enabled` switch, the same trip read
+(`ReminderSweep.sweepAt` hands its trips to `OrgOutreachSender.sweep`). "Once per person per organization" is
+the same write-once ledger: a `ReminderSend` row in the ORGANIZATION's partition (below), under the fixed reminder
+id `outreach`, so a deleted and rewritten email still never mails anyone twice.
+
+**Stopping it.** Under every email the sender adds a line the author cannot remove: "You are getting this email
+because you joined ...", with a "Stop these emails" link to `/account/stopEmails.jsf?org=&p=&c=`. The code is a random
+one per person and organization, written (`OutreachStop`, never replaced) just before their first email, so the link
+needs no signing key. The page is anonymous and stateless and only ASKS (a mail scanner that opens every link stops
+nothing); its button posts straight to the `/outreach-stop` servlet (`web/OutreachStopServlet`, `formaction`, never a
+JSF postback, which would make a session), which stops when the code matches and redirects to a constant address,
+`done=1` or `bad=1` (no request value, so the "done" page names no organization). A stop is for that organization's
+outreach only: trip messages and account mail are unaffected. There is no `List-Unsubscribe` header: the send path has
+no raw headers today.
+
+**Suggested messages for new trips.** The organization's own list of what "Add suggested messages" puts on its
+trips (as drafts, as before). Stored as a `TripReminderPlan` in the organization's partition: drafts that are
+never sent from there. While the list is empty, new trips get the built-in six (`ReminderDefaults.SUGGESTIONS`);
+"Change these" copies those in to edit. A suggestion counts days before or after the trip start, the trip end or
+the balance due date (no fixed date, no flight, no action). A built-in kind saved with no subject and no body
+takes its kind's starter template in the TRIP's language at copy time (`ReminderCommands.addSuggested`,
+`OrgMessageCommands.usesStandardWording`), so one list serves trips in every language; one with words of its own
+is copied as written.
+
+**Storage.** An organization's partition of `trip_reminders` is `org:<orgId>` (`TripReminderPlan.orgKey`; a trip
+id is a UUID, so the two never meet): `PLAN` (the suggested list), `OUTREACH` (the email, a versioned put
+answering false on a lost race), `SEND#outreach#each#<personId>` (the ledger) and `STOP#<personId>`. The sweep
+never reads it as a trip: trips are listed through the trip index, never by scanning this table. An account
+deletion scrubs the person's ledger rows in each of their organizations' partitions and deletes their stop rows.
+
 ## Deploying
 
 - The `trip_reminders` table is in the CDK (`TripApp`); `cdk deploy` is owner-run, and PITR is enabled by
@@ -380,4 +436,7 @@ in-memory store with a fixed clock), `ReminderBoardTest` (the rows, the people u
 sends, the dialog's day), `ReminderSweepTest` (each kind fires once on its date, a draft never fires, two
 servers send once, catch-up, a message's own time and zone, flights), `TripTriggersTest` (right away with the
 switch off, waits, missed), `FlightTimesTest`, and the browser test `CommunicationsPwIT` in the medjugorje
-repo.
+repo. Organization messages: `OrgOutreachTest`, `OrgOutreachSenderTest` (who is due, once, who is kept out, the
+stop link), `OrgMessageCommandsTest` (the gate, draft, approve-what-was-shown, the suggested list and its copy
+onto a trip), `ReminderDAOOrgTest`, `OutreachStopServletTest`, the outreach case of `ReminderSweepTest`, and the
+browser test `OrgMessagesPwIT`.

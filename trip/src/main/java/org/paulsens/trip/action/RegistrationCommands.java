@@ -14,9 +14,11 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.cache.Cached;
+import org.paulsens.trip.content.NoticeStarters;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.ReaderLanguage;
 import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.mail.EditableMail;
 import org.paulsens.trip.model.DataId;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.PersonDataValue;
@@ -454,9 +456,9 @@ public class RegistrationCommands {
         try {
             final String office = addresses.recipientFor("reg.notify.email", trip);
             final Locale officeLanguage = ReaderLanguage.ofStaffAddress(office, trip);
-            mail.send(addresses.tripFromFor("reg.notify.from", trip), office, null, null,
-                    Text.forLocale(officeLanguage, "mail.reg.notify.subject", trip.getTitle()),
-                    partySummary(registered, trip, officeLanguage), actor);
+            final EditableMail.Words notice = newRegistrationNotice(registered, trip, officeLanguage);
+            mail.send(addresses.tripFromFor("reg.notify.from", trip), office, null, null, notice.subject(),
+                    notice.body(), actor);
             // In the registrant's own language (the email's version in it, when one is written).
             mail.sendManagedTemplateForOrg("registration-received", trip.getOrgId() == null ? "" : trip.getOrgId(),
                     org.paulsens.trip.i18n.ReaderLanguage.of(me, trip), receivedMailValues(trip, registered),
@@ -630,8 +632,26 @@ public class RegistrationCommands {
 
     /** Plain-text summary of a party submit, for the ONE internal notification email, in its reader's language. */
     String partySummary(final List<Person> travelers, final org.paulsens.trip.model.Trip trip, final Locale locale) {
-        final StringBuilder text = new StringBuilder(Text.forLocale(locale, "mail.reg.notify.summary",
-                trip == null ? "?" : trip.getTitle())).append('\n');
+        return Text.forLocale(locale, "mail.reg.notify.summary", trip == null ? "?" : trip.getTitle()) + '\n'
+                + travelerLines(travelers);
+    }
+
+    /**
+     * The office's "New Registration" note: the trip organization's words when it reworded it
+     * ({@code docs/content-templates.md}, "Notices and chat mail"), else the built-in ones.
+     */
+    EditableMail.Words newRegistrationNotice(final List<Person> travelers, final org.paulsens.trip.model.Trip trip,
+            final Locale locale) {
+        final java.util.Map<String, Object> values = java.util.Map.of("tripTitle",
+                trip.getTitle() == null ? "?" : trip.getTitle(), "travelerLines", travelerLines(travelers));
+        return EditableMail.of(NoticeStarters.NEW_REGISTRATION_NOTICE_ID, trip.getOrgId(), locale, values,
+                () -> new EditableMail.Words(Text.forLocale(locale, "mail.reg.notify.subject", trip.getTitle()),
+                        partySummary(travelers, trip, locale)));
+    }
+
+    /** One line per traveler, as the office notice has always listed them. */
+    private static String travelerLines(final List<Person> travelers) {
+        final StringBuilder text = new StringBuilder();
         for (final Person traveler : travelers) {
             text.append(" - ").append(AuditCommands.describe(traveler)).append('\n');
         }
@@ -1061,13 +1081,22 @@ public class RegistrationCommands {
         final String office = addresses.recipientFor(
                 org.paulsens.trip.config.KnownSettings.REG_NOTIFY_EMAIL.getName(), trip);
         final Locale locale = ReaderLanguage.ofStaffAddress(office, trip);
+        final EditableMail.Words notice = removedNotice(person, trip, locale);
         mailSource.get().send(
                 addresses.tripFromFor(org.paulsens.trip.config.KnownSettings.REG_NOTIFY_FROM.getName(), trip), office,
-                null, null, Text.forLocale(locale, "mail.reg.cancelled.subject", trip.getTitle()),
-                Text.forLocale(locale, "mail.reg.cancelled.body", AuditCommands.describe(person),
-                        trip.getTitle() == null ? Text.forLocale(locale, "common.unknownTrip") : trip.getTitle()),
-                org.paulsens.trip.audit.AuditActor.current());
+                null, null, notice.subject(), notice.body(), org.paulsens.trip.audit.AuditActor.current());
         return true;
+    }
+
+    /** The office's "Registration Canceled" note: the organization's words when it reworded it, else built in. */
+    static EditableMail.Words removedNotice(final Person person, final org.paulsens.trip.model.Trip trip,
+            final Locale locale) {
+        final String title = trip.getTitle() == null ? Text.forLocale(locale, "common.unknownTrip") : trip.getTitle();
+        final java.util.Map<String, Object> values = java.util.Map.of("travelerName", AuditCommands.describe(person),
+                "tripTitle", title);
+        return EditableMail.of(NoticeStarters.REGISTRATION_REMOVED_NOTICE_ID, trip.getOrgId(), locale, values,
+                () -> new EditableMail.Words(Text.forLocale(locale, "mail.reg.cancelled.subject", trip.getTitle()),
+                        Text.forLocale(locale, "mail.reg.cancelled.body", AuditCommands.describe(person), title)));
     }
 
     /**

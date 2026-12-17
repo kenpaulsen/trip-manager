@@ -2,6 +2,7 @@ package org.paulsens.trip.content;
 
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.paulsens.trip.model.Language;
 
 /**
@@ -30,17 +31,20 @@ public final class StarterTranslations {
     /**
      * Starters whose versions wait for the owner's review: written and token-checked here, but installed by nothing
      * (the Templates page's "Install starter templates", the generated install script, local mode's seed), so no
-     * reader gets words nobody has reviewed. Take a starter out once its versions are reviewed. Empty since
-     * 2026-12-16, when the owner approved {@code bank-verify}'s, the one starter ever held here.
+     * reader gets words nobody has reviewed. Take a starter out once its versions are reviewed. The owner approved
+     * {@code bank-verify}'s on 2026-12-16; the office notices and the chat's mail ({@link NoticeStarters}) wait here
+     * since they were made editable (phase 6). Until then their Spanish and Croatian readers keep the built-in
+     * words, which are already in their language.
      */
-    public static final Set<String> AWAITING_REVIEW = Set.of();
+    public static final Set<String> AWAITING_REVIEW = Set.copyOf(NoticeStarters.IDS);
 
     /** The versions that are installed: every one of {@link #VERSIONS} but those {@link #AWAITING_REVIEW}. */
     public static List<Version> installed() {
         return VERSIONS.stream().filter(version -> !AWAITING_REVIEW.contains(version.baseId())).toList();
     }
 
-    public static final List<Version> VERSIONS = List.of(
+    /** The versions of the transactional and reminder starters, reviewed and installed. */
+    private static final List<Version> TRANSACTIONAL = List.of(
             // ---------------------------------------------------------------- registration-received
             new Version(StarterTemplates.REGISTRATION_RECEIVED_ID, Language.Spanish,
                     "Inscripción recibida - {{tripTitle}}",
@@ -330,6 +334,10 @@ public final class StarterTranslations {
                     <p><a href="{{itineraryLink}}">Pogledajte plan puta</a></p>
                     <p>Imate pitanja prije polaska? Samo odgovorite na ovaj e-mail.</p>
                     """));
+
+    /** Every version: the transactional and reminder starters', then the notices' ({@link NoticeStarters}). */
+    public static final List<Version> VERSIONS = Stream.concat(TRANSACTIONAL.stream(),
+            NoticeStarters.versions().stream()).toList();
 
     private StarterTranslations() {
     }

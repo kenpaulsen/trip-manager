@@ -3,6 +3,7 @@ package org.paulsens.trip.mail;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import org.paulsens.trip.content.NoticeStarters;
 import org.paulsens.trip.content.PageVersions;
 import org.paulsens.trip.content.StarterTemplates;
 import org.paulsens.trip.i18n.Text;
@@ -50,13 +51,19 @@ public class MailCatalogTest {
         assertEquals(Text.forLocale(Locale.ENGLISH, MailCatalog.BANK_VERIFY.nameKey()), "Confirm your bank account");
     }
 
-    /** The sign-in code and the chat's mail are the code's own: never offered for editing. */
+    /**
+     * The sign-in code is the code's own, never offered for editing: a wrong word there locks people out. Every other
+     * email is editable since phase 6, the office notices and the chat's mail included.
+     */
     @Test
-    public void theSignInCodeAndTheChatMailAreNotEditable() {
-        for (final MailCatalog entry : List.of(MailCatalog.SIGN_IN_CODE, MailCatalog.CHAT_MENTION,
-                MailCatalog.CHAT_PHOTO, MailCatalog.CHAT_DIGEST)) {
-            assertFalse(entry.isEditable(), entry.name());
-            assertNull(entry.templateId(), entry.name());
+    public void onlyTheSignInCodeIsNotEditable() {
+        final List<MailCatalog> fixed = Arrays.stream(MailCatalog.values()).filter(e -> !e.isEditable()).toList();
+        assertEquals(fixed, List.of(MailCatalog.SIGN_IN_CODE));
+        assertNull(MailCatalog.SIGN_IN_CODE.templateId());
+        for (final MailCatalog entry : List.of(MailCatalog.CHAT_MENTION, MailCatalog.CHAT_PHOTO,
+                MailCatalog.CHAT_DIGEST, MailCatalog.ACCOUNT_CREATED_NOTICE, MailCatalog.ACCOUNT_DELETED_NOTICE)) {
+            assertTrue(entry.isEditable(), entry.name());
+            assertTrue(NoticeStarters.IDS.contains(entry.templateId()), entry.name());
         }
     }
 

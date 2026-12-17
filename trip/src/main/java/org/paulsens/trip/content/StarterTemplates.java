@@ -108,7 +108,7 @@ public final class StarterTemplates {
             BAND_FEATURES_ID, BAND_STATS_ID, BAND_FAQ_ID, BAND_LOGOS_ID,
             TRIP_SCHEDULE_ID, TRIP_REGISTRATION_ID, TRIP_PICTURES_ID, TRIP_DETAILS_ID, METRIC_GRAPH_ID, GRAPH_GRID_ID,
             ReminderDefaults.BALANCE_DUE_ID, ReminderDefaults.WAIVER_ID, ReminderDefaults.PASSPORT_ID,
-            ReminderDefaults.COUNTDOWN_ID));
+            ReminderDefaults.COUNTDOWN_ID), NoticeStarters.IDS);
 
     private StarterTemplates() {
     }
@@ -136,6 +136,8 @@ public final class StarterTemplates {
         for (final ReminderDefaults.Text text : ReminderDefaults.TEXTS) {
             all.add(mail(text.id(), text.subject(), text.description(), text.body()));
         }
+        // The office notices and the chat's mail (NoticeStarters): the words their senders always wrote.
+        all.addAll(NoticeStarters.all());
         // Last: the other-language versions of the email starters ({id}@es), each a MAIL row of its own.
         for (final StarterTranslations.Version version : StarterTranslations.installed()) {
             all.add(mail(version.id(), version.subject(), StarterTranslations.descriptionOf(version), version.body()));
@@ -143,9 +145,10 @@ public final class StarterTemplates {
         return List.copyOf(all);
     }
 
-    /** The starters' ids followed by their language versions' ids, in the order {@link #all()} lists them. */
-    private static List<String> withVersions(final List<String> ids) {
+    /** The starters' ids, the notices', then the language versions' ids: the order {@link #all()} lists them. */
+    private static List<String> withVersions(final List<String> ids, final List<String> notices) {
         final List<String> all = new ArrayList<>(ids);
+        all.addAll(notices);
         StarterTranslations.installed().forEach(version -> all.add(version.id()));
         return List.copyOf(all);
     }

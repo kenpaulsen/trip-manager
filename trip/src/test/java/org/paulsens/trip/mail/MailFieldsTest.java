@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 import org.paulsens.trip.chat.MailTemplates;
+import org.paulsens.trip.content.NoticeStarters;
 import org.paulsens.trip.content.StarterTemplates;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.ContentTemplate;
@@ -41,7 +42,11 @@ public class MailFieldsTest {
                 StarterTemplates.CHECKOUT_CONFIRMATION_ID, StarterTemplates.STORE_ORDER_CONFIRMATION_ID,
                 StarterTemplates.REGISTRATION_RECEIVED_ID, StarterTemplates.REGISTRATION_APPROVED_ID,
                 StarterTemplates.PAYMENT_FAILED_ID, StarterTemplates.ORG_INVITE_ID,
-                StarterTemplates.SUPPORT_REQUEST_ID)) {
+                StarterTemplates.SUPPORT_REQUEST_ID, NoticeStarters.ACCOUNT_CREATED_NOTICE_ID,
+                NoticeStarters.NEW_REGISTRATION_NOTICE_ID, NoticeStarters.REGISTRATION_REMOVED_NOTICE_ID,
+                NoticeStarters.EXPENSE_REPORT_ID, NoticeStarters.CHAT_MENTION_ID, NoticeStarters.CHAT_PHOTO_ID,
+                NoticeStarters.CHAT_DIGEST_ID, NoticeStarters.CONTENT_REPORT_ID, NoticeStarters.STORE_ORDER_NOTICE_ID,
+                NoticeStarters.ACCOUNT_DELETED_NOTICE_ID)) {
             for (final MailFields.Field field : MailFields.of(id)) {
                 Assert.assertTrue(Text.has("mail.fields.name." + field.getName()), field.getName());
                 Assert.assertFalse(field.getLabel().startsWith("mail.fields"), field.getName());

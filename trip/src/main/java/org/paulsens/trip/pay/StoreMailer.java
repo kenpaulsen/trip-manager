@@ -16,10 +16,12 @@ import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.chat.MailTemplates;
 import org.paulsens.trip.config.KnownSettings;
+import org.paulsens.trip.content.NoticeStarters;
 import org.paulsens.trip.content.StarterTemplates;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.ReaderLanguage;
 import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.mail.EditableMail;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.Person;
@@ -225,10 +227,11 @@ public class StoreMailer {
                 return;
             }
             final Locale locale = ReaderLanguage.ofStaffAddress(to, orgOf(order.getOrgId()));
-            mail.send(from, to, null, config.getReplyTo(),
-                    Text.forLocale(locale, "mail.store.staffSubject", order.getOrderNumber(),
-                            nullToBlank(order.getSellerName())),
-                    staffBody(order, locale), actor);
+            final EditableMail.Words words = EditableMail.of(NoticeStarters.STORE_ORDER_NOTICE_ID, order.getOrgId(),
+                    locale, staffValues(order, locale), () -> new EditableMail.Words(
+                            Text.forLocale(locale, "mail.store.staffSubject", order.getOrderNumber(),
+                                    nullToBlank(order.getSellerName())), staffBody(order, locale)));
+            mail.send(from, to, null, config.getReplyTo(), words.subject(), words.body(), actor);
         } catch (final RuntimeException ex) {
             log.error("Store order {}: the staff notice was not sent", order.getOrderId(), ex);
         }
@@ -250,6 +253,23 @@ public class StoreMailer {
         final String link = paragraph(MailTemplates.html(locale, "mail.store.staffLink",
                 base + StorePaths.admin(order.getOrgId(), "orders")));
         return intro + itemsBlock(order.getLines(), locale).html() + where + link;
+    }
+
+    /** The staff notice's fields ({@link NoticeStarters#STORE_ORDER_NOTICE_ID}): the parts of its built-in words. */
+    private static Map<String, Object> staffValues(final StoreOrder order, final Locale locale) {
+        final PickupSnapshot pickup = order.getPickup();
+        final Map<String, Object> values = new HashMap<>();
+        values.put("orderNumber", nullToBlank(order.getOrderNumber()));
+        values.put("sellerName", nullToBlank(order.getSellerName()));
+        values.put("buyerName", nullToBlank(order.getBuyerName()));
+        values.put("buyerEmail", nullToBlank(order.getBuyerEmail()));
+        values.put("totalPaid", MoneyMath.formatCents(order.getTotalCents()));
+        values.put("itemsBlock", itemsBlock(order.getLines(), locale));
+        values.put("pickupNote", new MailTemplates.Raw((pickup == null || pickup.getName() == null) ? ""
+                : paragraph(MailTemplates.html(locale, "mail.store.staffPickup", pickup.getName()))));
+        values.put("ordersUrl", SiteUrls.baseUrlForOrgId(order.getOrgId(), KnownSettings.REG_MAIL_BASE_URL,
+                new ConfigCommands()) + StorePaths.admin(order.getOrgId(), "orders"));
+        return values;
     }
 
     private static String paragraph(final MailTemplates.Raw sentence) {

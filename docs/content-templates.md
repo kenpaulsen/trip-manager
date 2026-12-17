@@ -228,14 +228,42 @@ requests). Two pages read it:
   declared, so a new automatic email is listed by being declared there with `ALWAYS`, `CHECKOUT` or `PAYABLE`;
 - the templates page's journey (`mail/MailJourney`, next section): every entry.
 
-An entry with no template is BUILT BY THE CODE and listed read only: the sign-in code (never an organization's
-wording: the code carries no organization, and a wrong word there locks people out), the office notices (new
-registration, registration removed, new account, account deleted, content report, new store order, the expense
-report's mail) and the chat's mail (mentions and replies, photo comments, the daily summary; their blocks repeat in
-ways a template cannot loop over). The four suggested trip messages (`ReminderDefaults`) are listed at "gets ready to
-leave": they are MAIL templates an organization rewords, though a trip's staff schedule and approve each send.
-Not listed, because nothing sends them: saved messages, office notes that are not emails, trip-level wording,
-private templates and "Send later" (prototype rows with no backend).
+One entry has no template: the sign-in code, BUILT BY THE CODE and listed read only (never an organization's
+wording: the code carries no organization, and a wrong word there locks people out). Every other email is editable,
+the office notices and the chat's mail included (next section). The four suggested trip messages
+(`ReminderDefaults`) are listed at "gets ready to leave": they are MAIL templates an organization rewords, though a
+trip's staff schedule and approve each send. Not listed, because nothing sends them: saved messages, office notes
+that are not emails, trip-level wording, private templates and "Send later" (prototype rows with no backend).
+
+## Notices and chat mail (2026-12, email plan phase 6)
+
+The office notices (new account, new registration, registration removed, the expense report's mail, content
+report, new store order, account deleted) and the chat's mail (mentions, replies and announcements; photo comments
+and mentions; the daily summary) were written by the code alone. Each is now a MAIL starter
+(`content/NoticeStarters`) whose English words are exactly what its sender always wrote, field for field, and
+each sender asks `mail/EditableMail` for its words:
+
+- **A stored wording is used only when it is written for the reader**: in their language (English, or a language
+  version of the email), or an organization's own copy. The shared English starter is never used for a Spanish or
+  Croatian reader: the sender's built-in words are already in their language. So installing the starters changes
+  nothing anyone reads; a reworded copy does, from its next send.
+- **The sender keeps its built-in words** as the fallback (no row installed, an unreadable store, a reader the
+  stored words are not written for). Nothing is ever left unsent for want of a template.
+- **What the code varies or repeats is ONE field, never a loop.** A sentence that changes with the reason or the
+  reader (whose mention it is, a reply or a photo, a family manager told about a child) reaches the template
+  already worded in the reader's language (`lead`, `subjectLine`, `footerNote`), and so does a part that repeats
+  (the day's messages, a list of travelers, a deletion's tables of trips and transactions). The chat emails are
+  therefore all fields; an organization adds its own words around them. A template language with loops was
+  rejected: one more syntax for non-technical authors, for parts they have no reason to reword.
+- **The subject is filled in as plain text** (a header, not HTML), unlike the transactional emails' render, so an
+  apostrophe in a trip's name reaches the inbox as itself.
+- **Recipients and the From are unchanged**: only the words moved. The new-account notice is a SITE email (a new
+  account has no organization yet; `action/AccountNotices` serves both the create-account page and the app's
+  sign-up); every other notice is the organization's of the trip, order or account it is about.
+- **The Spanish and Croatian versions** are written from the same bundle sentences and wait for review in
+  `StarterTranslations.AWAITING_REVIEW`; until then those readers keep the built-in words.
+- The account-deletion notice's audit fallback (when the mail could not go) still carries the built-in English
+  words: the trail is English, and it is the report, not a message.
 
 ## The email journey (2026-12-16)
 

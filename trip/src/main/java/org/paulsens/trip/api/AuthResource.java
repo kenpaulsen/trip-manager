@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
+import org.paulsens.trip.action.AccountNotices;
 import org.paulsens.trip.action.AuditCommands;
 import org.paulsens.trip.action.LoginCodeCommands;
 import org.paulsens.trip.action.MailAddressCommands;
@@ -31,6 +32,7 @@ import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.ReaderLanguage;
 import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.mail.EditableMail;
 import org.paulsens.trip.model.AuthToken;
 import org.paulsens.trip.model.Creds;
 import org.paulsens.trip.model.Organization;
@@ -331,10 +333,13 @@ public class AuthResource extends BaseResource {
             }
             // The office reads it: its own language when the address is one person's, else English.
             final Locale locale = ReaderLanguage.ofStaffAddress(to, (Organization) null);
+            final String name = person.getFirst() + " " + person.getLast();
+            final EditableMail.Words words = AccountNotices.createdWords(name, person.getEmail(),
+                    Text.forLocale(locale, "mail.account.whereApp"), locale,
+                    Text.forLocale(locale, "mail.account.createdSubject"),
+                    Text.forLocale(locale, "mail.account.createdInApp", name, person.getEmail()));
             Beans.get(MailCommands.class).send(addresses.fromFor("account.notify.from"), to, null, null,
-                    Text.forLocale(locale, "mail.account.createdSubject"), Text.forLocale(locale,
-                            "mail.account.createdInApp", person.getFirst() + " " + person.getLast(),
-                            person.getEmail()), actor);
+                    words.subject(), words.body(), actor);
         } catch (final RuntimeException ex) {
             log.warn("New-account notice not sent for {}", person.getEmail(), ex);
         }

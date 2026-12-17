@@ -2,6 +2,7 @@ package org.paulsens.trip.mail;
 
 import java.util.Arrays;
 import java.util.List;
+import org.paulsens.trip.content.NoticeStarters;
 import org.paulsens.trip.content.ReminderDefaults;
 import org.paulsens.trip.content.StarterTemplates;
 
@@ -12,9 +13,11 @@ import org.paulsens.trip.content.StarterTemplates;
  * it: the Communications page's "Sent automatically" list ({@link #forTrip}, a trip's own automatic emails, in the
  * order declared) and the templates browser's journey ({@code MailJourney}, every entry by stage and lane).
  *
- * <p>An entry with no template is built by the code (the sign-in code, the office notices, the chat's mail): it is
- * listed so the journey is complete, read only. The chat's mail repeats blocks a template cannot loop over, and the
- * office notices are a sentence each; none of them has an editable wording.
+ * <p>Every email but one has editable words. The office notices and the chat's mail became editable in phase 6
+ * ({@link NoticeStarters}, {@link EditableMail}): the parts the code varies or repeats (whose mention, the day's
+ * messages, a deletion's tables) reach their template as one field each, and each sender keeps its built-in words
+ * for a reader no stored wording is written for. The one entry with no template is the sign-in code, built by the
+ * code alone: a wrong word there locks people out. It is listed so the journey is complete, read only.
  */
 public enum MailCatalog {
     // ---- When a traveler is invited or signs in
@@ -23,7 +26,8 @@ public enum MailCatalog {
     /** Never an organization's wording: the code carries no organization, and a wrong word here locks people out. */
     SIGN_IN_CODE(null, "feedback.mailCatalog.signInCode", "feedback.mailCatalog.signInCodeWhen", Applies.OTHER,
             Stage.INVITE, Lane.TRAVELER),
-    ACCOUNT_CREATED_NOTICE(null, "feedback.mailCatalog.accountCreated", "feedback.mailCatalog.accountCreatedWhen",
+    ACCOUNT_CREATED_NOTICE(NoticeStarters.ACCOUNT_CREATED_NOTICE_ID,
+            "feedback.mailCatalog.accountCreated", "feedback.mailCatalog.accountCreatedWhen",
             Applies.OTHER, Stage.INVITE, Lane.SUPPORT),
 
     // ---- When a traveler registers
@@ -34,9 +38,11 @@ public enum MailCatalog {
             "feedback.reminderCommands.autoRegistrationApprovedWhen", Applies.ALWAYS, Stage.REGISTER, Lane.TRAVELER),
     CHECKOUT_CONFIRMATION(StarterTemplates.CHECKOUT_CONFIRMATION_ID, "feedback.reminderCommands.autoCheckout",
             "feedback.reminderCommands.autoCheckoutWhen", Applies.CHECKOUT, Stage.REGISTER, Lane.TRAVELER),
-    NEW_REGISTRATION_NOTICE(null, "feedback.mailCatalog.newRegistration", "feedback.mailCatalog.newRegistrationWhen",
+    NEW_REGISTRATION_NOTICE(NoticeStarters.NEW_REGISTRATION_NOTICE_ID,
+            "feedback.mailCatalog.newRegistration", "feedback.mailCatalog.newRegistrationWhen",
             Applies.OTHER, Stage.REGISTER, Lane.OFFICE),
-    REGISTRATION_REMOVED_NOTICE(null, "feedback.mailCatalog.registrationRemoved",
+    REGISTRATION_REMOVED_NOTICE(NoticeStarters.REGISTRATION_REMOVED_NOTICE_ID,
+            "feedback.mailCatalog.registrationRemoved",
             "feedback.mailCatalog.registrationRemovedWhen", Applies.OTHER, Stage.REGISTER, Lane.OFFICE),
 
     // ---- When a traveler pays
@@ -58,29 +64,36 @@ public enum MailCatalog {
             Applies.OTHER, Stage.READY, Lane.TRAVELER),
     COUNTDOWN(ReminderDefaults.COUNTDOWN_ID, "feedback.mailCatalog.countdown", "feedback.mailCatalog.suggestedWhen",
             Applies.OTHER, Stage.READY, Lane.TRAVELER),
-    EXPENSE_REPORT(null, "feedback.mailCatalog.expenseReport", "feedback.mailCatalog.expenseReportWhen",
+    EXPENSE_REPORT(NoticeStarters.EXPENSE_REPORT_ID,
+            "feedback.mailCatalog.expenseReport", "feedback.mailCatalog.expenseReportWhen",
             Applies.OTHER, Stage.READY, Lane.OFFICE),
 
     // ---- When a traveler talks in the trip chat
-    CHAT_MENTION(null, "feedback.mailCatalog.chatMention", "feedback.mailCatalog.chatMentionWhen", Applies.OTHER,
+    CHAT_MENTION(NoticeStarters.CHAT_MENTION_ID,
+            "feedback.mailCatalog.chatMention", "feedback.mailCatalog.chatMentionWhen", Applies.OTHER,
             Stage.CHAT, Lane.TRAVELER),
-    CHAT_PHOTO(null, "feedback.mailCatalog.chatPhoto", "feedback.mailCatalog.chatPhotoWhen", Applies.OTHER,
+    CHAT_PHOTO(NoticeStarters.CHAT_PHOTO_ID,
+            "feedback.mailCatalog.chatPhoto", "feedback.mailCatalog.chatPhotoWhen", Applies.OTHER,
             Stage.CHAT, Lane.TRAVELER),
-    CHAT_DIGEST(null, "feedback.mailCatalog.chatDigest", "feedback.mailCatalog.chatDigestWhen", Applies.OTHER,
+    CHAT_DIGEST(NoticeStarters.CHAT_DIGEST_ID,
+            "feedback.mailCatalog.chatDigest", "feedback.mailCatalog.chatDigestWhen", Applies.OTHER,
             Stage.CHAT, Lane.TRAVELER),
-    CONTENT_REPORT(null, "feedback.mailCatalog.contentReport", "feedback.mailCatalog.contentReportWhen",
+    CONTENT_REPORT(NoticeStarters.CONTENT_REPORT_ID,
+            "feedback.mailCatalog.contentReport", "feedback.mailCatalog.contentReportWhen",
             Applies.OTHER, Stage.CHAT, Lane.OFFICE),
 
     // ---- When a traveler buys from the store
     STORE_ORDER_CONFIRMATION(StarterTemplates.STORE_ORDER_CONFIRMATION_ID, "feedback.mailCatalog.storeOrder",
             "feedback.mailCatalog.storeOrderWhen", Applies.OTHER, Stage.STORE, Lane.TRAVELER),
-    STORE_ORDER_NOTICE(null, "feedback.mailCatalog.storeOrderNotice", "feedback.mailCatalog.storeOrderNoticeWhen",
+    STORE_ORDER_NOTICE(NoticeStarters.STORE_ORDER_NOTICE_ID,
+            "feedback.mailCatalog.storeOrderNotice", "feedback.mailCatalog.storeOrderNoticeWhen",
             Applies.OTHER, Stage.STORE, Lane.OFFICE),
 
     // ---- When someone asks for help or closes their account
     SUPPORT_REQUEST(StarterTemplates.SUPPORT_REQUEST_ID, "push.support.title",
             "feedback.mailCatalog.supportRequestWhen", Applies.OTHER, Stage.HELP, Lane.SUPPORT),
-    ACCOUNT_DELETED_NOTICE(null, "feedback.mailCatalog.accountDeleted", "feedback.mailCatalog.accountDeletedWhen",
+    ACCOUNT_DELETED_NOTICE(NoticeStarters.ACCOUNT_DELETED_NOTICE_ID,
+            "feedback.mailCatalog.accountDeleted", "feedback.mailCatalog.accountDeletedWhen",
             Applies.OTHER, Stage.HELP, Lane.OFFICE);
 
     /**

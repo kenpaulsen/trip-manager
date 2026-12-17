@@ -356,7 +356,8 @@ public class MailTemplateVersionsTest {
      */
     @Test
     public void theShippedVersionsKeepTheirStartersTokens() {
-        Assert.assertEquals(StarterTranslations.VERSIONS.size(), 26, "thirteen emails, in Spanish and Croatian");
+        Assert.assertEquals(StarterTranslations.VERSIONS.size(), 46,
+                "thirteen emails and the ten notices and chat emails, in Spanish and Croatian");
         final Map<String, ContentTemplate> starters = StarterTemplates.all().stream()
                 .collect(java.util.stream.Collectors.toMap(ContentTemplate::getId, t -> t));
         for (final StarterTranslations.Version version : StarterTranslations.VERSIONS) {

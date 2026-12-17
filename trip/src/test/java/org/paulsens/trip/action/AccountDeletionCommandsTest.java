@@ -22,13 +22,16 @@ import org.paulsens.trip.model.Family;
 import org.paulsens.trip.model.MailProblem;
 import org.paulsens.trip.model.MediaItem;
 import org.paulsens.trip.model.OrgMember;
+import org.paulsens.trip.model.OrgOutreach;
 import org.paulsens.trip.model.Organization;
+import org.paulsens.trip.model.OutreachStop;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Registration;
 import org.paulsens.trip.model.ReminderSend;
 import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripEvent;
+import org.paulsens.trip.model.TripReminderPlan;
 import org.paulsens.trip.model.chat.ChatAttachment;
 import org.paulsens.trip.model.chat.ChatChannel;
 import org.paulsens.trip.model.chat.ChatMembership;
@@ -339,6 +342,29 @@ public class AccountDeletionCommandsTest {
         Assert.assertEquals(theirs.getPersonName(), "Witness Person");
         Assert.assertFalse(theirs.getToEmail().contains(address), theirs.getToEmail());
         Assert.assertEquals(theirs.getToEmail(), witness.getEmail(), "the other address on that row is kept");
+    }
+
+    /** An organization's "Can we help you?" record loses the name and address too, and the stop row goes. */
+    @Test
+    public void theOrganizationsOutreachRecordLosesTheNameAndTheStopRow() throws IOException {
+        final Person me = saved("Outreached");
+        final Organization org = savedOrg("Outreach Inc", "office@example.org", null);
+        join(me, org);
+        final String orgId = org.getId().getValue();
+        Assert.assertTrue(dao.claimReminderSend(ReminderSend.builder().tripId(TripReminderPlan.orgKey(orgId))
+                .reminderId(OrgOutreach.LEDGER_ID).slot(ReminderSend.EACH).personId(me.getId())
+                .personName("Outreached Person").toEmail(me.getEmail()).outcome(ReminderSend.Outcome.SENT).build()));
+        Assert.assertTrue(dao.createOutreachStop(OutreachStop.builder().orgId(orgId).personId(me.getId())
+                .code("c").build()));
+
+        final AccountDeletionCommands.Outcome outcome = deletion.deleteOwnAccount(me.getId(),
+                AccountDeletionCommands.CONFIRMATION, actor(me));
+
+        Assert.assertTrue(outcome.ok(), outcome.message());
+        final ReminderSend row = dao.getReminderSends(TripReminderPlan.orgKey(orgId)).get(0);
+        Assert.assertEquals(row.getPersonName(), "Deleted Account");
+        Assert.assertEquals(row.getToEmail(), "");
+        Assert.assertTrue(dao.getOutreachStop(orgId, me.getId()).isEmpty());
     }
 
     /**

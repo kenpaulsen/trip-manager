@@ -839,8 +839,9 @@ public class ReminderCommands {
     }
 
     /**
-     * Adds the suggested messages as DRAFTS, worded from the organization's starter templates. One that is
-     * already on the trip (same kind and schedule) is not added twice.
+     * Adds the suggested messages as DRAFTS: the organization's own list when it has one (its Messages page), else
+     * the built-in one. A suggestion with no words of its own takes its kind's starter template, in the trip's
+     * language. One that is already on the trip (same kind and schedule) is not added twice.
      */
     public boolean addSuggested(final String tripId) {
         final Trip trip = manageable(tripId);
@@ -849,13 +850,10 @@ public class ReminderCommands {
         }
         final TripReminderPlan plan = planOf(trip);
         int added = 0;
-        for (final ReminderDefaults.Suggestion suggestion : ReminderDefaults.SUGGESTIONS) {
+        for (final TripReminder suggestion : OrgMessageCommands.suggestionsFor(trip.getOrgId())) {
             if (!hasSuggestion(plan, suggestion) && plan.getReminders().size() < MAX_REMINDERS) {
-                final ReminderDefaults.Text text =
-                        startingText(suggestion.templateId(), trip.getOrgId(), trip.getLanguage());
-                plan.put(TripReminder.builder().id(UUID.randomUUID().toString()).kind(suggestion.kind())
-                        .name(suggestion.name()).anchor(suggestion.anchor()).offsetDays(suggestion.offsetDays())
-                        .subject(text.subject()).body(cleanBody(text.body())).status(TripReminder.Status.DRAFT)
+                plan.put(worded(suggestion, trip).toBuilder().id(UUID.randomUUID().toString())
+                        .status(TripReminder.Status.DRAFT).approvedBy(null).approvedAt(null).approvedHash(null)
                         .build());
                 added++;
             }
@@ -871,9 +869,19 @@ public class ReminderCommands {
         return true;
     }
 
-    private static boolean hasSuggestion(final TripReminderPlan plan, final ReminderDefaults.Suggestion suggestion) {
-        return plan.getReminders().stream().anyMatch(r -> r.getKind() == suggestion.kind()
-                && r.getAnchor() == suggestion.anchor() && r.getOffsetDays() == suggestion.offsetDays());
+    private static boolean hasSuggestion(final TripReminderPlan plan, final TripReminder suggestion) {
+        return plan.getReminders().stream().anyMatch(r -> r.getKind() == suggestion.getKind()
+                && r.getAnchor() == suggestion.getAnchor() && r.getOffsetDays() == suggestion.getOffsetDays());
+    }
+
+    /** A suggestion with its words: its own, or its kind's starter text in the trip's language. */
+    private static TripReminder worded(final TripReminder suggestion, final Trip trip) {
+        if (!OrgMessageCommands.usesStandardWording(suggestion)) {
+            return suggestion.withBody(cleanBody(suggestion.getBody()));
+        }
+        final ReminderDefaults.Text text = startingText(OrgMessageCommands.starterTemplateOf(suggestion.getKind()),
+                trip.getOrgId(), trip.getLanguage());
+        return suggestion.withSubject(text.subject()).withBody(cleanBody(text.body()));
     }
 
     /** {@link #startingText(String, String, Language)} for an English trip. */

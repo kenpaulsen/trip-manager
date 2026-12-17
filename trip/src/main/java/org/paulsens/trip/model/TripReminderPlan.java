@@ -14,6 +14,10 @@ import lombok.Data;
  * the reminders inline, saved by one versioned conditional put so two facilitators cannot silently overwrite
  * each other's wording or approval. The From and Reply-To are the trip's, shared by every reminder. See
  * {@code docs/reminders.md}.
+ *
+ * <p>An organization's SUGGESTED messages for new trips are the same row in the organization's partition
+ * ({@link #orgKey}, its {@code tripId} holding that key): drafts that are never sent from there, only copied onto a
+ * trip by "Add suggested messages".
  */
 @Data
 public final class TripReminderPlan implements Serializable {
@@ -22,6 +26,12 @@ public final class TripReminderPlan implements Serializable {
 
     /** The plan's sort key; every other item of the trip's partition is a {@link ReminderSend}. */
     public static final String SORT_KEY = "PLAN";
+    /**
+     * What an ORGANIZATION's partition key starts with. A trip id is a UUID, so this can never name a trip. An
+     * organization's partition holds its suggested messages for new trips (a plan, in {@link #getReminders}), its
+     * outreach message ({@link OrgOutreach}), that message's sends and its stop rows ({@link OutreachStop}).
+     */
+    public static final String ORG_PREFIX = "org:";
 
     private String tripId;
     private String orgId;
@@ -49,6 +59,11 @@ public final class TripReminderPlan implements Serializable {
 
     public TripReminderPlan() {
         this(null, null, null, null, null, 0L);
+    }
+
+    /** The partition key of an organization's messages: {@link #ORG_PREFIX} and its id. */
+    public static String orgKey(final String orgId) {
+        return ORG_PREFIX + orgId;
     }
 
     /** The reminder with this id; null when there is none. */

@@ -20,21 +20,22 @@ has no role or privilege row, so these pages gate themselves in `initPage`, NOT 
 | `orgPeople.jsf` | `canViewOrgPeople` -- admin OR `peopleAdmin@org` | **org admins only** (all of them) |
 | `orgProcessors.jsf` | `canManageOrg` | `canManageOrg` |
 | `orgWaivers.jsf` (Administrative Documents) | `waiver.canManage` -- admin OR `docAdmin@org` | the org's trip documents ("waivers") and its additions to the Privacy, Terms and Support pages: create, publish the next version, retire (`docs/waivers.md`) |
+| `orgMessages.jsf` (Messages) | `orgMessages.canManage` = `canManageOrg` | the "Can we help you?" email and the suggested messages for new trips (`docs/reminders.md`, "Organization messages") |
 | `orgPages.jsf` (Editable Pages) | `siteRoles.canEditSitePages` -- admin OR Org Editor | the menu list (`OrgSaveScope.SITE_PAGES`) |
 
-**The hub is two labeled groups (2026-10-29).** "Run this organization": Trips, People, Trip Documents, Lodging,
-Media (`canViewOrgMedia`: site admins, global `mediaAdmin` or the org's Org Editors -- NOT org admins as such; links to
-`{site.hostFor(org)}/admin/media.jsf`, the library being host-scoped) and Audit Trail
+**The hub is two labeled groups (2026-10-29).** "Run this organization": Trips, People, Trip Documents, Messages,
+Lodging, Media (`canViewOrgMedia`: site admins, global `mediaAdmin` or the org's Org Editors -- NOT org admins as
+such; links to `{site.hostFor(org)}/admin/media.jsf`, the library being host-scoped) and Audit Trail
 (`auditView.canView(org)`; `audit.jsf?orgId=`, org-keyed so it reads from any host) and Metrics (site admins,
-`metrics.hubUrl`: the org site's `metrics` Editable Page, `docs/metrics.md`), and, for an organization whose
-store a site administrator has turned on, Store (`storeAccess.canManageItems`; "Opt-in features"). "Set up this
-organization": **Organization Settings** (`orgConfig.jsf`, one card for every setting), Payment Processors and
-Content Templates (`templates.jsf?orgId=`). The Content Templates card is gated exactly as the page is,
-`siteRoles.webDevHere() or siteRoles.emailAdminHere()`: it used to be offered to every org admin, and the page then
-bounced one without the grant straight home (template bodies are raw HTML, so an org admin is deliberately NOT
-admitted as such; grant Org Web Dev, or Email Admin for the email templates, on People). The Profile, Appearance and
-site-admin Privileges cards are gone, folded into the settings page. There is no "Organization Site" card: the
-site's own address is a link on the Profile tab, beside the subdomain field that decides it.
+`metrics.hubUrl`: the org site's `metrics` Editable Page, `docs/metrics.md`), and, for an organization whose store a
+site administrator has turned on, Store (`storeAccess.canManageItems`; "Opt-in features"). "Set up this organization":
+**Organization Settings** (`orgConfig.jsf`, one card for every setting), Payment Processors and Content Templates
+(`templates.jsf?orgId=`). The Content Templates card is gated exactly as the page is, `siteRoles.webDevHere() or
+siteRoles.emailAdminHere()`: it used to be offered to every org admin, and the page then bounced one without the grant
+straight home (template bodies are raw HTML, so an org admin is deliberately NOT admitted as such; grant Org Web Dev,
+or Email Admin for the email templates, on People). The Profile, Appearance and site-admin Privileges cards are gone,
+folded into the settings page. There is no "Organization Site" card: the site's own address is a link on the Profile
+tab, beside the subdomain field that decides it.
 
 **One settings page, tabbed by topic (2026-10-29).** The old pages split settings by where they are STORED
 (the org row, the override map, the Branding defs), so contact email sat on Profile while contact name and

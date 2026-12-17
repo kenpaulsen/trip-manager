@@ -23,10 +23,12 @@ import org.paulsens.trip.audit.AuditEventBuilder;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.chat.MailTemplates;
 import org.paulsens.trip.config.KnownSettings;
+import org.paulsens.trip.content.NoticeStarters;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.TripWindow;
 import org.paulsens.trip.i18n.ReaderLanguage;
 import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.mail.EditableMail;
 import org.paulsens.trip.mail.MailProblems;
 import org.paulsens.trip.model.AuditAction;
 import org.paulsens.trip.model.AuditOutcome;
@@ -42,6 +44,7 @@ import org.paulsens.trip.model.Registration;
 import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripEvent;
+import org.paulsens.trip.model.TripReminderPlan;
 import org.paulsens.trip.model.chat.ChatAttachment;
 import org.paulsens.trip.model.chat.ChatChannel;
 import org.paulsens.trip.model.chat.ChatMessage;
@@ -459,6 +462,20 @@ public class AccountDeletionCommands {
                 throw new IOException("Trip " + trip.getId() + " was not saved after removing the person.");
             }
         }
+        leaveOutreach(person);
+    }
+
+    /**
+     * Each of their organizations' "Can we help you?" record (docs/reminders.md, "Organization messages"): their
+     * sent rows lose the name and address, as a trip's do, and their stop row goes. The rows stay otherwise, so
+     * the email still never goes to that person twice.
+     */
+    private void leaveOutreach(final Person person) throws IOException {
+        for (final Organization.Id orgId : person.getOrgIds()) {
+            dao().scrubReminderSends(TripReminderPlan.orgKey(orgId.getValue()), person.getId(), person.getEmail(),
+                    DELETED_FIRST + " " + DELETED_LAST);
+            dao().deleteOutreachStop(orgId.getValue(), person.getId());
+        }
     }
 
     /**
@@ -668,8 +685,9 @@ public class AccountDeletionCommands {
                 throw new IllegalStateException("no recipient for the account-deletion notice");
             }
             final Locale locale = ReaderLanguage.ofStaffAddress(to, org);
+            final EditableMail.Words words = noticeWords(notice, locale);
             if (MailCommands.notSent(mailSource.get().send(from, to, bcc == null || bcc.isBlank() ? null : bcc,
-                    null, noticeSubject(person, locale), noticeBody(notice, locale), who))) {
+                    null, words.subject(), words.body(), who))) {
                 // Refused, failed, or no usable working recipient or From: the trail must carry the report instead.
                 throw new IllegalStateException("the mail was not sent");
             }
@@ -691,28 +709,62 @@ public class AccountDeletionCommands {
     }
 
     static String noticeSubject(final Person person, final Locale locale) {
-        return Text.forLocale(locale, "mail.accountDeleted.subject", displayName(person),
-                Util.orDefault(person.getEmail(), Text.forLocale(locale, "common.noEmail")));
+        return Text.forLocale(locale, "mail.accountDeleted.subject", displayName(person), emailOf(person, locale));
+    }
+
+    /**
+     * The notice's words for the office that reads it: its organization's, when it reworded them
+     * ({@code docs/content-templates.md}, "Notices and chat mail"), else the built-in {@link #noticeBody}. The
+     * tables stay built here: they are the report, one field of the template.
+     */
+    static EditableMail.Words noticeWords(final Notice notice, final Locale locale) {
+        final Person person = notice.person();
+        final String deletedOn = LocalDateTime.now().format(DATE);
+        final Map<String, Object> values = new LinkedHashMap<>();
+        values.put("personName", displayName(person));
+        values.put("personEmail", emailOf(person, locale));
+        values.put("personId", person.getId().getValue());
+        values.put("deletedOn", deletedOn);
+        values.put("coversOrgNote", new MailTemplates.Raw(coversOrg(notice, locale)));
+        values.put("dependentsNote", new MailTemplates.Raw(dependents(notice, locale)));
+        values.put("historyBlock", new MailTemplates.Raw(history(notice, locale)));
+        final Organization org = notice.org();
+        return EditableMail.of(NoticeStarters.ACCOUNT_DELETED_NOTICE_ID,
+                org == null || org.getId() == null ? null : org.getId().getValue(), locale, values,
+                () -> new EditableMail.Words(noticeSubject(person, locale), noticeBody(notice, locale)));
     }
 
     static String noticeBody(final Notice notice, final Locale locale) {
         final Person person = notice.person();
+        final String covers = coversOrg(notice, locale);
+        // The closing paragraph's quotes and apostrophe were always written as they are, so it is a markup value.
+        return "<p>" + html(locale, "mail.accountDeleted.intro", displayName(person), emailOf(person, locale),
+                person.getId().getValue(), LocalDateTime.now().format(DATE)) + (covers.isEmpty() ? "" : " " + covers)
+                + "</p>" + dependents(notice, locale) + history(notice, locale)
+                + "<p>" + Text.forLocale(locale, "mail.accountDeleted.closing") + "</p>";
+    }
+
+    private static String emailOf(final Person person, final Locale locale) {
+        return Util.orDefault(person.getEmail(), Text.forLocale(locale, "common.noEmail"));
+    }
+
+    /** "This notice covers their history with ...": empty for a notice that names no organization. */
+    private static String coversOrg(final Notice notice, final Locale locale) {
+        return notice.org() == null ? "" : html(locale, "mail.accountDeleted.coversOrg", notice.org().getName());
+    }
+
+    /** The family members deleted with them, as a paragraph; empty when there were none. */
+    private static String dependents(final Notice notice, final Locale locale) {
+        return notice.dependents().isEmpty() ? "" : "<p>" + html(locale, "mail.accountDeleted.dependents",
+                String.join(", ", notice.dependents().stream().map(AccountDeletionCommands::displayName).toList()))
+                + "</p>";
+    }
+
+    /** Their trips and their transactions with the organization: the report itself. */
+    private static String history(final Notice notice, final Locale locale) {
         final StringBuilder html = new StringBuilder(4096);
-        html.append("<p>").append(html(locale, "mail.accountDeleted.intro", displayName(person),
-                Util.orDefault(person.getEmail(), Text.forLocale(locale, "common.noEmail")),
-                person.getId().getValue(), LocalDateTime.now().format(DATE)));
-        if (notice.org() != null) {
-            html.append(' ').append(html(locale, "mail.accountDeleted.coversOrg", notice.org().getName()));
-        }
-        html.append("</p>");
-        if (!notice.dependents().isEmpty()) {
-            html.append("<p>").append(html(locale, "mail.accountDeleted.dependents", String.join(", ",
-                    notice.dependents().stream().map(AccountDeletionCommands::displayName).toList()))).append("</p>");
-        }
         appendTrips(html, notice.trips(), locale);
         appendTransactions(html, notice.txs(), locale);
-        // The closing paragraph's quotes and apostrophe were always written as they are, so it is a markup value.
-        html.append("<p>").append(Text.forLocale(locale, "mail.accountDeleted.closing")).append("</p>");
         return html.toString();
     }
 

@@ -49,10 +49,12 @@ paths:
   `docs/waivers.md`. Trip reminders add `ReminderDAO` (`trip_reminders`, PK tripId, SK sk: the one versioned `PLAN` row
   and one `SEND#reminderId#date#personId` row per send, CLAIMED write-once (the claim that sends a reminder at most
   once), then rewritten only with its outcome and by account deletion's scrub of a name and address; uncached,
-  deleted with the trip) -- `docs/reminders.md`. Inbound mail forwarding adds `MailRouteDAO` (`mail_routes`, PK
-  `address`; UNCACHED; route rows are PLAIN attributes `orgId`/`target`/`updated`, not `content` JSON, because the
-  private infra's Lambdas read them; the put is `attribute_not_exists OR orgId = :me`, one owner per address, a lost
-  condition answering false; the `#status` row is the sync Lambda's alone and is only read here) -- written only by
+  deleted with the trip; an ORGANIZATION's partition `org:<orgId>` holds its suggested list, its one `OUTREACH`
+  email, that email's `SEND#` rows and `STOP#<personId>` rows, never read as a trip) -- `docs/reminders.md`.
+  Inbound mail forwarding adds `MailRouteDAO` (`mail_routes`, PK `address`; UNCACHED; route rows are PLAIN attributes
+  `orgId`/`target`/`updated`, not `content` JSON, because the private infra's Lambdas read them; the put is
+  `attribute_not_exists OR orgId = :me`, one owner per address, a lost condition answering false; the `#status` row is
+  the sync Lambda's alone and is only read here) -- written only by
   `mail/MailRoutes`. The generic scheduler adds `JobDAO` (`scheduled_jobs`, PK `jobId`; UNCACHED; every write a
   versioned conditional put, which IS the ticker's claim, answering empty rather than throwing on a lost check;
   a sparse `due` index (PK `due`, SK `dueAt`, the attribute present only on a PENDING or RUNNING job) and a

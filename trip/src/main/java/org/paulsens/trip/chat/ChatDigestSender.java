@@ -23,10 +23,12 @@ import org.paulsens.trip.cache.CacheClient;
 import org.paulsens.trip.cache.CacheKeys;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
+import org.paulsens.trip.content.NoticeStarters;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.TripWindow;
 import org.paulsens.trip.i18n.ReaderLanguage;
 import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.mail.EditableMail;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.chat.ChatChannel;
@@ -277,8 +279,8 @@ public class ChatDigestSender {
             return true;
         }
         final Locale locale = ReaderLanguage.of(readerOf(person, onBehalfOf), candidate.trip());
-        final String body = MailTemplates.render("chat-digest", digestValues(candidate, onBehalfOf, locale));
-        if (body == null) {
+        final EditableMail.Words words = digestWords(candidate, onBehalfOf, locale);
+        if (words.body() == null) {
             return false;
         }
         // AWAITED, deliberately -- send() blocks until SES answers. Fire-and-forget reported success the moment
@@ -290,12 +292,8 @@ public class ChatDigestSender {
         // recipient behind it.
         // System, not an empty actor: nobody asked for this send, the scheduler did. An unknown actor would
         // read as "we lost track of who did this"; System is an answer.
-        final String subject = onBehalfOf == null
-                ? Text.forLocale(locale, "mail.digest.subjectSelf", tripTitle(candidate, locale))
-                : Text.forLocale(locale, "mail.digest.subjectOther", tripTitle(candidate, locale),
-                        EmailChatNotifier.nameOf(onBehalfOf, locale));
-        final SendEmailResponse response = mail.send(from(candidate), to, null, replyTo(candidate), subject, body,
-                AuditActor.system());
+        final SendEmailResponse response = mail.send(from(candidate), to, null, replyTo(candidate), words.subject(),
+                words.body(), AuditActor.system());
         if (response == null) {
             return false;
         }
@@ -326,6 +324,23 @@ public class ChatDigestSender {
         }
         final List<Person> managers = OnBehalf.mailableManagers(person);
         return managers.isEmpty() ? person : managers.get(0);
+    }
+
+    /**
+     * The digest's words: the trip organization's, when it reworded the summary email
+     * ({@code docs/content-templates.md}, "Notices and chat mail"), else the built-in template; both are filled
+     * with the same values, the sentences and the day's messages already in the reader's language.
+     */
+    private EditableMail.Words digestWords(final Candidate candidate, final Person onBehalfOf, final Locale locale) {
+        final Map<String, Object> values = digestValues(candidate, onBehalfOf, locale);
+        final String subject = onBehalfOf == null
+                ? Text.forLocale(locale, "mail.digest.subjectSelf", tripTitle(candidate, locale))
+                : Text.forLocale(locale, "mail.digest.subjectOther", tripTitle(candidate, locale),
+                        EmailChatNotifier.nameOf(onBehalfOf, locale));
+        values.put("subjectLine", subject);
+        final Trip trip = candidate.trip();
+        return EditableMail.of(NoticeStarters.CHAT_DIGEST_ID, trip == null ? null : trip.getOrgId(), locale, values,
+                () -> new EditableMail.Words(subject, MailTemplates.render("chat-digest", values)));
     }
 
     /** The words, already in the reader's language: the template holds structure only. */

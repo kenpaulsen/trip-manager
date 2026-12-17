@@ -10,6 +10,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Predicate;
+import org.paulsens.trip.model.OrgOutreach;
+import org.paulsens.trip.model.OutreachStop;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.ReminderSend;
 import org.paulsens.trip.model.TripReminderPlan;
@@ -90,6 +92,92 @@ public class ReminderDAO {
         }
         final Map<String, AttributeValue> key = key(tripId, TripReminderPlan.SORT_KEY);
         return Optional.ofNullable(rows.get(persistence, REMINDERS_TABLE, key, TripReminderPlan.class));
+    }
+
+    // ================================================================== an organization's outreach
+
+    /**
+     * Saves an organization's outreach message, expecting the version it was read with: a lost race answers
+     * false (no exception), so the page can say "saved by someone else". Never sized: one message is far below
+     * the cap, and the page refuses an over-long body before this.
+     */
+    protected boolean saveOutreach(final OrgOutreach outreach) throws IOException {
+        final long expected = outreach.getVersion();
+        final OrgOutreach next = outreach.withVersion(expected + 1);
+        final Map<String, AttributeValue> item =
+                key(TripReminderPlan.orgKey(outreach.getOrgId()), OrgOutreach.SORT_KEY);
+        item.put(CONTENT, persistence.toStrAttr(mapper.writeValueAsString(next)));
+        item.put(VERSION_ATTR, AttributeValue.builder().n(Long.toString(next.getVersion())).build());
+        try {
+            return persistence.putItem(b -> VersionedWrites.conditionalPut(b, REMINDERS_TABLE, item, ITEM, expected))
+                    .sdkHttpResponse().isSuccessful();
+        } catch (final ConditionalCheckFailedException ex) {
+            return false;
+        }
+    }
+
+    protected Optional<OrgOutreach> getOutreach(final String orgId) {
+        if (orgId == null || orgId.isBlank()) {
+            return Optional.empty();
+        }
+        final Map<String, AttributeValue> key = key(TripReminderPlan.orgKey(orgId), OrgOutreach.SORT_KEY);
+        return Optional.ofNullable(rows.get(persistence, REMINDERS_TABLE, key, OrgOutreach.class));
+    }
+
+    /**
+     * Writes a person's stop row only when they have none, so the code a mail already carries is never replaced.
+     *
+     * @return true when this call wrote it.
+     */
+    protected boolean createStop(final OutreachStop stop) throws IOException {
+        final Map<String, AttributeValue> item = stopItem(stop);
+        try {
+            return persistence.putItem(b -> b.tableName(REMINDERS_TABLE).item(item)
+                    .conditionExpression("attribute_not_exists(#i)")
+                    .expressionAttributeNames(Map.of("#i", ITEM)))
+                    .sdkHttpResponse().isSuccessful();
+        } catch (final ConditionalCheckFailedException ex) {
+            return false;
+        }
+    }
+
+    protected boolean saveStop(final OutreachStop stop) throws IOException {
+        final Map<String, AttributeValue> item = stopItem(stop);
+        return persistence.putItem(b -> b.tableName(REMINDERS_TABLE).item(item)).sdkHttpResponse().isSuccessful();
+    }
+
+    protected Optional<OutreachStop> getStop(final String orgId, final Person.Id personId) {
+        if (orgId == null || orgId.isBlank() || personId == null) {
+            return Optional.empty();
+        }
+        final Map<String, AttributeValue> key = key(TripReminderPlan.orgKey(orgId), OutreachStop.sortKey(personId));
+        return Optional.ofNullable(rows.get(persistence, REMINDERS_TABLE, key, OutreachStop.class));
+    }
+
+    /** Every stop row of an organization, stopped or not. */
+    protected List<OutreachStop> getStops(final String orgId) {
+        if (orgId == null || orgId.isBlank()) {
+            return List.of();
+        }
+        return partition(TripReminderPlan.orgKey(orgId)).stream()
+                .filter(item -> item.get(ITEM).s().startsWith(OutreachStop.SORT_PREFIX))
+                .map(item -> item.get(CONTENT))
+                .filter(Objects::nonNull)
+                .map(content -> rows.parse(OutreachStop.class, content.s()))
+                .filter(Objects::nonNull)
+                .toList();
+    }
+
+    /** Account deletion: a person's stop row goes; it holds nothing but their id and a code. */
+    protected boolean deleteStop(final String orgId, final Person.Id personId) {
+        return deleteItem(TripReminderPlan.orgKey(orgId), OutreachStop.sortKey(personId));
+    }
+
+    private Map<String, AttributeValue> stopItem(final OutreachStop stop) throws IOException {
+        final Map<String, AttributeValue> item =
+                key(TripReminderPlan.orgKey(stop.getOrgId()), OutreachStop.sortKey(stop.getPersonId()));
+        item.put(CONTENT, persistence.toStrAttr(mapper.writeValueAsString(stop)));
+        return item;
     }
 
     // ================================================================== the send ledger
