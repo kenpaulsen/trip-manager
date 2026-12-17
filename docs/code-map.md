@@ -109,9 +109,13 @@ decision, the two-box signature, the `WAIVERS_REQUIRED` registration gate and th
 `docs/waivers.md`), `reminder` (ReminderCommands -- a trip's Communications page: scheduled messages that are drafts
 until a facilitator approves the exact wording and date, the one-pass `review`, the test send, the sender and the sent
 history; `ReminderSender` is the single path to a mailbox and `reminder/ReminderSweep` the quarter-hour sweep; see
-`docs/reminders.md`), `mailMerge` (MailMerge -- the mail merge's send, preview and rules: `{{field}}` substitution
-through `MergeText`/`MergeValues`, never EL; the `emailAdmin` bounds are `OrgCommands`' own), `checkin` (CheckinCommands
--- tickets, staff check-in, counts, the trip-bound balance, batch badges and the export rows; see `docs/checkin.md`),
+`docs/reminders.md`), `orgMessages` (OrgMessageCommands -- an organization's Messages page: the "Can we help you?"
+email and the suggested messages its new trips start from; see `docs/reminders.md`, "Organization messages"),
+`accountNotices` (AccountNotices -- the new-account notice, one editable email for the page and the app; see
+`docs/content-templates.md`, "Notices and chat mail"), `mailMerge` (MailMerge -- the mail merge's send, preview
+and rules: `{{field}}` substitution through `MergeText`/`MergeValues`, never EL; the `emailAdmin` bounds are
+`OrgCommands`' own), `checkin` (CheckinCommands -- tickets, staff check-in, counts, the trip-bound balance, batch
+badges and the export rows; see `docs/checkin.md`),
 `tripStylesheets` (TripStylesheets -- the live stylesheet editor every content page's Styles button opens: one
 `text/css` library item per sheet under `org/{orgId}/stylesheets/` (or `stylesheets/` for the shared library), saved in
 place with a `rev` bump and a CDN invalidation, gated to the page owner's stylesheet editors, with Use on this page,

@@ -344,12 +344,16 @@ public class AccountDeletionCommandsTest {
         Assert.assertEquals(theirs.getToEmail(), witness.getEmail(), "the other address on that row is kept");
     }
 
-    /** An organization's "Can we help you?" record loses the name and address too, and the stop row goes. */
+    /**
+     * An organization's "Can we help you?" record loses the name and address too, and the stop row goes: also in
+     * an organization the person no longer belongs to (removed after being mailed).
+     */
     @Test
     public void theOrganizationsOutreachRecordLosesTheNameAndTheStopRow() throws IOException {
         final Person me = saved("Outreached");
         final Organization org = savedOrg("Outreach Inc", "office@example.org", null);
-        join(me, org);
+        final Organization home = savedOrg("Home Inc", "home@example.org", null);
+        join(me, home);
         final String orgId = org.getId().getValue();
         Assert.assertTrue(dao.claimReminderSend(ReminderSend.builder().tripId(TripReminderPlan.orgKey(orgId))
                 .reminderId(OrgOutreach.LEDGER_ID).slot(ReminderSend.EACH).personId(me.getId())

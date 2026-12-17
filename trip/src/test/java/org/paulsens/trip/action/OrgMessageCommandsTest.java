@@ -137,6 +137,11 @@ public class OrgMessageCommandsTest {
         assertTrue(approved.isApproved());
         assertEquals(approved.getApprovedAt(), NOW);
         assertEquals(bean.outreachStatus(approved), "Approved: sending");
+        final OrgMessageCommands aDayLater = new OrgMessageCommands(() -> TestCallers.holdingNothing(admin),
+                () -> sender(FROM), () -> NOW.plusSeconds(86_400));
+        assertNull(aDayLater.approveOutreach(orgId, approved.approvalHash()));
+        assertEquals(bean.outreachOf(orgId).getApprovedAt(), NOW,
+                "Approving it again as it stands keeps the moment, or the people waiting since would be skipped");
 
         assertNull(bean.saveOutreach(orgId, 6, "Hello {{firstName}}", "<p>Welcome to {{orgName}}</p>"));
         assertFalse(bean.outreachOf(orgId).isApproved(), "Saving always stores a draft");
@@ -256,6 +261,8 @@ public class OrgMessageCommandsTest {
         assertEquals(bean.directionOf(saved), OrgMessageCommands.BEFORE);
         assertEquals(bean.suggestion(orgId, saved.getId()), saved);
         assertNull(bean.suggestion(orgId, "nope"));
+        assertEquals(bean.pickSuggestion(orgId, saved.getId()), saved);
+        assertNull(bean.pickSuggestion(orgId, "nope"), "A removed one opens nothing");
 
         assertNull(bean.saveSuggested(orgId, saved.getId(), "Welcome back", "PASSPORT", "TRIP_END", 3,
                 OrgMessageCommands.AFTER, null, "", ""));
@@ -290,6 +297,10 @@ public class OrgMessageCommandsTest {
                 "{{nope}}", "<p>b</p>"));
         assertNotNull(bean.saveSuggested(orgId, null, "n", "COUNTDOWN", "TRIP_START", 1, "before", null, "s",
                 "<p></p>"));
+        assertNotNull(bean.saveSuggested(orgId, null, "n", "COUNTDOWN", "TRIP_START", 1, "before", null, "s", ""),
+                "A subject needs a body, as a trip's message does");
+        assertNotNull(bean.saveSuggested(orgId, null, "n", "COUNTDOWN", "TRIP_START", 1, "before", null, "s",
+                "<p>Hello {{nope}}</p>"), "Unknown words in the body are refused");
         assertTrue(bean.suggested(orgId).isEmpty());
     }
 
@@ -340,5 +351,25 @@ public class OrgMessageCommandsTest {
                 .orElseThrow();
         assertFalse(week.getSubject().isBlank(), "Standard words are filled in from the starter text");
         assertFalse(bean.suggested(orgId).get(0).getId().equals(welcome.getId()), "A trip's copy has its own id");
+    }
+
+    @Test
+    public void twoCustomSuggestionsOnOneDayAreBothCopied() throws IOException {
+        final OrgMessageCommands bean = asAdmin();
+        assertNull(bean.saveSuggested(orgId, null, "Packing list", "CUSTOM", "TRIP_START", 14, "before", null,
+                "Pack", "<p>Pack light</p>"));
+        assertNull(bean.saveSuggested(orgId, null, "Prayer intentions", "CUSTOM", "TRIP_START", 14, "before", null,
+                "Pray", "<p>Send yours</p>"));
+        final Trip trip = Trip.builder().id(UUID.randomUUID().toString()).title("Two on one day")
+                .startDate(LocalDateTime.of(2027, 6, 1, 8, 0)).endDate(LocalDateTime.of(2027, 6, 9, 8, 0))
+                .people(new ArrayList<>()).build();
+        trip.setOrgId(orgId);
+        assertTrue(DAO.getInstance().saveTrip(trip));
+        final ReminderCommands commands = new ReminderCommands(TestCallers::siteAdmin);
+
+        assertTrue(commands.addSuggested(trip.getId()));
+        assertTrue(commands.addSuggested(trip.getId()), "Pressing again adds nothing more");
+
+        assertEquals(DAO.getInstance().getReminderPlan(trip.getId()).orElseThrow().getReminders().size(), 2);
     }
 }

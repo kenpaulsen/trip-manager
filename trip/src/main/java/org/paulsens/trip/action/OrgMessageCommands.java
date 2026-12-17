@@ -131,6 +131,11 @@ public class OrgMessageCommands {
         if (mailable.problem() != null) {
             return mailable.problem();
         }
+        final String unknown = unknownWordsProblem(OrgOutreachSender.unknownTokens(subject + " "
+                + mailable.cleaned().body()));
+        if (unknown != null) {
+            return unknown;
+        }
         final OrgOutreach stored = DAO.getInstance().getOrgOutreach(orgId).orElseGet(() -> new OrgOutreach()
                 .withOrgId(orgId));
         final OrgOutreach next = stored.withDaysAfterJoining(days).withSubject(subject.trim())
@@ -149,10 +154,15 @@ public class OrgMessageCommands {
         if (subject == null || subject.isBlank()) {
             return Text.get("feedback.reminderCommands.subjectMissing");
         }
-        if (subject.trim().length() > MAX_SUBJECT) {
-            return Text.get("feedback.reminderCommands.subjectTooLong", MAX_SUBJECT);
-        }
-        final List<String> unknown = OrgOutreachSender.unknownTokens(subject + " " + body);
+        return (subject.trim().length() > MAX_SUBJECT)
+                ? Text.get("feedback.reminderCommands.subjectTooLong", MAX_SUBJECT) : null;
+    }
+
+    /**
+     * Why words that cannot be filled are refused, or null. Checked on the CLEANED body, as a trip's message is:
+     * cleaning turns a link's {@code %7B%7Bname%7D%7D} back into {@code {{name}}}.
+     */
+    private static String unknownWordsProblem(final List<String> unknown) {
         return unknown.isEmpty() ? null
                 : Text.get("feedback.orgOutreach.unknownWords", "{{" + String.join("}}, {{", unknown) + "}}");
     }
@@ -180,6 +190,11 @@ public class OrgMessageCommands {
         final String from = senderSource.get().fromOf(organization(orgId));
         if (from == null || from.isBlank()) {
             return Text.get("feedback.orgOutreach.noFrom");
+        }
+        if (stored.isApproved()) {
+            // Already approved as shown: approving again must not move the moment, or everyone who joined since
+            // the first approval and is still waiting for their day would silently never be mailed.
+            return null;
         }
         return store(stored.approved(caller().personId(), clock.get()), "APPROVED the \"Can we help you?\" email ("
                 + stored.getDaysAfterJoining() + " days after joining)");
@@ -387,8 +402,11 @@ public class OrgMessageCommands {
         if (problem != null) {
             return problem;
         }
+        // No words at all: a built-in kind takes the standard ones (suggestedProblem refused a custom one). Words
+        // given are held to a trip message's rules: a subject needs a body, checked once cleaned.
+        final boolean noWords = (subject == null || subject.isBlank()) && (body == null || body.isBlank());
         final String cleaned;
-        if (body == null || body.isBlank()) {
+        if (noWords) {
             cleaned = "";
         } else {
             final ReminderCommands.Mailable mailable =
@@ -397,6 +415,10 @@ public class OrgMessageCommands {
                 return mailable.problem();
             }
             cleaned = mailable.cleaned().body();
+            final String unknown = unknownWordsProblem(ReminderText.unknownTokens(subject + " " + cleaned));
+            if (unknown != null) {
+                return unknown;
+            }
         }
         final TripReminderPlan plan = planOf(orgId);
         if (plan.getReminders().size() >= ReminderCommands.MAX_REMINDERS && (id == null || id.isBlank())) {
@@ -431,12 +453,8 @@ public class OrgMessageCommands {
         if (subject == null || subject.isBlank()) {
             return Text.get("feedback.reminderCommands.subjectMissing");
         }
-        if (subject.trim().length() > MAX_SUBJECT) {
-            return Text.get("feedback.reminderCommands.subjectTooLong", MAX_SUBJECT);
-        }
-        final List<String> unknown = ReminderText.unknownTokens(subject + " " + body);
-        return unknown.isEmpty() ? null
-                : Text.get("feedback.orgOutreach.unknownWords", "{{" + String.join("}}, {{", unknown) + "}}");
+        return (subject.trim().length() > MAX_SUBJECT)
+                ? Text.get("feedback.reminderCommands.subjectTooLong", MAX_SUBJECT) : null;
     }
 
     /** Removes one suggestion; when the last one goes, new trips get the built-in ones again. */
@@ -494,7 +512,21 @@ public class OrgMessageCommands {
         return (reminder == null || reminder.getOffsetDays() < 0) ? BEFORE : AFTER;
     }
 
-    /** One suggestion by id, for the edit dialog; null when there is none. */
+    /**
+     * The suggestion a row's Edit opens: found, it tells the page to open the dialog ({@code smPicked}); gone (removed
+     * in another tab), it says so and answers null, so the dialog never opens on the last Edit's words.
+     */
+    public TripReminder pickSuggestion(final String orgId, final String id) {
+        final TripReminder picked = suggestion(orgId, id);
+        if (picked == null) {
+            said(Text.get("feedback.orgOutreach.suggestionGone"));
+        } else {
+            PageFeedback.callbackParam("smPicked", true);
+        }
+        return picked;
+    }
+
+    /** One suggestion by id; null when there is none. */
     public TripReminder suggestion(final String orgId, final String id) {
         for (final TripReminder reminder : suggested(orgId)) {
             if (reminder.getId().equals(id)) {

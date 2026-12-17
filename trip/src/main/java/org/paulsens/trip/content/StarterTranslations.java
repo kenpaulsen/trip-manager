@@ -13,9 +13,11 @@ import org.paulsens.trip.model.Language;
  * ({@code registration-received@es}, the {@link PageVersions} convention), so an administrator edits it on the
  * Templates page like any other row, and an installed row is never rewritten by a later install.
  *
- * <p>Reviewed and approved by the owner with the bundles ({@code docs/i18n.md}): every row's description says
- * which language and which starter it is. The {@code {{tokens}}} are the English starters' own, character for
- * character: the senders fill the same names whatever the language.
+ * <p>Reviewed and approved by the owner with the bundles ({@code docs/i18n.md}), EXCEPT the starters in
+ * {@link #AWAITING_REVIEW} (the {@link NoticeStarters} notices and chat mail), which no install writes until the
+ * owner has read them. Every row's description says which language and which starter it is. The
+ * {@code {{tokens}}} are the English starters' own, character for character: the senders fill the same names
+ * whatever the language.
  */
 public final class StarterTranslations {
 

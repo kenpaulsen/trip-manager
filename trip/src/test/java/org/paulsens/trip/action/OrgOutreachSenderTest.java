@@ -8,12 +8,14 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
+import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.OrgMember;
 import org.paulsens.trip.model.OrgOutreach;
 import org.paulsens.trip.model.Organization;
@@ -379,10 +381,19 @@ public class OrgOutreachSenderTest {
     public void theStopLineNamesTheOrganizationEscaped() {
         final Organization org = Organization.builder().id(Organization.Id.from("o")).name("Smith & <Sons>")
                 .build();
-        final String line = OrgOutreachSender.stopLine(org, "https://x/stop?a=1&b=2");
+        final String line = OrgOutreachSender.stopLine(org, "https://x/stop?a=1&b=2", Locale.ENGLISH);
         assertTrue(line.contains("Smith &amp; &lt;Sons&gt;"), line);
         assertTrue(line.contains("href=\"https://x/stop?a=1&amp;b=2\""), line);
         assertNotNull(sender().stopLink(org, Person.Id.from("p q"), "c"));
         assertTrue(sender().stopLink(org, Person.Id.from("p q"), "c").contains("p=p+q"));
+    }
+
+    /** The sweep has no request: the line follows the reader's language, never English by default. */
+    @Test
+    public void theStopLineIsInTheReadersLanguage() {
+        final Organization org = Organization.builder().id(Organization.Id.from("o")).name("Grupo").build();
+        final String line = OrgOutreachSender.stopLine(org, "https://x/stop", Locale.forLanguageTag("es"));
+        assertTrue(line.contains(Text.forLocale(Locale.forLanguageTag("es"), "feedback.orgOutreach.stopLink")), line);
+        assertFalse(line.contains("Stop these emails"), line);
     }
 }

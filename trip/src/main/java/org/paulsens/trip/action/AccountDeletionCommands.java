@@ -466,15 +466,17 @@ public class AccountDeletionCommands {
     }
 
     /**
-     * Each of their organizations' "Can we help you?" record (docs/reminders.md, "Organization messages"): their
-     * sent rows lose the name and address, as a trip's do, and their stop row goes. The rows stay otherwise, so
-     * the email still never goes to that person twice.
+     * Every organization's "Can we help you?" record (docs/reminders.md, "Organization messages"): their sent
+     * rows lose the name and address, as a trip's do, and their stop row goes. EVERY organization, not only the
+     * ones they still belong to: one they were removed from still holds the row it mailed them. The rows stay
+     * otherwise, so the email still never goes to that person twice.
      */
     private void leaveOutreach(final Person person) throws IOException {
-        for (final Organization.Id orgId : person.getOrgIds()) {
-            dao().scrubReminderSends(TripReminderPlan.orgKey(orgId.getValue()), person.getId(), person.getEmail(),
+        for (final Organization org : dao().getOrganizations(Cached.NO)) {
+            final String orgId = org.getId().getValue();
+            dao().scrubReminderSends(TripReminderPlan.orgKey(orgId), person.getId(), person.getEmail(),
                     DELETED_FIRST + " " + DELETED_LAST);
-            dao().deleteOutreachStop(orgId.getValue(), person.getId());
+            dao().deleteOutreachStop(orgId, person.getId());
         }
     }
 

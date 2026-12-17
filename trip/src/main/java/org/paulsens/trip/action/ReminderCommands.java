@@ -16,6 +16,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -841,7 +842,8 @@ public class ReminderCommands {
     /**
      * Adds the suggested messages as DRAFTS: the organization's own list when it has one (its Messages page), else
      * the built-in one. A suggestion with no words of its own takes its kind's starter template, in the trip's
-     * language. One that is already on the trip (same kind and schedule) is not added twice.
+     * language. One that is already on the trip (same kind and schedule; a custom one, also the same name) is not
+     * added twice.
      */
     public boolean addSuggested(final String tripId) {
         final Trip trip = manageable(tripId);
@@ -870,8 +872,18 @@ public class ReminderCommands {
     }
 
     private static boolean hasSuggestion(final TripReminderPlan plan, final TripReminder suggestion) {
-        return plan.getReminders().stream().anyMatch(r -> r.getKind() == suggestion.getKind()
-                && r.getAnchor() == suggestion.getAnchor() && r.getOffsetDays() == suggestion.getOffsetDays());
+        return plan.getReminders().stream().anyMatch(r -> sameSuggestion(r, suggestion));
+    }
+
+    /**
+     * Kind and schedule name a built-in suggestion (no two share them); an organization's CUSTOM ones may share a
+     * day, so for those the name says which one it is.
+     */
+    private static boolean sameSuggestion(final TripReminder on, final TripReminder suggestion) {
+        return on.getKind() == suggestion.getKind() && on.getAnchor() == suggestion.getAnchor()
+                && on.getOffsetDays() == suggestion.getOffsetDays()
+                && (suggestion.getKind() != TripReminder.Kind.CUSTOM
+                        || Objects.equals(on.getName(), suggestion.getName()));
     }
 
     /** A suggestion with its words: its own, or its kind's starter text in the trip's language. */

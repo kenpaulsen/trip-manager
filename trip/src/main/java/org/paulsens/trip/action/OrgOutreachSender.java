@@ -14,6 +14,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
@@ -23,6 +24,7 @@ import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.i18n.ReaderLanguage;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.OrgMember;
 import org.paulsens.trip.model.OrgOutreach;
@@ -50,6 +52,9 @@ import org.paulsens.trip.util.Html;
  */
 @Slf4j
 public class OrgOutreachSender {
+    /** The shared mail bean, made on first use: {@link #mail()}. */
+    private static MailCommands liveMail;
+
     /**
      * How long after a person's day the email may still go: a sweep that did not run (the ticker was down, a
      * deploy) is caught up, and an older day is never mailed late.
@@ -109,7 +114,15 @@ public class OrgOutreachSender {
     private static boolean sesSend(final String from, final String to, final String replyTo, final String subject,
             final String body, final AuditActor who) {
         // send() maps every failure to null and sends nothing in local mode (it answers an empty response).
-        return !MailCommands.notSent(new MailCommands().send(from, to, null, replyTo, subject, body, who));
+        return !MailCommands.notSent(mail().send(from, to, null, replyTo, subject, body, who));
+    }
+
+    /** One mail bean for every send (each {@code MailCommands} builds its own SES client), made on first use. */
+    private static synchronized MailCommands mail() {
+        if (liveMail == null) {
+            liveMail = new MailCommands();
+        }
+        return liveMail;
     }
 
     private static String siteOf(final Organization org) {
@@ -272,7 +285,7 @@ public class OrgOutreachSender {
         final String address = (person.getEmail() == null) ? "" : person.getEmail().trim();
         final ReminderSend claim = ReminderSend.builder().tripId(TripReminderPlan.orgKey(orgId))
                 .reminderId(OrgOutreach.LEDGER_ID).slot(ReminderSend.EACH).personId(person.getId())
-                .reminderName(Text.get("feedback.orgOutreach.ledgerName"))
+                .reminderName(Text.forLocale(ReaderLanguage.ofInvitee(org), "feedback.orgOutreach.ledgerName"))
                 .personName(CheckinCommands.displayName(person)).toEmail(address).subject(outreach.getSubject())
                 .outcome(ReminderSend.Outcome.CLAIMED).at(clock.get()).build();
         try {
@@ -406,14 +419,18 @@ public class OrgOutreachSender {
     public String bodyFor(final OrgOutreach outreach, final Organization org, final Person person,
             final String stopLink) {
         return TokenText.substitute(RichTextHtml.clean(outreach.getBody()), valuesFor(org, person), NAMES, true)
-                + stopLine(org, stopLink);
+                + stopLine(org, stopLink, ReaderLanguage.ofCustomer(person, org));
     }
 
-    /** The line under every outreach email: how to stop them, naming the organization. */
-    static String stopLine(final Organization org, final String stopLink) {
-        return "<p style=\"font-size:smaller\">" + Html.escape(Text.get("feedback.orgOutreach.stopLine",
-                org.getName())) + " <a href=\"" + Html.escape(stopLink) + "\">"
-                + Html.escape(Text.get("feedback.orgOutreach.stopLink")) + "</a></p>";
+    /**
+     * The line under every outreach email: how to stop them, naming the organization, in the READER's language
+     * (the sweep has no request whose language {@code Text.get} could read).
+     */
+    static String stopLine(final Organization org, final String stopLink, final Locale locale) {
+        return "<p style=\"font-size:smaller\">"
+                + Html.escape(Text.forLocale(locale, "feedback.orgOutreach.stopLine", org.getName()))
+                + " <a href=\"" + Html.escape(stopLink) + "\">"
+                + Html.escape(Text.forLocale(locale, "feedback.orgOutreach.stopLink")) + "</a></p>";
     }
 
     /** Where a person's stop link points: the stop page on the organization's own site. */
