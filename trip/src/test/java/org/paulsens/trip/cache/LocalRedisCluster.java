@@ -3,6 +3,7 @@ package org.paulsens.trip.cache;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -97,6 +98,8 @@ final class LocalRedisCluster {
         final int port = freePort();
         final Path dir = Files.createTempDirectory("trip-cluster-" + port);
         final Process proc = new ProcessBuilder(server.toString(),
+                        // Loopback only, as isFree probed and as every client dials (LoopbackRedis says why).
+                        "--bind", "127.0.0.1",
                         "--port", String.valueOf(port),
                         "--cluster-enabled", "yes",
                         // Per-node config file, inside this node's own directory: sharing one would have the nodes
@@ -280,7 +283,8 @@ final class LocalRedisCluster {
     }
 
     private static boolean isFree(final int port) {
-        try (ServerSocket socket = new ServerSocket(port)) {
+        // A wildcard probe passes while another listener holds 127.0.0.1 on the port (LoopbackRedis's javadoc).
+        try (ServerSocket socket = new ServerSocket(port, 1, InetAddress.getLoopbackAddress())) {
             return socket.getLocalPort() == port;
         } catch (final IOException ex) {
             return false;
