@@ -1,6 +1,7 @@
 package org.paulsens.trip.action;
 
 import java.io.IOException;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -18,7 +19,10 @@ import org.paulsens.trip.model.MediaItem;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.chat.ChatAttachment;
+import org.paulsens.trip.model.chat.ChatChannel;
 import org.paulsens.trip.model.chat.ChatMessage;
+import org.paulsens.trip.model.chat.ChatSettings;
 import org.paulsens.trip.site.SiteContext;
 import org.paulsens.trip.util.RandomData;
 import org.testng.Assert;
@@ -221,10 +225,88 @@ public class ModerationCommandsTest {
                 "x".repeat(2000), callerFor(reporter)).ok(), "a long reason is truncated, not refused");
     }
 
+    /**
+     * A photo comment with no text, only photos, is reported like any comment: its empty text does not fail the
+     * mail, and the mail says how many photos it carried.
+     */
+    @Test
+    public void aCommentWithPhotosAndNoTextIsMailedWithItsPhotoCount() {
+        final String key = "chat/" + tripId + "/commented.jpg";
+        final ChatChannel photo = new ChatChannel(ChatChannel.Id.forPhoto(key), tripId, ChatChannel.Kind.PHOTO,
+                null, null, List.of(), ChatSettings.builder().allowMedia(false).build(), Instant.now(), "test",
+                null, null, null, null);
+        Assert.assertTrue(DAO.getInstance().saveChatChannel(photo));
+        final List<ChatAttachment> photos = List.of(attachment(key + "-1"), attachment(key + "-2"));
+        final ChatMessage comment = DAO.getInstance().saveChatMessage(new ChatMessage(null, photo.getId(),
+                author.getId(), Instant.now(), ChatMessage.MessageKind.MEDIA, null, null, photos, null, null, null,
+                null, null, null, null), photo, null).orElseThrow();
+        Mockito.when(photoChat.readDenialFor(ArgumentMatchers.eq(key), ArgumentMatchers.any())).thenReturn(null);
+
+        Assert.assertTrue(moderation.report(ModerationCommands.ReportTarget.comment(key, comment.getId()), "Spam",
+                callerFor(reporter)).ok());
+
+        final String body = mailedBody();
+        Assert.assertTrue(body.contains("A comment on a photo"), body);
+        Assert.assertTrue(body.contains("<th align=\"left\" valign=\"top\">Photos</th><td>2</td>"), body);
+    }
+
+    /** A reporter with no person row (a deleted account) is named by the address they signed in with. */
+    @Test
+    public void aReporterWithNoPersonRowIsNamedByTheirSignInAddress() {
+        final String key = "chat/" + tripId + "/orphan.jpg";
+        Mockito.when(photoChat.readDenialFor(ArgumentMatchers.eq(key), ArgumentMatchers.any())).thenReturn(null);
+        final Person.Id gone = Person.Id.from(UUID.randomUUID().toString());
+        final Caller caller = new Caller(gone, false, new AuditActor("gone@example.com", gone.getValue()),
+                new PrivilegeCommands());
+
+        Assert.assertTrue(moderation.report(ModerationCommands.ReportTarget.photo(key), "x", caller).ok());
+
+        Assert.assertTrue(mailedBody().contains("gone@example.com"), "named by the sign-in address");
+    }
+
+    /** No report recipient configured: the report is still taken (it is in the trail), and nothing is mailed. */
+    @Test
+    public void aReportWithNoRecipientConfiguredIsKeptButNotMailed() {
+        final ChatMessage message = sent("nobody to tell");
+        final MailAddressCommands nowhere = Mockito.mock(MailAddressCommands.class);
+        final ModerationCommands unmailed = new ModerationCommands(new ConfigCommands(), () -> mail,
+                () -> nowhere, () -> chat, () -> photoChat, limiter);
+
+        Assert.assertTrue(unmailed.report(ModerationCommands.ReportTarget.message(tripId, message.getId()), "x",
+                callerFor(reporter)).ok());
+
+        Mockito.verifyNoInteractions(mail);
+    }
+
+    /** A member's report on a trip whose chat channel is gone is the same miss as a message that is gone. */
+    @Test
+    public void aMessageOnATripWithNoChannelIsNotFound() {
+        final ChatCommands noChannel = Mockito.mock(ChatCommands.class);
+        Mockito.when(noChannel.canParticipate(tripId, reporter.getId())).thenReturn(true);
+        final ModerationCommands channelless = new ModerationCommands(new ConfigCommands(), () -> mail,
+                () -> new MailAddressCommands(new ConfigCommands()), () -> noChannel, () -> photoChat, limiter);
+
+        Assert.assertEquals(channelless.report(ModerationCommands.ReportTarget.message(tripId,
+                ChatMessage.Id.from("m1")), "x", callerFor(reporter)).code(), ModerationCommands.REFUSED_NOT_FOUND);
+        Mockito.verifyNoInteractions(mail);
+    }
+
     @Test
     public void escapeIsHtmlSafe() {
         Assert.assertEquals(ModerationCommands.escape("<b>&\"x\""), "&lt;b&gt;&amp;&quot;x&quot;");
         Assert.assertEquals(ModerationCommands.escape(null), "");
+    }
+
+    private String mailedBody() {
+        final ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        Mockito.verify(mail).send(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.isNull(), ArgumentMatchers.any(), body.capture(),
+                ArgumentMatchers.any(AuditActor.class));
+        return body.getValue();
+    }
+
+    private static ChatAttachment attachment(final String s3Key) {
+        return new ChatAttachment("image", s3Key + ".jpg", "image/jpeg", 10L, 4, 3, s3Key + "-small.jpg", null);
     }
 
     private ChatMessage sent(final String body) {
