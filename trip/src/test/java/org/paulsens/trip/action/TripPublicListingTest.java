@@ -1,7 +1,9 @@
 package org.paulsens.trip.action;
 
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
 import org.paulsens.trip.model.Language;
@@ -57,6 +59,31 @@ public class TripPublicListingTest {
         // Sorted by start date.
         Assert.assertTrue(ids.indexOf(PUB_PAST_3D_TRIP_ID) < ids.indexOf(PUB_EN_1_TRIP_ID));
         Assert.assertTrue(ids.indexOf(PUB_EN_1_TRIP_ID) < ids.indexOf(PUB_EN_2_TRIP_ID));
+    }
+
+    /**
+     * A page render reads the public list ONCE: the sidebar asks for it for its languages, twice per language and
+     * for its countdown cards, and each ask was a trip-index read plus a resolve of every listed trip. A trip save
+     * forgets it, so a save made while the page renders is still seen.
+     */
+    @Test
+    public void aRenderReadsThePublicListOnceAndASaveForgetsIt() {
+        final Map<String, Object> request = new HashMap<>();
+        final TripCommands rendering = new TripCommands(() -> null, TestCallers::siteAdmin, row -> true,
+                TripCommands.DAO_LEDGER_READS, () -> request);
+
+        Assert.assertTrue(ids(rendering.getPublicTrips()).contains(PUB_EN_1_TRIP_ID));
+        Assert.assertTrue(request.containsKey(TripCommands.PUBLIC_TRIPS_MEMO));
+        request.put(TripCommands.PUBLIC_TRIPS_MEMO, List.of());
+        Assert.assertTrue(rendering.getPublicTripLanguages().isEmpty(), "the languages read the memo");
+        Assert.assertTrue(rendering.getPublicCfpwTrips("English").isEmpty(), "the sidebar lists read the memo");
+        Assert.assertTrue(rendering.getCountdownTrips(30).isEmpty(), "the countdown cards read the memo");
+
+        rendering.saveTrip(Trip.builder().id("memo-" + System.nanoTime()).title("Unsaved").build());
+        Assert.assertFalse(request.containsKey(TripCommands.PUBLIC_TRIPS_MEMO), "a save forgets it");
+        Assert.assertTrue(ids(rendering.getPublicTrips()).contains(PUB_EN_1_TRIP_ID));
+        // Outside a render (and outside Faces altogether) nothing is memoized: every ask reads.
+        Assert.assertTrue(ids(trip.getPublicTrips()).contains(PUB_EN_1_TRIP_ID));
     }
 
     @Test

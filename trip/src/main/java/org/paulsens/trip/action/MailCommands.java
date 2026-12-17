@@ -17,6 +17,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.api.Beans;
 import org.paulsens.trip.audit.Audit;
 import org.paulsens.trip.audit.AuditActor;
+import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.content.PageVersions;
@@ -28,6 +29,7 @@ import org.paulsens.trip.model.AuditOutcome;
 import org.paulsens.trip.model.MailProblem;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.util.EmailAddresses;
+import org.paulsens.trip.util.TripThreads;
 import org.paulsens.trip.util.Util;
 import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
 import software.amazon.awssdk.core.SdkBytes;
@@ -244,6 +246,61 @@ public class MailCommands {
             return NOT_SENT;
         }
         return sendNow(from, reachableTo, reachableBcc, replyTo, subjectStr, bodyStr, actor);
+    }
+
+    /**
+     * {@link #send}, OFF the caller's thread: for a notice nobody waits on (a registration's two mails, the
+     * new-account note, the store's mails), so the request answers without its SES round trips (about 150 ms
+     * each). The actor is resolved HERE, on the caller's thread, and handed to the spawn explicitly: resolving it
+     * after the spawn is the bug that anonymized every EMAIL record until 2026-07-28 (a plain spawn is unbound).
+     * Everything a caller composes (recipients, words, language) is composed before this call; only the send
+     * itself, with its mail-problem check and its EMAIL record, runs later. A send still in flight when the task
+     * stops is lost with no record, which is why the sign-in code ({@link #sendEssential}) never comes here: the
+     * person waits for it, and the page reports its failure.
+     */
+    public void sendLater(
+            final String from,
+            final String to,
+            final String bcc,
+            final String replyTo,
+            final String subjectStr,
+            final String bodyStr,
+            final AuditActor who) {
+        final AuditActor actor = (who == null) ? AuditActor.current() : who;
+        later(actor, () -> sendInBackground(from, to, bcc, replyTo, subjectStr, bodyStr, actor));
+    }
+
+    /**
+     * Starts one background send bound to the caller's request context with {@code actor} as its actor
+     * ({@code threading.md}: work that outlives its request re-binds its identity). The whole context, not
+     * {@code TripThreads.startAs}'s actor alone: the EMAIL record takes its organization from the request's SITE when
+     * nothing else names one ({@code AuditEventBuilder}), so a registration on an organization's site keeps that
+     * organization on its record. Package-private so the store's test flow can run it inline and count its sends.
+     */
+    Thread later(final AuditActor actor, final Runnable task) {
+        final RequestContext context = callersContextAs(actor);
+        return TripThreads.start(() -> ScopedValue.where(RequestContext.SCOPE, context).run(task));
+    }
+
+    /** The caller's request context (site, language, role) acting as {@code actor}; a bare one off a request. */
+    private static RequestContext callersContextAs(final AuditActor actor) {
+        if (!RequestContext.SCOPE.isBound()) {
+            return RequestContext.of(actor);
+        }
+        final RequestContext caller = RequestContext.SCOPE.get();
+        return new RequestContext(actor, caller.userRole(), caller.site(), caller.locale());
+    }
+
+    private void sendInBackground(final String from, final String to, final String bcc, final String replyTo,
+            final String subjectStr, final String bodyStr, final AuditActor actor) {
+        try {
+            send(from, to, bcc, replyTo, subjectStr, bodyStr, actor);
+        } catch (final RuntimeException ex) {
+            // send records an SES failure itself; this is anything before it (the mail-problem read). A blocking
+            // caller saw that throw and could say the mail was not sent; nobody is waiting here, so the EMAIL
+            // FAILURE record is the only trace of it, where a refusal's is.
+            logException(actor, to, ex, "From: " + from + "; Reply-To: " + (replyTo == null ? "none" : replyTo));
+        }
     }
 
     /**
@@ -626,8 +683,8 @@ public class MailCommands {
     public boolean sendManagedTemplateForOrg(final String templateId, final String orgId, final Locale locale,
             final Map<String, Object> values, final String to, final String from, final String replyTo,
             final String bcc, final AuditActor actor) {
-        final ManagedMail rendered = renderManagedTemplateForOrg(templateId, orgId, locale, values);
-        if (rendered == null || to == null || to.isBlank()) {
+        final ManagedMail rendered = sendable(templateId, orgId, locale, values, to);
+        if (rendered == null) {
             return false;
         }
         try {
@@ -637,6 +694,34 @@ public class MailCommands {
             log.error("Managed mail '{}' to '{}' failed", templateId, to, ex);
             return false;
         }
+    }
+
+    /**
+     * {@link #sendManagedTemplateForOrg(String, String, Locale, Map, String, String, String, String, AuditActor)}
+     * with the send itself on a background thread ({@link #sendLater}). The template is rendered HERE, on the
+     * caller's thread, so the answer is the same one the blocking form gives: true when there was a template and
+     * a recipient to send it to. Neither form ever said whether SES accepted it. One thing differs: a send that
+     * THROWS before SES (the mail-problem read failing) answered false here; now the answer is already given, and
+     * the background send records it as an {@code EMAIL} FAILURE, as it does a refusal.
+     */
+    public boolean sendManagedTemplateForOrgLater(final String templateId, final String orgId, final Locale locale,
+            final Map<String, Object> values, final String to, final String from, final String replyTo,
+            final String bcc, final AuditActor actor) {
+        final ManagedMail rendered = sendable(templateId, orgId, locale, values, to);
+        if (rendered == null) {
+            return false;
+        }
+        sendLater(from, to, bcc, replyTo, rendered.subject(), rendered.body(), actor);
+        return true;
+    }
+
+    /** The rendered template, or null when there is none or no recipient to send it to. */
+    private ManagedMail sendable(final String templateId, final String orgId, final Locale locale,
+            final Map<String, Object> values, final String to) {
+        if (to == null || to.isBlank()) {
+            return null;
+        }
+        return renderManagedTemplateForOrg(templateId, orgId, locale, values);
     }
 
     /**

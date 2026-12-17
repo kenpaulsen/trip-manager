@@ -389,11 +389,12 @@ public class FamilyRegistrationAndMailTest {
 
         commands.sendRegistrationMail(trip, List.of(owner, kid));
 
-        org.mockito.Mockito.verify(mail).send(ArgumentMatchers.eq("notify@example.com"),
+        org.mockito.Mockito.verify(mail).sendLater(ArgumentMatchers.eq("notify@example.com"),
                 ArgumentMatchers.eq("office@example.com"), ArgumentMatchers.isNull(),
                 ArgumentMatchers.isNull(), ArgumentMatchers.eq("New Registration - Party Trip"),
                 ArgumentMatchers.contains(kid.getPreferredName()), ArgumentMatchers.any());
-        org.mockito.Mockito.verify(mail).sendManagedTemplateForOrg(ArgumentMatchers.eq("registration-received"),
+        org.mockito.Mockito.verify(mail).sendManagedTemplateForOrgLater(
+                ArgumentMatchers.eq("registration-received"),
                 ArgumentMatchers.eq(trip.getOrgId()), ArgumentMatchers.any(), ArgumentMatchers.any(),
                 ArgumentMatchers.eq(owner.getEmail()), ArgumentMatchers.eq("from@example.com"),
                 ArgumentMatchers.eq("reply@example.com"), ArgumentMatchers.isNull(),
@@ -402,10 +403,9 @@ public class FamilyRegistrationAndMailTest {
         // Nothing registered, nothing sent; and a mail failure never reaches the caller -- the rows are saved.
         commands.sendRegistrationMail(trip, List.of());
         org.mockito.Mockito.verifyNoMoreInteractions(mail);
-        org.mockito.Mockito.when(mail.send(ArgumentMatchers.any(), ArgumentMatchers.any(),
-                ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
-                ArgumentMatchers.any(), ArgumentMatchers.any()))
-                .thenThrow(new IllegalStateException("SES down"));
+        org.mockito.Mockito.doThrow(new IllegalStateException("SES down")).when(mail).sendLater(
+                ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any());
         commands.sendRegistrationMail(trip, List.of(owner));
     }
 

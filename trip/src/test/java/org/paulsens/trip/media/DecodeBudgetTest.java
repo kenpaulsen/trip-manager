@@ -5,12 +5,15 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.CRC32;
 import java.util.zip.DeflaterOutputStream;
 import javax.imageio.ImageIO;
+import org.paulsens.trip.util.TestWaits;
 import org.testng.annotations.Test;
 
 import static org.testng.Assert.assertEquals;
@@ -91,6 +94,69 @@ public class DecodeBudgetTest {
         assertTrue(stillInterrupted.get());
     }
 
+    /**
+     * A caller told "busy" leaves its codec running (an interrupt cannot stop libheif or ImageIO), and that codec
+     * still holds its rasters: the share stays taken until the work really ends, or the next large photo would
+     * decode beside it, over the budget.
+     */
+    @Test
+    public void aCallerThatGivesUpLeavesTheShareTakenUntilTheWorkEnds() throws Exception {
+        final DecodeBudget budget = new DecodeBudget(100, 1, Duration.ofMillis(300));
+        final CountDownLatch started = new CountDownLatch(1);
+        final Semaphore codec = new Semaphore(0);
+
+        org.testng.Assert.expectThrows(PhotoRejectedException.class,
+                () -> budget.run(30 * MB, () -> uninterruptible(started, codec)));
+        assertEquals(started.getCount(), 0L, "precondition: the work was running when its caller gave up");
+        assertEquals(budget.availableMb(), 10, "the abandoned codec still holds its 90 MB");
+
+        codec.release();
+        TestWaits.awaitTrue(() -> budget.availableMb() == 100, "returned when the codec finishes");
+    }
+
+    /** Work that never reached a worker holds no memory: its caller returns the share, and it never runs. */
+    @Test
+    public void workThatNeverStartedReturnsItsShareAtOnceAndNeverRuns() throws Exception {
+        final DecodeBudget budget = new DecodeBudget(100, 1, Duration.ofMillis(100));
+        final CountDownLatch bothBusy = new CountDownLatch(ImageWork.THREADS);
+        final Semaphore codecs = new Semaphore(0);
+        final Thread[] holders = new Thread[ImageWork.THREADS];
+        for (int i = 0; i < holders.length; i++) {
+            holders[i] = Thread.ofVirtual().start(() -> ImageWork.call(() -> uninterruptible(bothBusy, codecs)));
+        }
+        assertTrue(bothBusy.await(3, TimeUnit.SECONDS), "precondition: every image thread is taken");
+        final AtomicBoolean ran = new AtomicBoolean();
+
+        org.testng.Assert.expectThrows(PhotoRejectedException.class, () -> budget.run(30 * MB, () -> ran(ran)));
+        assertEquals(budget.availableMb(), 100, "nothing was decoded, so nothing stays reserved");
+
+        codecs.release(ImageWork.THREADS);
+        for (final Thread holder : holders) {
+            holder.join(3000);
+        }
+        assertEquals(ImageWork.call(() -> "after", Duration.ofSeconds(3)), "after", "the queue has drained");
+        assertFalse(ran.get(), "an abandoned task is not run once a worker frees up");
+        assertEquals(budget.availableMb(), 100, "and is not returned twice");
+    }
+
+    /** The race the claim settles: a worker that reaches a task its caller already gave back does not run it. */
+    @Test
+    public void aReservationIsReturnedOnceByWhicheverSideClaimsItFirst() {
+        final DecodeBudget budget = new DecodeBudget(100, 1);
+        final DecodeBudget.Reservation abandoned = budget.reserve(30);
+        assertEquals(budget.availableMb(), 70);
+
+        abandoned.returnIfNeverStarted();
+        assertThrows(IllegalStateException.class, () -> abandoned.holding(() -> "too late"));
+        abandoned.returnIfNeverStarted();
+        assertEquals(budget.availableMb(), 100, "returned by the caller, once");
+
+        final DecodeBudget.Reservation ran = budget.reserve(30);
+        assertEquals(ran.holding(budget::availableMb), Integer.valueOf(70));
+        ran.returnIfNeverStarted();
+        assertEquals(budget.availableMb(), 100, "returned by the work, once");
+    }
+
     // ------------------------------------------------------------------ the per-image cap, from the header
 
     @Test
@@ -139,6 +205,18 @@ public class DecodeBudgetTest {
             refused.set(true);
             stillInterrupted.set(Thread.currentThread().isInterrupted());
         }
+    }
+
+    /** A codec an interrupt cannot stop: it runs until {@code finish} lets it. */
+    private static String uninterruptible(final CountDownLatch started, final Semaphore finish) {
+        started.countDown();
+        finish.acquireUninterruptibly();
+        return "decoded";
+    }
+
+    private static String ran(final AtomicBoolean ran) {
+        ran.set(true);
+        return "ran";
     }
 
     private static String park(final CountDownLatch holding, final CountDownLatch release) {

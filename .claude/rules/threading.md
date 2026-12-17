@@ -24,14 +24,21 @@ lands -- the DynamoDB connection pool (200), the two Lettuce request queues (500
 - Fire-and-forget background work spawns via `TripThreads.start`/`startAs` (named virtual threads, bound to
   the background cache lane). Plain spawns do NOT inherit ScopedValues -- work that outlives its request
   re-binds identity via `startAs` (`RequestContext`/`AuditActor`); the job ticker binds
-  `RequestContext.system()` for every job.
+  `RequestContext.system()` for every job. Mail nobody waits on goes through `MailCommands.sendLater` /
+  `sendManagedTemplateForOrgLater` (registration, new-account and store mails, 2026-12-17): everything is
+  composed and the actor resolved on the caller, and only the SES send runs on the `startAs` thread. The sign-in
+  code stays a blocking send (its page reports a failure); a send in flight when the task stops is lost unrecorded.
 - Never run caller code on a Lettuce/Netty event loop (pub/sub listeners hand off to a fresh virtual thread)
   and never block a request on delivery backends: the audit sinks queue to dedicated daemon writer threads.
 - The few remaining platform threads are ones we cannot make virtual: Lettuce's Netty event loops, the AWS
-  SDK's Apache client internals, and the shutdown hook. Native (JNI) or long CPU-bound work never runs on a request
-  virtual thread: JNI pins its carrier, the scheduler does not compensate, and a 1-vCPU container may have ONE
-  carrier, so one ONNX inference (the server-side background remover, moved into the browser 2026-11-29) froze
-  every request. The audit-sink
+  SDK's Apache client internals, the shutdown hook, and the two image threads. Native (JNI) or long CPU-bound work
+  never runs on a request virtual thread: JNI pins its carrier, the scheduler does not compensate, and a 1-vCPU
+  container may have ONE carrier, so one ONNX inference (the server-side background remover, moved into the browser
+  2026-11-29) froze every request. Image decode and encode (libheif's HEIC under JNI, the JPEG and PNG codecs) run on
+  `media/ImageWork`'s fixed pool of two daemon platform threads (`trip-image-N`), reached only through
+  `DecodeBudget.run`: the request waits for the budget on its own thread, then for the result (`Future.get`, bounded,
+  never a CF); work submitted from an image thread runs inline. With one carrier, ten photos at once used to stall a
+  5 ms poll for 1.6 s; on the image threads, 3 ms. The audit-sink
   writers and the job ticker's threads (`schedule/JobTicker`: the `trip-jobs` timer and a `trip-job-<n>` thread per
   running job, plain virtual threads on the FOREGROUND lane on purpose, `docs/scheduler.md`) are virtual, as is
   the metrics publisher (`TripMetrics`, our own minute-aligned scheduler on `TripThreads.factory()`, so its

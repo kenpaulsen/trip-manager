@@ -20,6 +20,7 @@ import java.util.function.Supplier;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
+import org.mockito.invocation.InvocationOnMock;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
@@ -148,13 +149,22 @@ public final class StoreFlow {
         return ken;
     }
 
-    /** A real {@code MailCommands} whose sends go nowhere and are there to be verified. */
+    /**
+     * A real {@code MailCommands} whose sends go nowhere and are there to be verified. A background send runs
+     * inline, so a test that counts sends ("exactly one confirmation") counts them when the call returns.
+     */
     public static MailCommands capturingMail() {
         final MailCommands mail = Mockito.spy(new MailCommands());
         Mockito.doReturn(null).when(mail).send(ArgumentMatchers.any(), ArgumentMatchers.any(),
                 ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
                 ArgumentMatchers.any());
+        Mockito.doAnswer(StoreFlow::runInline).when(mail).later(ArgumentMatchers.any(), ArgumentMatchers.any());
         return mail;
+    }
+
+    private static Thread runInline(final InvocationOnMock call) {
+        call.<Runnable>getArgument(1).run();
+        return Thread.currentThread();
     }
 
     private static Person personOf(final Person.Id personId) {

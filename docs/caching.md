@@ -249,7 +249,8 @@ by org"). The `trips` table is unchanged (PK `id`); the boundary is in the cache
   key keeps a sentinel member, so "present but empty" is never mistaken for lost, and an org whose last trip
   leaves is taken out of the set (only while its key is still there).
 - **Rebuild.** A missing marker or a lost key is answered from ONE strongly consistent scan (`JsonRows.scanAll`),
-  grouped by org, and written back under the refresh lock. Past `INDEX_SOFT_TTL` the same scan runs in the
+  grouped by org, and written back under the refresh lock; concurrent cold readers wait for that one scan
+  ("Cold loads" below). Past `INDEX_SOFT_TTL` the same scan runs in the
   background. Both are the compare-and-set above (scores compared by value: `CacheClient.getScoredRange`), with the
   epoch member telling a drop from a removal; a trip the scan finds in org B that the snapshot holds in org A is a
   move seen by the rebuild. A row with no organization is skipped and logged at ERROR: it is listed nowhere.
@@ -270,6 +271,37 @@ by org"). The `trips` table is unchanged (PK `id`); the boundary is in the cache
   `TRIP` scope (admin Settings, "Clear caches"); the next read rebuilds from the table.
 - **Local mode** fills by write-through only (`FakeData` seeds through `DAO.saveTrip`, orgs and memberships
   first), and never rebuilds.
+
+## Cold loads: single-flight, startup warm-up, per-render lists (2026-12-17)
+
+A whole-table cache with no loaded marker (after a deploy, the admin Clear caches, a `TRIP`-scope clear) is answered
+from a scan. Before this, every request that found it so ran its own: `PartitionScanCache` scanned BEFORE taking its
+lock, and `TripIndex` let only the lock winner write back while every loser scanned anyway. Twenty concurrent cold
+reads cost twenty strongly consistent scans (measured, a 200 ms stub scan: 20 scans then, 1 now, same wall time).
+
+- **Single-flight in the JVM** (`cache/ColdLoad`, the shape of the people search's `freshLoad`): the cold readers wait
+  on one `ReentrantLock` for one load. Deliberately a JVM lock: `NoopCacheClient` grants every cache lock (see
+  "Gotchas"). The cache's refresh lock still guards the write-back across servers, inside the load, as before. A reader
+  that waited answers from the CACHE the load warmed, so a write-through since the load is in its answer; only when the
+  cache stayed cold (its writes failed, or it is off) does it reuse the load's rows, and only a load that finished while
+  it waited and that no write overlapped (`put`, `removeOne`, `update` and `invalidate` call `forget`; a `getOne`
+  back-fill copies a row the table already holds and does not). A wait past `ColdLoad.WAIT` (10 s) gives up and scans on
+  its own, so a hung scan never lines the requests up behind it. A load that fails is published like a finished one: the
+  readers that waited on it fail with it at once, instead of each retrying the failing scan under the lock in turn.
+  Local mode never gets here: `softRevalidate` is off, and nothing rebuilds.
+- **Startup warm-up** (`web/CacheWarmUp`, started by `TripBootstrapListener` once the mode is resolved; production
+  only): one background `Cached.YES` read per whole-table cache (config, organizations, privileges, the trip index
+  through `tripListsReady`, content, templates, media, mail problems), as the system, each failure logged and left
+  for the first request. Valkey usually survives a deploy, but the near cache never does: these reads put the hashes
+  in the heap before the first page asks, and scan a table only where Valkey is cold too. A request arriving
+  mid-warm-up waits on the same load. Discover is not warmed: its rebuild needs
+  the CDI beans, which do not exist yet. A Clear caches is not followed by a warm-up; its first readers share one
+  load each.
+- **The sidebar's public trip list is read once per page render** (`TripCommands.publicTripsAnywhere`, memoized in the
+  request map under `trip:publicTrips`): `mainTemplate.xhtml` asked for it once for its languages, twice per
+  language and once for the countdown cards. Only during RENDER_RESPONSE: a postback evaluates the sidebar while
+  it decodes, before its action, and a list memoized there would hide that request's own trip save. `saveTrip`
+  forgets it too.
 
 ## The bulkhead
 
@@ -379,7 +411,7 @@ cookie-less curl or an incognito window is blind to exactly this failure.
 - A DAO on `PartitionScanCache` must delete rows via `removeOne`, never `invalidate()` -- in local mode
   the cache IS the datastore and a full invalidation deletes every other row too.
 - `NoopCacheClient.tryAcquireLock` grants every lock -- never use a cache lock for exclusion without
-  probing the cache mode.
+  probing the cache mode. The cold-load single-flight is a JVM lock for this reason (`cache/ColdLoad`).
 - Settings tuning (`cache.near.*`) must never be read on the cache read path -- ConfigDAO sits ON these
   caches (the `NearCacheClient` volatile-fields + push-resync machinery exists for this cycle).
 - ElastiCache Serverless needs BOTH 6379 and 6380 open (2026-07-26 outage) and has no PSUBSCRIBE --

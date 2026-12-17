@@ -93,6 +93,12 @@ public final class TripIndex {
 
     /** In-process single-flight for the (single) background rebuild. */
     private final ConcurrentHashMap<String, Boolean> refreshing = new ConcurrentHashMap<>();
+    /**
+     * In-process single-flight for the foreground COLD build: the reads that find the index cold (a deploy, the
+     * TRIP-scope clear) wait for one scan. Before it, only the cache-lock winner wrote back and every LOSER ran a
+     * full scan of its own, so a cold index cost one strongly consistent scan per concurrent request.
+     */
+    private final ColdLoad<List<Entry>> coldLoad = new ColdLoad<>();
 
     /** One trip's contribution to the index. {@code userIds} are the member ids as plain strings. */
     public record Entry(String tripId, String orgId, long endEpochMillis, Set<String> userIds) {
@@ -169,6 +175,7 @@ public final class TripIndex {
      * in neither org or in both until the next rebuild reconciles it; that is logged at WARN.
      */
     public boolean update(final Entry old, final Entry updated, final boolean removed) {
+        coldLoad.forget();
         if (removed || updated == null) {
             final Entry gone = (old != null) ? old : updated;
             if (gone == null || gone.tripId() == null) {
@@ -209,13 +216,14 @@ public final class TripIndex {
      */
     public boolean ensureLoaded() {
         if (softRevalidate && cache.getValue(CacheKeys.ORG_TRIPS_LOADED).isEmpty()) {
-            buildAndAnswer(entries -> List.of());
+            coldLoad.read(this::loadedOrNull, this::buildFromScan, entries -> List.of());
         }
         return true;
     }
 
     /** Drops every org's keys, the orgs set and the marker (the next read rebuilds). */
     public boolean invalidate() {
+        coldLoad.forget();
         cache.clearNamespace(CacheKeys.ORG_TRIPS_PREFIX);
         cache.removeKey(CacheKeys.ORG_TRIPS_ORGS);
         return cache.removeKey(CacheKeys.ORG_TRIPS_LOADED);
@@ -288,23 +296,33 @@ public final class TripIndex {
         }
         final Function<List<Entry>, List<String>> fromScan =
                 entries -> inMemory.apply(entries.stream().filter(e -> wanted.contains(e.orgId())).toList());
+        final Supplier<List<String>> indexAnswer = () -> fromIndex(wanted, read, combine);
+        final List<String> indexed = indexAnswer.get();
+        // Cold: one build for every reader that finds it so (ColdLoad); a reader that waited answers from the
+        // index that build left, as this one would have.
+        return (indexed != null) ? indexed : coldLoad.read(indexAnswer, this::buildFromScan, fromScan);
+    }
+
+    /** The answer from the index keys, or null when the index is cold or lost and must be built first. */
+    private List<String> fromIndex(final Set<String> wanted, final OrgRead read,
+            final Function<List<Map<String, Double>>, List<String>> combine) {
         final String loadedAt = cache.getValue(CacheKeys.ORG_TRIPS_LOADED).orElse(null);
         if (loadedAt == null && softRevalidate) {
-            return buildAndAnswer(fromScan);
+            return null;
         }
         final Set<String> members = cache.getSetMembers(CacheKeys.ORG_TRIPS_ORGS);
         if (softRevalidate && members.stream().noneMatch(member -> member.startsWith(EPOCH_PREFIX))) {
             // Every build plants the epoch, and only a drop of the whole set takes it: a set without one was lost
             // (or re-made by a save since), so "not named" cannot be trusted as "no trips".
             log.warn("The trip index's orgs set is missing; rebuilding");
-            return buildAndAnswer(fromScan);
+            return null;
         }
         final Set<String> known = registeredOrgs(members);
         // An org the set does not name has no trips (see the class comment).
         final List<OrgPart> parts = readAll(wanted.stream().filter(known::contains).toList(), read);
         if (parts.stream().anyMatch(OrgPart::lost)) {
             log.warn("Trip index keys of an org are missing while the orgs set names it; rebuilding");
-            return buildAndAnswer(fromScan);
+            return null;
         }
         // Only AFTER this read: a stale read answers from the index it found, and a rebuild scheduled before the
         // read could land first on a fast background thread (TripIndexTest's soft-stale case, 1 run in many).
@@ -354,10 +372,20 @@ public final class TripIndex {
         return wanted;
     }
 
-    private List<String> buildAndAnswer(final Function<List<Entry>, List<String>> fromScan) {
+    /** {@link #ensureLoaded}'s view of a reader that waited: an empty answer once the marker is there. */
+    private List<String> loadedOrNull() {
+        return cache.getValue(CacheKeys.ORG_TRIPS_LOADED).isPresent() ? List.of() : null;
+    }
+
+    /**
+     * The cold build: one strongly consistent scan, written back under the cache's refresh lock (the guard across
+     * servers; the in-JVM one is {@link ColdLoad}). Another server holding that lock means this one only scans.
+     * Answers the scan, which is right even when the write-back fails.
+     */
+    private List<Entry> buildFromScan() {
         final String lockKey = CacheKeys.refreshLockKey(CacheKeys.ORG_TRIPS_LOADED);
         if (!cache.tryAcquireLock(lockKey, CacheKeys.REFRESH_LOCK_TTL)) {
-            return fromScan.apply(scan());
+            return scan();
         }
         try {
             final Snapshot before = snapshot();
@@ -367,7 +395,7 @@ public final class TripIndex {
             } catch (final RuntimeException ex) {
                 log.error("Trip index build failed", ex);
             }
-            return fromScan.apply(entries);
+            return entries;
         } finally {
             cache.releaseLock(lockKey);
         }

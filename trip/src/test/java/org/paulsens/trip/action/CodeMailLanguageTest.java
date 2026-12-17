@@ -102,7 +102,7 @@ public class CodeMailLanguageTest {
                 () -> mail, () -> addresses).sendRegistrationMail(trip, List.of(owner));
         final ArgumentCaptor<String> subject = ArgumentCaptor.forClass(String.class);
         final ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
-        Mockito.verify(mail).send(ArgumentMatchers.eq("notify@example.org"), ArgumentMatchers.eq(office),
+        Mockito.verify(mail).sendLater(ArgumentMatchers.eq("notify@example.org"), ArgumentMatchers.eq(office),
                 ArgumentMatchers.isNull(), ArgumentMatchers.isNull(), subject.capture(), body.capture(),
                 ArgumentMatchers.any());
         return new String[] {subject.getValue(), body.getValue()};

@@ -1092,6 +1092,14 @@ come from `OrgCommands.orgPaymentConfig(orgId)` and `sendableOrgPaymentFrom`; `o
 own). The confirmation's seller lines (`sellerBlock`) are the order's own snapshot, and its tax line shows the
 rate through `TaxRates.percentText`.
 
+All three are composed on the caller's thread and SENT in the background (`MailCommands.sendLater` and
+`sendManagedTemplateForOrgLater`, 2026-12-17), as the actor handed in: neither the payer's return page nor the
+processor's webhook waits on SES. So `false` means only "nothing to send" (no address, no From, no template); an
+SES refusal is logged and recorded in the EMAIL audit by the background send, never returned. It never was: the
+blocking send mapped a refusal to null and still answered `true`. A send that throws before SES (the mail-problem
+read failing) did answer `false`, and the payment trail then said the mail was not sent; it now answers `true`,
+and the EMAIL audit's FAILURE record, written by the background send, is where that mail shows as unsent.
+
 ## REST (`api/StorefrontResource`, `api/StoreResource`)
 
 The wire contract is `api-contract.md`, "Store"; the tenancy review of the anonymous surface is

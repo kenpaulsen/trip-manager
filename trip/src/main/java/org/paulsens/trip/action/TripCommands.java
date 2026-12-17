@@ -101,6 +101,10 @@ public class TripCommands {
     private final LedgerRowWriter ledgerRows;
     /** Reads a moved trip's ledger rows; a save that moves nothing never asks it. */
     private final LedgerRowReader ledgerReads;
+    /** Where a page's public trip list is memoized ({@link #renderingRequestMap}); null memoizes nothing. */
+    private final Supplier<Map<String, Object>> requestMap;
+    /** The per-request memo key of {@link #publicTripsAnywhere()}. */
+    static final String PUBLIC_TRIPS_MEMO = "trip:publicTrips";
 
     public TripCommands() {
         this(() -> org.paulsens.trip.api.Beans.get(OrgCommands.class));
@@ -125,10 +129,29 @@ public class TripCommands {
     /** Test seam: the ledger reads too, so a test can count them on a save that moves nothing. */
     TripCommands(final Supplier<OrgCommands> orgSource, final Supplier<Caller> callerSource,
             final LedgerRowWriter ledgerRows, final LedgerRowReader ledgerReads) {
+        this(orgSource, callerSource, ledgerRows, ledgerReads, TripCommands::renderingRequestMap);
+    }
+
+    /** Test seam: the request map the public trip list is memoized in, which a unit test has no Faces for. */
+    TripCommands(final Supplier<OrgCommands> orgSource, final Supplier<Caller> callerSource,
+            final LedgerRowWriter ledgerRows, final LedgerRowReader ledgerReads,
+            final Supplier<Map<String, Object>> requestMap) {
         this.orgSource = orgSource;
         this.callerSource = callerSource;
         this.ledgerRows = ledgerRows;
         this.ledgerReads = ledgerReads;
+        this.requestMap = requestMap;
+    }
+
+    /**
+     * The Faces request map while the page RENDERS, else null. Only then: a postback evaluates the sidebar's lists
+     * while it decodes too, before its action runs, and a list memoized there would hide that request's own trip
+     * save (a registration's roster) from the page it renders.
+     */
+    private static Map<String, Object> renderingRequestMap() {
+        final jakarta.faces.context.FacesContext ctx = jakarta.faces.context.FacesContext.getCurrentInstance();
+        return (ctx == null || ctx.getCurrentPhaseId() != jakarta.faces.event.PhaseId.RENDER_RESPONSE) ? null
+                : RequestMemo.facesRequestMap();
     }
 
     /** How {@link #saveTrip} reads the rows on a trip's books: the DAO, uncached, which a test wraps to count. */
@@ -255,6 +278,7 @@ public class TripCommands {
      * this bean's own resolves from the JSF session a bearer request does not have. Null: this bean's own.
      */
     public boolean saveTrip(final Trip trip, final OrgCommands org) {
+        RequestMemo.forget(requestMap.get(), PUBLIC_TRIPS_MEMO);
         if (!mayChangeKind(trip, org)) {
             PageFeedback.warn(Text.get("feedback.tripCommands.kindNotAllowed"));
             return false;
@@ -1537,9 +1561,14 @@ public class TripCommands {
         return publicTripsAnywhere().stream().filter(trip -> scope.listsSiteWide(trip.getOrgId())).toList();
     }
 
-    /** Every publicly-listed trip of the orgs this site reaches: what the site-scoped views narrow further. */
+    /**
+     * Every publicly-listed trip of the orgs this site reaches: what the site-scoped views narrow further. Read
+     * once per page render: the sidebar asks for it once for its languages, twice per language and once for the
+     * countdown cards, each a trip-index read and a resolve of every listed trip.
+     */
     private List<Trip> publicTripsAnywhere() {
-        return publicTripsOf(getActiveTrips(PUBLIC_PAST_DAYS));
+        return RequestMemo.get(requestMap.get(), PUBLIC_TRIPS_MEMO,
+                () -> publicTripsOf(getActiveTrips(PUBLIC_PAST_DAYS)));
     }
 
     /**

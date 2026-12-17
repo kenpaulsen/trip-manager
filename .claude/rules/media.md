@@ -14,7 +14,11 @@ paths:
   an operation reserves three working copies of the raster its header promises, waits up to 20 s, and is
   otherwise refused as "busy"), and one image may decode to at most `DecodeBudget.MAX_DECODED_BYTES` (320 MB:
   the pixel cap alone let a 16-bit RGBA PNG through at 800 MB). A new entry point that decodes MUST go through
-  `budgeted(...)`; a nested call shares the outer reservation.
+  `budgeted(...)`; a nested call shares the outer reservation. The reservation is returned when the work ENDS, by
+  the task itself, never when a caller told "busy" stops waiting (an interrupt cannot stop the codec, which still
+  holds its rasters); only a task that never started is returned by its caller. `budgeted` is also what moves the
+  work (and the header read, libheif's for HEIC) off the request's virtual thread onto `ImageWork`'s two platform
+  threads (`threading.md`); never decode outside it.
 - **Library uploads** (`MediaCommands.upload`, `/media-upload`): the stored Content-Type comes from the bytes
   (`UploadType`), never from the browser; anything not an image, PDF, video or audio is a download-only
   attachment (`docs/security-headers.md`, "nosniff").

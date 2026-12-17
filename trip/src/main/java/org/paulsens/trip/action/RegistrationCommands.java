@@ -443,7 +443,9 @@ public class RegistrationCommands {
      * The two mails a party submit sends, once, for the whole party: the office's "New Registration" note and
      * the registrant's "registration received" copy (the TRIP's org picks the template; blank for a legacy
      * org-less trip is the site default). One method so the page and the REST edge cannot drift; a mail
-     * failure is logged, never thrown -- the registrations are already saved and must not look otherwise.
+     * failure is logged, never thrown -- the registrations are already saved and must not look otherwise. Both
+     * are composed here and SENT in the background ({@code MailCommands.sendLater}), as the registrant: the
+     * Register button used to wait on two SES round trips in a row.
      */
     public void sendRegistrationMail(final org.paulsens.trip.model.Trip trip, final List<Person> registered) {
         if (trip == null || registered == null || registered.isEmpty()) {
@@ -457,10 +459,11 @@ public class RegistrationCommands {
             final String office = addresses.recipientFor("reg.notify.email", trip);
             final Locale officeLanguage = ReaderLanguage.ofStaffAddress(office, trip);
             final EditableMail.Words notice = newRegistrationNotice(registered, trip, officeLanguage);
-            mail.send(addresses.tripFromFor("reg.notify.from", trip), office, null, null, notice.subject(),
+            mail.sendLater(addresses.tripFromFor("reg.notify.from", trip), office, null, null, notice.subject(),
                     notice.body(), actor);
             // In the registrant's own language (the email's version in it, when one is written).
-            mail.sendManagedTemplateForOrg("registration-received", trip.getOrgId() == null ? "" : trip.getOrgId(),
+            mail.sendManagedTemplateForOrgLater("registration-received",
+                    trip.getOrgId() == null ? "" : trip.getOrgId(),
                     org.paulsens.trip.i18n.ReaderLanguage.of(me, trip), receivedMailValues(trip, registered),
                     me == null ? null : me.getEmail(),
                     addresses.tripFromFor("reg.mail.from", trip), addresses.replyToFor("reg.mail.replyTo", trip), null,

@@ -43,7 +43,8 @@ public class AccountNoticesTest {
         final MailCommands mail = Mockito.mock(MailCommands.class);
         new AccountNotices(() -> mail).sendCreated("site@example.org", "office@example.org", "Ann Lee",
                 "ann@example.org", "at example.org", "built-in subject", "built-in body", AuditActor.system());
-        Mockito.verify(mail).send(ArgumentMatchers.eq("site@example.org"), ArgumentMatchers.eq("office@example.org"),
+        Mockito.verify(mail).sendLater(ArgumentMatchers.eq("site@example.org"),
+                ArgumentMatchers.eq("office@example.org"),
                 ArgumentMatchers.isNull(), ArgumentMatchers.isNull(), ArgumentMatchers.eq("New Account Created"),
                 ArgumentMatchers.eq("Ann Lee (ann@example.org) created a new account at example.org."),
                 ArgumentMatchers.any());
@@ -56,9 +57,9 @@ public class AccountNoticesTest {
         notices.sendCreated("site@example.org", null, "Ann Lee", "a@example.org", "", "s", "b", null);
         notices.sendCreated("site@example.org", " ", "Ann Lee", "a@example.org", "", "s", "b", null);
         Mockito.verifyNoInteractions(mail);
-        Mockito.when(mail.send(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
-                ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any()))
-                .thenThrow(new IllegalStateException("SES down"));
+        Mockito.doThrow(new IllegalStateException("SES down")).when(mail).sendLater(ArgumentMatchers.any(),
+                ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any(), ArgumentMatchers.any());
         notices.sendCreated("site@example.org", "office@example.org", "Ann Lee", "a@example.org", "", "s", "b", null);
         Assert.assertNotNull(new AccountNotices(), "the container's constructor");
     }

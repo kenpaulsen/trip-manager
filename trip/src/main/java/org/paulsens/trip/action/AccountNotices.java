@@ -50,7 +50,8 @@ public class AccountNotices {
     /**
      * The create-account page's send: best effort, like the app's, since an account whose notice failed is still an
      * account. The page hands in its built-in words (in the office's language, {@code text.forStaff}) and the
-     * addresses it always used; nothing is sent without a recipient.
+     * addresses it always used; nothing is sent without a recipient. Composed here, sent in the background
+     * ({@code MailCommands.sendLater}): the new person's sign-up waits on nothing the office reads.
      */
     public void sendCreated(final String from, final String to, final String name, final String email,
             final String where, final String builtInSubject, final String builtInBody, final AuditActor actor) {
@@ -60,7 +61,7 @@ public class AccountNotices {
         try {
             final Locale locale = ReaderLanguage.ofStaffAddress(to, (Organization) null);
             final EditableMail.Words words = createdWords(name, email, where, locale, builtInSubject, builtInBody);
-            mailSource.get().send(from, to, null, null, words.subject(), words.body(), actor);
+            mailSource.get().sendLater(from, to, null, null, words.subject(), words.body(), actor);
         } catch (final RuntimeException ex) {
             log.warn("New-account notice not sent for {}", email, ex);
         }

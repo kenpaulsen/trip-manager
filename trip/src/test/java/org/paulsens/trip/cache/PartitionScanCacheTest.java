@@ -5,10 +5,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 import org.paulsens.trip.util.CountingLoaders;
 import org.testng.Assert;
 import org.testng.annotations.BeforeMethod;
@@ -47,6 +49,10 @@ public class PartitionScanCacheTest {
     }
 
     private PartitionScanCache<String> scanCache() {
+        return scanCache(() -> table);
+    }
+
+    private PartitionScanCache<String> scanCache(final Supplier<List<String>> rows) {
         return PartitionScanCache.<String>builder()
                 .cache(cache)
                 .keyPrefix("scan-test:")
@@ -54,7 +60,7 @@ public class PartitionScanCacheTest {
                 .softTtl(Duration.ofMinutes(1))
                 .clock(clock::get)
                 .ttlJitter(() -> 0.5) // pins the effective soft TTL to exactly softTtl (no test flake)
-                .loader(CountingLoaders.supplier(loads, () -> table))
+                .loader(CountingLoaders.supplier(loads, rows))
                 .partitioner(v -> v.substring(0, v.indexOf(':')))
                 .fielder(v -> v.substring(v.indexOf(':') + 1))
                 .serializer(v -> v)
@@ -68,6 +74,60 @@ public class PartitionScanCacheTest {
 
         Assert.assertEquals(loads.get(), 1);
         Assert.assertEquals(Set.copyOf(pa), Set.of(A1, A2), "answered from the loader snapshot");
+    }
+
+    /**
+     * Concurrent cold reads share one scan (2026-12-17): before, the loader ran BEFORE the lock, so every request
+     * of a cold second scanned the table. Each reader that waited answers from the partition the scan wrote.
+     */
+    @Test
+    public void concurrentColdReadsShareOneScan() throws InterruptedException {
+        final ColdReaders readers = new ColdReaders();
+        final PartitionScanCache<String> scan = scanCache(readers.held(() -> table));
+
+        final List<List<String>> answers = readers.burst(8, () -> scan.getPartition("pa"));
+
+        Assert.assertEquals(loads.get(), 1, "one scan, however many readers found the cache cold");
+        Assert.assertEquals(answers.size(), 8);
+        answers.forEach(answer -> Assert.assertEquals(Set.copyOf(answer), Set.of(A1, A2)));
+    }
+
+    /** With the cache off (it grants every lock and keeps nothing), the readers that waited share the one scan. */
+    @Test
+    public void concurrentColdReadsShareOneScanWithTheCacheOff() throws InterruptedException {
+        final ColdReaders readers = new ColdReaders();
+        final PartitionScanCache<String> scan = cacheOff(readers.held(() -> table));
+
+        final List<List<String>> answers = readers.burst(6, () -> scan.getPartition("pa"));
+
+        Assert.assertEquals(loads.get(), 1, "NoopCacheClient grants every cache lock; the JVM lock still holds");
+        answers.forEach(answer -> Assert.assertEquals(Set.copyOf(answer), Set.of(A1, A2)));
+    }
+
+    /**
+     * A point lookup while the shared load is held, with the cache off, back-fills its row without cancelling the
+     * load: before, the back-fill counted as a table write, the load published nothing, and every waiter scanned again.
+     */
+    @Test
+    public void aPointLookupDuringTheHeldLoadDoesNotCostTheWaitersTheirShare() throws InterruptedException {
+        final ColdReaders readers = new ColdReaders();
+        final PartitionScanCache<String> scan = cacheOff(readers.held(() -> table));
+        final List<Optional<String>> lookedUp = new CopyOnWriteArrayList<>();
+
+        final List<List<String>> answers = readers.burst(6, () -> scan.getPartition("pa"),
+                () -> lookedUp.add(scan.getOne("pb", "one", () -> Optional.of(B1))));
+
+        Assert.assertEquals(loads.get(), 1, "the back-fill is not a write: the waiters still share the one scan");
+        Assert.assertEquals(lookedUp, List.of(Optional.of(B1)));
+        answers.forEach(answer -> Assert.assertEquals(Set.copyOf(answer), Set.of(A1, A2)));
+    }
+
+    private PartitionScanCache<String> cacheOff(final Supplier<List<String>> rows) {
+        return PartitionScanCache.<String>builder().cache(new NoopCacheClient())
+                .keyPrefix("off:").loadedKey("off-loaded")
+                .loader(CountingLoaders.supplier(loads, rows))
+                .partitioner(v -> v.substring(0, v.indexOf(':'))).fielder(v -> v.substring(v.indexOf(':') + 1))
+                .serializer(v -> v).deserializer(json -> json).build();
     }
 
     @Test

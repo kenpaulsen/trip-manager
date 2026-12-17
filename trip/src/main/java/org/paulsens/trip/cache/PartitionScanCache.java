@@ -21,10 +21,12 @@ import lombok.extern.slf4j.Slf4j;
  * <p>Unlike {@link PartitionCache} -- which loads each partition on demand and therefore needs an efficient
  * per-partition database query -- this template is for data whose partition key is <em>not</em> the database key
  * (so a single partition cannot be queried directly). The whole table is scanned once on a cold cache (foreground,
- * lock-guarded, answered from the loaded snapshot so it works even when cache writes are discarded), and once per
+ * lock-guarded, answered from the loaded snapshot so it works even when cache writes are discarded; single-flight in
+ * this JVM since 2026-12-17, so the reads that arrive while it runs wait for it, {@link ColdLoad}), and once per
  * {@link CacheKeys#INDEX_SOFT_TTL} in the background thereafter. A single {@code loaded} marker covers every
  * partition. Write-through ({@link #put}) keeps partitions current between scans; point lookups
- * ({@link #getOne}) fall back to a supplied loader (a database key lookup) on a miss.</p>
+ * ({@link #getOne}) fall back to a supplied loader (a database key lookup) on a miss, and back-fill what it found
+ * without counting as a write to the cold load.</p>
  *
  * <p><b>A rebuild is a compare-and-set against a snapshot taken BEFORE the scan</b> (2026-11; the same shape as
  * {@link PartitionCache}'s reload and {@code TripIndex.rebuildIndexes}). The scan is eventually consistent and
@@ -91,6 +93,8 @@ public final class PartitionScanCache<V> {
 
     /** In-process single-flight for the (single) background rebuild; keyed by {@code loadedKey}. */
     private final ConcurrentHashMap<String, Boolean> refreshing = new ConcurrentHashMap<>();
+    /** In-process single-flight for the foreground COLD load: concurrent cold reads share one scan. */
+    private final ColdLoad<List<V>> coldLoad = new ColdLoad<>();
 
     /** All entities in the given partition (unordered; caller applies display order). */
     public List<V> getPartition(final String partition) {
@@ -115,12 +119,24 @@ public final class PartitionScanCache<V> {
             return Optional.empty();
         }
         final Optional<V> loaded = pointLoader.get();
-        loaded.ifPresent(this::put);
+        loaded.ifPresent(this::fill);
         return loaded;
     }
 
     /** Write-through of a single entity into its partition hash. */
     public boolean put(final V value) {
+        // A table write: a cold load it overlaps no longer stands for the table, so its waiters must not reuse it.
+        coldLoad.forget();
+        return fill(value);
+    }
+
+    /**
+     * Writes one entity's current row into its partition hash. A {@link #getOne} back-fill comes straight here and
+     * not through {@link #put}: it copies a row the table already holds, which changes nothing a cold load read, and
+     * counting it as a write let every point lookup during a cold load (all of them with the cache off) cancel the
+     * load its waiters share, so they scanned again one after another.
+     */
+    private boolean fill(final V value) {
         final String key = keyPrefix + partitioner.apply(value);
         final String json = serializer.apply(value);
         if (json == null) {
@@ -157,6 +173,7 @@ public final class PartitionScanCache<V> {
 
     /** Drops every partition, the registry and the loaded marker (next read rebuilds). Admin/test path. */
     public boolean invalidate() {
+        coldLoad.forget();
         cache.clearNamespace(keyPrefix);
         cache.removeKey(partitionsKey());
         return cache.removeKey(loadedKey);
@@ -172,6 +189,7 @@ public final class PartitionScanCache<V> {
      * instance at once.
      */
     public boolean removeOne(final String partition, final String field) {
+        coldLoad.forget();
         return cache.removeHashField(keyPrefix + partition, field);
     }
 
@@ -190,7 +208,9 @@ public final class PartitionScanCache<V> {
             final Function<List<V>, List<V>> inMemoryAnswer, final Supplier<List<V>> cacheAnswer) {
         final Optional<String> loadedAt = cache.getValue(loadedKey);
         if (loadedAt.isEmpty() && softRevalidate) {
-            return buildAndAnswer(inMemoryAnswer);
+            // Single-flight (ColdLoad): a reader that waited on another's load answers from the cache it warmed.
+            return coldLoad.read(() -> cache.getValue(loadedKey).isPresent() ? cacheAnswer.get() : null,
+                    this::buildFromScan, inMemoryAnswer);
         }
         // Read FIRST: a stale read answers from the cache it found, and a rebuild scheduled before the read could
         // land first on a fast background thread (as in TripIndex).
@@ -213,7 +233,11 @@ public final class PartitionScanCache<V> {
         cache.getValue(loadedKey).ifPresent(this::maybeScheduleRebuild);
     }
 
-    private List<V> buildAndAnswer(final Function<List<V>, List<V>> inMemoryAnswer) {
+    /**
+     * The cold load: snapshot, scan, and the write-back under the cache's refresh lock (the cross-server guard; the
+     * in-JVM one is {@link ColdLoad}). Answers the scan, which is right even when the write-back fails.
+     */
+    private List<V> buildFromScan() {
         final String lockKey = CacheKeys.refreshLockKey(loadedKey);
         final Snapshot before = snapshot();
         final List<V> all = loader.get();
@@ -226,7 +250,7 @@ public final class PartitionScanCache<V> {
                 cache.releaseLock(lockKey);
             }
         }
-        return inMemoryAnswer.apply(all);
+        return all;
     }
 
     /** The background rebuild: snapshot, scan, then merge the scan in against the snapshot. */

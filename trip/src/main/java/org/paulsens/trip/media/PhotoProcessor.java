@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
@@ -692,10 +693,16 @@ public final class PhotoProcessor {
 
     /**
      * Runs one image operation inside the process-wide {@link DecodeBudget}, reserving for the raster the
-     * header promises. An unreadable header reserves the minimum: the decode inside rejects it properly.
+     * header promises, on an {@link ImageWork} thread. An unreadable header reserves the minimum: the decode
+     * inside rejects it properly. The header read hops to an image thread too: for HEIC it is libheif's.
      */
     private static <T> T budgeted(final byte[] original, final Supplier<T> work) {
-        final Header header = (original == null) ? null : headerOf(original);
+        return budgeted(original, PhotoProcessor::headerOf, work);
+    }
+
+    /** {@link #budgeted(byte[], Supplier)} with the header reader given, so a test can see where it runs. */
+    static <T> T budgeted(final byte[] original, final Function<byte[], Header> readHeader, final Supplier<T> work) {
+        final Header header = (original == null) ? null : ImageWork.call(() -> readHeader.apply(original));
         return DecodeBudget.shared().run(header == null ? 0L : header.decodedBytes(), work);
     }
 

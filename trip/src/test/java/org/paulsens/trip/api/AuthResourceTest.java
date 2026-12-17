@@ -547,9 +547,11 @@ public class AuthResourceTest extends ResourceTestSupport {
         Assert.assertNull(created.getMiddle(), "a blank optional field stays null");
         Mockito.verify(audit).person(ArgumentMatchers.eq(created), ArgumentMatchers.eq("CREATED"),
                 ArgumentMatchers.any());
-        Mockito.verify(mail).send(ArgumentMatchers.eq("site@example.com"), ArgumentMatchers.eq("office@example.com"),
-                ArgumentMatchers.isNull(), ArgumentMatchers.isNull(), ArgumentMatchers.eq("New Account Created"),
-                ArgumentMatchers.contains("new@example.com"), ArgumentMatchers.any());
+        // In the background: the new person waits on nothing the office reads.
+        Mockito.verify(mail).sendLater(ArgumentMatchers.eq("site@example.com"),
+                ArgumentMatchers.eq("office@example.com"), ArgumentMatchers.isNull(), ArgumentMatchers.isNull(),
+                ArgumentMatchers.eq("New Account Created"), ArgumentMatchers.contains("new@example.com"),
+                ArgumentMatchers.any());
         Mockito.verify(request, Mockito.never()).getSession(true);
     }
 

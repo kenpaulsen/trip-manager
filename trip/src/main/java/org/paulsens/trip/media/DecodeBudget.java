@@ -1,7 +1,9 @@
 package org.paulsens.trip.media;
 
+import java.time.Duration;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import org.paulsens.trip.i18n.Text;
 
@@ -40,11 +42,18 @@ final class DecodeBudget {
 
     private final int totalMb;
     private final long waitSeconds;
+    private final Duration workWait;
     private final Semaphore permits;
 
     DecodeBudget(final int totalMb, final long waitSeconds) {
+        this(totalMb, waitSeconds, Duration.ofSeconds(ImageWork.WAIT_SECONDS));
+    }
+
+    /** With how long a caller waits for its work to finish ({@link ImageWork}'s wait): a test's, short. */
+    DecodeBudget(final int totalMb, final long waitSeconds, final Duration workWait) {
         this.totalMb = totalMb;
         this.waitSeconds = waitSeconds;
+        this.workWait = workWait;
         // Fair: a large image waiting for most of the budget is not starved by a stream of small ones.
         this.permits = new Semaphore(totalMb, true);
     }
@@ -54,7 +63,16 @@ final class DecodeBudget {
     }
 
     /**
-     * Runs {@code work} holding a reservation for an image that decodes to {@code decodedBytes}.
+     * Runs {@code work} on an {@link ImageWork} thread, holding a reservation for an image that decodes to
+     * {@code decodedBytes}. The reservation is waited for HERE, on the caller's (virtual) thread, and only then is
+     * the work handed over, so a queue of large photos never parks the two image threads. A nested call (already
+     * holding, so already on an image thread) shares the reservation and runs inline.
+     *
+     * <p>The reservation is returned when the work STOPS, not when the caller stops waiting. A caller told "busy"
+     * by {@link ImageWork} leaves behind a codec that an interrupt cannot stop (libheif under JNI, ImageIO), and
+     * that codec still holds its rasters: returning the permits then would let the next large photo decode beside
+     * it, over the budget. So the task returns them in its own {@code finally}; the caller returns them only when
+     * the task never started, and then the task, if a worker reaches it later, does nothing.
      *
      * @throws PhotoRejectedException when the budget stays taken for {@link #WAIT_SECONDS}.
      */
@@ -62,12 +80,48 @@ final class DecodeBudget {
         if (HOLDING.isBound()) {
             return work.get();
         }
-        final int cost = costMb(decodedBytes);
-        acquire(cost);
+        final Reservation reservation = reserve(costMb(decodedBytes));
         try {
-            return ScopedValue.where(HOLDING, Boolean.TRUE).call(work::get);
+            return ImageWork.call(() -> reservation.holding(work), workWait);
         } finally {
-            permits.release(cost);
+            reservation.returnIfNeverStarted();
+        }
+    }
+
+    /** Waits for {@code cost} megabytes, refusing as busy, and answers who returns them. */
+    Reservation reserve(final int cost) {
+        acquire(cost);
+        return new Reservation(cost);
+    }
+
+    /**
+     * One acquired reservation and who returns it. Exactly one of the task and its caller claims it: the task
+     * when it starts (and returns it when it ends), the caller when it gave up before the task started.
+     */
+    final class Reservation {
+        private final int cost;
+        private final AtomicBoolean claimed = new AtomicBoolean();
+
+        private Reservation(final int cost) {
+            this.cost = cost;
+        }
+
+        /** {@code work} with the reservation marked held, on the thread that runs it; skipped if abandoned. */
+        <T> T holding(final Supplier<T> work) {
+            if (!claimed.compareAndSet(false, true)) {
+                throw new IllegalStateException("Image work abandoned before it started");
+            }
+            try {
+                return ScopedValue.where(HOLDING, Boolean.TRUE).call(work::get);
+            } finally {
+                permits.release(cost);
+            }
+        }
+
+        void returnIfNeverStarted() {
+            if (claimed.compareAndSet(false, true)) {
+                permits.release(cost);
+            }
         }
     }
 

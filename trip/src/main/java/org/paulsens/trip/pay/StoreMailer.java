@@ -42,7 +42,9 @@ import org.paulsens.trip.util.PersonNames;
  * starter, the organization's own copy when it has one), the staff notice of a new order, and the notice that an
  * accepted payment for an order later failed. {@link PaymentMailer}'s contract throughout: mail never decides an
  * order's fate, so a send that cannot happen logs and answers false, and the caller audits it and moves on (the
- * order and its ledger rows are already written).
+ * order and its ledger rows are already written). Each mail is composed on the caller's thread and SENT in the
+ * background, as the given actor ({@code MailCommands.sendLater}): the payer's return page and the processor's
+ * webhook wait on no SES round trip, and "false" still means only "nothing to send", never "SES refused it".
  *
  * <p>Everything about the order comes from the STORED order: the lines, prices, tax and pickup location are the
  * snapshots the buyer paid for, never the catalog as it stands now. The seller is the organization, and every
@@ -92,8 +94,8 @@ public class StoreMailer {
             return false;
         }
         final Locale locale = ReaderLanguage.ofCustomer(buyer, orgOf(order.getOrgId()));
-        return mail.sendManagedTemplateForOrg(StarterTemplates.STORE_ORDER_CONFIRMATION_ID, order.getOrgId(), locale,
-                confirmationValues(order, payment, locale), to, from, config.getReplyTo(),
+        return mail.sendManagedTemplateForOrgLater(StarterTemplates.STORE_ORDER_CONFIRMATION_ID, order.getOrgId(),
+                locale, confirmationValues(order, payment, locale), to, from, config.getReplyTo(),
                 PaymentMailer.joinAddresses(config.getBcc(), PaymentCommands.orgNotifyEmail(order.getOrgId())),
                 actor);
     }
@@ -231,7 +233,7 @@ public class StoreMailer {
                     locale, staffValues(order, locale), () -> new EditableMail.Words(
                             Text.forLocale(locale, "mail.store.staffSubject", order.getOrderNumber(),
                                     nullToBlank(order.getSellerName())), staffBody(order, locale)));
-            mail.send(from, to, null, config.getReplyTo(), words.subject(), words.body(), actor);
+            mail.sendLater(from, to, null, config.getReplyTo(), words.subject(), words.body(), actor);
         } catch (final RuntimeException ex) {
             log.error("Store order {}: the staff notice was not sent", order.getOrderId(), ex);
         }
@@ -308,8 +310,8 @@ public class StoreMailer {
         values.put("orgName", org == null ? "" : nullToBlank(org.getName()));
         values.put("processorName", nullToBlank(processorName));
         values.put("captureId", nullToBlank(payment.getOrderRef()));
-        return mail.sendManagedTemplateForOrg(StarterTemplates.PAYMENT_FAILED_ID, payment.getOrgId(), locale, values,
-                buyer.getEmail(), from, config.getReplyTo(), PaymentMailer.joinAddresses(config.getBcc(),
+        return mail.sendManagedTemplateForOrgLater(StarterTemplates.PAYMENT_FAILED_ID, payment.getOrgId(), locale,
+                values, buyer.getEmail(), from, config.getReplyTo(), PaymentMailer.joinAddresses(config.getBcc(),
                         PaymentCommands.orgNotifyEmail(payment.getOrgId())), actor);
     }
 

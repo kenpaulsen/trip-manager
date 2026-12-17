@@ -379,7 +379,10 @@ public class StoreMailerTest {
                 ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
                 ArgumentMatchers.any(), ArgumentMatchers.any());
         staff.notifyStaff(order, AuditActor.system());
-        assertFalse(staff.sendConfirmation(order, payment(order)), "a failed send is false, not an exception");
+        // The send happens in the background (MailCommands.sendLater), so its failure is logged there and never
+        // reaches the order: true means the confirmation was composed and handed over, as it always meant that
+        // SES was asked, never that it accepted.
+        assertTrue(staff.sendConfirmation(order, payment(order)), "a failed send is logged, not an exception");
     }
 
     // ------------------------------------------------------------------ fixtures

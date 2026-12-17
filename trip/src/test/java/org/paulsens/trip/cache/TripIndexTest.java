@@ -3,11 +3,13 @@ package org.paulsens.trip.cache;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 import org.paulsens.trip.util.CountingLoaders;
 import org.testng.Assert;
 import org.testng.annotations.BeforeMethod;
@@ -48,12 +50,46 @@ public class TripIndexTest {
     }
 
     private TripIndex index() {
+        return index(() -> entries);
+    }
+
+    private TripIndex index(final Supplier<List<TripIndex.Entry>> scan) {
         return TripIndex.builder()
                 .cache(cache)
                 .clock(now::get)
                 .ttlJitter(() -> 0.5) // pins the effective soft TTL to exactly softTtl (no test flake)
-                .loader(CountingLoaders.supplier(loads, () -> entries))
+                .loader(CountingLoaders.supplier(loads, scan))
                 .build();
+    }
+
+    /**
+     * Concurrent cold reads share one build (2026-12-17): before, only the cache-lock winner wrote back and every
+     * loser ran a full scan of its own. Each reader that waited answers from the index the build wrote.
+     */
+    @Test
+    public void concurrentColdReadsShareOneBuild() throws InterruptedException {
+        final ColdReaders readers = new ColdReaders();
+        final TripIndex index = index(readers.held(() -> entries));
+
+        final List<List<String>> answers = readers.burst(8, () -> index.activeTripIds(A, 1_000_000L, 50));
+
+        Assert.assertEquals(loads.get(), 1, "one scan, however many readers found the index cold");
+        Assert.assertEquals(answers, Collections.nCopies(8, List.of("future", "further")));
+        Assert.assertTrue(index.ensureLoaded());
+        Assert.assertEquals(loads.get(), 1, "the health probe finds it loaded");
+    }
+
+    /** With the cache off (it grants every lock and keeps nothing), the readers that waited share the one scan. */
+    @Test
+    public void concurrentColdReadsShareOneScanWithTheCacheOff() throws InterruptedException {
+        final ColdReaders readers = new ColdReaders();
+        final TripIndex index = TripIndex.builder().cache(new NoopCacheClient())
+                .loader(CountingLoaders.supplier(loads, readers.held(() -> entries))).build();
+
+        final List<List<String>> answers = readers.burst(6, () -> index.activeTripIds(A, 1_000_000L, 50));
+
+        Assert.assertEquals(loads.get(), 1, "NoopCacheClient grants every cache lock; the JVM lock still holds");
+        Assert.assertEquals(answers, Collections.nCopies(6, List.of("future", "further")));
     }
 
     /** A cold index rebuilds from the loader instead of answering "nothing". */

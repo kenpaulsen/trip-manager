@@ -322,7 +322,8 @@ public class AuthResource extends BaseResource {
 
     /**
      * The create-account page's "New Account Created" note to the office, best effort: an account that
-     * exists but whose notice failed to send is still an account, and must not read as a failed sign-up.
+     * exists but whose notice failed to send is still an account, and must not read as a failed sign-up. Sent in
+     * the background as {@code actor}: the new person waits on nothing the office reads.
      */
     private static void notifyOffice(final Person person, final AuditActor actor) {
         try {
@@ -338,7 +339,7 @@ public class AuthResource extends BaseResource {
                     Text.forLocale(locale, "mail.account.whereApp"), locale,
                     Text.forLocale(locale, "mail.account.createdSubject"),
                     Text.forLocale(locale, "mail.account.createdInApp", name, person.getEmail()));
-            Beans.get(MailCommands.class).send(addresses.fromFor("account.notify.from"), to, null, null,
+            Beans.get(MailCommands.class).sendLater(addresses.fromFor("account.notify.from"), to, null, null,
                     words.subject(), words.body(), actor);
         } catch (final RuntimeException ex) {
             log.warn("New-account notice not sent for {}", person.getEmail(), ex);

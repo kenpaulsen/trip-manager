@@ -2,6 +2,7 @@ package org.paulsens.trip.action;
 
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -10,6 +11,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
+import org.mockito.invocation.InvocationOnMock;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.config.KnownSettings;
@@ -331,6 +333,82 @@ public class MailSendSesPathTest {
 
     private void sendWithNullActor() {
         mail.send("f@example.org", "to@example.org", null, "r@example.org", "S", "B", null);
+    }
+
+    /**
+     * {@code sendLater} sends on a spawned thread, which is exactly where the CF-era send lost every EMAIL
+     * record's actor. The record must name the actor the CALLER had: one passed explicitly wins over the
+     * caller's own binding, and a null one is resolved on the caller's thread, before the spawn, not on the
+     * spawned thread (which would find nobody, or whoever it was bound to). The caller's SITE goes along too: the
+     * record names the organization of the site the request came in on when nothing else names one.
+     */
+    @Test
+    public void aBackgroundSendRecordsTheCallersActor() {
+        Mockito.when(ses.sendEmail(ArgumentMatchers.any(SendEmailRequest.class))).thenReturn(okResponse());
+        final MailCommands watched = Mockito.spy(new MailCommands(ses));
+        final List<Thread> started = new java.util.concurrent.CopyOnWriteArrayList<>();
+        Mockito.doAnswer(call -> keepStarted(started, call)).when(watched)
+                .later(ArgumentMatchers.any(), ArgumentMatchers.any());
+        final RequestContext caller = new RequestContext(new AuditActor("caller@example.org", "c-1"), null,
+                TenancyFixtures.siteOf(org.paulsens.trip.dynamo.FakeData.BETA_ORG_ID));
+
+        final String explicit = captureStdout(() -> ScopedValue.where(RequestContext.SCOPE, caller)
+                .run(() -> sendLaterAndWait(watched, new AuditActor("registrant@example.org", "r-1"), started)));
+        final String resolved = captureStdout(() -> ScopedValue.where(RequestContext.SCOPE, caller)
+                .run(() -> sendLaterAndWait(watched, null, started)));
+
+        Assert.assertEquals(started.size(), 2, "each send ran on a thread of its own");
+        Assert.assertTrue(started.stream().noneMatch(Thread.currentThread()::equals));
+        Assert.assertTrue(explicit.contains("registrant@example.org") && explicit.contains("Email 'Later' sent"),
+                "the explicit actor names the background send's EMAIL record: " + explicit);
+        Assert.assertFalse(explicit.contains("caller@example.org"), explicit);
+        Assert.assertTrue(explicit.contains("org=" + org.paulsens.trip.dynamo.FakeData.BETA_ORG_ID),
+                "the record keeps the organization of the caller's site: " + explicit);
+        Assert.assertTrue(resolved.contains("caller@example.org") && resolved.contains("Email 'Later' sent"),
+                "a null actor is the CALLER's, resolved before the spawn: " + resolved);
+    }
+
+    /**
+     * A background send that throws before SES (the mail-problem read failing) has nobody to throw to: the caller
+     * already had its answer. It leaves the same EMAIL FAILURE record a refusal does, so a store mail that never
+     * went out still shows as unsent.
+     */
+    @Test
+    public void aBackgroundSendThatThrowsLeavesAFailureRecord() {
+        final MailCommands watched = Mockito.spy(new MailCommands(ses));
+        final List<Thread> started = new java.util.concurrent.CopyOnWriteArrayList<>();
+        Mockito.doAnswer(call -> keepStarted(started, call)).when(watched)
+                .later(ArgumentMatchers.any(), ArgumentMatchers.any());
+        Mockito.doThrow(new IllegalStateException("mail-problem read failed")).when(watched).send(
+                ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any());
+
+        final String logged = captureStdout(
+                () -> sendLaterAndWait(watched, new AuditActor("buyer@example.org", "b-1"), started));
+
+        Assert.assertTrue(logged.contains("Unable to send email: mail-problem read failed"), logged);
+        Assert.assertTrue(logged.contains("FAILURE") && logged.contains("buyer@example.org"),
+                "an EMAIL FAILURE record, by the actor the caller handed in: " + logged);
+        Assert.assertTrue(logged.contains("later@example.org"), "against the recipient: " + logged);
+    }
+
+    private static Thread keepStarted(final List<Thread> started, final InvocationOnMock call) throws Throwable {
+        final Thread thread = (Thread) call.callRealMethod();
+        started.add(thread);
+        return thread;
+    }
+
+    /** Sends in the background and waits for that thread, so the capture holds its EMAIL record. */
+    private static void sendLaterAndWait(final MailCommands watched, final AuditActor actor,
+            final List<Thread> started) {
+        final int before = started.size();
+        watched.sendLater("f@example.org", "later@example.org", null, null, "Later", "B", actor);
+        try {
+            started.get(before).join(Duration.ofSeconds(10));
+        } catch (final InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(ex);
+        }
     }
 
     /**
