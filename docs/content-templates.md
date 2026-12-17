@@ -260,8 +260,8 @@ each sender asks `mail/EditableMail` for its words:
 - **Recipients and the From are unchanged**: only the words moved. The new-account notice is a SITE email (a new
   account has no organization yet; `action/AccountNotices` serves both the create-account page and the app's
   sign-up); every other notice is the organization's of the trip, order or account it is about.
-- **The Spanish and Croatian versions** are written from the same bundle sentences and wait for review in
-  `StarterTranslations.AWAITING_REVIEW`; until then those readers keep the built-in words.
+- **The Spanish and Croatian versions** are written from the same bundle sentences; the owner approved them on
+  2026-12-17, so every installer carries them.
 - The account-deletion notice's audit fallback (when the mail could not go) still carries the built-in English
   words: the trail is English, and it is the report, not a message.
 
@@ -437,10 +437,11 @@ amounts blocks, dates) are not yet in the recipient's language.
 
 **Shipped versions.** `content/StarterTranslations` holds Spanish and Croatian versions of the nine
 transactional starters and the four reminder starting texts, reviewed and approved by the owner with the bundles
-(`docs/i18n.md`); the `bank-verify` versions (written 2026-12-15) were approved on 2026-12-16. A starter whose
-versions still wait for review goes in `StarterTranslations.AWAITING_REVIEW` (empty today), which keeps them out
-of `StarterTemplates.all()` and `IDS`: nothing installs them (the Templates page's button, the generated script,
-local mode's seed) until it leaves that set.
+(`docs/i18n.md`); the `bank-verify` versions (written 2026-12-15) were approved on 2026-12-16, the notices' and
+chat mail's (`content/NoticeStarters`) on 2026-12-17. A starter whose versions still wait for review goes in
+`StarterTranslations.AWAITING_REVIEW` (empty today), which keeps them out of `StarterTemplates.all()` and `IDS`:
+nothing installs them (the Templates page's button, the generated script, local mode's seed) until it leaves that
+set.
 Each installed row's description names its language and starter ("Español version of
 registration-received; the tokens are the same."). Rows installed before the review keep their old "DRAFT
 translation, not yet reviewed" description until they are reinstalled (an install never rewrites a row, so the

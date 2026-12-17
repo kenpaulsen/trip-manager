@@ -13,9 +13,9 @@ import org.paulsens.trip.model.Language;
  * ({@code registration-received@es}, the {@link PageVersions} convention), so an administrator edits it on the
  * Templates page like any other row, and an installed row is never rewritten by a later install.
  *
- * <p>Reviewed and approved by the owner with the bundles ({@code docs/i18n.md}), EXCEPT the starters in
- * {@link #AWAITING_REVIEW} (the {@link NoticeStarters} notices and chat mail), which no install writes until the
- * owner has read them. Every row's description says which language and which starter it is. The
+ * <p>Reviewed and approved by the owner with the bundles ({@code docs/i18n.md}); the {@link NoticeStarters}
+ * notices and chat mail followed on 2026-12-17. Every row's description says which language and which starter it
+ * is. The
  * {@code {{tokens}}} are the English starters' own, character for character: the senders fill the same names
  * whatever the language.
  */
@@ -33,12 +33,11 @@ public final class StarterTranslations {
     /**
      * Starters whose versions wait for the owner's review: written and token-checked here, but installed by nothing
      * (the Templates page's "Install starter templates", the generated install script, local mode's seed), so no
-     * reader gets words nobody has reviewed. Take a starter out once its versions are reviewed. The owner approved
-     * {@code bank-verify}'s on 2026-12-16; the office notices and the chat's mail ({@link NoticeStarters}) wait here
-     * since they were made editable (phase 6). Until then their Spanish and Croatian readers keep the built-in
-     * words, which are already in their language.
+     * reader gets words nobody has reviewed. Take a starter out once its versions are reviewed. Empty since
+     * 2026-12-17: the owner approved {@code bank-verify}'s on 2026-12-16 and the office notices' and the chat
+     * mail's ({@link NoticeStarters}) the next day.
      */
-    public static final Set<String> AWAITING_REVIEW = Set.copyOf(NoticeStarters.IDS);
+    public static final Set<String> AWAITING_REVIEW = Set.of();
 
     /** The versions that are installed: every one of {@link #VERSIONS} but those {@link #AWAITING_REVIEW}. */
     public static List<Version> installed() {

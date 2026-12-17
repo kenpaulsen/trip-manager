@@ -103,14 +103,14 @@ public class NoticeStartersTest {
     }
 
     @Test
-    public void everyNoticeIsAStarterAndWaitsForItsReview() {
+    public void everyNoticeIsAStarterAndItsVersionsAreInstalled() {
         Assert.assertEquals(NoticeStarters.all().stream().map(ContentTemplate::getId).toList(), NoticeStarters.IDS);
         Assert.assertTrue(StarterTemplates.IDS.containsAll(NoticeStarters.IDS));
-        Assert.assertTrue(StarterTranslations.AWAITING_REVIEW.containsAll(NoticeStarters.IDS));
+        Assert.assertTrue(StarterTranslations.AWAITING_REVIEW.stream().noneMatch(NoticeStarters.IDS::contains));
         for (final String id : NoticeStarters.IDS) {
             for (final Language language : List.of(Language.Spanish, Language.Croatian)) {
-                Assert.assertFalse(StarterTemplates.IDS.contains(PageVersions.keyFor(id, language)),
-                        "not installed until reviewed: " + id);
+                Assert.assertTrue(StarterTemplates.IDS.contains(PageVersions.keyFor(id, language)),
+                        "approved 2026-12-17, so installed: " + id);
             }
         }
     }

@@ -16,8 +16,8 @@ import org.paulsens.trip.model.TemplateKind;
  * chat messages, a list of travelers, the tables of a deletion notice). Only the words around them are the
  * template's. The chat emails are therefore all fields: their sentences change with every variant.
  *
- * <p>The Spanish and Croatian versions are written from the same sentences of the {@code mail} bundles and wait
- * for the owner's review ({@link StarterTranslations#AWAITING_REVIEW}).
+ * <p>The Spanish and Croatian versions are written from the same sentences of the {@code mail} bundles; the
+ * owner approved them on 2026-12-17, so every installer carries them.
  */
 public final class NoticeStarters {
 
@@ -127,7 +127,7 @@ public final class NoticeStarters {
                                 + "comments are gone and cannot be restored.</p>"));
     }
 
-    /** The Spanish and Croatian versions, held for review ({@link StarterTranslations#AWAITING_REVIEW}). */
+    /** The Spanish and Croatian versions, approved by the owner and installed with the English starters. */
     static List<StarterTranslations.Version> versions() {
         return List.of(
                 es(ACCOUNT_CREATED_NOTICE_ID, "Nueva cuenta creada",

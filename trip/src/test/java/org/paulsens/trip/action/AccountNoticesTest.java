@@ -31,10 +31,11 @@ public class AccountNoticesTest {
                 "at example.org", Locale.ENGLISH, "built-in subject", "built-in body");
         Assert.assertEquals(words.subject(), "New Account Created");
         Assert.assertEquals(words.body(), "Ann Lee (ann@example.org) created a new account at example.org.");
-        // A Spanish office reads its built-in words: the shared starter is English, and its version waits for review.
-        final EditableMail.Words spanish = AccountNotices.createdWords("Ann Lee", null, null,
-                Language.Spanish.getLocale(), "Nueva cuenta creada", "built-in body");
-        Assert.assertEquals(spanish, new EditableMail.Words("Nueva cuenta creada", "built-in body"));
+        // A Spanish office reads the Spanish version the owner approved (2026-12-17), not the built-in words.
+        final EditableMail.Words spanish = AccountNotices.createdWords("Ann Lee", "ann@example.org",
+                "en example.org", Language.Spanish.getLocale(), "built-in subject", "built-in body");
+        Assert.assertEquals(spanish, new EditableMail.Words("Nueva cuenta creada",
+                "Ann Lee (ann@example.org) creó una cuenta nueva en example.org."));
     }
 
     @Test
