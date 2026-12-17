@@ -21,6 +21,13 @@ public class DigestsTest {
                 Digests.sha256("abc"));
     }
 
+    /** The resources' and the scripts' {@code v=}, and Discover's ETags: a prefix of the same known vector. */
+    @Test
+    public void aShortHashIsTheHexDigestsPrefix() {
+        Assert.assertEquals(Digests.shortHash("abc", 12), "ba7816bf8f01");
+        Assert.assertEquals(Digests.shortHash("abc".getBytes(java.nio.charset.StandardCharsets.UTF_8), 7), "ba7816b");
+    }
+
     @Test
     public void matchesComparesEqualityAndToleratesNulls() {
         final String hash = Digests.sha256Base64("value");

@@ -99,17 +99,38 @@ public class TextCommandsTest {
     }
 
     @Test
-    public void aScriptReadsTheSharedWordsItNamesInItsReadersLanguage() throws Exception {
-        final JsonNode english = new ObjectMapper().readTree(text.scriptMessages("common.cancel common.ok"));
+    public void aScriptReadsTheSharedWordsInItsReadersLanguage() throws Exception {
+        final JsonNode english = new ObjectMapper().readTree(TextCommands.scriptJson(Locale.ENGLISH));
         Assert.assertEquals(english.get("common.cancel").asText(), "Cancel");
-        Assert.assertEquals(english.size(), 2, "only the words named: the js bundle is the pages repo's");
-        final String words = "common.cancel common.ok";
-        Assert.assertSame(text.scriptMessages(words), text.scriptMessages(words), "built once per language and list");
-        final JsonNode spanish = new ObjectMapper().readTree(
-                TextCommands.scriptJson(Language.Spanish.getLocale(), " common.cancel  nonsense common.noSuchKey "));
+        Assert.assertEquals(english.get("common.ok").asText(), "OK");
+        final JsonNode spanish = new ObjectMapper().readTree(TextCommands.scriptJson(Language.Spanish.getLocale()));
         Assert.assertEquals(spanish.get("common.cancel").asText(), "Cancelar");
-        Assert.assertEquals(spanish.size(), 1, "a name that is no key is left out");
-        Assert.assertEquals(TextCommands.scriptJson(Locale.ENGLISH, null), "{}");
+        Assert.assertNull(english.get("testwords.greeting"), "another bundle's words are not the scripts'");
+    }
+
+    @Test
+    public void thePageLoadsItsWordsFromAnAddressThatNamesThem() {
+        final String url = text.getScriptMessagesUrl();
+        Assert.assertSame(text.getScriptMessagesUrl(), url, "built once per language");
+        final String hash = TextCommands.scriptHash(TextCommands.script(Locale.ENGLISH));
+        Assert.assertEquals(url, TextCommands.SCRIPT_PATH + "?l=en&v=" + hash);
+        Assert.assertEquals(hash.length(), 12);
+        Assert.assertNotEquals(TextCommands.scriptFor(Language.Spanish.getLocale()).url(), url,
+                "another language, another address");
+        final String script = TextCommands.script(Locale.ENGLISH);
+        Assert.assertTrue(script.startsWith("window.TripText = (function (messages) {"));
+        Assert.assertTrue(script.endsWith("})(" + TextCommands.scriptJson(Locale.ENGLISH) + ");\n"));
+        Assert.assertTrue(script.contains("text.replace(/\\{(\\d+)\\}/g"), "the regex survives the text block");
+    }
+
+    /** The page's address and the servlet's answer read one entry, built once: neither rebuilds nor rehashes. */
+    @Test
+    public void eachLanguagesScriptIsBuiltAndHashedOnce() {
+        final TextCommands.Script spanish = TextCommands.scriptFor(Language.Spanish.getLocale());
+        Assert.assertSame(TextCommands.scriptFor(Language.Spanish.getLocale()), spanish);
+        Assert.assertEquals(spanish.text(), TextCommands.script(Language.Spanish.getLocale()));
+        Assert.assertEquals(spanish.hash(), TextCommands.scriptHash(spanish.text()));
+        Assert.assertEquals(spanish.url(), TextCommands.SCRIPT_PATH + "?l=es&v=" + spanish.hash());
     }
 
     @Test

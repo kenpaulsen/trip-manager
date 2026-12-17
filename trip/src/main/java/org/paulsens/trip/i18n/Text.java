@@ -85,8 +85,9 @@ public final class Text {
 
     /**
      * Every key of one bundle with its RAW pattern in a language, the English value where the language has none,
-     * sorted by key. This is what a browser script receives ({@code #{text.scriptMessages}}): the script fills
-     * its own {@code {0}} arguments, so it needs the pattern, never a message formatted here.
+     * sorted by key. This is what a browser script receives ({@code TextCommands.scriptJson}, served by
+     * {@code TripTextServlet}): the script fills its own {@code {0}} arguments, so it needs the pattern, never a
+     * message formatted here.
      */
     public static Map<String, String> patterns(final String bundle, final Locale locale) {
         final Map<String, String> all = new TreeMap<>(load(bundle, ROOT));

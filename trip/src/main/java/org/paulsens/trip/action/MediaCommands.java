@@ -7,6 +7,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.Serial;
 import java.io.Serializable;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -438,6 +440,56 @@ public class MediaCommands {
             log.error("Unable to build home-page albums", ex);
             return List.of();
         }
+    }
+
+    /**
+     * How many photos one album shows before its "See all" link. Every slide and thumbnail of every album is
+     * in the page, so an uncapped album of a few hundred photos made the landing page 534 KB of HTML and ~500
+     * eager image requests (perf plan 2026-12-17, area 1). Twelve is the plan's guess, an owner question.
+     */
+    public static final int HOME_ALBUM_PHOTO_CAP = 12;
+    /** The query parameter that opens one album whole: the "See all" link's, and nothing else sets it. */
+    static final String OPEN_ALBUM_PARAM = "album";
+    /** The viewer's deep link ({@code photoViewer.js} autoOpenKey; comment mails link to it). */
+    static final String PHOTO_PARAM = "photo";
+
+    /**
+     * The photos an album shows: the first {@link #HOME_ALBUM_PHOTO_CAP}, or every one when the reader asked
+     * for this album ({@code openAlbum}, the {@code ?album=} trip id) or deep-linked a photo in it
+     * ({@code photoKey}, {@code ?photo=}): a photo past the cap must still open from a comment mail's link.
+     */
+    public List<MediaItem> homeAlbumPhotos(final TripAlbum album, final String openAlbum, final String photoKey) {
+        final List<MediaItem> photos = album.photos();
+        return showsWhole(album, openAlbum, photoKey) || photos.size() <= HOME_ALBUM_PHOTO_CAP
+                ? photos : photos.subList(0, HOME_ALBUM_PHOTO_CAP);
+    }
+
+    /** How many of the album's photos {@link #homeAlbumPhotos} leaves out: 0 means no "See all" link. */
+    public int homeAlbumHidden(final TripAlbum album, final String openAlbum, final String photoKey) {
+        return album.photos().size() - homeAlbumPhotos(album, openAlbum, photoKey).size();
+    }
+
+    private static boolean showsWhole(final TripAlbum album, final String openAlbum, final String photoKey) {
+        return album.trip().getId().equals(openAlbum)
+                || (photoKey != null && album.photos().stream().anyMatch(photo -> photoKey.equals(photo.getS3Key())));
+    }
+
+    /**
+     * This same page with the album open whole: its own address, every other parameter kept but a previous
+     * album or photo choice, and the album's anchor. The page passes {@code request.requestURI} and
+     * {@code request.queryString}, so it stays a pure function; a plain GET link, so a visitor's click
+     * creates no session.
+     */
+    public String homeAlbumSeeAllUrl(final String requestUri, final String queryString, final TripAlbum album) {
+        final String kept = TextCommands.keptParameters(queryString, OPEN_ALBUM_PARAM, PHOTO_PARAM);
+        final String id = URLEncoder.encode(album.trip().getId(), StandardCharsets.UTF_8);
+        return TextCommands.localPath(requestUri) + "?" + (kept.isEmpty() ? "" : kept + "&")
+                + OPEN_ALBUM_PARAM + "=" + id + "#" + homeAlbumAnchor(album);
+    }
+
+    /** The album card's element id, the target of its own "See all" link. */
+    public String homeAlbumAnchor(final TripAlbum album) {
+        return "album-" + URLEncoder.encode(album.trip().getId(), StandardCharsets.UTF_8);
     }
 
     private TripAlbum toAlbum(final Trip trip) {

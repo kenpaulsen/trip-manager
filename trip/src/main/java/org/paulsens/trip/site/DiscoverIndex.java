@@ -7,7 +7,6 @@ import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -487,6 +486,6 @@ public final class DiscoverIndex {
 
     /** A short, stable digest of some text: the part of an {@code ETag} that follows what a response says. */
     static String fingerprintOf(final String text) {
-        return HexFormat.of().formatHex(Digests.sha256(text), 0, 8);
+        return Digests.shortHash(text, 16);
     }
 }

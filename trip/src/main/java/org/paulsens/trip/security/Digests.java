@@ -28,6 +28,19 @@ public final class Digests {
         return digest("SHA-256", bytes);
     }
 
+    /**
+     * The first {@code chars} lower-case hex characters of the bytes' SHA-256: a short name for some content, such as
+     * the {@code v=} of an address that changes with its bytes. Not for anything a guess must not match.
+     */
+    public static String shortHash(final byte[] bytes, final int chars) {
+        return HexFormat.of().formatHex(sha256(bytes)).substring(0, chars);
+    }
+
+    /** {@link #shortHash(byte[], int)} of the value's UTF-8 bytes. */
+    public static String shortHash(final String value, final int chars) {
+        return shortHash(value.getBytes(StandardCharsets.UTF_8), chars);
+    }
+
     /** Lower-case hex, 64 characters. */
     public static String sha256Hex(final String value) {
         return HexFormat.of().formatHex(sha256(value));

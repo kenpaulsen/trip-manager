@@ -30,7 +30,12 @@ same structure with their own page key. Read this before touching `ContentComman
   `trip:flyerUrl`). An EMAIL template's tokens may start an address (Java builds those), but not go unquoted: a
   traveler's name fills some, and the registration approval and the payment settings preview the body (through mail's
   allowlist) on an admin page. No page content is made from an EMAIL template (`ContentCommands` refuses it). This
-  replaced the planned global `webDeveloper` (`migrations/html-clean.md`, stage 2).
+  replaced the planned global `webDeveloper` (`migrations/html-clean.md`, stage 2). Since 2026-12-17 the framework's
+  scripts (jQuery, PrimeFaces, `/trip-text.js`) load at the END of the page body, so an authored script runs before
+  them: one that uses `$`, `jQuery`, `PF(...)`, `PrimeFaces` or `TripText` must wait for the page, inside
+  `document.addEventListener('DOMContentLoaded', function () { ... })` (never `$(function () { ... })`, which needs
+  jQuery itself). The content drawer's ajax redraw runs it with everything loaded, so try such a script on a full page
+  load.
 - **A container's config**: its Editors chips are a site admin's alone; its Allowed items a site admin's or the section
   org's Org Editor's (`ContentCommands.guardContainerConfig`, `canSetAllowedItems`).
 

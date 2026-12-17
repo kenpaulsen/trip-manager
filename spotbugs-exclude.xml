@@ -96,6 +96,12 @@
         <Method name="doGet"/>
         <Bug pattern="XSS_SERVLET"/>
     </Match>
+    <!-- Writes a script built only from the packaged message bundles; the request only picks a known language. -->
+    <Match>
+        <Class name="org.paulsens.trip.web.TripTextServlet"/>
+        <Method name="doGet"/>
+        <Bug pattern="XSS_SERVLET"/>
+    </Match>
 
     <!-- ======================================= redirects ======================================= -->
     <!--

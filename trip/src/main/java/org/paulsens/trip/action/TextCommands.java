@@ -2,6 +2,8 @@ package org.paulsens.trip.action;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Named;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -22,7 +24,9 @@ import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.Language;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.security.Digests;
 import org.paulsens.trip.site.SiteContext;
+import org.paulsens.trip.web.ContentAddress;
 import org.paulsens.trip.web.LocalRedirect;
 import org.paulsens.trip.web.RequestLocale;
 
@@ -74,33 +78,104 @@ public class TextCommands {
 
     /** The scripts' own bundle ({@code docs/i18n.md}, "In a script"): every key of it reaches every page. */
     static final String SCRIPT_BUNDLE = "js";
-    /** Built once per language and list: the bundles are read once and never change while the app runs. */
-    private static final Map<String, String> SCRIPT_MESSAGES = new ConcurrentHashMap<>();
+    /** The shared words' bundle, which the scripts receive whole as well ({@link #getScriptMessagesUrl}). */
+    static final String SHARED_BUNDLE = "common";
+    /** The address the scripts' words are served at ({@code web/TripTextServlet}, mapped in the live web.xml). */
+    public static final String SCRIPT_PATH = "/trip-text.js";
+    /**
+     * Built once per language tag, script, hash and address together: the bundles never change while the app runs,
+     * and the page's address and {@code TripTextServlet}'s answer must name the same bytes.
+     */
+    private static final Map<String, Script> SCRIPTS = new ConcurrentHashMap<>();
+    /**
+     * The script around the words: {@code window.TripText}, read by every script on the page (its API is the head
+     * comment of the pages repo's {@code WEB-INF/tripText.xhtml}). A plural picks its form with
+     * {@code Intl.PluralRules} for the page's lang and falls back to the {@code .other} key.
+     */
+    private static final String SCRIPT_HEAD = """
+            window.TripText = (function (messages) {
+                'use strict';
+                var slice = Array.prototype.slice;
+                function fill(text, args) {
+                    return text.replace(/\\{(\\d+)\\}/g, function (whole, at) {
+                        var value = args[at];
+                        return value === undefined || value === null ? '' : String(value);
+                    });
+                }
+                function get(key) {
+                    var text = messages[key];
+                    return text === undefined ? '???' + key + '???' : fill(text, slice.call(arguments, 1));
+                }
+                function plural(base, count) {
+                    var category = 'other';
+                    try {
+                        category = new Intl.PluralRules(document.documentElement.lang || 'en').select(count);
+                    } catch (e) {
+                        category = 'other';
+                    }
+                    var key = messages[base + '.' + category] === undefined ? base + '.other' : base + '.' + category;
+                    return get.apply(null, [key, count].concat(slice.call(arguments, 2)));
+                }
+                return { get: get, plural: plural };
+            })(""";
+    private static final String SCRIPT_TAIL = ");\n";
 
     /**
-     * Every message a browser script may show, in the request's language, as a JSON object of key to raw pattern
-     * (the script fills {@code {0}} itself): the whole {@code js} bundle, plus the shared words named in
-     * {@code shared} (space-separated keys, {@code "common.cancel common.ok"}) that the scripts read as the pages
-     * do. Only those, not all of {@code common}: the JSON is in every page, and a page's source should not hold
-     * words it never shows. {@code WEB-INF/tripText.xhtml} writes it into an inline script, unescaped, so it is
-     * made safe for that context HERE: no value can close the script element, open a comment, or end the string,
-     * whatever a translator writes.
+     * Where this request's page loads its scripts' words from: {@link #SCRIPT_PATH} with the language and a hash of
+     * the script, so the browser keeps it for a year and fetches it again only when a word changes (perf plan
+     * 2026-12-17, area 4: inline, the same 17 KB went down with every page). The script is every message a browser
+     * script may show, in the request's language: the whole {@code js} bundle and the whole {@code common} bundle,
+     * whose shared words (Cancel, Remove, "{0} of {1}") the scripts read as the pages do. All of {@code common}
+     * since it became a cached file: the list of the few a script named kept the words out of every page's SOURCE,
+     * and a file is no page's source. Reads the request's language and nothing else, so an anonymous page creates no
+     * session.
      */
-    public String scriptMessages(final String shared) {
-        final Locale locale = RequestContext.currentLocale();
-        return SCRIPT_MESSAGES.computeIfAbsent(locale.toLanguageTag() + " " + shared,
-                cacheKey -> scriptJson(locale, shared));
+    public String getScriptMessagesUrl() {
+        return scriptFor(RequestContext.currentLocale()).url();
     }
 
-    static String scriptJson(final Locale locale, final String shared) {
+    /**
+     * One language's script, its {@code v=} hash and the address that names it.
+     *
+     * @param text the whole script ({@link #script})
+     * @param hash {@link #scriptHash} of the text
+     * @param url {@link #SCRIPT_PATH} with the language and the hash
+     */
+    public record Script(String text, String hash, String url) {
+    }
+
+    /**
+     * The script for a language, built and hashed on first use and then read from memory: every page asks for its
+     * address, and after a deploy every browser fetches the file at once (one vCPU), so neither rebuilds it.
+     */
+    public static Script scriptFor(final Locale locale) {
+        return SCRIPTS.computeIfAbsent(locale.toLanguageTag(), tag -> buildScript(locale));
+    }
+
+    private static Script buildScript(final Locale locale) {
+        final String text = script(locale);
+        final String hash = scriptHash(text);
+        return new Script(text, hash, SCRIPT_PATH + "?l="
+                + URLEncoder.encode(locale.toLanguageTag(), StandardCharsets.UTF_8) + "&v=" + hash);
+    }
+
+    /**
+     * The whole script for a language, built afresh; {@link #scriptFor} keeps the one served. The messages are
+     * written by {@link #scriptJson}, which escapes every character that could end the string or the script.
+     */
+    public static String script(final Locale locale) {
+        return SCRIPT_HEAD + scriptJson(locale) + SCRIPT_TAIL;
+    }
+
+    /** A short hash of the script's text: the {@code v=} that changes whenever a word does. */
+    public static String scriptHash(final String script) {
+        return Digests.shortHash(script, ContentAddress.HASH_CHARS);
+    }
+
+    /** The {@code js} and {@code common} bundles' raw patterns in {@code locale}, as one JSON object, sorted by key. */
+    static String scriptJson(final Locale locale) {
         final Map<String, String> messages = new TreeMap<>(Text.patterns(SCRIPT_BUNDLE, locale));
-        for (final String key : (shared == null ? "" : shared).trim().split("\\s+")) {
-            final int dot = key.indexOf('.');
-            final String pattern = dot <= 0 ? null : Text.patterns(key.substring(0, dot), locale).get(key);
-            if (pattern != null) {
-                messages.put(key, pattern);
-            }
-        }
+        messages.putAll(Text.patterns(SHARED_BUNDLE, locale));
         final StringBuilder json = new StringBuilder("{");
         for (final Map.Entry<String, String> message : messages.entrySet()) {
             if (json.length() > 1) {
