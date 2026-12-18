@@ -121,8 +121,8 @@ public class AlbumPhotoSourceTest {
         }
 
         @Override
-        protected Map<String, List<MediaItem>> albumRows() {
-            return albums;
+        protected List<MediaItem> albumRows(final String tripId) {
+            return albums.getOrDefault(tripId, List.of());
         }
 
         @Override

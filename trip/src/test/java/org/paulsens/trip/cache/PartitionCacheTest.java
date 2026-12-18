@@ -6,6 +6,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -437,6 +438,135 @@ public class PartitionCacheTest {
             Thread.sleep(20);
         }
         assertTrue(client.getHash(key).containsKey(CacheKeys.LOADED_SENTINEL), "the reload never landed");
+    }
+
+    /**
+     * With {@code singleFlight} (the media albums, 2026-12-17), the reads that find one partition cold share ONE load
+     * of it, and each answers from the partition that load left loaded.
+     */
+    @Test
+    public void concurrentColdReadsOfOnePartitionShareOneLoad() throws InterruptedException {
+        final AtomicInteger loads = new AtomicInteger();
+        final ColdReaders readers = new ColdReaders();
+        final PartitionCache<String, String> cache = singleFlight(new InMemoryCacheClient());
+        final Supplier<List<String>> loader =
+                CountingLoaders.supplier(loads, readers.held(() -> List.of("a-db", "b-db")));
+
+        final List<List<String>> answers = readers.burst(8, () -> cache.getAll("p1", loader));
+
+        assertEquals(loads.get(), 1, "one load, however many readers found the partition cold");
+        answers.forEach(answer -> assertEquals(answer, List.of("a-db", "b-db")));
+        assertEquals(cache.coldLoadsHeld(), 0, "a single-flight is dropped once nobody holds or waits for it");
+    }
+
+    /** With the cache off nothing is ever loaded, so the waiters take the one load's rows instead. */
+    @Test
+    public void withTheCacheOffTheWaitersShareTheLoadsRows() throws InterruptedException {
+        final AtomicInteger loads = new AtomicInteger();
+        final ColdReaders readers = new ColdReaders();
+        final PartitionCache<String, String> cache = singleFlight(new NoopCacheClient());
+        final Supplier<List<String>> loader = CountingLoaders.supplier(loads, readers.held(() -> List.of("a-db")));
+
+        final List<List<String>> answers = readers.burst(6, () -> cache.getAll("p1", loader));
+
+        assertEquals(loads.get(), 1);
+        answers.forEach(answer -> assertEquals(answer, List.of("a-db")));
+    }
+
+    /**
+     * A write to the partition while its load is held: the load no longer stands for the partition, so the waiters
+     * (the cache off, so nothing is left loaded) do not reuse it; the next one loads again, and the rest share that.
+     */
+    @Test
+    public void aWriteDuringTheHeldLoadIsNotHiddenByReusingIt() throws InterruptedException {
+        final AtomicInteger loads = new AtomicInteger();
+        final ColdReaders readers = new ColdReaders();
+        final PartitionCache<String, String> cache = singleFlight(new NoopCacheClient());
+        final Supplier<List<String>> loader = CountingLoaders.supplier(loads, readers.held(() -> List.of("a-db")));
+
+        readers.burst(4, () -> cache.getAll("p1", loader), () -> cache.put("p1", "c-written"));
+
+        assertEquals(loads.get(), 2, "the load the write overlapped is not reused; the one after it is");
+        assertTrue(cache.remove("p1", "c"));
+        assertTrue(cache.invalidate("p1"));
+    }
+
+    /**
+     * One single-flight per partition: readers of two cold partitions at once each wait for their OWN load. With one
+     * shared (or striped) single-flight, a reader of p2 would wait on p1's load and, the cache being off, answer p1's
+     * rows as p2's: one trip's album as another's.
+     */
+    @Test
+    public void readersOfTwoColdPartitionsAtOnceEachGetTheirOwnRows() throws InterruptedException {
+        final AtomicInteger loads = new AtomicInteger();
+        final ColdReaders readers = new ColdReaders();
+        final PartitionCache<String, String> cache = singleFlight(new NoopCacheClient());
+        final Supplier<List<String>> p1 = CountingLoaders.supplier(loads, readers.held(() -> List.of("a-one")));
+        final Supplier<List<String>> p2 = CountingLoaders.supplier(loads, readers.held(() -> List.of("b-two")));
+        final AtomicInteger turn = new AtomicInteger();
+
+        final List<Map.Entry<String, List<String>>> answers = readers.burst(8,
+                () -> readAlternately(cache, turn.getAndIncrement(), p1, p2));
+
+        assertEquals(loads.get(), 2, "one load per partition");
+        assertEquals(answers.size(), 8);
+        answers.forEach(answer -> assertEquals(answer.getValue(),
+                "p1".equals(answer.getKey()) ? List.of("a-one") : List.of("b-two"), answer.getKey()));
+        assertEquals(cache.coldLoadsHeld(), 0);
+    }
+
+    private static Map.Entry<String, List<String>> readAlternately(final PartitionCache<String, String> cache,
+            final int turn, final Supplier<List<String>> p1, final Supplier<List<String>> p2) {
+        final String partition = (turn % 2 == 0) ? "p1" : "p2";
+        return Map.entry(partition, cache.getAll(partition, "p1".equals(partition) ? p1 : p2));
+    }
+
+    /**
+     * With {@code emptyGcTtl}, a partition a load found empty (a "not found") expires on that shorter TTL, so names
+     * nobody has rows under do not hold keys for the whole GC TTL; a load with rows, and a write-through into the
+     * empty partition, get the full one.
+     */
+    @Test
+    public void anEmptyLoadedPartitionExpiresOnTheShortTtl() {
+        final CacheClient client =
+                Mockito.mock(CacheClient.class, AdditionalAnswers.delegatesTo(new InMemoryCacheClient()));
+        final PartitionCache<String, String> cache = PartitionCache.<String, String>builder()
+                .cache(client).keyPrefix("e:").idGetter(v -> v.substring(0, 1)).idFormatter(k -> k)
+                .serializer(v -> v).deserializer(v -> v).order(Comparator.naturalOrder())
+                .gcTtl(Duration.ofDays(7)).emptyGcTtl(Duration.ofHours(1)).build();
+
+        assertEquals(cache.getAll("none", List::of), List.of());
+        Mockito.verify(client).expire("e:none", Duration.ofHours(1));
+        assertEquals(cache.getAll("some", () -> List.of("a-row")), List.of("a-row"));
+        Mockito.verify(client).expire("e:some", Duration.ofDays(7));
+        assertTrue(cache.put("none", "b-written"));
+        Mockito.verify(client).expire("e:none", Duration.ofDays(7));
+    }
+
+    /** The ids a partition holds, loaded or not, without its meta fields and without loading anything. */
+    @Test
+    public void cachedIdsAreTheRowsHeldNow() {
+        final AtomicInteger loads = new AtomicInteger();
+        final PartitionCache<String, String> cache = singleFlight(new InMemoryCacheClient());
+
+        assertEquals(cache.cachedIds("p1"), Set.of());
+        cache.put("p1", "c-written");
+        assertEquals(cache.cachedIds("p1"), Set.of("c"), "a written-through row of a partition never loaded");
+        cache.getAll("p1", CountingLoaders.supplier(loads, () -> List.of("a-db")));
+        assertEquals(cache.cachedIds("p1"), Set.of("a", "c"), "no sentinel, no loaded-at, no load mark");
+    }
+
+    private static PartitionCache<String, String> singleFlight(final CacheClient client) {
+        return PartitionCache.<String, String>builder()
+                .cache(client)
+                .keyPrefix("sf:")
+                .singleFlight(true)
+                .idGetter(v -> v.substring(0, 1))
+                .idFormatter(k -> k)
+                .serializer(v -> v)
+                .deserializer(v -> v)
+                .order(Comparator.naturalOrder())
+                .build();
     }
 
     private static PartitionCache<String, String> partition(final AtomicLong clock) {

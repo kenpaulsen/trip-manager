@@ -15,10 +15,12 @@ import software.amazon.awssdk.http.apache.ApacheHttpClient;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClientBuilder;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
+import software.amazon.awssdk.services.dynamodb.model.BatchGetItemResponse;
 import software.amazon.awssdk.services.dynamodb.model.DeleteItemRequest;
 import software.amazon.awssdk.services.dynamodb.model.DeleteItemResponse;
 import software.amazon.awssdk.services.dynamodb.model.GetItemRequest;
 import software.amazon.awssdk.services.dynamodb.model.GetItemResponse;
+import software.amazon.awssdk.services.dynamodb.model.KeysAndAttributes;
 import software.amazon.awssdk.services.dynamodb.model.PutItemRequest;
 import software.amazon.awssdk.services.dynamodb.model.PutItemResponse;
 import software.amazon.awssdk.services.dynamodb.model.QueryRequest;
@@ -48,6 +50,14 @@ class DynamoPersistence implements Persistence {
     private static final Duration ACQUISITION_TIMEOUT = Duration.ofSeconds(10);
     private static final Duration ATTEMPT_TIMEOUT = Duration.ofSeconds(10);
     private static final Duration CALL_TIMEOUT = Duration.ofSeconds(30);
+    /** DynamoDB's own cap on the keys of one {@code BatchGetItem}. */
+    static final int BATCH_GET_KEYS = 100;
+    /**
+     * How many times one batch's unprocessed keys are sent again (throttling, or the 16 MB response cap) before the
+     * read fails: with the backoff below, about 1.5 s in all.
+     */
+    private static final int BATCH_GET_RETRIES = 5;
+    private static final long BATCH_GET_BACKOFF_MILLIS = 50;
 
     private final DynamoDbClient client;
 
@@ -80,6 +90,11 @@ class DynamoPersistence implements Persistence {
             builder.endpointOverride(endpoint);
         }
         this.client = builder.build();
+    }
+
+    /** Over a client the caller built: a test's stub, for the paths a real engine never takes (unprocessed keys). */
+    DynamoPersistence(final DynamoDbClient client) {
+        this.client = client;
     }
 
     /**
@@ -138,5 +153,52 @@ class DynamoPersistence implements Persistence {
             items.addAll(page.items());
         }
         return items;
+    }
+
+    @Override
+    public List<Map<String, AttributeValue>> getItems(final String table,
+            final List<Map<String, AttributeValue>> keys, final boolean consistent) {
+        final List<Map<String, AttributeValue>> found = new ArrayList<>(keys.size());
+        for (int from = 0; from < keys.size(); from += BATCH_GET_KEYS) {
+            found.addAll(getBatch(table, keys.subList(from, Math.min(keys.size(), from + BATCH_GET_KEYS)),
+                    consistent));
+        }
+        return found;
+    }
+
+    /**
+     * One {@code BatchGetItem} of at most {@link #BATCH_GET_KEYS} keys, sending what comes back unprocessed again with
+     * a doubling backoff. A batch still unfinished after the retries FAILS the read rather than answer part of it: a
+     * cache loader that took a partial answer would remember the missing rows as gone.
+     */
+    private List<Map<String, AttributeValue>> getBatch(final String table,
+            final List<Map<String, AttributeValue>> keys, final boolean consistent) {
+        final List<Map<String, AttributeValue>> found = new ArrayList<>(keys.size());
+        List<Map<String, AttributeValue>> pending = keys;
+        for (int attempt = 0; !pending.isEmpty(); attempt++) {
+            if (attempt > BATCH_GET_RETRIES) {
+                throw new IllegalStateException("BatchGetItem on " + table + " left " + pending.size()
+                        + " keys unprocessed after " + BATCH_GET_RETRIES + " retries");
+            }
+            if (attempt > 0) {
+                pause(BATCH_GET_BACKOFF_MILLIS << (attempt - 1));
+            }
+            final List<Map<String, AttributeValue>> asked = pending;
+            final BatchGetItemResponse response = client.batchGetItem(b -> b.requestItems(Map.of(table,
+                    KeysAndAttributes.builder().keys(asked).consistentRead(consistent).build())));
+            found.addAll(response.responses().getOrDefault(table, List.of()));
+            final KeysAndAttributes left = response.unprocessedKeys().get(table);
+            pending = (left == null) ? List.of() : left.keys();
+        }
+        return found;
+    }
+
+    private static void pause(final long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (final InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while retrying a BatchGetItem", ex);
+        }
     }
 }

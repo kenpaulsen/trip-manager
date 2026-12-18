@@ -64,7 +64,11 @@ paths:
   on a new code) -- `docs/airports.md`. Delivery problems add `MailProblemDAO` (`mail_problems`, PK `address`; the
   same one-hash shape, read on every send, a later report replacing an earlier one) -- `docs/mail-problems.md`.
 - Row plumbing is shared, never re-spelled in a DAO: `JsonRows` is the one JSON row codec (`parse`, `parseAll`,
-  `scanAll` for a consistent table scan, `get`/`tryGet` point reads).
+  `scanAll` for a consistent table scan, `get`/`tryGet` point reads); `Persistence.getItems` is the batched point
+  read (100 keys per `BatchGetItem`, unprocessed keys retried, a partial answer never returned).
+- `MediaDAO` is NOT a scan cache since 2026-12-17: one `PartitionCache` per album (`singleFlight`), loaded through the
+  KEYS_ONLY `by-album` index and then consistent point reads, plus a `PointCache` per id; only `getAllMedia` scans.
+  `docs/caching.md`, "Media, one album at a time".
 - `Persistence.queryPartition(table, pkName, pk)` is the one whole-partition query; it follows pagination.
 - `VersionedWrites.conditionalPut` is the one optimistic-version put, and `requireFits` its row-size guard, which
   counts UTF-8 BYTES (DynamoDB's 400 KB limit is bytes, not chars).

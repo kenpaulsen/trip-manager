@@ -9,7 +9,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
@@ -199,19 +198,17 @@ public class AlbumPhotoSource {
             return List.of();
         }
         final Scope scope = found.get();
-        // Every album's rows from ONE read of the media table: a read per trip re-read the whole table each time.
-        final Map<String, List<MediaItem>> rows = albumRows();
         final List<Album> albums = new ArrayList<>();
         // The trip a host is open on is listed first, but only to someone who may open its album like any other:
         // a chat guest may post in the trip's chat without being let into its album (owner, 2026-11-17).
         if (scope.current() != null && mayOpen(caller, scope.current())) {
-            albums.add(albumOf(scope.current(), true, rows));
+            albums.add(albumOf(scope.current(), true));
         }
         candidateTrips(caller, orgsOf(scope, caller)).stream()
                 .filter(trip -> !scope.isCurrent(trip))
                 .filter(trip -> admits(scope, trip) && mayOpen(caller, trip))
                 .sorted(Comparator.comparing(Trip::getStartDate, Comparator.nullsLast(Comparator.reverseOrder())))
-                .map(trip -> albumOf(trip, false, rows))
+                .map(trip -> albumOf(trip, false))
                 .filter(album -> !album.photos().isEmpty() || album.withheld() > 0)
                 .forEach(albums::add);
         return List.copyOf(albums);
@@ -252,7 +249,7 @@ public class AlbumPhotoSource {
                 || !admits(scope.get(), albumTrip.get()) || !mayOpen(caller, albumTrip.get())) {
             return List.of();
         }
-        return albumRows().getOrDefault(albumTrip.get().getId(), List.of()).stream()
+        return albumRows(albumTrip.get().getId()).stream()
                 .filter(AlbumPhotoSource::isOfferable)
                 .toList();
     }
@@ -298,11 +295,11 @@ public class AlbumPhotoSource {
         return isImage(item) && !item.getHidden();
     }
 
-    private Album albumOf(final Trip trip, final boolean current, final Map<String, List<MediaItem>> rows) {
+    private Album albumOf(final Trip trip, final boolean current) {
         final String base = photoBase();
         final List<Photo> photos = new ArrayList<>();
         int withheld = 0;
-        for (final MediaItem item : rows.getOrDefault(trip.getId(), List.of())) {
+        for (final MediaItem item : albumRows(trip.getId())) {
             if (!isImage(item)) {
                 continue;
             }
@@ -394,18 +391,16 @@ public class AlbumPhotoSource {
     }
 
     /**
-     * Seam: every trip's album rows, by trip id, each in album order (position, then upload time: the album page's
-     * own order). One read of the media table for the whole listing.
+     * Seam: one trip's album rows in album order (position, then upload time: the album page's own order), from that
+     * album alone (one cached hash per album since 2026-12-17; the listing used to read the whole table once and
+     * group it). Empty when the album cannot be read: the dialog still opens with the others.
      */
-    protected Map<String, List<MediaItem>> albumRows() {
+    protected List<MediaItem> albumRows(final String tripId) {
         try {
-            return DAO.getInstance().getAllMedia(Cached.YES).stream()
-                    .filter(item -> ChatPhotos.isChatSlot(item.getSlot()))
-                    .sorted(MediaItem.SLOT_ORDER)
-                    .collect(Collectors.groupingBy(item -> ChatPhotos.tripOfSlot(item.getSlot())));
+            return DAO.getInstance().getMediaInSlot(ChatPhotos.slotFor(tripId), Cached.YES);
         } catch (final RuntimeException ex) {
-            log.error("Unable to list the trip albums", ex);
-            return Map.of();
+            log.error("Unable to list the album of trip " + tripId, ex);
+            return List.of();
         }
     }
 

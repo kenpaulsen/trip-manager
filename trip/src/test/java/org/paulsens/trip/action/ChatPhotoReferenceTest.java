@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.mockito.Mockito;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.Cached;
@@ -274,11 +275,12 @@ public class ChatPhotoReferenceTest {
         // The read itself throws here, so the real catch is what answers "unreadable".
         final ChatPhotos unreadable = new ChatPhotos(new MediaCommands()) {
             @Override
-            protected List<MediaItem> allMedia() {
+            protected List<MediaItem> rowsHolding(final Set<String> keys, final Cached cached) {
                 throw new IllegalStateException("media table refused");
             }
         };
-        Assert.assertTrue(unreadable.mediaRowsByKey().isEmpty(), "Unreadable, which is not the same as no rows");
+        Assert.assertTrue(unreadable.mediaRowsByKey(Set.of(ref.getS3Key())).isEmpty(),
+                "Unreadable, which is not the same as no rows");
         Assert.assertSame(unreadable.withCurrentReferences(page), page);
 
         // A photo moved out of its trip album (to a library slot) is still there: its references keep showing it.

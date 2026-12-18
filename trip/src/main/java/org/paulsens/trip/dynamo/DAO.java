@@ -944,11 +944,20 @@ public final class DAO {
     public Optional<MediaItem> getMedia(final String id, final Cached cached) {
         return NearCacheContext.call(cached, () -> mediaDao.getMedia(id));
     }
+    /**
+     * Every media row: a strongly consistent SCAN of the table, uncached. Only for the admin media page and the write
+     * paths that must know whether any row holds an object key; a page or a read by slot, album or id has its own
+     * cached read below. {@code cached} is taken like every read's, and changes nothing here.
+     */
     public List<MediaItem> getAllMedia(final Cached cached) {
         return NearCacheContext.call(cached, () -> mediaDao.getAllMedia());
     }
     public List<MediaItem> getMediaInSlot(final String slot, final Cached cached) {
         return NearCacheContext.call(cached, () -> mediaDao.getMediaInSlot(slot));
+    }
+    /** The library album: every row in no trip's chat or receipt album ({@code MediaDAO.getLibraryMedia}). */
+    public List<MediaItem> getLibraryMedia(final Cached cached) {
+        return NearCacheContext.call(cached, () -> mediaDao.getLibraryMedia());
     }
     // A chat-album write marks Discover stale: it holds each listed trip's public album, and a photo hidden or
     // removed there must leave Discover on the next request (see DiscoverIndex). Only a mark; the rebuild is lazy.
@@ -978,10 +987,11 @@ public final class DAO {
      * Drops the cached media inventory so the next read re-loads it from the table.
      *
      * <p>Needed whenever rows are written WITHOUT going through this DAO -- a maintenance script, a console
-     * edit, a bulk import. The cache holds the whole table under one 'loaded' marker and lives in Valkey, so
-     * it survives deploys and task restarts: rows written behind its back stay invisible until the soft TTL
-     * expires a day later. That is exactly what happened after the media reconcile (2026-07-27): 362 rows in
-     * the table, 30 on the page.
+     * edit, a bulk import. Each album is cached under its own 'loaded' sentinel and lives in Valkey, so it
+     * survives deploys and task restarts: rows written behind its back stay invisible until that album's soft
+     * TTL (6 h) reloads it. That is exactly what happened after the media reconcile (2026-07-27), when the
+     * whole table was one hash: 362 rows in the table, 30 on the page. A script that writes rows must also
+     * write their {@code album} attribute (MediaDAO), or no album load will find them.
      */
     public void clearMediaCache() {
         mediaDao.clearCache();
@@ -1412,7 +1422,7 @@ public final class DAO {
 
     private List<String> clearMediaScope() {
         mediaDao.clearCache();
-        return List.of(CacheKeys.MEDIA_PREFIX, CacheKeys.MEDIA_LOADED);
+        return List.of(CacheKeys.MEDIA_PREFIX);
     }
 
     private List<String> clearTemplateScope() {

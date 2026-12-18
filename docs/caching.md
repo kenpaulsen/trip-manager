@@ -82,15 +82,15 @@ Two things the compare alone gets wrong, and what covers each:
   while that member is still there (every drop takes the registry with it; a write-through after the drop
   re-creates the registry, but without the epoch). A dropped load is merged onto an EMPTY snapshot: every
   loaded row is written, except over a field a write-through has filled since the drop.
-- **The loader behind a `PartitionScanCache` scans with `consistentRead(true)`.** The snapshot only protects a
-  write that lands DURING the scan. A row written just before it is in the snapshot, unchanged, and an
-  eventually consistent scan may not return it yet, so the rebuild would remove it and mark the cache loaded
-  without it. All seven loaders (privileges, config, media, templates, content, organizations, lodging
-  accommodations) therefore ask for a strongly consistent scan, through the one `JsonRows.scanAll`, which fixes
-  `consistentRead(true)` so that no loader can leave it out; these are small tables scanned once per soft
-  TTL, so twice the read units is nothing. `PartitionCache`'s per-partition queries are still eventually
-  consistent, except the waiver signatures' (`WaiverDAO`): a signature hidden by a reload would refuse that
-  traveler's registration until the next soft TTL, so that one loader queries strongly consistently.
+- **The loader behind a `PartitionScanCache` scans with `consistentRead(true)`.** The snapshot only protects a write
+  that lands DURING the scan. A row written just before it is in the snapshot, unchanged, and an eventually consistent
+  scan may not return it yet, so the rebuild would remove it and mark the cache loaded without it. All six loaders
+  (privileges, config, templates, content, organizations, lodging accommodations; media left them for its albums,
+  below) therefore ask for a strongly consistent scan, through the one `JsonRows.scanAll`, which fixes
+  `consistentRead(true)` so that no loader can leave it out; these are small tables scanned once per soft TTL, so
+  twice the read units is nothing. `PartitionCache`'s per-partition queries are still eventually consistent, except
+  the waiver signatures' (`WaiverDAO`): a signature hidden by a reload would refuse that traveler's registration until
+  the next soft TTL, so that one loader queries strongly consistently.
 
 **A lost version check refreshes the cached row (2026-11).** The versioned DAOs (family, budget, expense
 report, organization, payment processor config, waiver document, the five lodging rows) answer a
@@ -291,17 +291,68 @@ reads cost twenty strongly consistent scans (measured, a 200 ms stub scan: 20 sc
   Local mode never gets here: `softRevalidate` is off, and nothing rebuilds.
 - **Startup warm-up** (`web/CacheWarmUp`, started by `TripBootstrapListener` once the mode is resolved; production
   only): one background `Cached.YES` read per whole-table cache (config, organizations, privileges, the trip index
-  through `tripListsReady`, content, templates, media, mail problems), as the system, each failure logged and left
-  for the first request. Valkey usually survives a deploy, but the near cache never does: these reads put the hashes
-  in the heap before the first page asks, and scan a table only where Valkey is cold too. A request arriving
-  mid-warm-up waits on the same load. Discover is not warmed: its rebuild needs
-  the CDI beans, which do not exist yet. A Clear caches is not followed by a warm-up; its first readers share one
-  load each.
+  through `tripListsReady`, content, templates, the media library album, mail problems), as the system, each failure
+  logged and left for the first request. Valkey usually survives a deploy, but the near cache never does: these reads
+  put the hashes in the heap before the first page asks, and scan a table only where Valkey is cold too. A request
+  arriving mid-warm-up waits on the same load. Discover is not warmed: its rebuild needs the CDI beans, which do not
+  exist yet. A Clear caches is not followed by a warm-up; its first readers share one load each.
 - **The sidebar's public trip list is read once per page render** (`TripCommands.publicTripsAnywhere`, memoized in the
   request map under `trip:publicTrips`): `mainTemplate.xhtml` asked for it once for its languages, twice per
   language and once for the countdown cards. Only during RENDER_RESPONSE: a postback evaluates the sidebar while
   it decodes, before its action, and a list memoized there would hide that request's own trip save. `saveTrip`
   forgets it too.
+
+## Media, one album at a time (2026-12-17)
+
+The `media` table used to be ONE `PartitionScanCache` hash: every trip album page, photo thread, chat page with an
+album reference and Discover listing downloaded and parsed all of it (767 rows, mostly chat photos, at the change) to
+keep the few it wanted. `MediaDAO` now caches it by ALBUM, and loads each album on its own:
+
+| Key | Shape |
+|---|---|
+| `t1:media:v2:album:{album}` | a `PartitionCache` hash per album: field = item id, value = `MediaItem` JSON, plus the loaded sentinel |
+| `t1:media:v2:item:{id}` | a `PointCache` entry per item id (with "not found" markers), for the reads that know only an id |
+
+- **The album of a row** (`MediaDAO.albumOf`): its slot when that is a trip's chat slot (`tripChat-{tripId}`) or
+  receipt slot (`receipts-{tripId}`), exactly as written; otherwise the one LIBRARY album (`~library`): curated files
+  in any slot, lodging pictures, unplaced uploads. Not one album per slot: the library's readers (the trip page's look
+  and stylesheet on every render, the editors' pick lists) want every library row at once, which per-slot albums
+  could only answer by reading them all. A slot read (`getMediaInSlot`) reads its chat or receipt album, or filters
+  the library album (trimmed, case-insensitive, as before).
+- **A cold album is loaded through the table's `by-album` index, never a scan.** Every save writes the album as the
+  top-level `album` attribute beside `content`; the KEYS_ONLY index (private infra, `MediaStack`) answers an album's
+  ids. An index is only eventually consistent (DynamoDB refuses a consistent index read, and so does
+  `InMemoryPersistence`), so the index only NOMINATES ids, and so do the ids the album's hash holds already (read after
+  the load's snapshot); the rows are then read from the table with strongly consistent batched point reads
+  (`Persistence.getItems`, 100 keys per `BatchGetItem`) and kept only while their stored slot still puts them in the
+  album. Taking the index's own rows would let a reload just after an upload remove the photo (not in the index yet),
+  put back a hidden flag the save had just cleared, or keep a moved row in the album it left.
+- **An empty album is remembered** (the partition's sentinel), so a trip with no photos costs one index query an
+  hour, not one per page. An hour (`PartitionCache.emptyGcTtl`, `MISS_GC_TTL`), not the 7-day `GC_TTL`: an empty
+  album is a "not found", and album names come from photo keys, which the photo-chat API takes from anyone (a key
+  names its trip), so a made-up trip costs what any cached miss costs. The first upload gives the album `GC_TTL`.
+- **Single-flight per album** (`PartitionCache.singleFlight`, one `ColdLoad` per partition, never shared: a waiter
+  may reuse a finished load's rows, which must be its own album's), dropped again once nobody holds or waits for it,
+  so caller-chosen names never pile up in the heap. Saves during a load are never overwritten by it:
+  the `PartitionCache` compare-and-set merge above.
+- **A move between albums** (an admin re-placing a chat photo into a library slot): `saveMedia` reads the stored row
+  from the TABLE (strongly consistent) before it writes, and takes the id out of the album it leaves. A cached old
+  album could be stale, and the photo would show in two albums until the next reload. A delete reads it the same way.
+- **Only `getAllMedia` scans** (uncached, strongly consistent): the admin media page, and the write paths that must
+  know whether ANY row holds an object key (`MediaCommands.getByKey`: uploads, stylesheet saves). Everything else is
+  a narrower read: a chat photo's key names its trip (`chat/{tripId}/...`), so a photo thread reads that trip's album;
+  chat references read their trips' albums plus the library (a photo moved to a library slot is still the photo); the
+  album picker reads each listed trip's album; the library lookups read the library album.
+- **Scripts that write media rows must write `album` too**, or no album load finds them (`reconcile-media.sh` and
+  `migrate-media.sh` do). `DAO.clearMediaCache` ("Refresh from database" on the admin media page, the `MEDIA` scope)
+  clears `t1:media:v2:`, and each album reloads on its next read.
+- **Deploying it (and rolling back)**: the private infra's `media-album-index.sh` gives every existing row its
+  `album`. Order: `cdk deploy TripMedia` (the index and the task role's Query grant on it), the script, the app
+  deploy, then the script AGAIN once traffic has shifted (it ends with the `MEDIA` scope clear): the build before
+  this one puts rows without the attribute, so what it saved during the blue/green overlap is in no album until then.
+  The same pair after a rollback and the roll forward. The old build's hash (`t1:media:__all__`, marker
+  `t1:media_loaded`) is no longer read or written and ages out on `GC_TTL`; the two builds never read each other's
+  keys.
 
 ## The bulkhead
 

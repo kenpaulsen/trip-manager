@@ -126,14 +126,19 @@ public class PhotoChatCommands {
 
     /**
      * The photo's album row, or {@code null} when none exists — in which case the photo does not exist for this
-     * feature (deleted, never recorded, or not a chat photo at all).
+     * feature (deleted, never recorded, or not a chat photo at all). Read from the one album the key names (its
+     * trip's chat album, {@code chat/{tripId}/...}), never the whole table. Not gated on the trip's row: a photo
+     * outlives it (see the thread rules). The key comes from anyone (the photo-chat API answers without a sign-in),
+     * so a made-up trip costs what a "not found" costs elsewhere: one index query, and an empty album remembered for
+     * {@code CacheKeys.MISS_GC_TTL}, not a week ({@code MediaDAO}).
      */
     public MediaItem mediaFor(final String s3Key) {
-        if (s3Key == null) {
+        final String tripId = tripIdOfKey(s3Key);
+        if (tripId == null) {
             return null;
         }
-        for (final MediaItem item : dao().getAllMedia(Cached.NO)) {
-            if (s3Key.equals(item.getS3Key()) && ChatPhotos.isChatSlot(item.getSlot())) {
+        for (final MediaItem item : dao().getMediaInSlot(ChatPhotos.slotFor(tripId), Cached.NO)) {
+            if (s3Key.equals(item.getS3Key())) {
                 return item;
             }
         }

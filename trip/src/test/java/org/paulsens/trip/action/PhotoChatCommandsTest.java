@@ -357,6 +357,19 @@ public class PhotoChatCommandsTest {
         Assert.assertEquals(photoChat.mentionSearch(searcher, "Quin" + tag, 1).size(), 1);
     }
 
+    /**
+     * A photo key names its trip, and the photo-chat API answers anyone: a made-up trip is NOT_FOUND (its album is
+     * empty; how long an empty album is remembered is MediaDAO's, ScanCachedDAOTest).
+     */
+    @Test
+    public void aKeyNamingNoTripIsNotFound() {
+        final String key = "chat/no-such-trip-" + java.util.UUID.randomUUID() + "/x.jpg";
+
+        Assert.assertNull(photoChat.mediaFor(key));
+        Assert.assertEquals(photoChat.readDenialFor(key, anonymous()), "NOT_FOUND");
+        Assert.assertNull(ChatPhotos.getChatPhotos().mediaRowsByKey(java.util.Set.of(key)).orElseThrow().get(key));
+    }
+
     // --- guard tails (each of these is a real refusal path, not ceremony) ---
 
     @Test

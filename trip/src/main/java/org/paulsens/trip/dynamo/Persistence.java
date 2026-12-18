@@ -92,6 +92,25 @@ public interface Persistence {
                 .expressionAttributeValues(Map.of(":p", toStrAttr(pkValue))));
     }
 
+    /**
+     * Point reads of many rows of ONE table by their full keys, strongly consistent when asked: one answer per key
+     * that names a row, in no particular order (a key with no row is simply absent). This default reads them one at
+     * a time through {@link #getItem}, which is all a fake needs; {@code DynamoPersistence} sends them 100 to a
+     * {@code BatchGetItem} and retries what the service leaves unprocessed.
+     */
+    default List<Map<String, AttributeValue>> getItems(final String table,
+            final List<Map<String, AttributeValue>> keys, final boolean consistent) {
+        final List<Map<String, AttributeValue>> found = new ArrayList<>(keys.size());
+        for (final Map<String, AttributeValue> key : keys) {
+            final Map<String, AttributeValue> item =
+                    getItem(b -> b.tableName(table).key(key).consistentRead(consistent)).item();
+            if (item != null && !item.isEmpty()) {
+                found.add(item);
+            }
+        }
+        return found;
+    }
+
     default AttributeValue toStrAttr(final String val) {
         return AttributeValue.builder().s(val).build();
     }

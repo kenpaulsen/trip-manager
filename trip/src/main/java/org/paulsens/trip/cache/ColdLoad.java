@@ -106,6 +106,11 @@ final class ColdLoad<T> {
         }
     }
 
+    /** Whether no reader is loading or waiting: the moment its owner may drop it (one per partition). */
+    boolean idle() {
+        return !lock.isLocked() && !lock.hasQueuedThreads();
+    }
+
     /** A write since the last load: its rows no longer stand for the table, so no waiter may reuse them. */
     void forget() {
         synchronized (publishing) {

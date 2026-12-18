@@ -40,7 +40,8 @@ final class CacheWarmUp {
                 new Read("content", () -> DAO.getInstance().getContentForSection(OrgPageBootstrap.HOME_PAGE,
                         Cached.YES)),
                 new Read("templates", () -> DAO.getInstance().getAllTemplates(Cached.YES)),
-                new Read("media", () -> DAO.getInstance().getAllMedia(Cached.YES)),
+                // The library album only (the trip page's look reads it): each trip's album loads on its own.
+                new Read("media library", () -> DAO.getInstance().getLibraryMedia(Cached.YES)),
                 new Read("mail problems", () -> DAO.getInstance().getMailProblems(Cached.YES)));
     }
 

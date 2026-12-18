@@ -67,8 +67,10 @@ public class InMemoryPersistence implements Persistence {
                     new TableKeys(ChatInviteDAO.CHANNEL_ID, ChatInviteDAO.SELECTOR)),
             // Chat photos made this table WRITTEN in local mode (album rows). Without a real fake behind
             // it, the rows lived only in the media cache -- and the first cache invalidation (any media
-            // delete does one) silently emptied the whole trip album.
-            Map.entry(MediaDAO.MEDIA_TABLE, new TableKeys("id", null)),
+            // delete does one) silently emptied the whole trip album. The by-album index is real too: every
+            // album read loads through it (it holds whole rows here; the DAO reads only their ids).
+            Map.entry(MediaDAO.MEDIA_TABLE, new TableKeys(MediaDAO.ID, null, Map.of(
+                    MediaDAO.BY_ALBUM, new TableKeys(MediaDAO.ALBUM, null)))),
             // Both content-template tables are written in local mode (admin dialogs + FakeData seeds); same
             // lesson as media -- without a real fake, rows live only in the cache.
             Map.entry(TemplateDAO.TEMPLATES_TABLE, new TableKeys("id", null)),
@@ -358,6 +360,11 @@ public class InMemoryPersistence implements Persistence {
         if (keys == null) {
             throw new IllegalArgumentException("ValidationException: The table does not have the specified index: "
                     + query.indexName());
+        }
+        if (query.indexName() != null && Boolean.TRUE.equals(query.consistentRead())) {
+            // DynamoDB refuses it: a global secondary index is only ever eventually consistent.
+            throw new IllegalArgumentException(
+                    "ValidationException: Consistent reads are not supported on global secondary indexes");
         }
 
         rejectUnaliasedReservedWords(query.keyConditionExpression());

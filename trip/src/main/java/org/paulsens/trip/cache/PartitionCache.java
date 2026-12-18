@@ -4,10 +4,12 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
@@ -37,6 +39,8 @@ import lombok.extern.slf4j.Slf4j;
  *     <li>{@link CacheKeys#GC_TTL} hard expire is hygiene for abandoned keys only.</li>
  *     <li>Duplicate background refreshes are safe by design (overlay + snapshot reconcile; {@code LOADED_AT} LWW).</li>
  *     <li>Cache failures never fail the operation: DynamoDB is the source of truth.</li>
+ *     <li>With {@code singleFlight} (opt-in, 2026-12-17), the reads that find one partition cold in this JVM wait
+ *     for ONE load of it ({@link ColdLoad}, one per partition) instead of each running the loader.</li>
  * </ul>
  *
  * @param <K> The entity id type (hash field).
@@ -60,6 +64,13 @@ public class PartitionCache<K, V> {
     /** Idle hygiene TTL applied after successful full loads and write-through. */
     @Builder.Default
     private final Duration gcTtl = CacheKeys.GC_TTL;
+    /**
+     * The hygiene TTL of a partition a load found EMPTY: that answer is a "not found", and when partition names come
+     * from callers (the media albums: a photo key names its trip) a made-up name must not cost a key for the whole
+     * {@link #gcTtl}. The media albums use {@link CacheKeys#MISS_GC_TTL}, as {@code PointCache} does for its misses;
+     * the first write-through gives the partition {@link #gcTtl} again. Null (the default) is {@link #gcTtl}.
+     */
+    private final Duration emptyGcTtl;
     /** Extracts the entity id used as the hash field. */
     private final Function<V, K> idGetter;
     /** Renders the entity id as a hash field name. */
@@ -77,8 +88,22 @@ public class PartitionCache<K, V> {
     @Builder.Default
     private final Supplier<Double> ttlJitter = Revalidator::randomJitter;
 
+    /**
+     * Whether the reads that find a partition cold share one load of it in this JVM. Off by default: the media
+     * albums turn it on (a cold album after a deploy or a Clear caches is read by every visitor of its page at
+     * once), and the other users keep the behavior their tests pin. One {@link ColdLoad} per partition, never one
+     * shared or striped: a reader may reuse a finished load's rows, which must be rows of ITS partition.
+     */
+    @Builder.Default
+    private final boolean singleFlight = false;
+
     /** In-process single-flight for background refresh (complements distributed locks). */
     private final ConcurrentHashMap<String, Boolean> refreshing = new ConcurrentHashMap<>();
+    /**
+     * The cold-load single-flight of each partition key being read cold in this JVM ({@link #singleFlight}), held
+     * only while a reader holds or waits for it ({@link #sharedColdLoad}).
+     */
+    private final ConcurrentHashMap<String, ColdLoad<List<V>>> coldLoads = new ConcurrentHashMap<>();
 
     /**
      * Returns every entity in the partition, loading (and caching) from the database on a cache miss.
@@ -90,10 +115,55 @@ public class PartitionCache<K, V> {
         final String key = keyPrefix + partition;
         final Map<String, String> hash = cache.getHash(key);
         if (!hash.containsKey(CacheKeys.LOADED_SENTINEL)) {
-            return loadAndMerge(key, loader);
+            return singleFlight ? sharedColdLoad(key, loader) : loadAndMerge(key, loader);
         }
         maybeScheduleRefresh(key, hash.get(CacheKeys.LOADED_AT), loader);
         return toValues(hash);
+    }
+
+    /**
+     * The ids (hash fields) the partition holds now, loaded or not: no meta field, no load. For a loader that must
+     * not lose a row its own source has not caught up with yet (the media albums' index query): it reads these
+     * AFTER the load's snapshot, so every row the snapshot holds is offered to it.
+     */
+    public Set<String> cachedIds(final String partition) {
+        final Set<String> ids = new HashSet<>(cache.getHash(keyPrefix + partition).keySet());
+        ids.removeIf(PartitionCache::isMetaField);
+        return ids;
+    }
+
+    /**
+     * A cold read through the partition's single-flight, which is dropped again once no reader holds or waits for it:
+     * a partition name can come from anyone (a photo key names its trip), and a map that kept one per name ever read
+     * would grow without bound. A reader that took the instance just before the drop loads on its own, beside the
+     * next reader's new one: one extra load, never another partition's rows (each instance only ever loads its own).
+     */
+    private List<V> sharedColdLoad(final String key, final Supplier<List<V>> loader) {
+        try {
+            return coldLoads.computeIfAbsent(key, k -> new ColdLoad<>())
+                    .read(() -> loadedValues(key), () -> loadAndMerge(key, loader), Function.identity());
+        } finally {
+            coldLoads.computeIfPresent(key, (k, load) -> load.idle() ? null : load);
+        }
+    }
+
+    /** How many partitions have a single-flight in this JVM now: a test's view of the pruning. */
+    int coldLoadsHeld() {
+        return coldLoads.size();
+    }
+
+    /** A partition's rows when a load has left it loaded; null while it is still cold (the {@link ColdLoad} probe). */
+    private List<V> loadedValues(final String key) {
+        final Map<String, String> hash = cache.getHash(key);
+        return hash.containsKey(CacheKeys.LOADED_SENTINEL) ? toValues(hash) : null;
+    }
+
+    /** A write to the partition: a cold load it overlaps no longer stands for it, so no waiter may reuse its rows. */
+    private void forgetColdLoad(final String key) {
+        final ColdLoad<List<V>> load = coldLoads.get(key);
+        if (load != null) {
+            load.forget();
+        }
     }
 
     /**
@@ -129,6 +199,7 @@ public class PartitionCache<K, V> {
     /** Writes one entity through to the cache (call only after the database write succeeded). */
     public boolean put(final String partition, final V value) {
         final String key = keyPrefix + partition;
+        forgetColdLoad(key);
         final String json = serializer.apply(value);
         if (json == null) {
             return invalidate(partition);
@@ -141,11 +212,13 @@ public class PartitionCache<K, V> {
     /** Removes one entity from the cache (soft-deletes that callers filter out). */
     public boolean remove(final String partition, final K id) {
         final String key = keyPrefix + partition;
+        forgetColdLoad(key);
         return afterWriteThrough(key, cache.removeHashField(key, idFormatter.apply(id)));
     }
 
     /** Drops the partition's hash entirely (next read reloads from the database). */
     public boolean invalidate(final String partition) {
+        forgetColdLoad(keyPrefix + partition);
         return cache.removeKey(keyPrefix + partition);
     }
 
@@ -268,8 +341,9 @@ public class PartitionCache<K, V> {
         if (!ok) {
             return sorted(list);
         }
-        cache.expire(key, gcTtl);
         final Map<String, String> merged = cache.getHash(key);
+        final boolean empty = merged.keySet().stream().allMatch(PartitionCache::isMetaField);
+        cache.expire(key, empty && emptyGcTtl != null ? emptyGcTtl : gcTtl);
         return merged.containsKey(CacheKeys.LOADED_SENTINEL) ? toValues(merged) : sorted(list);
     }
 

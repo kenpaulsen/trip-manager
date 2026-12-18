@@ -103,7 +103,7 @@ final class FileType implements ProgrammaticContentTemplate {
             return List.of();
         }
         final SiteContext site = SiteContext.current();
-        return DAO.getInstance().getAllMedia(Cached.YES).stream()
+        return DAO.getInstance().getLibraryMedia(Cached.YES).stream()
                 .filter(item -> !ChatPhotos.isChatSlot(item.getSlot()))
                 .filter(item -> site.isOrg() ? site.isSiteOf(item.getOrgId()) : !item.isOrgOwned())
                 .filter(item -> !item.getHidden())

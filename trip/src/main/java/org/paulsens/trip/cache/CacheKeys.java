@@ -157,11 +157,15 @@ public final class CacheKeys {
     public static final String CONFIG_PARTITION = "__all__";
     public static final String CONFIG_LOADED = FORMAT_VERSION + "config_loaded";
 
-    // Managed media metadata. Same shape as config: small table, wanted whole on ordinary renders, so it is a
-    // single hash under one partition (field = item id, value = MediaItem JSON).
-    public static final String MEDIA_PREFIX = FORMAT_VERSION + "media:";
-    public static final String MEDIA_PARTITION = "__all__";
-    public static final String MEDIA_LOADED = FORMAT_VERSION + "media_loaded";
+    // Managed media metadata, split by ALBUM since 2026-12-17 (MediaDAO): one PartitionCache hash per trip chat
+    // album or receipt album, one for everything else (the library), each loaded lazily through the table's
+    // by-album index (field = item id, value = MediaItem JSON), plus one PointCache entry per item id for the reads
+    // that know only the id. Under v2 so the build before it (one whole-table hash at "t1:media:__all__", marker
+    // "t1:media_loaded") and this one never read each other's layout during a blue/green overlap; those two keys
+    // are no longer written and age out on GC_TTL. MEDIA_PREFIX is what the MEDIA scope clears.
+    public static final String MEDIA_PREFIX = FORMAT_VERSION + "media:v2:";
+    public static final String MEDIA_ALBUM_PREFIX = MEDIA_PREFIX + "album:";
+    public static final String MEDIA_ITEM_PREFIX = MEDIA_PREFIX + "item:";
 
     // Content templates: one hash, but the FIELD is id + "#v" + version -- every retained version of a
     // template is its own cache entry, so content pinned to an old version keeps rendering from cache after

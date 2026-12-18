@@ -651,7 +651,7 @@ public class MediaCommands {
     public List<MediaItem> libraryItems(final String orgId, final String contentTypePrefix) {
         final String owner = Util.trimToNull(orgId);
         try {
-            return DAO.getInstance().getAllMedia(Cached.YES).stream()
+            return DAO.getInstance().getLibraryMedia(Cached.YES).stream()
                     .filter(item -> Objects.equals(item.getOrgId(), owner))
                     .filter(item -> !ChatPhotos.isChatSlot(item.getSlot()))
                     .filter(item -> !ExpenseReceipts.isReceiptSlot(item.getSlot()))
@@ -668,16 +668,12 @@ public class MediaCommands {
 
     /**
      * The library item a public URL ({@link #getUrl}) names, when that item is {@code orgId}'s; null for any other
-     * URL, another org's item, or an item that is not in the library at all. The inverse of {@link #getUrl}: the
-     * host (or no host, locally) and then the object key, read fresh ({@link #getByKey}).
+     * URL, another org's item, or an item that is not in the library at all (a trip's chat photo or receipt). The
+     * inverse of {@link #getUrl}: the host (or no host, locally) and then the object key, looked up in the library
+     * album past the near cache ({@link #libraryItemByKey}).
      */
     public MediaItem libraryItemFor(final String orgId, final String url) {
-        final String key = keyOfUrl(url);
-        if (key == null) {
-            return null;
-        }
-        final MediaItem item = getByKey(key);
-        return item != null && Objects.equals(item.getOrgId(), Util.trimToNull(orgId)) ? item : null;
+        return libraryItemByKey(orgId, url, Cached.NO);
     }
 
     /**
@@ -704,13 +700,22 @@ public class MediaCommands {
      * ignored.
      */
     public MediaItem cachedLibraryItemFor(final String orgId, final String url) {
+        return libraryItemByKey(orgId, url, Cached.YES);
+    }
+
+    /**
+     * {@code orgId}'s row in the library album for the object key a URL names, or null. The library album, never the
+     * whole table: a page's look or stylesheet is picked from the library ({@link #libraryItems}), and this runs on
+     * every render of the trip page.
+     */
+    private MediaItem libraryItemByKey(final String orgId, final String url, final Cached cached) {
         final String key = keyOfUrl(url);
         if (key == null) {
             return null;
         }
         final String owner = Util.trimToNull(orgId);
         try {
-            return DAO.getInstance().getAllMedia(Cached.YES).stream()
+            return DAO.getInstance().getLibraryMedia(cached).stream()
                     .filter(item -> key.equals(item.getS3Key()))
                     .filter(item -> Objects.equals(item.getOrgId(), owner))
                     .findFirst().orElse(null);

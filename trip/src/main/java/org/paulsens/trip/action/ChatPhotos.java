@@ -16,6 +16,7 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -305,15 +306,21 @@ public class ChatPhotos {
      * because a reference shows it to another audience, and that rule must not lapse once the reference exists.
      * Nothing is rewritten, so showing the photo again brings the reference back. A row moved out of its trip album
      * to a library slot still counts: the photo is still there. A page with
-     * no reference costs nothing; one with any reads the media table once, however many albums its references come
-     * from, and when that read fails every reference goes out as it was sent (a failed read must never look like
-     * every photo removed).
+     * no reference costs nothing; one with any reads the album of each trip its references come from, plus the
+     * library album ({@link #rowsHolding}), never the whole table; and when that read fails every reference goes
+     * out as it was sent (a failed read must never look like every photo removed).
      */
     public ChatPage withCurrentReferences(final ChatPage page) {
-        if (page.getMessages().stream().noneMatch(ChatPhotos::carriesReference)) {
+        final Set<String> keys = page.getMessages().stream()
+                .flatMap(message -> message.getAttachments().stream())
+                .filter(a -> a.isRef() && !a.isDeleted())
+                .map(ChatAttachment::getS3Key)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (keys.isEmpty()) {
             return page;
         }
-        return mediaRowsByKey().map(rows -> withCurrentReferences(page, rows)).orElse(page);
+        return mediaRowsByKey(keys).map(rows -> withCurrentReferences(page, rows)).orElse(page);
     }
 
     private static ChatPage withCurrentReferences(final ChatPage page, final Map<String, MediaItem> rows) {
@@ -338,24 +345,33 @@ public class ChatPhotos {
     }
 
     /**
-     * Every media row by its photo's key (the first, when a key has two), from one read of the media table; EMPTY
-     * when the table cannot be read. Empty is not "no rows": it leaves every reference as it was sent, where an
-     * empty map would turn every one of them into a tombstone.
+     * The media rows holding these photo keys, by key (the first, when a key has two), from the albums that can hold
+     * them ({@link #rowsHolding}); EMPTY when they cannot be read. Empty is not "no rows": it leaves every reference
+     * as it was sent, where an empty map would turn every one of them into a tombstone.
      */
-    Optional<Map<String, MediaItem>> mediaRowsByKey() {
+    Optional<Map<String, MediaItem>> mediaRowsByKey(final Set<String> keys) {
         try {
-            return Optional.of(allMedia().stream()
-                    .filter(row -> row.getS3Key() != null)
+            return Optional.of(rowsHolding(keys, Cached.YES).stream()
+                    .filter(row -> keys.contains(row.getS3Key()))
                     .collect(Collectors.toMap(MediaItem::getS3Key, row -> row, (first, second) -> first)));
         } catch (final RuntimeException ex) {
-            log.error("Unable to read the media table to refresh chat references", ex);
+            log.error("Unable to read the media albums to refresh chat references", ex);
             return Optional.empty();
         }
     }
 
-    /** Seam: the whole media table, from the cache. */
-    protected List<MediaItem> allMedia() {
-        return DAO.getInstance().getAllMedia(Cached.YES);
+    /**
+     * Seam: every row of the albums that can hold these chat-photo keys. A chat photo's key names its trip
+     * ({@code chat/{tripId}/...}), so its row is in that trip's chat album, unless it was moved out of it into a
+     * library slot (it is still the same photo), so the library album is read too: its trips' albums first, so a
+     * key in both answers its album row. Never the whole table.
+     */
+    protected List<MediaItem> rowsHolding(final Set<String> keys, final Cached cached) {
+        final List<MediaItem> rows = new ArrayList<>();
+        keys.stream().map(PhotoChatCommands::tripIdOfKey).filter(Objects::nonNull).distinct()
+                .forEach(tripId -> rows.addAll(DAO.getInstance().getMediaInSlot(slotFor(tripId), cached)));
+        rows.addAll(DAO.getInstance().getLibraryMedia(cached));
+        return rows;
     }
 
     /**
@@ -641,8 +657,8 @@ public class ChatPhotos {
 
     /**
      * The full moderation cascade for a removed message's photos: stored renditions, CDN cache, media rows.
-     * Row deletion works off the cached media inventory by key — chat rows are always written with the full
-     * rendition as {@code s3Key}, so that is the join.
+     * Row deletion works off the albums that can hold the photos' keys ({@link #rowsHolding}) -- chat rows are
+     * always written with the full rendition as {@code s3Key}, so that is the join.
      */
     public void deleteEverywhere(final List<ChatAttachment> removed) {
         // A reference owns nothing: removing it (its message, or the one photo) must leave the original's
@@ -658,7 +674,7 @@ public class ChatPhotos {
         }
         final List<MediaItem> rows;
         try {
-            rows = DAO.getInstance().getAllMedia(Cached.NO);
+            rows = rowsHolding(keys, Cached.NO);
         } catch (final RuntimeException ex) {
             log.error("Photo objects deleted, but the media rows could not be listed for cleanup", ex);
             return;

@@ -137,7 +137,15 @@ public final class DynamoLocal {
             create(admin, "trip_events", "id", null, null);
             create(admin, "privs", "name", null, null);
             create(admin, "config", "name", null, null);
-            create(admin, "media", "id", null, null);
+            // The by-album index is KEYS_ONLY as in production (MediaStack): the DAO reads only ids from it.
+            create(admin, "media", "id", null, builder -> builder
+                    .attributeDefinitions(stringAttr("id"), stringAttr("album"))
+                    .globalSecondaryIndexes(GlobalSecondaryIndex.builder()
+                            .indexName("by-album")
+                            .keySchema(KeySchemaElement.builder()
+                                    .attributeName("album").keyType(KeyType.HASH).build())
+                            .projection(Projection.builder().projectionType(ProjectionType.KEYS_ONLY).build())
+                            .build()));
             create(admin, "pass", "email", null, null);
             create(admin, "chat_channels", "channelId", null, null);
             create(admin, "passkeys", "credentialId", null, builder -> builder

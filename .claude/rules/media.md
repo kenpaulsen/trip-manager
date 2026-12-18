@@ -40,8 +40,11 @@ paths:
   only while ONE server serves the photo.
 - Staged chat-photo uploads are swept (objects DELETED) ~24 h after upload (`ChatPhotoStaging.TTL`) even when a
   message now references them, so a manual restore copies the objects to fresh keys first. A direct write to the
-  media table needs a cache clear: `MediaDAO.getAllMedia` reads the whole-table hash even on `Cached.NO` paths
-  (`PhotoChatCommands.mediaFor` answers "Photo not found."). Uploads log nothing on success.
+  media table needs its top-level `album` attribute (`MediaDAO.albumOf`) AND a cache clear (the `MEDIA` scope): the
+  table is cached one album at a time and a loaded album is trusted until its 6 h soft TTL, so without both
+  `PhotoChatCommands.mediaFor` answers "Photo not found." (`docs/caching.md`, "Media, one album at a time"). Only
+  `MediaDAO.getAllMedia` scans (the admin media page, the key-claim checks); never add another whole-table read.
+  Uploads log nothing on success.
 - **Profile background removal runs in the BROWSER** (since 2026-11-29;
   `../medjugorje/webapp/resources/trip-js/bgRemove.js`, U^2-Net small under ONNX Runtime Web, both vendored in
   `trip-js/vendor/`). `ProfilePhotoCommands.startBgRemoval` only parks the slot's current picture and re-serves it
