@@ -8,6 +8,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.audit.Audit;
@@ -229,6 +231,17 @@ public class ExpenseReceipts {
 
     // ================================================================== delete
 
+    /** What taking a receipt off came to: why it was refused, else whether its file went with it. */
+    public record Taken(String problem, boolean gone) {
+        static Taken refused(final String problem) {
+            return new Taken(problem, false);
+        }
+
+        public boolean ok() {
+            return problem == null;
+        }
+    }
+
     /**
      * The receipt dialog's "Remove from this expense", and its plain Delete: takes the receipt off that one line
      * (the report when {@code lineId} is blank) and keeps it for any other holder; refusals growl. The plain Delete
@@ -236,83 +249,68 @@ public class ExpenseReceipts {
      * attached the receipt to another expense since, whose copy a delete-everywhere would silently take.
      */
     public boolean unlinkReceipt(final String tripId, final String lineId, final String mediaId) {
-        final String problem = unlink(tripId, lineId, mediaId);
-        if (problem != null) {
-            return refuseKeepingOpen(problem);
-        }
-        final boolean kept = DAO.getInstance().getMedia(mediaId, Cached.NO).isPresent();
-        info(Text.get(kept ? "feedback.expenseReceipts.unlinked" : "feedback.expenseReceipts.deleted"));
-        return true;
+        return answer(unlink(tripId, lineId, mediaId));
     }
 
-    /**
-     * Takes one receipt off one holder; null on success, else why not. Its files and row go only when that was
-     * the last place holding it: a receipt nothing points at could never be reached or deleted again.
-     */
-    public String unlink(final String tripId, final String lineId, final String mediaId) {
-        return take(tripId, lineId, mediaId, false);
-    }
-
-    /**
-     * The receipt dialog's Delete: unlinks it from every place the report holds it, then removes its files and
-     * row; refusals growl.
-     */
+    /** The receipt dialog's "Delete everywhere": {@link #remove}; refusals growl. */
     public boolean deleteReceipt(final String tripId, final String mediaId) {
-        final String problem = remove(tripId, mediaId);
-        if (problem != null) {
-            return refuseKeepingOpen(problem);
+        return answer(remove(tripId, mediaId));
+    }
+
+    /**
+     * Tells the page what a take came to. A refusal is growled and publishes {@code keepOpen}, so the ask that put
+     * the question stays up with the same reason inside it. The words of a success go by what HAPPENED to the file,
+     * which only the take knows: reading the media row again would report a delete that failed as "removed from
+     * here".
+     */
+    private static boolean answer(final Taken taken) {
+        if (!taken.ok()) {
+            return PageFeedback.refuseKeepingOpen(taken.problem());
         }
-        info(Text.get("feedback.expenseReceipts.deleted"));
+        info(Text.get(taken.gone() ? "feedback.expenseReceipts.deleted" : "feedback.expenseReceipts.unlinked"));
         return true;
     }
 
     /**
-     * A refused delete, the way the page's other dialogs refuse: the reason is growled, and {@code keepOpen}
-     * tells the ask that put the question to stay up, where the same reason shows inside it.
+     * Takes one receipt off one holder (the report when {@code lineId} is blank). Its files and row go only when
+     * that was the last place holding it: a receipt nothing points at could never be reached or deleted again.
      */
-    private static boolean refuseKeepingOpen(final String problem) {
-        PageFeedback.callbackParam("keepOpen", true);
-        return refuse(problem);
+    public Taken unlink(final String tripId, final String lineId, final String mediaId) {
+        return take(tripId, mediaId, (expenses, refusal) -> expenses.unlinkReceipt(tripId, lineId, mediaId, refusal));
     }
 
-    /** Unlinks one receipt of this trip's report EVERYWHERE and deletes it; null on success, else why not. */
-    public String remove(final String tripId, final String mediaId) {
-        return take(tripId, null, mediaId, true);
+    /** Unlinks one receipt of this trip's report EVERYWHERE, then removes its files and row. */
+    public Taken remove(final String tripId, final String mediaId) {
+        return take(tripId, mediaId, (expenses, refusal) -> expenses.detachReceipt(tripId, mediaId, refusal));
     }
 
     /**
      * The one way a receipt leaves a holder: the edit gate, then the receipt must be in THIS trip's slot (the id
-     * comes from the client), then the report's own versioned put, and only after it the files, when no holder
-     * is left. {@code everywhere} takes it off every holder at once; otherwise only off {@code lineId}.
+     * comes from the client), then {@code unlinker}, which is the report's own versioned put, and only after it the
+     * files, when that put left no holder.
      */
-    private String take(final String tripId, final String lineId, final String mediaId, final boolean everywhere) {
+    private Taken take(final String tripId, final String mediaId,
+            final BiFunction<ExpenseCommands, Consumer<String>, ExpenseCommands.Unlinked> unlinker) {
         final ExpenseCommands expenses = expenses();
         if (!expenses.canEditExpenses(tripId)) {
-            return Text.get("feedback.expenseReceipts.deleteNotAllowed");
+            return Taken.refused(Text.get("feedback.expenseReceipts.deleteNotAllowed"));
         }
         final MediaItem item = (mediaId == null) ? null : DAO.getInstance().getMedia(mediaId, Cached.NO).orElse(null);
         if (item == null || !slotFor(tripId).equals(item.getSlot())) {
-            return Text.get("feedback.expenseCommands.receiptNotHere");
+            return Taken.refused(Text.get("feedback.expenseCommands.receiptNotHere"));
         }
         final List<String> problems = new ArrayList<>();
-        final boolean gone;
-        if (everywhere) {
-            if (!expenses.detachReceipt(tripId, mediaId, problems::add)) {
-                return problems.isEmpty() ? Text.get("feedback.expenseReceipts.notDeleted") : problems.get(0);
-            }
-            gone = true;
-        } else {
-            final ExpenseCommands.Unlinked outcome = expenses.unlinkReceipt(tripId, lineId, mediaId, problems::add);
-            if (outcome == ExpenseCommands.Unlinked.REFUSED) {
-                return problems.isEmpty() ? Text.get("feedback.expenseReceipts.notDeleted") : problems.get(0);
-            }
-            gone = outcome == ExpenseCommands.Unlinked.LAST;
+        final ExpenseCommands.Unlinked outcome = unlinker.apply(expenses, problems::add);
+        if (outcome == ExpenseCommands.Unlinked.REFUSED) {
+            return Taken.refused(problems.isEmpty() ? Text.get("feedback.expenseReceipts.notDeleted")
+                    : problems.get(0));
         }
+        final boolean gone = outcome == ExpenseCommands.Unlinked.LAST;
         if (gone) {
             deleteRow(item);
             audit(item.getId(), "Expense receipt deleted from trip " + tripId + " (" + item.getS3Key() + ")");
         }
-        return null;
+        return new Taken(null, gone);
     }
 
     /** Deletes these receipts' files and rows (a deleted expense's); ids that are not receipts are left alone. */
@@ -330,7 +328,7 @@ public class ExpenseReceipts {
         try {
             DAO.getInstance().deleteMedia(item.getId());
         } catch (final RuntimeException ex) {
-            log.error("Receipt objects deleted, but their media row was not: " + item.getId(), ex);
+            log.error("Receipt objects deleted, but their media row was not: {}", item.getId(), ex);
         }
     }
 

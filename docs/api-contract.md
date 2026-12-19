@@ -1164,7 +1164,8 @@ versioned put, so two simultaneous writes can refuse one as "Saved by someone el
   budgetLineId, note, paidStatus}` → `{id}`. A blank `category` takes the matched budget line's. `currency` must be
   `USD` or one the report has, unless `rate` is sent too, which adds that currency in the same save. An edit keeps the
   line's receipts. `DELETE .../lines/{lineId}` → `{ok:true}` and deletes its receipts. An expense in a recorded payment
-  cannot be deleted or given `ORG` or `REIMBURSED` (400) until the payment goes.
+  is locked (2026-12-19): it cannot be edited at all or deleted (400) until the payment lets it go, and its
+  receipts cannot be detached or deleted (400), though new ones can still be uploaded and attached.
 - `POST /api/expenses/trips/{tripId}/payments` / `PUT .../payments/{paymentId}` `{date, amount, method, note,
   lineIds}` → `{id}`; `DELETE .../payments/{paymentId}` → `{ok:true}`. FINANCE ADMINS ONLY (site admin or
   `tripFinAdmin`): a trip manager gets 403 "Finance admin required.". Each `lineIds` entry must be a NOT_PAID
@@ -1179,9 +1180,12 @@ versioned put, so two simultaneous writes can refuse one as "Saved by someone el
   `POST /api/expenses/trips/{tripId}/receipts/{receiptId}/attach[?lineId=]` attaches a receipt the report already
   holds to one more place, uploading nothing → `{ok:true}`; 400 `VALIDATION_FAILED` when it is not on this report or
   is already there. `POST .../receipts/{receiptId}/detach[?lineId=]` takes it off that one place → `{ok:true}`; the
-  file is deleted only with its last place. In the GET a shared receipt appears once per place, same `id`.
+  file is deleted only with its last place; 400 `VALIDATION_FAILED` when the expense is gone, the receipt is not
+  attached at that place, or it is not on this report (the message says which). In the GET a shared receipt
+  appears once per place, same `id`.
   `DELETE .../lines/{lineId}` deletes only the receipts no other place still holds. `summary.reportReceipts` rows
-  are `{mediaId, title, url, thumbUrl, pdf, size, otherCount, usedBy}`. Web-only today.
+  are `{mediaId, title, url, thumbUrl, pdf, size, otherCount, usedBy, locked, lockedElsewhere}` (`locked`: listed
+  under an expense in a payment; `lockedElsewhere`: such an expense holds it too). Web-only today.
 - `POST /api/expenses/trips/{tripId}/receipts/{receiptId}/rotate {"direction":"left"|"right"}` (2026-10-30)
   turns an IMAGE receipt a quarter in place → `{id, title, pdf:false, url, thumbUrl, rev}`; 400
   `VALIDATION_FAILED` for a bad direction, 403 without the edit gate, 404 when the receipt is not on this report,

@@ -233,7 +233,7 @@ public class ExpenseCommands {
         final TripBudget budget = budgetOf(tripId);
         fillBudget(page, report, budget, BudgetCommands.offersById(tripId), locale);
         fillLines(page, report, budget, locale);
-        page.setReportReceipts(withHolders(receiptRows(report.getReceiptIds(), locale), report, "", locale));
+        page.setReportReceipts(withHolders(receiptRows(report.getReceiptIds(), locale), report, Holder.REPORT, locale));
         fillPayments(page, report, locale);
         ExpenseTotals.fill(page, report, locale);
         page.setCanRecordPayments(canRecordPayments(tripId));
@@ -550,20 +550,44 @@ public class ExpenseCommands {
         if (ids == null) {
             return new ArrayList<>();
         }
-        // Null would leave no holder out: the report's own list is the blank id.
-        return withHolders(receiptRows(ids, RequestContext.currentLocale()), report, (lineId == null) ? "" : lineId,
+        return withHolders(receiptRows(ids, RequestContext.currentLocale()), report, Holder.of(lineId),
                 RequestContext.currentLocale());
     }
 
-    /** Fills each row's {@code otherCount} and {@code usedBy} from where the report holds it, bar one holder. */
+    /**
+     * One place a receipt can be attached: the report itself, or one of its lines. A listing names the holder it is
+     * shown IN, so that one is left out of each receipt's "also on" names.
+     */
+    private record Holder(boolean report, String lineId) {
+        /** No holder: every place the receipt is attached is named. */
+        static final Holder NONE = new Holder(false, null);
+        static final Holder REPORT = new Holder(true, null);
+
+        /** The line, or the report when {@code lineId} is blank (the receipt dialog's own convention). */
+        static Holder of(final String lineId) {
+            return TripExpenseReport.isReportLevel(lineId) ? REPORT : new Holder(false, lineId);
+        }
+    }
+
+    /** Fills each row's {@code otherCount} and {@code usedBy} from where the report holds it, bar {@code except}. */
     private static List<ReceiptRow> withHolders(final List<ReceiptRow> rows, final TripExpenseReport report,
-            final String exceptLineId, final Locale locale) {
+            final Holder except, final Locale locale) {
+        final boolean lockedHere = receiptsLocked(report, except.lineId());
         for (final ReceiptRow row : rows) {
-            final List<String> holders = holderNames(report, row.getMediaId(), exceptLineId, locale);
+            final List<String> holders = holderNames(report, row.getMediaId(), except, locale);
             row.setOtherCount(holders.size());
             row.setUsedBy(String.join(", ", holders));
+            row.setLocked(lockedHere);
+            row.setLockedElsewhere(lockedOnAnotherLine(report, row.getMediaId(), except));
         }
         return rows;
+    }
+
+    /** Whether an expense OTHER than {@code except} that a payment settles holds this receipt. */
+    private static boolean lockedOnAnotherLine(final TripExpenseReport report, final String mediaId,
+            final Holder except) {
+        return report.linesWithReceipt(mediaId).stream()
+                .anyMatch(line -> !line.getId().equals(except.lineId()) && report.isPaid(line.getId()));
     }
 
     /**
@@ -582,22 +606,21 @@ public class ExpenseCommands {
         final Set<String> offered = new LinkedHashSet<>(report.allReceiptIds());
         here.forEach(offered::remove);
         final Locale locale = RequestContext.currentLocale();
-        return withHolders(receiptRows(new ArrayList<>(offered), locale), report, null, locale);
+        return withHolders(receiptRows(new ArrayList<>(offered), locale), report, Holder.NONE, locale);
     }
 
     /**
      * Where the report holds a receipt, by name and in report order ("Report receipts", then each expense's
-     * description), leaving out the holder {@code exceptLineId} names (blank = the report; null = leave none out).
+     * description), leaving out {@code except}.
      */
     private static List<String> holderNames(final TripExpenseReport report, final String mediaId,
-            final String exceptLineId, final Locale locale) {
+            final Holder except, final Locale locale) {
         final List<String> names = new ArrayList<>();
-        final boolean exceptReport = exceptLineId != null && exceptLineId.isBlank();
-        if (!exceptReport && report.getReceiptIds().contains(mediaId)) {
+        if (!except.report() && report.getReceiptIds().contains(mediaId)) {
             names.add(Text.forLocale(locale, "feedback.expenseCommands.reportReceipts"));
         }
         for (final ExpenseLine line : report.linesWithReceipt(mediaId)) {
-            if (!line.getId().equals(exceptLineId)) {
+            if (!line.getId().equals(except.lineId())) {
                 names.add(nameOr(line.getDescription(), unnamedExpense(locale)));
             }
         }
@@ -606,7 +629,7 @@ public class ExpenseCommands {
 
     /** The receipt dialog's heading: the line's description, or "Report receipts" at report level. */
     public String receiptHeading(final String tripId, final String lineId) {
-        if (lineId == null || lineId.isBlank()) {
+        if (TripExpenseReport.isReportLevel(lineId)) {
             return Text.get("feedback.expenseCommands.reportReceipts");
         }
         final Trip trip = gate.viewableTrip(tripId);
@@ -987,13 +1010,15 @@ public class ExpenseCommands {
         if (!adding && existing == null) {
             return refuseInto(refusal, Text.get("feedback.expenseCommands.expenseGone"));
         }
+        // Nothing of an expense changes once a payment settles it (owner, 2026-12-19): whoever tracks the payments
+        // reconciled against what it said then. A finance admin takes it off the payment first.
+        if (!adding && report.isPaid(existing.getId())) {
+            return refuseInto(refusal, Text.get("feedback.expenseCommands.paidLine"));
+        }
         if (adding && report.getLines().size() >= MAX_LINES) {
             return refuseInto(refusal, Text.get("feedback.expenseCommands.tooManyExpenses", MAX_LINES));
         }
         final ExpensePaidStatus paidStatus = keptPaidStatus(existing, paidStatusOf(form));
-        if (!adding && paidStatus.isSettled() && report.isPaid(existing.getId())) {
-            return refuseInto(refusal, Text.get("feedback.expenseCommands.paidLine"));
-        }
         final ExpenseLine line = ExpenseLine.builder().id(adding ? null : existing.getId()).date(form.getDate())
                 .category(category).description(form.getDescription()).currency(currency)
                 .amountMinor(cents(form.getAmount())).budgetLineId(budgetLineId).note(form.getNote())
@@ -1386,20 +1411,21 @@ public class ExpenseCommands {
                 forWhat.computeIfAbsent(id, key -> new ArrayList<>()).add(line.getDescription());
             }
         }
-        final List<String> order = new ArrayList<>(forWhat.keySet());
+        // Numbered ONCE: the Receipts column and the appended pages must cite the same R for the same receipt.
+        final Map<String, String> numberOf = new LinkedHashMap<>();
+        for (final String id : forWhat.keySet()) {
+            numberOf.put(id, "R" + (numberOf.size() + 1));
+        }
         for (final ExpenseLine line : report.getLines()) {
-            final List<String> mine = new ArrayList<>();
-            for (final String id : line.getReceiptIds()) {
-                mine.add("R" + (order.indexOf(id) + 1));
-            }
-            if (!mine.isEmpty()) {
-                labels.put(line.getId(), String.join(", ", mine));
+            if (!line.getReceiptIds().isEmpty()) {
+                labels.put(line.getId(), String.join(", ", line.getReceiptIds().stream().map(numberOf::get).toList()));
             }
         }
         final List<ExpenseReportPdf.ReceiptDoc> docs = new ArrayList<>();
         final ExpenseReceipts store = receiptSource.get();
-        for (final String id : order) {
-            docs.add(receiptDoc(store, id, "R" + (docs.size() + 1), forWhatText(forWhat.get(id)), locale));
+        for (final Map.Entry<String, String> numbered : numberOf.entrySet()) {
+            docs.add(receiptDoc(store, numbered.getKey(), numbered.getValue(),
+                    forWhatText(forWhat.get(numbered.getKey())), locale));
         }
         return docs;
     }
@@ -1530,8 +1556,13 @@ public class ExpenseCommands {
         return labeled(Text.forLocale(locale, key), value);
     }
 
-    private static String labeled(final String label, final String value) {
-        return esc(label) + ": " + esc(value);
+    /**
+     * A label that already holds a colon takes a comma before its value. Croatian sets a name apart with one
+     * ("Dug prema: Ann Lee") so the name needs no case ending, and a second colon after the name ("Dug prema: Ann
+     * Lee: $340.00") read as a typo in a mail about money.
+     */
+    static String labeled(final String label, final String value) {
+        return esc(label) + (label.contains(":") ? ", " : ": ") + esc(value);
     }
 
     private static String esc(final String text) {
@@ -1556,7 +1587,9 @@ public class ExpenseCommands {
      */
     boolean attachReceipt(final String tripId, final String lineId, final String mediaId,
             final Consumer<String> refusal) {
-        return attach(tripId, lineId, mediaId, false, refusal);
+        final Trip trip = gate.editableTrip(tripId, mediaId, refusal, notAllowed());
+        return trip != null && addReceipt(trip, reportOrDefault(trip, Cached.NO), lineId, mediaId,
+                "attached a receipt", refusal);
     }
 
     /** The receipt dialog's Attach: {@link #linkReceipt(String, String, String, Consumer)}, growling either way. */
@@ -1576,19 +1609,23 @@ public class ExpenseCommands {
      */
     public boolean linkReceipt(final String tripId, final String lineId, final String mediaId,
             final Consumer<String> refusal) {
-        return attach(tripId, lineId, mediaId, true, refusal);
-    }
-
-    private boolean attach(final String tripId, final String lineId, final String mediaId, final boolean existing,
-            final Consumer<String> refusal) {
         final Trip trip = gate.editableTrip(tripId, mediaId, refusal, notAllowed());
         if (trip == null) {
             return false;
         }
         final TripExpenseReport report = reportOrDefault(trip, Cached.NO);
-        if (existing && (mediaId == null || !report.holdsReceipt(mediaId))) {
+        if (mediaId == null || !report.holdsReceipt(mediaId)) {
             return refuseInto(refusal, Text.get("feedback.expenseCommands.receiptNotHere"));
         }
+        return addReceipt(trip, report, lineId, mediaId, "attached a receipt it already held", refusal);
+    }
+
+    /**
+     * What every attach ends in, whichever way the receipt came: the holder must still exist and not hold it
+     * already, its cap, the add, and the report's versioned put ({@code what} is the audit's wording).
+     */
+    private boolean addReceipt(final Trip trip, final TripExpenseReport report, final String lineId,
+            final String mediaId, final String what, final Consumer<String> refusal) {
         final List<String> ids = report.receiptIdsOf(lineId);
         if (ids == null) {
             return refuseInto(refusal, Text.get("feedback.expenseCommands.expenseGone"));
@@ -1596,18 +1633,38 @@ public class ExpenseCommands {
         if (ids.contains(mediaId)) {
             return refuseInto(refusal, Text.get("feedback.expenseCommands.receiptAlreadyHere"));
         }
-        final boolean reportLevel = ids == report.getReceiptIds();
+        final boolean reportLevel = TripExpenseReport.isReportLevel(lineId);
         if (ids.size() >= (reportLevel ? MAX_REPORT_RECEIPTS : MAX_RECEIPTS_PER_LINE)) {
             return refuseInto(refusal, reportLevel
                     ? Text.get("feedback.expenseCommands.tooManyReportReceipts", MAX_REPORT_RECEIPTS)
                     : Text.get("feedback.expenseCommands.tooManyLineReceipts", MAX_RECEIPTS_PER_LINE));
         }
         ids.add(mediaId);
-        return persist(trip, report, refusal, existing ? "attached a receipt it already held" : "attached a receipt",
-                null);
+        return persist(trip, report, refusal, what, null);
     }
 
-    /** What taking a receipt off ONE holder came to. */
+    /**
+     * Whether a holder's receipts may no longer be taken off it: an expense a recorded payment settles keeps the
+     * receipts it was reconciled with (owner, 2026-12-19). New ones may still be attached, and the report's own
+     * receipts belong to no expense, so they are never locked.
+     */
+    private static boolean receiptsLocked(final TripExpenseReport report, final String lineId) {
+        return !TripExpenseReport.isReportLevel(lineId) && report.isPaid(lineId);
+    }
+
+    /**
+     * The receipt dialog's line for an expense whose receipts are locked ("This expense is in payment P1..."); null
+     * for any other holder, and for someone who may not read the report.
+     */
+    public String receiptLockNote(final String tripId, final String lineId) {
+        final Trip trip = TripExpenseReport.isReportLevel(lineId) ? null : gate.viewableTrip(tripId);
+        final TripExpenseReport report = (trip == null) ? null : reportOrDefault(trip, Cached.YES);
+        final ExpensePayment payment = (report == null) ? null : report.paymentFor(lineId);
+        return (payment == null) ? null : Text.get("feedback.expenseCommands.receiptsLockedNote",
+                paymentRef(report.getPayments().indexOf(payment)));
+    }
+
+    /** What taking a receipt off a holder came to. */
     enum Unlinked {
         /** Refused; the reason went to the caller's consumer. */
         REFUSED,
@@ -1626,31 +1683,50 @@ public class ExpenseCommands {
         }
         final TripExpenseReport report = reportOrDefault(trip, Cached.NO);
         final List<String> ids = report.receiptIdsOf(lineId);
-        if (ids == null || !ids.remove(mediaId)) {
-            refusal.accept(Text.get("feedback.expenseCommands.receiptNotHere"));
+        if (ids == null) {
+            refusal.accept(Text.get("feedback.expenseCommands.expenseGone"));
             return Unlinked.REFUSED;
         }
+        if (!ids.contains(mediaId)) {
+            // Still on the report elsewhere is not "not on this report": the page shows it under the other expense.
+            refusal.accept(Text.get(report.holdsReceipt(mediaId) ? "feedback.expenseCommands.receiptNotAttachedHere"
+                    : "feedback.expenseCommands.receiptNotHere"));
+            return Unlinked.REFUSED;
+        }
+        if (receiptsLocked(report, lineId)) {
+            refusal.accept(Text.get("feedback.expenseCommands.receiptOnPaidLine"));
+            return Unlinked.REFUSED;
+        }
+        ids.remove(mediaId);
         if (!persist(trip, report, refusal, "removed a receipt", null)) {
             return Unlinked.REFUSED;
         }
         return report.holdsReceipt(mediaId) ? Unlinked.STILL_HELD : Unlinked.LAST;
     }
 
-    /** Unlinks a receipt from EVERY place the report holds it; false (after refusing) when it holds it nowhere. */
-    boolean detachReceipt(final String tripId, final String mediaId, final Consumer<String> refusal) {
+    /**
+     * Unlinks a receipt from EVERY place the report holds it: {@link Unlinked#LAST} when done (no holder is left,
+     * so the caller deletes the file), {@link Unlinked#REFUSED} when it holds it nowhere or the put is refused.
+     */
+    Unlinked detachReceipt(final String tripId, final String mediaId, final Consumer<String> refusal) {
         final Trip trip = gate.editableTrip(tripId, mediaId, refusal, notAllowed());
         if (trip == null) {
-            return false;
+            return Unlinked.REFUSED;
         }
         final TripExpenseReport report = reportOrDefault(trip, Cached.NO);
         if (!report.holdsReceipt(mediaId)) {
-            return refuseInto(refusal, Text.get("feedback.expenseCommands.receiptNotHere"));
+            refusal.accept(Text.get("feedback.expenseCommands.receiptNotHere"));
+            return Unlinked.REFUSED;
+        }
+        if (report.linesWithReceipt(mediaId).stream().anyMatch(line -> report.isPaid(line.getId()))) {
+            refusal.accept(Text.get("feedback.expenseCommands.receiptOnPaidLine"));
+            return Unlinked.REFUSED;
         }
         report.getReceiptIds().remove(mediaId);
         for (final ExpenseLine line : report.linesWithReceipt(mediaId)) {
             line.getReceiptIds().remove(mediaId);
         }
-        return persist(trip, report, refusal, "removed a receipt", null);
+        return persist(trip, report, refusal, "removed a receipt", null) ? Unlinked.LAST : Unlinked.REFUSED;
     }
 
     // ================================================================== cash-advance worksheet

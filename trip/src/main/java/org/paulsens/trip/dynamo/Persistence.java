@@ -3,6 +3,7 @@ package org.paulsens.trip.dynamo;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -92,14 +93,28 @@ public interface Persistence {
                 .expressionAttributeValues(Map.of(":p", toStrAttr(pkValue))));
     }
 
+    /** Refuses a key list that names a key twice, in the words DynamoDB's {@code BatchGetItem} uses. */
+    static void requireDistinct(final List<Map<String, AttributeValue>> keys) {
+        if (new HashSet<>(keys).size() != keys.size()) {
+            throw new IllegalArgumentException("ValidationException: Provided list of item keys contains duplicates");
+        }
+    }
+
     /**
      * Point reads of many rows of ONE table by their full keys, strongly consistent when asked: one answer per key
      * that names a row, in no particular order (a key with no row is simply absent). This default reads them one at
      * a time through {@link #getItem}, which is all a fake needs; {@code DynamoPersistence} sends them 100 to a
      * {@code BatchGetItem} and retries what the service leaves unprocessed.
+     *
+     * <p>A key may be named ONCE. {@code BatchGetItem} fails the whole request on a repeated key, so every
+     * implementation refuses one first ({@link #requireDistinct}): a default that read the row twice let a caller
+     * that never de-duplicates pass every unit test and local run, then throw on each load in production.
+     *
+     * @throws IllegalArgumentException when {@code keys} names a key twice.
      */
     default List<Map<String, AttributeValue>> getItems(final String table,
             final List<Map<String, AttributeValue>> keys, final boolean consistent) {
+        requireDistinct(keys);
         final List<Map<String, AttributeValue>> found = new ArrayList<>(keys.size());
         for (final Map<String, AttributeValue> key : keys) {
             final Map<String, AttributeValue> item =

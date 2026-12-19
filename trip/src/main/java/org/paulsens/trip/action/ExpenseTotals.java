@@ -110,27 +110,28 @@ final class ExpenseTotals {
         final long advanced = ExpenseMath.advanced(report);
         final long claimed = ExpenseMath.outOfPocket(report);
         final List<TotalRow> rows = new ArrayList<>();
-        rows.add(row("Total", "head", null, Text.forLocale(locale, "pdf.expenseReport.tripCost"), page.getTotal(),
-                (anySeparate || report.getLines().isEmpty()) ? null
+        rows.add(row("Total", TotalRow.STYLE_HEAD, null, Text.forLocale(locale, "pdf.expenseReport.tripCost"),
+                page.getTotal(), (anySeparate || report.getLines().isEmpty()) ? null
                         : Text.forLocale(locale, "feedback.expenseCommands.allClaimedHint")));
         if (anySeparate) {
-            rows.add(row("PaidSeparately", "less", swatch("sep", cover.separately()),
+            rows.add(row("PaidSeparately", TotalRow.STYLE_LESS, swatch(BarPart.SEPARATELY, cover.separately()),
                     Text.forLocale(locale, "labels.enum.ExpensePaidStatus.ORG"), less(cover.separately()),
                     Text.forLocale(locale, "feedback.expenseCommands.paidSeparatelyHint")));
-            rows.add(row("Claimed", "sub", null, Text.forLocale(locale, "labels.enum.ExpensePaidStatus.NOTPAID"),
-                    page.getClaimed(), null));
+            rows.add(row("Claimed", TotalRow.STYLE_SUB, null,
+                    Text.forLocale(locale, "labels.enum.ExpensePaidStatus.NOTPAID"), page.getClaimed(), null));
         }
-        rows.add(row("Advance", "less", swatch("adv", cover.byAdvance()),
+        rows.add(row("Advance", TotalRow.STYLE_LESS, swatch(BarPart.ADVANCE, cover.byAdvance()),
                 Text.forLocale(locale, "pdf.expenseReport.cashAdvanced"), less(advanced), (advanced <= claimed) ? null
                         : Text.forLocale(locale, "feedback.expenseCommands.advanceUnspentHint",
                                 money(advanced - claimed))));
         if (!report.getPayments().isEmpty()) {
             rows.add(paymentsRow(page, report, parties, cover, locale));
         }
-        final String balanceSwatch = (cover.stillOwed() > 0L) ? "due" : swatch("back", cover.dueBack());
+        final String balanceSwatch = (cover.stillOwed() > 0L) ? BarPart.DUE
+                : swatch(BarPart.BACK, cover.dueBack());
         final TotalRow balance = row("Balance", TotalRow.STYLE_FINAL, balanceSwatch, page.getBalanceLabel(),
                 page.getBalance(), page.getBalanceHint());
-        balance.setTone(page.isBalanceToSubmitter() ? "neg" : "pos");
+        balance.setTone(page.isBalanceToSubmitter() ? TotalRow.TONE_NEG : TotalRow.TONE_POS);
         rows.add(balance);
         return rows;
     }
@@ -150,7 +151,8 @@ final class ExpenseTotals {
                         "feedback.expenseCommands.paymentsMadeToSubmitter")
                 : named(locale, "feedback.expenseCommands.returnedTo", parties.organization(),
                         "feedback.expenseCommands.returnedToOrganization");
-        return row("Payments", "less", swatch("pay", cover.byPayments()), label, less(paid), hint);
+        return row("Payments", TotalRow.STYLE_LESS, swatch(BarPart.PAYMENTS, cover.byPayments()), label, less(paid),
+                hint);
     }
 
     /** An amount taken off the figure above it; a negative one (a returned payment) is added back instead. */
@@ -177,11 +179,11 @@ final class ExpenseTotals {
     /** The parts worth drawing, in order: the trip cost left to right, then what is due back. */
     private static List<BarPart> barParts(final ExpenseMath.Coverage cover) {
         final List<BarPart> parts = new ArrayList<>();
-        addPart(parts, "sep", cover.separately());
-        addPart(parts, "adv", cover.byAdvance());
-        addPart(parts, "pay", cover.byPayments());
-        addPart(parts, "due", cover.stillOwed());
-        addPart(parts, "back", cover.dueBack());
+        addPart(parts, BarPart.SEPARATELY, cover.separately());
+        addPart(parts, BarPart.ADVANCE, cover.byAdvance());
+        addPart(parts, BarPart.PAYMENTS, cover.byPayments());
+        addPart(parts, BarPart.DUE, cover.stillOwed());
+        addPart(parts, BarPart.BACK, cover.dueBack());
         return parts;
     }
 

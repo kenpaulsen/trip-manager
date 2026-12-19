@@ -32,11 +32,11 @@ public class TripTextServletTest {
 
     @Test
     public void theCurrentAddressIsAScriptCachedForAYear() throws IOException {
-        final String expected = TextCommands.script(Locale.forLanguageTag("es"));
+        final TextCommands.Script expected = TextCommands.scriptFor(Locale.forLanguageTag("es"));
         final StringWriter body = new StringWriter();
         final HttpServletResponse response = response(body);
-        new TripTextServlet().doGet(request("es", TextCommands.scriptHash(expected)), response);
-        Assert.assertEquals(body.toString(), expected);
+        new TripTextServlet().doGet(request("es", expected.hash()), response);
+        Assert.assertEquals(body.toString(), expected.text());
         Assert.assertTrue(body.toString().startsWith("window.TripText = (function (messages) {"));
         Assert.assertTrue(body.toString().contains("\"common.cancel\":\"Cancelar\""), body.toString());
         Mockito.verify(response).setContentType("text/javascript");
@@ -49,7 +49,7 @@ public class TripTextServletTest {
         final StringWriter body = new StringWriter();
         final HttpServletResponse response = response(body);
         new TripTextServlet().doGet(request("hr-HR", "0123456789ab"), response);
-        Assert.assertEquals(body.toString(), TextCommands.script(Locale.forLanguageTag("hr")));
+        Assert.assertEquals(body.toString(), TextCommands.scriptFor(Locale.forLanguageTag("hr")).text());
         Mockito.verify(response).setHeader("Cache-Control", TripTextServlet.SHORT);
     }
 

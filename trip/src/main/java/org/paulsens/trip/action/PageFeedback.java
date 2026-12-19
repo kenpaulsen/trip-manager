@@ -74,6 +74,15 @@ public final class PageFeedback {
     }
 
     /**
+     * {@link #refuse(String)} for a command a dialog or an ask put: also publishes {@code keepOpen}, which the
+     * page's {@code oncomplete} reads to leave it up, with what was typed still there and the reason beside it.
+     */
+    public static boolean refuseKeepingOpen(final String reason) {
+        callbackParam("keepOpen", true);
+        return refuse(reason);
+    }
+
+    /**
      * Hands the reason to {@code problem} (a dialog form's {@code setProblem}, a REST caller's collector) and
      * answers {@code false}: {@link #refuse(String)} for a refusal the caller shows somewhere a growl cannot be
      * seen, such as under a modal dialog. Raises no message itself, or the same sentence would show twice.

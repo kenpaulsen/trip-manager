@@ -158,6 +158,8 @@ class DynamoPersistence implements Persistence {
     @Override
     public List<Map<String, AttributeValue>> getItems(final String table,
             final List<Map<String, AttributeValue>> keys, final boolean consistent) {
+        // The service refuses a repeat only within one batch: checked here, a repeat fails wherever it falls.
+        Persistence.requireDistinct(keys);
         final List<Map<String, AttributeValue>> found = new ArrayList<>(keys.size());
         for (int from = 0; from < keys.size(); from += BATCH_GET_KEYS) {
             found.addAll(getBatch(table, keys.subList(from, Math.min(keys.size(), from + BATCH_GET_KEYS)),

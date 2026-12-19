@@ -1,6 +1,8 @@
 package org.paulsens.trip.action;
 
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.faces.context.FacesContext;
+import jakarta.faces.event.PhaseId;
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
 import java.io.IOException;
@@ -149,8 +151,8 @@ public class TripCommands {
      * save (a registration's roster) from the page it renders.
      */
     private static Map<String, Object> renderingRequestMap() {
-        final jakarta.faces.context.FacesContext ctx = jakarta.faces.context.FacesContext.getCurrentInstance();
-        return (ctx == null || ctx.getCurrentPhaseId() != jakarta.faces.event.PhaseId.RENDER_RESPONSE) ? null
+        final FacesContext ctx = FacesContext.getCurrentInstance();
+        return (ctx == null || ctx.getCurrentPhaseId() != PhaseId.RENDER_RESPONSE) ? null
                 : RequestMemo.facesRequestMap();
     }
 
@@ -729,12 +731,12 @@ public class TripCommands {
     private static String addEvent(final Trip trip, final TripEvent.Type type, final String title,
             final String notes, final LocalDateTime start, final LocalDateTime end) {
         if (trip == null || type == null || title == null || title.isBlank() || start == null) {
-            refuseEvent(Text.get("feedback.tripCommands.eventIncompleteToAdd"));
+            PageFeedback.refuseKeepingOpen(Text.get("feedback.tripCommands.eventIncompleteToAdd"));
             return null;
         }
         final String problem = eventNotesProblem(notes);
         if (problem != null) {
-            refuseEvent(problem);
+            PageFeedback.refuseKeepingOpen(problem);
             return null;
         }
         final RichTextHtml.Cleaned cleaned = RichTextHtml.cleanEventNoteNoting(notes);
@@ -743,7 +745,8 @@ public class TripCommands {
             warnIfNotesLostFormatting(true, cleaned);
             return id;
         } catch (final IllegalStateException ex) {
-            refuseEvent(Text.get("feedback.tripCommands.duplicateNotAdded", title, eventWhen(start)));
+            PageFeedback.refuseKeepingOpen(
+                    Text.get("feedback.tripCommands.duplicateNotAdded", title, eventWhen(start)));
             return null;
         }
     }
@@ -789,18 +792,19 @@ public class TripCommands {
             final String title, final String notes, final LocalDateTime start, final LocalDateTime end,
             final List<Person.Id> participants, final Map<String, String> details) {
         if (trip == null || type == null || title == null || title.isBlank() || start == null) {
-            return refuseEvent(Text.get("feedback.tripCommands.eventIncompleteToSave"));
+            return PageFeedback.refuseKeepingOpen(Text.get("feedback.tripCommands.eventIncompleteToSave"));
         }
         final TripEvent owned = eventId == null ? null : trip.getTripEvent(eventId);
         if (owned == null) {
             return PageFeedback.refuse(Text.get("feedback.tripCommands.eventGone"));
         }
         if (hasOtherEventAt(trip, eventId, title, start)) {
-            return refuseEvent(Text.get("feedback.tripCommands.duplicateOnChange", title, eventWhen(start)));
+            return PageFeedback.refuseKeepingOpen(
+                    Text.get("feedback.tripCommands.duplicateOnChange", title, eventWhen(start)));
         }
         final String problem = eventNotesProblem(notes);
         if (problem != null) {
-            return refuseEvent(problem);
+            return PageFeedback.refuseKeepingOpen(problem);
         }
         final RichTextHtml.Cleaned cleaned = RichTextHtml.cleanEventNoteNoting(notes);
         owned.setType(type);
@@ -813,7 +817,7 @@ public class TripCommands {
         try {
             trip.editTripEvent(owned);
         } catch (final IllegalArgumentException | IllegalStateException ex) {
-            return refuseEvent(Text.get("feedback.tripCommands.eventNotUpdated", ex.getMessage()));
+            return PageFeedback.refuseKeepingOpen(Text.get("feedback.tripCommands.eventNotUpdated", ex.getMessage()));
         }
         warnIfNotesLostFormatting(false, cleaned);
         return true;
@@ -831,17 +835,8 @@ public class TripCommands {
         return false;
     }
 
-    /**
-     * Growls why an event was refused and asks the page to keep its dialog open, so the typed values are still
-     * there to correct.
-     */
     private static String eventWhen(final LocalDateTime start) {
         return Formats.format(start, EVENT_WHEN, EVENT_WHEN_ENGLISH, RequestContext.currentLocale());
-    }
-
-    private static boolean refuseEvent(final String reason) {
-        PageFeedback.callbackParam("keepOpen", true);
-        return PageFeedback.refuse(reason);
     }
 
     // ------------------------------------------------------------------ the trip's own dates
@@ -969,24 +964,24 @@ public class TripCommands {
      */
     public boolean saveEventForm(final Trip trip, final TripEventForm form) {
         if (trip == null || form == null) {
-            return refuseEvent(Text.get("feedback.shared.nothingToSave"));
+            return PageFeedback.refuseKeepingOpen(Text.get("feedback.shared.nothingToSave"));
         }
         final TripEvent.Type type = typeOf(form.getType());
         if (type == null) {
-            return refuseEvent(Text.get("feedback.tripCommands.chooseEventKind"));
+            return PageFeedback.refuseKeepingOpen(Text.get("feedback.tripCommands.chooseEventKind"));
         }
         if (form.getStart() == null) {
-            return refuseEvent(Text.get("feedback.tripCommands.eventNeedsStart"));
+            return PageFeedback.refuseKeepingOpen(Text.get("feedback.tripCommands.eventNeedsStart"));
         }
         if (form.isLodgingCreate()) {
-            return refuseEvent(Text.get("feedback.tripCommands.lodgingIsAnOption"));
+            return PageFeedback.refuseKeepingOpen(Text.get("feedback.tripCommands.lodgingIsAnOption"));
         }
         final String title;
         final String notes;
         final Map<String, String> details;
         if (form.isFlight()) {
             if (blank(form.getFrom()) || blank(form.getTo()) || blank(form.getFlightNumber())) {
-                return refuseEvent(Text.get("feedback.tripCommands.flightIncomplete"));
+                return PageFeedback.refuseKeepingOpen(Text.get("feedback.tripCommands.flightIncomplete"));
             }
             // From the airport list only (owner, 2026-12-16): the airport is what gives the flight its time zone.
             // A flight entered before the list keeps its typed text until someone picks the airport. The form is
@@ -994,7 +989,7 @@ public class TripCommands {
             final Airport from = airportOf(form.getFrom());
             final Airport to = airportOf(form.getTo());
             if (from == null || to == null) {
-                return refuseEvent(Text.get("feedback.tripCommands.flightAirportsUnlisted"));
+                return PageFeedback.refuseKeepingOpen(Text.get("feedback.tripCommands.flightAirportsUnlisted"));
             }
             title = TripEventComposer.composeRouteTitle(from.code(), to.code(), true);
             notes = TripEventComposer.composeFlightNotes(form.getFlightNumber(), form.getStart(), form.getEnd(),
@@ -1002,14 +997,14 @@ public class TripCommands {
             details = flightDetails(form, from, to);
         } else if (form.isGround()) {
             if (blank(form.getFrom()) || blank(form.getTo())) {
-                return refuseEvent(Text.get("feedback.tripCommands.groundIncomplete"));
+                return PageFeedback.refuseKeepingOpen(Text.get("feedback.tripCommands.groundIncomplete"));
             }
             title = TripEventComposer.composeRouteTitle(form.getFrom(), form.getTo(), false);
             notes = TripEventComposer.composeGroundNotes(form.getCarrier(), form.getStart(), form.getEnd());
             details = groundDetails(form);
         } else {
             if (blank(form.getTitle())) {
-                return refuseEvent(Text.get("feedback.tripCommands.eventNeedsTitle"));
+                return PageFeedback.refuseKeepingOpen(Text.get("feedback.tripCommands.eventNeedsTitle"));
             }
             title = form.getTitle().trim();
             notes = form.getNotes();

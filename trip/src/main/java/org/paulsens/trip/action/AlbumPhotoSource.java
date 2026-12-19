@@ -399,7 +399,7 @@ public class AlbumPhotoSource {
         try {
             return DAO.getInstance().getMediaInSlot(ChatPhotos.slotFor(tripId), Cached.YES);
         } catch (final RuntimeException ex) {
-            log.error("Unable to list the album of trip " + tripId, ex);
+            log.error("Unable to list the album of trip {}", tripId, ex);
             return List.of();
         }
     }

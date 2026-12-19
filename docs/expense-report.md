@@ -148,8 +148,10 @@ expenses, 20 currencies, 40 receipts per expense, 60 at report level, 100 paymen
   holder in one save, then the file). Each answer carries its own receipt id (`f:param`) and exists only inside
   the row that matched, so a leftover id from an earlier ask can never be acted on; the id is cleared when the
   ask is answered or cancelled and when the receipt dialog opens. A refusal shows inside the dialog as well as
-  in the growl (`receiptMsgs`, `receiptAskMsgs`), and both bean calls publish `keepOpen` so the ask stays up;
-  `trip-js/receiptAsk.js` opens the ask only when it has an answer to offer. There is no `p:confirm` here.
+  in the growl (`receiptMsgs`, `receiptAskMsgs`), and both bean calls publish `keepOpen` so the ask stays up
+  (`PageFeedback.refuseKeepingOpen`); `trip-js/receiptAsk.js` opens the ask only when it has an answer to offer.
+  There is no `p:confirm` here. A refused removal says which of three things happened: the expense is gone, the
+  receipt is no longer attached there (the report still holds it elsewhere), or it is not on this report at all.
   Deleting an expense purges only the receipts nothing else still holds.
 - **Kept** by a trip delete, with the report: they are the record of money that was spent
   ([trip-delete.md](trip-delete.md), "Financial history is never destroyed").
@@ -178,7 +180,9 @@ expenses, 20 currencies, 40 receipts per expense, 60 at report level, 100 paymen
   `MailCommands.MAX_ATTACHMENT_BYTES` (7 MB, under SES's 10 MB raw limit after base64) it carries the report
   alone and says the receipts are online. From is the site address, Reply-To the submitter, and the report
   records who it went to and when ("Emailed to ... on ..."). A refused email never undoes the submit. The body
-  repeats the totals' rows (the trip cost worked down to the balance), one per line.
+  repeats the totals' rows (the trip cost worked down to the balance), one per line, as "label: amount". A label
+  that already holds a colon takes a comma instead (`ExpenseCommands.labeled`): Croatian sets a name apart with
+  one ("Dug prema: Ann Lee, $340.00"), and a second colon after the name read as a typo.
   `MailCommands.sendWithAttachment` is the first attachment-capable send: raw MIME (`action/RawMime`) over SES
   `SendRawEmail`, with `send`'s local-mode guard, recipient filtering and `EMAIL` audit.
 
@@ -237,8 +241,24 @@ recorded for Y on Z. If the amount, date or person changed, adjust their transac
 
 The payment dialog (`paymentDlg`) lists every expense still to be paid as a checklist (plus the payment's own
 when editing); ticking one refills the amount with the ticked expenses' dollars (`prefillAmount`), which stays
-editable and may be negative. A ticked expense must be Claimed and in no other payment. An expense in a payment
-cannot be deleted or switched to Paid separately until the payment goes (its text and amount stay editable).
+editable and may be negative. A ticked expense must be Claimed and in no other payment.
+
+**An expense in a payment is LOCKED** (owner, 2026-12-19: "Changes after it has been reconciled break the trust we
+have with the person responsible for tracking payments"). Until then only its delete and a switch to Paid
+separately were refused, and its text and amount stayed editable. Now:
+
+- Nothing of it can be edited and it cannot be deleted (`saveLine`, `deleteLine`: "This expense is in a recorded
+  payment: remove it from the payment first."). The page offers neither button on its row, only a lock that names
+  the payment; Up and Down stay, because the order changes nothing that was reconciled.
+- Its receipts cannot be taken off it: not from its own dialog (`unlinkReceipt`), and not by "Delete everywhere"
+  from another place that shares one (`detachReceipt`). New receipts CAN be added and attached, and a photo can
+  still be rotated. The dialog says so under its heading (`receiptLockNote`), its rows offer no Delete
+  (`ReceiptRow.locked`), and a shared receipt's ask offers only "Remove from here" (`lockedElsewhere`).
+- The report's own receipts belong to no expense, so they are never locked.
+- The way out is the payment: a finance admin unticks the expense in it, or deletes it, and the expense is as free
+  as before. That is on purpose the person who tracks the payments.
+- Not locked, and deliberately left for the owner: a currency's rate, which changes the dollars of every expense
+  in that currency, a paid one included.
 
 The expense dialog asks for the description first (a date picker first would pop its calendar over the menus
 when the dialog focuses it), then the date, the budget line (choosing one sets the category to match, still

@@ -163,9 +163,14 @@ public final class TripExpenseReport implements Serializable {
         return receiptIds.contains(mediaId) || !linesWithReceipt(mediaId).isEmpty();
     }
 
-    /** The ids a holder keeps: the report's own when {@code lineId} is blank, that line's, or null when it is gone. */
+    /** Whether a receipt holder's {@code lineId} names the report itself: a blank one does, by the dialog's rule. */
+    public static boolean isReportLevel(final String lineId) {
+        return lineId == null || lineId.isBlank();
+    }
+
+    /** The ids a holder keeps: the report's own when {@link #isReportLevel}, that line's, or null when it is gone. */
     public List<String> receiptIdsOf(final String lineId) {
-        if (lineId == null || lineId.isBlank()) {
+        if (isReportLevel(lineId)) {
             return receiptIds;
         }
         final ExpenseLine line = line(lineId);

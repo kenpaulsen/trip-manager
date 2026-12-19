@@ -19,6 +19,7 @@ import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertNotNull;
 import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertTrue;
+import static org.testng.Assert.expectThrows;
 
 public class PersistenceTest {
     private final Persistence persistence = new Persistence() {};
@@ -49,6 +50,17 @@ public class PersistenceTest {
         final DeleteItemResponse resp = persistence.deleteItem(b -> b.tableName("test"));
         assertEquals(resp.sdkHttpResponse().statusCode(), 200);
         assertTrue(resp.sdkHttpResponse().isSuccessful());
+    }
+
+    /** BatchGetItem fails a request that names a key twice; a fake that read it twice hid that from every test. */
+    @Test
+    public void getItemsRefusesAKeyNamedTwice() {
+        final Map<String, AttributeValue> key = Map.of("id", persistence.toStrAttr("a"));
+        assertTrue(persistence.getItems("test", List.of(key, Map.of("id", persistence.toStrAttr("b"))), true)
+                .isEmpty(), "distinct keys are read");
+        final IllegalArgumentException refused = expectThrows(IllegalArgumentException.class,
+                () -> persistence.getItems("test", List.of(key, Map.of("id", persistence.toStrAttr("a"))), true));
+        assertTrue(refused.getMessage().startsWith("ValidationException"), refused.getMessage());
     }
 
     @Test

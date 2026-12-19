@@ -270,22 +270,32 @@ public final class ExpenseViews {
     @Data
     @NoArgsConstructor
     public static final class TotalRow implements Serializable {
+        /** The {@link #getStyle style} of the starting figure. */
+        public static final String STYLE_HEAD = "head";
+        /** The {@link #getStyle style} of a row taken off the figure above it. */
+        public static final String STYLE_LESS = "less";
+        /** The {@link #getStyle style} of a subtotal. */
+        public static final String STYLE_SUB = "sub";
         /** The {@link #getStyle style} of the balance row, which the PDF and the mail print apart from the rest. */
         public static final String STYLE_FINAL = "final";
+        /** The {@link #getTone tone} of a balance owed to the submitter. */
+        public static final String TONE_NEG = "neg";
+        /** The {@link #getTone tone} of any other balance. */
+        public static final String TONE_POS = "pos";
         @Serial
         private static final long serialVersionUID = 1L;
         /** "Total", "PaidSeparately", "Claimed", "Advance", "Payments" or "Balance": the page's element id. */
         private String key;
-        /** "head" (the starting figure), "less" (taken off), "sub" (a subtotal) or "final" (the balance). */
+        /** One of the {@code STYLE_} names; the page's style class is built from it. */
         private String style;
-        /** The bar part this row is the legend of ({@link BarPart#getKey}); null when it has none. */
+        /** The bar part this row is the legend of (a {@link BarPart} key); null when it has none. */
         private String swatch;
         private String label;
         /** A smaller line under the label; null when there is nothing to add. */
         private String hint;
         /** Formatted, with its operator: "$33,627.35", "\u2212 $3,738.12", "+ $3,000.00". */
         private String amount;
-        /** "neg" (owed to the submitter) or "pos" on the balance row; null elsewhere. */
+        /** {@link #TONE_NEG} or {@link #TONE_POS} on the balance row; null elsewhere. */
         private String tone;
     }
 
@@ -295,7 +305,18 @@ public final class ExpenseViews {
     public static final class BarPart implements Serializable {
         @Serial
         private static final long serialVersionUID = 1L;
-        /** "sep", "adv", "pay", "due" (the trip cost, in that order) or "back" (money out beyond the cost). */
+        /**
+         * The part keys, which are also the legend swatches of the totals' rows: named once here because the rows
+         * and the bar are built apart, and a key spelled differently on one side draws a part with no legend. The
+         * page's style classes are built from the same words.
+         */
+        public static final String SEPARATELY = "sep";
+        public static final String ADVANCE = "adv";
+        public static final String PAYMENTS = "pay";
+        public static final String DUE = "due";
+        /** Money out beyond the trip cost; the other four ARE the trip cost, in that order. */
+        public static final String BACK = "back";
+        /** One of the keys above. */
         private String key;
         private long cents;
     }
@@ -317,6 +338,10 @@ public final class ExpenseViews {
         private int otherCount;
         /** Those places by name, "Report receipts, Guide": where a receipt offered for attaching already is. */
         private String usedBy;
+        /** Listed under an expense a payment settles: it may not be taken off it, so the page offers no Delete. */
+        private boolean locked;
+        /** Another expense that a payment settles holds it too: "Delete everywhere" is not offered. */
+        private boolean lockedElsewhere;
     }
 
     /** Everything the page renders. */

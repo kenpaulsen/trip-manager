@@ -327,7 +327,7 @@ public class ExpenseReportResource extends BaseResource {
         if (refused != null) {
             return refused;
         }
-        final String problem = receipts().unlink(tripId, lineId, receiptId);
+        final String problem = receipts().unlink(tripId, lineId, receiptId).problem();
         return (problem == null) ? ok(Map.of("ok", true)) : error(400, ApiErrors.VALIDATION_FAILED, problem);
     }
 
@@ -341,7 +341,7 @@ public class ExpenseReportResource extends BaseResource {
         if (refused != null) {
             return refused;
         }
-        final String problem = receipts().remove(tripId, receiptId);
+        final String problem = receipts().remove(tripId, receiptId).problem();
         return (problem == null) ? ok(Map.of("ok", true)) : error(400, ApiErrors.VALIDATION_FAILED, problem);
     }
 

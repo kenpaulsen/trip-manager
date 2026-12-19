@@ -102,7 +102,7 @@ final class VersionedResource extends ResourceWrapper {
             return Digests.shortHash(in.readAllBytes(), ContentAddress.HASH_CHARS);
         } catch (final IOException | RuntimeException ex) {
             // An unreadable resource keeps its plain address and the short cache age: never a broken page.
-            log.warn("Unable to hash resource " + resource.getLibraryName() + "/" + resource.getResourceName(), ex);
+            log.warn("Unable to hash resource {}/{}", resource.getLibraryName(), resource.getResourceName(), ex);
             return null;
         }
     }

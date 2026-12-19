@@ -344,15 +344,21 @@ public class ExpenseCommandsTest {
         assertEquals(admin.unpaidLineChoices(id, null).size(), 16, "Paid lines leave the checklist");
         assertEquals(admin.unpaidLineChoices(id, first.getId()).size(), 18, "...except for their own payment");
 
-        // A paid line is guarded until its payment goes.
+        // A paid line is locked until its payment lets it go: nothing of it changes, not its words either,
+        // because the payment was reconciled against the expense as it was.
         assertFalse(admin.deleteLine(id, guide));
         final ExpenseForm settle = admin.lineFormFor(id, guide);
         settle.setPaidStatus("ORG");
         assertFalse(admin.saveLine(id, settle));
         assertEquals(settle.getProblem(), ExpenseCommands.PAID_LINE);
+        final ExpenseLine guideBefore = stored(id).line(guide);
         final ExpenseForm text = admin.lineFormFor(id, guide);
         text.setNote("Fr. Leon");
-        assertTrue(admin.saveLine(id, text), "Its text and amount stay editable");
+        text.setAmount(1.0);
+        assertFalse(admin.saveLine(id, text));
+        assertEquals(text.getProblem(), ExpenseCommands.PAID_LINE);
+        assertEquals(stored(id).line(guide), guideBefore, "Stored as it was reconciled");
+        assertTrue(admin.moveLine(id, guide, 1) && admin.moveLine(id, guide, -1), "Its place may still change");
 
         // A line can be in one payment only, and a settled line in none.
         final PaymentForm twice = payment(LocalDate.of(2026, 10, 21), 5.0, "Cash", guide);
@@ -380,6 +386,9 @@ public class ExpenseCommandsTest {
         assertEquals(after.getRecordedOn(), before.getRecordedOn());
         assertEquals(after.getRecordedById(), TestCallers.SITE_ADMIN_ID);
         assertEquals(admin.paymentFormsFor(id).size(), 1);
+        final ExpenseForm freed = admin.lineFormFor(id, tolls);
+        freed.setNote("A7 and A1");
+        assertTrue(admin.saveLine(id, freed), "Taken off its payment, an expense can be edited again");
 
         // The rest of the expenses and the balance in a second payment: Settled.
         final List<String> rest = new ArrayList<>();
@@ -884,9 +893,9 @@ public class ExpenseCommandsTest {
         assertEquals(admin.receiptHeading(id, null), "Report receipts");
         assertEquals(admin.receiptHeading(id, lineId), "Receipts: Guide");
 
-        assertTrue(admin.detachReceipt(id, "r-line", problems::add));
-        assertTrue(admin.detachReceipt(id, "r-report", problems::add));
-        assertFalse(admin.detachReceipt(id, "r-none", problems::add));
+        assertEquals(admin.detachReceipt(id, "r-line", problems::add), ExpenseCommands.Unlinked.LAST);
+        assertEquals(admin.detachReceipt(id, "r-report", problems::add), ExpenseCommands.Unlinked.LAST);
+        assertEquals(admin.detachReceipt(id, "r-none", problems::add), ExpenseCommands.Unlinked.REFUSED);
         assertEquals(problems.get(problems.size() - 1), "That receipt is not on this report.");
         assertTrue(stored(id).allReceiptIds().isEmpty());
 
@@ -910,8 +919,12 @@ public class ExpenseCommandsTest {
 
         assertEquals(admin.unlinkReceipt(id, dinner, "shared", problems::add), ExpenseCommands.Unlinked.STILL_HELD);
         assertEquals(admin.unlinkReceipt(id, dinner, "shared", problems::add), ExpenseCommands.Unlinked.REFUSED);
-        assertEquals(problems.get(problems.size() - 1), "That receipt is not on this report.");
+        assertEquals(problems.get(problems.size() - 1), "That receipt is no longer attached here.",
+                "The report still holds it elsewhere");
         assertEquals(admin.unlinkReceipt(id, "gone", "shared", problems::add), ExpenseCommands.Unlinked.REFUSED);
+        assertEquals(problems.get(problems.size() - 1), "This expense no longer exists: reload the page.");
+        assertEquals(admin.unlinkReceipt(id, dinner, "never-held", problems::add), ExpenseCommands.Unlinked.REFUSED);
+        assertEquals(problems.get(problems.size() - 1), "That receipt is not on this report.");
         assertEquals(admin.unlinkReceipt(id, null, "shared", problems::add), ExpenseCommands.Unlinked.STILL_HELD);
         assertEquals(admin.unlinkReceipt(id, lineId, "shared", problems::add), ExpenseCommands.Unlinked.LAST);
         assertFalse(admin.linkReceipt(id, null, "shared", problems::add), "Gone everywhere, so not on the report");
@@ -920,7 +933,7 @@ public class ExpenseCommandsTest {
         assertTrue(admin.attachReceipt(id, lineId, "both", problems::add));
         assertTrue(admin.linkReceipt(id, dinner, "both", problems::add));
         assertTrue(admin.linkReceipt(id, null, "both", problems::add));
-        assertTrue(admin.detachReceipt(id, "both", problems::add));
+        assertEquals(admin.detachReceipt(id, "both", problems::add), ExpenseCommands.Unlinked.LAST);
         assertTrue(stored(id).allReceiptIds().isEmpty());
         assertTrue(admin.deleteLine(id, dinner));
 
@@ -1003,6 +1016,14 @@ public class ExpenseCommandsTest {
         } finally {
             treasurer(null);
         }
+    }
+
+    /** A mail row is "label: value", but a label that already sets a name apart with a colon is not given a second. */
+    @Test
+    public void aLabelWithItsOwnColonTakesACommaBeforeItsValue() {
+        assertEquals(ExpenseCommands.labeled("Trip cost", "$1,840.00"), "Trip cost: $1,840.00");
+        assertEquals(ExpenseCommands.labeled("Dug prema: Ann Lee", "$340.00"), "Dug prema: Ann Lee, $340.00");
+        assertEquals(ExpenseCommands.labeled("A & B", "<1>"), "A &amp; B: &lt;1&gt;", "both sides are escaped");
     }
 
     /**

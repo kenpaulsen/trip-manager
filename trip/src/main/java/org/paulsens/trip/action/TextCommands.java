@@ -163,12 +163,12 @@ public class TextCommands {
      * The whole script for a language, built afresh; {@link #scriptFor} keeps the one served. The messages are
      * written by {@link #scriptJson}, which escapes every character that could end the string or the script.
      */
-    public static String script(final Locale locale) {
+    static String script(final Locale locale) {
         return SCRIPT_HEAD + scriptJson(locale) + SCRIPT_TAIL;
     }
 
     /** A short hash of the script's text: the {@code v=} that changes whenever a word does. */
-    public static String scriptHash(final String script) {
+    static String scriptHash(final String script) {
         return Digests.shortHash(script, ContentAddress.HASH_CHARS);
     }
 

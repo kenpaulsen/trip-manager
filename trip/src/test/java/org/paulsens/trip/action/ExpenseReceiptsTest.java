@@ -193,10 +193,11 @@ public class ExpenseReceiptsTest {
         final String onReport = receipts.store(tripId, null, PDF, "b.pdf").mediaId();
         final MediaItem lineItem = row(onLine);
 
-        assertEquals(receipts.remove(newTrip(), onLine), "That receipt is not on this report.", "Another trip's id");
-        assertEquals(receipts.remove(tripId, null), "That receipt is not on this report.");
+        assertEquals(receipts.remove(newTrip(), onLine).problem(), "That receipt is not on this report.",
+                "Another trip's id");
+        assertEquals(receipts.remove(tripId, null).problem(), "That receipt is not on this report.");
         final ExpenseReceipts viewer = new ExpenseReceipts(() -> TestCallers.person(Person.Id.newInstance()));
-        assertTrue(viewer.remove(tripId, onLine).startsWith("Not allowed"));
+        assertTrue(viewer.remove(tripId, onLine).problem().startsWith("Not allowed"));
 
         assertTrue(receipts.deleteReceipt(tripId, onReport));
         assertNull(row(onReport));
@@ -245,22 +246,27 @@ public class ExpenseReceiptsTest {
 
         // Taking it off one expense keeps the file for the rest.
         final ExpenseReceipts viewer = new ExpenseReceipts(() -> TestCallers.person(Person.Id.newInstance()));
-        assertTrue(viewer.unlink(tripId, dinner, statement).startsWith("Not allowed"));
-        assertEquals(receipts.unlink(newTrip(), dinner, statement), "That receipt is not on this report.");
-        assertEquals(receipts.unlink(tripId, dinner, null), "That receipt is not on this report.");
+        assertTrue(viewer.unlink(tripId, dinner, statement).problem().startsWith("Not allowed"));
+        assertEquals(receipts.unlink(newTrip(), dinner, statement).problem(), "That receipt is not on this report.");
+        assertEquals(receipts.unlink(tripId, dinner, null).problem(), "That receipt is not on this report.");
         assertTrue(receipts.unlinkReceipt(tripId, dinner, statement));
         assertFalse(receipts.unlinkReceipt(tripId, dinner, statement), "No longer on that expense");
+        assertEquals(receipts.unlink(tripId, dinner, statement).problem(), "That receipt is no longer attached here.",
+                "Still on the report under the other expenses, so not \"not on this report\"");
+        assertEquals(receipts.unlink(tripId, "gone", statement).problem(),
+                "This expense no longer exists: reload the page.");
         assertNotNull(row(statement));
         assertTrue(report(tripId).line(dinner).getReceiptIds().isEmpty());
 
         // Deleting an expense keeps a receipt another expense still uses.
         assertTrue(expenses.deleteLine(tripId, candles));
         assertNotNull(row(statement));
-        assertNull(receipts.unlink(tripId, "", statement));
+        assertEquals(receipts.unlink(tripId, "", statement), new ExpenseReceipts.Taken(null, false));
         assertNotNull(row(statement), "The shuttle still holds it");
         // Its last holder: now the file goes too.
         final MediaItem item = row(statement);
-        assertNull(receipts.unlink(tripId, shuttle, statement));
+        assertEquals(receipts.unlink(tripId, shuttle, statement), new ExpenseReceipts.Taken(null, true),
+                "The take itself says the file went, with no second read of the row");
         assertNull(row(statement));
         assertTrue(receipts.served(item, false).isEmpty());
 
@@ -272,6 +278,68 @@ public class ExpenseReceiptsTest {
         assertEquals(report(tripId).allReceiptIds(), List.of(slip));
     }
 
+    /**
+     * An expense a recorded payment settles keeps the receipts it was reconciled with: none comes off it, from its
+     * own dialog or by "Delete everywhere" from another place, while new ones can still be added.
+     */
+    @Test
+    public void aPaidExpenseKeepsItsReceiptsButTakesNewOnes() throws IOException {
+        final String tripId = newTrip();
+        final String taxi = newLine(tripId);
+        final String dinner = newLine(tripId);
+        final String own = receipts.store(tripId, taxi, PDF, "taxi.pdf").mediaId();
+        final String statement = receipts.store(tripId, dinner, PDF, "statement.pdf").mediaId();
+        assertTrue(expenses.linkReceipt(tripId, taxi, statement));
+        assertTrue(expenses.linkReceipt(tripId, null, statement));
+        assertNull(expenses.receiptLockNote(tripId, taxi), "No payment yet");
+        assertFalse(expenses.receiptRowsFor(tripId, taxi).get(0).isLocked());
+        assertFalse(expenses.receiptRowsFor(tripId, dinner).get(0).isLockedElsewhere());
+
+        final ExpenseViews.PaymentForm payment = expenses.newPaymentForm();
+        payment.setAmount(1_440.0);
+        payment.setMethod("Zelle");
+        payment.setLineIds(new ArrayList<>(List.of(taxi)));
+        assertTrue(expenses.recordPayment(tripId, payment), payment.getProblem());
+
+        final String locked = "That receipt is on an expense in a recorded payment, so it can no longer be removed.";
+        assertEquals(receipts.unlink(tripId, taxi, own).problem(), locked);
+        assertEquals(receipts.unlink(tripId, taxi, statement).problem(), locked);
+        assertEquals(receipts.remove(tripId, own).problem(), locked);
+        assertEquals(receipts.remove(tripId, statement).problem(), locked, "Everywhere includes the paid expense");
+        assertFalse(receipts.unlinkReceipt(tripId, taxi, own));
+        assertFalse(receipts.deleteReceipt(tripId, statement));
+        assertEquals(report(tripId).line(taxi).getReceiptIds(), List.of(own, statement));
+        assertNotNull(row(own));
+
+        // What the dialog is told, so it offers nothing the server would refuse.
+        assertEquals(expenses.receiptLockNote(tripId, taxi),
+                "This expense is in payment P1. Receipts can still be added, but no longer removed.");
+        assertNull(expenses.receiptLockNote(tripId, dinner));
+        assertNull(expenses.receiptLockNote(tripId, ""), "The report's own receipts belong to no expense");
+        assertNull(new ExpenseCommands(() -> TestCallers.person(Person.Id.newInstance()))
+                .receiptLockNote(tripId, taxi), "Nothing for someone who may not read the report");
+        assertTrue(expenses.receiptRowsFor(tripId, taxi).stream().allMatch(ExpenseViews.ReceiptRow::isLocked));
+        final ExpenseViews.ReceiptRow onDinner = expenses.receiptRowsFor(tripId, dinner).get(0);
+        assertFalse(onDinner.isLocked());
+        assertTrue(onDinner.isLockedElsewhere(), "The taxi holds it too");
+        assertTrue(expenses.receiptRowsFor(tripId, null).get(0).isLockedElsewhere());
+        assertFalse(expenses.receiptRowsFor(tripId, taxi).get(0).isLockedElsewhere(), "Only the taxi holds that one");
+
+        // Adding stays allowed, and so does taking the shared one off the places that are not paid.
+        assertTrue(receipts.store(tripId, taxi, PDF, "tip.pdf").ok());
+        assertTrue(receipts.unlink(tripId, dinner, statement).ok());
+        assertTrue(receipts.unlink(tripId, "", statement).ok());
+        assertNotNull(row(statement), "The taxi still holds it");
+        assertTrue(expenses.linkReceipt(tripId, dinner, statement), "And it can be attached again");
+
+        // The payment gone, the expense is as it was before it.
+        assertTrue(expenses.deletePayment(tripId, payment.getId()));
+        assertNull(expenses.receiptLockNote(tripId, taxi));
+        assertTrue(receipts.unlink(tripId, taxi, own).gone());
+        assertTrue(receipts.remove(tripId, statement).gone());
+        assertNull(row(statement));
+    }
+
     @Test
     public void aRowTheReportDoesNotHoldIsNotDetached() throws IOException {
         final String tripId = newTrip();
@@ -280,7 +348,7 @@ public class ExpenseReceiptsTest {
                 null, ExpenseReceipts.PDF, 3, ExpenseReceipts.slotFor(tripId), 0, LocalDateTime.now(), null, null,
                 Boolean.TRUE, null);
         assertTrue(DAO.getInstance().saveMedia(orphan));
-        assertEquals(receipts.remove(tripId, orphan.getId()), "That receipt is not on this report.");
+        assertEquals(receipts.remove(tripId, orphan.getId()).problem(), "That receipt is not on this report.");
         receipts.purge(List.of(orphan.getId(), "unknown"));
         assertNull(row(orphan.getId()));
         final MediaItem library = new MediaItem(UUID.randomUUID().toString(), "downloads/x.pdf", "x", null,
@@ -307,7 +375,7 @@ public class ExpenseReceiptsTest {
         Mockito.verify(media).putObject(item.getS3Key(), PDF, ExpenseReceipts.PDF, ExpenseReceipts.CACHE_SECONDS,
                 false);
         assertEquals(remote.served(item, false).orElseThrow().bytes(), PDF);
-        assertNull(remote.remove(tripId, item.getId()));
+        assertTrue(remote.remove(tripId, item.getId()).ok());
         Mockito.verify(media).deleteObject(item.getS3Key());
 
         Mockito.when(media.putObject(ArgumentMatchers.anyString(), ArgumentMatchers.any(), ArgumentMatchers.any(),
