@@ -356,8 +356,12 @@ public class ScanCachedDAOTest {
         inner.putHashField(key, org.paulsens.trip.cache.CacheKeys.LOADED_AT, "0");
 
         Assert.assertEquals(dao.getMediaInSlot(album).size(), 3, "a stale read answers what the hash holds");
+        // Wait for the result itself: the reload writes the rows with LOADED_AT and only then removes the lost
+        // row in a second call, so a check right after LOADED_AT changed could land between the two.
         org.paulsens.trip.util.TestWaits.awaitTrue(() -> !"0".equals(inner.getHash(key)
-                .get(org.paulsens.trip.cache.CacheKeys.LOADED_AT)), "the background reload ran");
+                .get(org.paulsens.trip.cache.CacheKeys.LOADED_AT))
+                && ids(dao.getMediaInSlot(album)).equals(List.of("kept-" + album, "new-" + album)),
+                "the background reload ran and dropped the lost row");
 
         Assert.assertEquals(ids(dao.getMediaInSlot(album)), List.of("kept-" + album, "new-" + album));
     }

@@ -546,7 +546,11 @@ public class TripIndexTest {
         racing.allTripIds(A, 50);
         now.addAndGet(-Duration.ofHours(25).toMillis());
 
-        awaitTrue(() -> racing.allTripIds(A, 1).equals(List.of("future")), "the save's newer end date stands");
+        // Both halves are awaited: the save writes the date index, then the person index, so a check of the
+        // traveler right after the date appeared could land between the two writes.
+        awaitTrue(() -> racing.allTripIds(A, 1).equals(List.of("future"))
+                && racing.tripIdsForUser(A, "eve").contains("future"),
+                "the save's newer end date and its new traveler stand");
         Assert.assertTrue(racing.tripIdsForUser(A, "eve").contains("future"), "and its new traveler");
     }
 
