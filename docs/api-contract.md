@@ -1166,7 +1166,15 @@ versioned put, so two simultaneous writes can refuse one as "Saved by someone el
 - `POST /api/expenses/trips/{tripId}/receipts[?lineId=&name=]` with a RAW body (`image/*`, `application/pdf` or
   `application/octet-stream`; the bytes decide, not the header) → `{id, url, thumbUrl}`. No `lineId` = a
   report-level receipt; `name` is the file name shown. 413 `PAYLOAD_TOO_LARGE` over 16 MB; images are stored at
-  most 1280 px on the longest side. `DELETE .../receipts/{receiptId}` → `{ok:true}`.
+  most 1280 px on the longest side. `DELETE .../receipts/{receiptId}` → `{ok:true}`: off every place it is
+  attached, and the file deleted.
+- One receipt may be attached to several expenses and to the report (2026-12-18).
+  `POST /api/expenses/trips/{tripId}/receipts/{receiptId}/attach[?lineId=]` attaches a receipt the report already
+  holds to one more place, uploading nothing → `{ok:true}`; 400 `VALIDATION_FAILED` when it is not on this report or
+  is already there. `POST .../receipts/{receiptId}/detach[?lineId=]` takes it off that one place → `{ok:true}`; the
+  file is deleted only with its last place. In the GET a shared receipt appears once per place, same `id`.
+  `DELETE .../lines/{lineId}` deletes only the receipts no other place still holds. `summary.reportReceipts` rows
+  are `{mediaId, title, url, thumbUrl, pdf, size, otherCount, usedBy}`. Web-only today.
 - `POST /api/expenses/trips/{tripId}/receipts/{receiptId}/rotate {"direction":"left"|"right"}` (2026-10-30)
   turns an IMAGE receipt a quarter in place → `{id, title, pdf:false, url, thumbUrl, rev}`; 400
   `VALIDATION_FAILED` for a bad direction, 403 without the edit gate, 404 when the receipt is not on this report,

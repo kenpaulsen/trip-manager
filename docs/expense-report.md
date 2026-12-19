@@ -40,6 +40,8 @@ budget it was spending against, or keep the receipts.
   negative). They REPLACE the report's old "Paid on" / "How it was paid" fields. Only site admins and
   `tripFinAdmin` holders record them: a trip manager is usually the one being paid.
 - Receipts belong to an expense or to the report itself (a cash-advance slip, a statement).
+- One receipt may be on SEVERAL expenses, and on the report too (asked 2026-12-18: a card statement with a few
+  charges circled, each entered as its own expense). It is uploaded once and attached wherever it applies.
 - Receipts are stored in the media bucket but served ONLY through the app, behind the report's view gate.
 - A read-only print view now; a PDF later.
 
@@ -119,7 +121,19 @@ expenses, 20 currencies, 40 receipts per expense, 60 at report level, 100 paymen
   `rev` moves on. `ReceiptRow.url`/`thumbUrl` append `MediaItem.getCacheBuster()` (`?r=N`), which is what makes
   the page's own image cache let go of the old turn. A second rotate of the same receipt while one runs is
   refused (`RotationGuard`).
-- **Deleted** from the dialog by id (`f:param`), or with their expense.
+- **Shared** (2026-12-18): the same media id may sit in several lines' `receiptIds` and in the report's own; no
+  copy is made and nothing in the model changed. `ExpenseCommands.linkReceipt(tripId, lineId, mediaId)` attaches a
+  receipt the report ALREADY holds to one more place; the id comes from the client, so it is accepted only when
+  `TripExpenseReport.holdsReceipt` says so (the lists are filled only by an upload into the trip's own slot or by
+  this check, which is what keeps another trip's file out of the PDF). The dialog lists the candidates under
+  "Already uploaded for this trip" (`receiptChoicesFor`: everything the report holds that this line does not, once
+  each, with where it is), and each row of `receiptRowsFor` carries `otherCount` / `usedBy`. Nothing may assume a
+  receipt has one home: use `linesWithReceipt` and `receiptIdsOf`, and note `allReceiptIds` repeats a shared id.
+- **Deleted** from the dialog by id (`f:param`). A receipt that is only there is deleted after a confirm. One that
+  is also somewhere else asks (`receiptShareDlg`): "Remove from this expense" (`ExpenseReceipts.unlink`: off that
+  one holder, the file kept; the file goes only with its LAST holder) or "Delete everywhere"
+  (`ExpenseReceipts.remove`: off every holder in one save, then the file). Deleting an expense purges only the
+  receipts nothing else still holds.
 - **Kept** by a trip delete, with the report: they are the record of money that was spent
   ([trip-delete.md](trip-delete.md), "Financial history is never destroyed").
 
@@ -130,8 +144,9 @@ expenses, 20 currencies, 40 receipts per expense, 60 at report level, 100 paymen
   R1, R2..., the payments, totals with the settled split and what is still due, a signature line). "Download PDF" is the
   report alone; "PDF with receipts" appends them: an index (number, what it is for, file, "image" / "PDF, n pages" /
   "missing"), then each image on a page of its own under its number and each receipt PDF's own pages with its number
-  stamped across the top of the first. An unreadable or missing receipt is listed, never fatal; a character the font
-  lacks prints as "?".
+  stamped across the top of the first. A receipt on several expenses has ONE number, printed on each of them, and is
+  appended once with everything it is for ("Shuttle, Dinner"), so a shared statement never multiplies the attachment.
+  An unreadable or missing receipt is listed, never fatal; a character the font lacks prints as "?".
 - **Download:** `web/TripMoneyPdfServlet`, `GET /reports/expense-report?trip=[&receipts=true]` (and
   `/reports/budget?trip=` for the budget), the report's view gate; not signed in goes to login, anyone else is
   404. Never a `.pdf` URL (`PdfRedirectFilter`). REST: `GET /api/expenses/trips/{id}/pdf[?receipts=true]`.
@@ -205,7 +220,7 @@ and after every write (`SessionScopePolicyIT` lists it as domain-valued); only t
 
 | Method | Path | Body / answer |
 |---|---|---|
-| GET | `expenses/trips/{tripId}` | `{header, advances, currencies, lines, payments, receipts, summary}`; `receipts` carry their `lineId` (null = the report) and absolute app URLs |
+| GET | `expenses/trips/{tripId}` | `{header, advances, currencies, lines, payments, receipts, summary}`; `receipts` carry their `lineId` (null = the report) and absolute app URLs; a shared receipt is listed once per place, under the one `id` |
 | PUT | `expenses/trips/{tripId}/header` | `{submittedBy, paymentInstructions}` |
 | POST / PUT / DELETE | `expenses/trips/{tripId}/advances[/{advanceId}]` | `{type, date, currency, amount, party, personIds, note, recordTransaction, newCode, rate}` → `{id, transactionId}`; the edit gate; `recordTransaction` is honored only for a finance admin, one PARTICIPANT person and an entry with no transaction yet |
 | POST | `expenses/trips/{tripId}/submit` · `.../unsubmit` | stamps / withdraws; submit is 400 while there are no expenses |
@@ -215,7 +230,9 @@ and after every write (`SessionScopePolicyIT` lists it as domain-valued); only t
 | POST / PUT / DELETE | `expenses/trips/{tripId}/lines[/{lineId}]` | `{date, category, description, currency, amount, budgetLineId, note, paidStatus}`; a new code with `rate` adds the currency in the same save; `paidStatus` NOT_PAID (default), ORG or REIMBURSED |
 | POST / PUT / DELETE | `expenses/trips/{tripId}/payments[/{paymentId}]` | `{date, amount, method, note, lineIds}` → `{id}`; the settle gate (403 "Finance admin required." for a trip manager) |
 | POST | `expenses/trips/{tripId}/receipts?lineId=&name=` | a RAW body (image or PDF), 413 over 16 MB → `{id, url, thumbUrl}` |
-| DELETE | `expenses/trips/{tripId}/receipts/{receiptId}` | |
+| DELETE | `expenses/trips/{tripId}/receipts/{receiptId}` | removes it from EVERY place and deletes the file |
+| POST | `expenses/trips/{tripId}/receipts/{receiptId}/attach?lineId=` | attaches a receipt the report already holds to one more expense (no `lineId` = the report); 400 when it is not on this report or already there |
+| POST | `expenses/trips/{tripId}/receipts/{receiptId}/detach?lineId=` | takes it off that ONE place; the file goes only with its last place |
 | POST | `expenses/trips/{tripId}/receipts/{receiptId}/rotate` | `{direction: "left"\|"right"}` → `{id, title, pdf:false, url, thumbUrl, rev}`, URLs ending in `?r={rev}`; 404 not on this report, 409 already rotating, 422 a PDF |
 
 Writes need the CSRF header and the edit gate (403); a refusal is 400 `VALIDATION_FAILED` with the bean's

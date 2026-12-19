@@ -143,19 +143,32 @@ public final class TripExpenseReport implements Serializable {
         return out;
     }
 
-    /** The line holding this receipt; null when it is a report-level receipt or unknown. */
-    public ExpenseLine lineWithReceipt(final String mediaId) {
+    /**
+     * The lines holding this receipt, in order. One receipt may be on several (a card statement with three
+     * expenses circled) and at report level too, so nothing may assume a receipt has one home.
+     */
+    public List<ExpenseLine> linesWithReceipt(final String mediaId) {
+        final List<ExpenseLine> out = new ArrayList<>();
         for (final ExpenseLine line : lines) {
             if (line.getReceiptIds().contains(mediaId)) {
-                return line;
+                out.add(line);
             }
         }
-        return null;
+        return out;
     }
 
     /** Whether this receipt is on the report, at report level or on any line. */
     public boolean holdsReceipt(final String mediaId) {
-        return receiptIds.contains(mediaId) || lineWithReceipt(mediaId) != null;
+        return receiptIds.contains(mediaId) || !linesWithReceipt(mediaId).isEmpty();
+    }
+
+    /** The ids a holder keeps: the report's own when {@code lineId} is blank, that line's, or null when it is gone. */
+    public List<String> receiptIdsOf(final String lineId) {
+        if (lineId == null || lineId.isBlank()) {
+            return receiptIds;
+        }
+        final ExpenseLine line = line(lineId);
+        return (line == null) ? null : line.getReceiptIds();
     }
 
     /** Every receipt id the report holds, report level first, then line by line. */

@@ -863,6 +863,40 @@ public class ExpenseCommandsTest {
         assertEquals(problems.get(problems.size() - 1), "That receipt is not on this report.");
         assertTrue(stored(id).allReceiptIds().isEmpty());
 
+        // One receipt in several places: attached where the report already holds it, and nowhere else.
+        assertTrue(admin.attachReceipt(id, lineId, "shared", problems::add));
+        assertTrue(admin.saveLine(id, line(null, null, "Dinner", "USD", 80.0)));
+        final String dinner = stored(id).getLines().get(1).getId();
+        assertTrue(admin.linkReceipt(id, dinner, "shared", problems::add));
+        assertTrue(admin.linkReceipt(id, " ", "shared", problems::add));
+        assertFalse(admin.linkReceipt(id, dinner, "shared", problems::add));
+        assertEquals(problems.get(problems.size() - 1), "That receipt is already attached here.");
+        assertFalse(admin.linkReceipt(id, dinner, "another-trips", problems::add));
+        assertEquals(problems.get(problems.size() - 1), "That receipt is not on this report.");
+        assertFalse(admin.linkReceipt(id, dinner, null, problems::add));
+        assertFalse(admin.linkReceipt(id, "gone", "shared", problems::add));
+        assertEquals(problems.get(problems.size() - 1), "This expense no longer exists: reload the page.");
+        assertFalse(new ExpenseCommands(() -> TestCallers.person(Person.Id.newInstance()))
+                .linkReceipt(id, dinner, "shared", problems::add));
+        assertEquals(stored(id).allReceiptIds(), List.of("shared", "shared", "shared"));
+        assertEquals(admin.reportPage(id).getLinesWithoutReceipt(), 0);
+
+        assertEquals(admin.unlinkReceipt(id, dinner, "shared", problems::add), ExpenseCommands.Unlinked.STILL_HELD);
+        assertEquals(admin.unlinkReceipt(id, dinner, "shared", problems::add), ExpenseCommands.Unlinked.REFUSED);
+        assertEquals(problems.get(problems.size() - 1), "That receipt is not on this report.");
+        assertEquals(admin.unlinkReceipt(id, "gone", "shared", problems::add), ExpenseCommands.Unlinked.REFUSED);
+        assertEquals(admin.unlinkReceipt(id, null, "shared", problems::add), ExpenseCommands.Unlinked.STILL_HELD);
+        assertEquals(admin.unlinkReceipt(id, lineId, "shared", problems::add), ExpenseCommands.Unlinked.LAST);
+        assertFalse(admin.linkReceipt(id, null, "shared", problems::add), "Gone everywhere, so not on the report");
+        assertFalse(stored(id).holdsReceipt("shared"));
+        // Deleting everywhere takes it off the report and every expense in one save.
+        assertTrue(admin.attachReceipt(id, lineId, "both", problems::add));
+        assertTrue(admin.linkReceipt(id, dinner, "both", problems::add));
+        assertTrue(admin.linkReceipt(id, null, "both", problems::add));
+        assertTrue(admin.detachReceipt(id, "both", problems::add));
+        assertTrue(stored(id).allReceiptIds().isEmpty());
+        assertTrue(admin.deleteLine(id, dinner));
+
         for (int i = 0; i < ExpenseCommands.MAX_RECEIPTS_PER_LINE; i++) {
             assertTrue(admin.attachReceipt(id, lineId, "r" + i, problems::add));
         }

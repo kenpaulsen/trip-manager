@@ -210,6 +210,69 @@ public class ExpenseReceiptsTest {
     }
 
     @Test
+    public void oneReceiptOnSeveralExpensesIsOneFileUntilItsLastHolderGoes() throws IOException {
+        final String tripId = newTrip();
+        final String shuttle = newLine(tripId);
+        final String dinner = newLine(tripId);
+        final String candles = newLine(tripId);
+        final String statement = receipts.store(tripId, shuttle, PDF, "statement.pdf").mediaId();
+        final String slip = receipts.store(tripId, null, PDF, "slip.pdf").mediaId();
+
+        // The dialog offers what the report holds elsewhere, once each, saying where it is now.
+        final List<ExpenseViews.ReceiptRow> choices = expenses.receiptChoicesFor(tripId, dinner);
+        assertEquals(choices.stream().map(ExpenseViews.ReceiptRow::getMediaId).toList(), List.of(slip, statement));
+        assertEquals(choices.get(0).getUsedBy(), "Report receipts");
+        assertEquals(choices.get(1).getUsedBy(), "Guide");
+        assertTrue(expenses.receiptChoicesFor(tripId, "gone").isEmpty());
+        assertTrue(new ExpenseCommands(() -> TestCallers.person(Person.Id.newInstance()))
+                .receiptChoicesFor(tripId, dinner).isEmpty(), "Nothing to attach for someone who may not edit");
+
+        assertTrue(expenses.linkReceipt(tripId, dinner, statement));
+        assertTrue(expenses.linkReceipt(tripId, candles, statement));
+        assertTrue(expenses.linkReceipt(tripId, null, statement));
+        assertFalse(expenses.linkReceipt(tripId, dinner, statement), "Already there");
+        assertEquals(expenses.receiptChoicesFor(tripId, dinner).size(), 1, "Only the slip is left to offer");
+        assertEquals(expenses.receiptChoicesFor(tripId, null).size(), 0);
+        final ExpenseViews.ReceiptRow onDinner = expenses.receiptRowsFor(tripId, dinner).get(0);
+        assertEquals(onDinner.getOtherCount(), 3);
+        assertEquals(onDinner.getUsedBy(), "Report receipts, Guide, Guide");
+        assertEquals(expenses.receiptRowsFor(tripId, null).get(1).getOtherCount(), 3);
+        assertEquals(expenses.receiptRowsFor(tripId, null).get(0).getOtherCount(), 0, "The slip is only here");
+        assertEquals(expenses.reportPage(tripId).getLinesWithoutReceipt(), 0);
+        final ExpenseViews.ReceiptRow inSummary = expenses.reportPage(tripId).getReportReceipts().get(1);
+        assertEquals(inSummary.getOtherCount(), 3, "The page's own strip and the REST summary say so too");
+        assertEquals(inSummary.getUsedBy(), "Guide, Guide, Guide");
+
+        // Taking it off one expense keeps the file for the rest.
+        final ExpenseReceipts viewer = new ExpenseReceipts(() -> TestCallers.person(Person.Id.newInstance()));
+        assertTrue(viewer.unlink(tripId, dinner, statement).startsWith("Not allowed"));
+        assertEquals(receipts.unlink(newTrip(), dinner, statement), "That receipt is not on this report.");
+        assertEquals(receipts.unlink(tripId, dinner, null), "That receipt is not on this report.");
+        assertTrue(receipts.unlinkReceipt(tripId, dinner, statement));
+        assertFalse(receipts.unlinkReceipt(tripId, dinner, statement), "No longer on that expense");
+        assertNotNull(row(statement));
+        assertTrue(report(tripId).line(dinner).getReceiptIds().isEmpty());
+
+        // Deleting an expense keeps a receipt another expense still uses.
+        assertTrue(expenses.deleteLine(tripId, candles));
+        assertNotNull(row(statement));
+        assertNull(receipts.unlink(tripId, "", statement));
+        assertNotNull(row(statement), "The shuttle still holds it");
+        // Its last holder: now the file goes too.
+        final MediaItem item = row(statement);
+        assertNull(receipts.unlink(tripId, shuttle, statement));
+        assertNull(row(statement));
+        assertTrue(receipts.served(item, false).isEmpty());
+
+        // Delete, by contrast, removes a shared receipt from every place at once.
+        final String again = receipts.store(tripId, shuttle, PDF, "statement.pdf").mediaId();
+        assertTrue(expenses.linkReceipt(tripId, dinner, again));
+        assertTrue(receipts.deleteReceipt(tripId, again));
+        assertNull(row(again));
+        assertEquals(report(tripId).allReceiptIds(), List.of(slip));
+    }
+
+    @Test
     public void aRowTheReportDoesNotHoldIsNotDetached() throws IOException {
         final String tripId = newTrip();
         newLine(tripId);

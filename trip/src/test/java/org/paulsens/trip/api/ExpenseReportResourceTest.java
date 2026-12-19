@@ -78,6 +78,8 @@ public class ExpenseReportResourceTest extends ResourceTestSupport {
         assertError(stranger.deleteLine(id, "l", CSRF_OK), 403, ApiErrors.FORBIDDEN);
         assertError(stranger.uploadReceipt(id, CSRF_OK, 3L, null, "x.pdf", body(PDF)), 403, ApiErrors.FORBIDDEN);
         assertError(stranger.deleteReceipt(id, "r", CSRF_OK), 403, ApiErrors.FORBIDDEN);
+        assertError(stranger.attachReceipt(id, "r", null, CSRF_OK), 403, ApiErrors.FORBIDDEN);
+        assertError(stranger.detachReceipt(id, "r", null, CSRF_OK), 403, ApiErrors.FORBIDDEN);
         assertError(stranger.get(id), 403, ApiErrors.FORBIDDEN);
         assertError(stranger.pdf(id, false), 403, ApiErrors.FORBIDDEN);
         assertError(stranger.emailTreasurer(id, CSRF_OK), 403, ApiErrors.FORBIDDEN);
@@ -298,6 +300,19 @@ public class ExpenseReportResourceTest extends ResourceTestSupport {
         assertEquals(new String((byte[]) pdf.getEntity(), 0, 5, StandardCharsets.US_ASCII), "%PDF-");
         assertTrue(pdf.getHeaderString("Content-Disposition").contains("Wire report - Expense Report.pdf"));
         assertError(api.emailTreasurer(id, CSRF_OK), 400, ApiErrors.VALIDATION_FAILED);
+        // One receipt on a second expense and on the report: listed once per place, removed place by place.
+        assertOk(api.attachReceipt(id, receiptId, guideId, CSRF_OK));
+        assertOk(api.attachReceipt(id, receiptId, null, CSRF_OK));
+        assertError(api.attachReceipt(id, receiptId, guideId, CSRF_OK), 400, ApiErrors.VALIDATION_FAILED);
+        assertError(api.attachReceipt(id, "no-such", guideId, CSRF_OK), 400, ApiErrors.VALIDATION_FAILED);
+        assertError(api.attachReceipt(id, receiptId, guideId, null), 403, ApiErrors.CSRF);
+        final List<Map<String, Object>> shared = (List<Map<String, Object>>) ((Map<String, Object>) api.get(id)
+                .getEntity()).get("receipts");
+        assertEquals(shared.stream().filter(r -> receiptId.equals(r.get("id"))).count(), 3);
+        assertOk(api.detachReceipt(id, receiptId, guideId, CSRF_OK));
+        assertError(api.detachReceipt(id, receiptId, guideId, CSRF_OK), 400, ApiErrors.VALIDATION_FAILED);
+        assertError(api.detachReceipt(id, receiptId, null, null), 403, ApiErrors.CSRF);
+        assertOk(api.detachReceipt(id, receiptId, null, CSRF_OK));
         assertOk(api.deleteReceipt(id, receiptId, CSRF_OK));
         assertError(api.deleteReceipt(id, receiptId, CSRF_OK), 400, ApiErrors.VALIDATION_FAILED);
         assertOk(api.unsubmit(id, CSRF_OK));

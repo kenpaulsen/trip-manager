@@ -229,7 +229,34 @@ public class ExpenseReceipts {
 
     // ================================================================== delete
 
-    /** The receipt dialog's Delete: unlinks it from the report, then removes its files and row; refusals growl. */
+    /**
+     * The receipt dialog's "Remove from this expense", and its plain Delete: takes the receipt off that one line
+     * (the report when {@code lineId} is blank) and keeps it for any other holder; refusals growl. The plain Delete
+     * comes here too, never to {@link #deleteReceipt}: its row was rendered as "only here", and someone may have
+     * attached the receipt to another expense since, whose copy a delete-everywhere would silently take.
+     */
+    public boolean unlinkReceipt(final String tripId, final String lineId, final String mediaId) {
+        final String problem = unlink(tripId, lineId, mediaId);
+        if (problem != null) {
+            return refuse(problem);
+        }
+        final boolean kept = DAO.getInstance().getMedia(mediaId, Cached.NO).isPresent();
+        info(Text.get(kept ? "feedback.expenseReceipts.unlinked" : "feedback.expenseReceipts.deleted"));
+        return true;
+    }
+
+    /**
+     * Takes one receipt off one holder; null on success, else why not. Its files and row go only when that was
+     * the last place holding it: a receipt nothing points at could never be reached or deleted again.
+     */
+    public String unlink(final String tripId, final String lineId, final String mediaId) {
+        return take(tripId, lineId, mediaId, false);
+    }
+
+    /**
+     * The receipt dialog's Delete: unlinks it from every place the report holds it, then removes its files and
+     * row; refusals growl.
+     */
     public boolean deleteReceipt(final String tripId, final String mediaId) {
         final String problem = remove(tripId, mediaId);
         if (problem != null) {
@@ -239,8 +266,17 @@ public class ExpenseReceipts {
         return true;
     }
 
-    /** Unlinks and deletes one receipt of this trip's report; null on success, else why not. */
+    /** Unlinks one receipt of this trip's report EVERYWHERE and deletes it; null on success, else why not. */
     public String remove(final String tripId, final String mediaId) {
+        return take(tripId, null, mediaId, true);
+    }
+
+    /**
+     * The one way a receipt leaves a holder: the edit gate, then the receipt must be in THIS trip's slot (the id
+     * comes from the client), then the report's own versioned put, and only after it the files, when no holder
+     * is left. {@code everywhere} takes it off every holder at once; otherwise only off {@code lineId}.
+     */
+    private String take(final String tripId, final String lineId, final String mediaId, final boolean everywhere) {
         final ExpenseCommands expenses = expenses();
         if (!expenses.canEditExpenses(tripId)) {
             return Text.get("feedback.expenseReceipts.deleteNotAllowed");
@@ -250,11 +286,23 @@ public class ExpenseReceipts {
             return Text.get("feedback.expenseCommands.receiptNotHere");
         }
         final List<String> problems = new ArrayList<>();
-        if (!expenses.detachReceipt(tripId, mediaId, problems::add)) {
-            return problems.isEmpty() ? Text.get("feedback.expenseReceipts.notDeleted") : problems.get(0);
+        final boolean gone;
+        if (everywhere) {
+            if (!expenses.detachReceipt(tripId, mediaId, problems::add)) {
+                return problems.isEmpty() ? Text.get("feedback.expenseReceipts.notDeleted") : problems.get(0);
+            }
+            gone = true;
+        } else {
+            final ExpenseCommands.Unlinked outcome = expenses.unlinkReceipt(tripId, lineId, mediaId, problems::add);
+            if (outcome == ExpenseCommands.Unlinked.REFUSED) {
+                return problems.isEmpty() ? Text.get("feedback.expenseReceipts.notDeleted") : problems.get(0);
+            }
+            gone = outcome == ExpenseCommands.Unlinked.LAST;
         }
-        deleteRow(item);
-        audit(item.getId(), "Expense receipt deleted from trip " + tripId + " (" + item.getS3Key() + ")");
+        if (gone) {
+            deleteRow(item);
+            audit(item.getId(), "Expense receipt deleted from trip " + tripId + " (" + item.getS3Key() + ")");
+        }
         return null;
     }
 

@@ -87,6 +87,30 @@ public class ExpenseReportPdfTest {
     }
 
     @Test
+    public void aReceiptOnSeveralExpensesIsNumberedAndAppendedOnce() throws IOException {
+        final String tripId = newTrip();
+        assertTrue(admin.saveLine(tripId, ExpenseCommandsTest.line(null, null, "Shuttle", "USD", 310.0)));
+        assertTrue(admin.saveLine(tripId, ExpenseCommandsTest.line(null, null, "Dinner", "USD", 412.5)));
+        assertTrue(admin.saveLine(tripId, ExpenseCommandsTest.line(null, null, "Candles", "USD", 86.2)));
+        final TripExpenseReport report = DAO.getInstance().getTripExpenseReport(tripId, Cached.NO).orElseThrow();
+        final String shuttle = report.getLines().get(0).getId();
+        final String dinner = report.getLines().get(1).getId();
+        final String statement = receipts.store(tripId, shuttle, PdfText.pdf(1, "Visa statement"), "visa.pdf")
+                .mediaId();
+        assertTrue(admin.linkReceipt(tripId, dinner, statement));
+        assertTrue(receipts.store(tripId, dinner, PdfText.pdf(1, "Dinner bill"), "bill.pdf").ok());
+
+        final List<String> withReceipts = PdfText.pages(admin.reportPdf(tripId, true, Locale.ENGLISH));
+        final String text = String.join("\n", withReceipts);
+        for (final String expected : List.of("R1, R2", "R1: Shuttle, Dinner (visa.pdf)", "R2: Dinner (bill.pdf)")) {
+            assertTrue(text.contains(expected), "missing '" + expected + "' in:\n" + text);
+        }
+        assertFalse(text.contains("R3"), "the statement is one receipt, not one per expense");
+        final List<String> without = PdfText.pages(admin.reportPdf(tripId, false, Locale.ENGLISH));
+        assertEquals(withReceipts.size(), without.size() + 2, "the statement once, then the bill");
+    }
+
+    @Test
     public void paidStatusesAndPaymentsPrint() throws IOException {
         final String tripId = newTrip();
         final ExpenseViews.HeaderForm header = new ExpenseViews.HeaderForm();

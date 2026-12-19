@@ -88,8 +88,12 @@ public class TripExpenseReportTest {
         assertSame(report.currency("EUR"), rate);
         assertNull(report.currency("USD"));
         assertEquals(report.linesUsing("EUR"), List.of(eur));
-        assertSame(report.lineWithReceipt("r1"), eur);
-        assertNull(report.lineWithReceipt("r0"));
+        assertEquals(report.linesWithReceipt("r1"), List.of(eur));
+        assertTrue(report.linesWithReceipt("r0").isEmpty(), "Report level is not a line");
+        assertEquals(report.receiptIdsOf("a"), List.of("r1"));
+        assertEquals(report.receiptIdsOf(null), List.of("r0"));
+        assertEquals(report.receiptIdsOf(" "), List.of("r0"));
+        assertNull(report.receiptIdsOf("zz"));
         assertTrue(report.holdsReceipt("r0"));
         assertTrue(report.holdsReceipt("r1"));
         assertFalse(report.holdsReceipt("r9"));

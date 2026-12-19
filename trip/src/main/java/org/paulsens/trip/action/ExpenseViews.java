@@ -274,6 +274,10 @@ public final class ExpenseViews {
         private String thumbUrl;
         private boolean pdf;
         private String size;
+        /** In how many OTHER places the report holds this receipt (0 = only where it is listed). */
+        private int otherCount;
+        /** Those places by name, "Report receipts, Guide": where a receipt offered for attaching already is. */
+        private String usedBy;
     }
 
     /** Everything the page renders. */

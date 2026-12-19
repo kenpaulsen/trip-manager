@@ -13,6 +13,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -234,7 +235,7 @@ public class ExpenseCommands {
         final TripBudget budget = budgetOf(tripId);
         fillBudget(page, report, budget, BudgetCommands.offersById(tripId), locale);
         fillLines(page, report, budget, locale);
-        page.setReportReceipts(receiptRows(report.getReceiptIds(), locale));
+        page.setReportReceipts(withHolders(receiptRows(report.getReceiptIds(), locale), report, "", locale));
         fillTotals(page, report, locale);
         fillPayments(page, report, locale);
         page.setCanRecordPayments(canRecordPayments(tripId));
@@ -578,18 +579,72 @@ public class ExpenseCommands {
         return row;
     }
 
-    /** The receipt dialog's list: a line's receipts, or the report-level ones when {@code lineId} is blank. */
+    /**
+     * The receipt dialog's list: a line's receipts, or the report-level ones when {@code lineId} is blank. Each
+     * row says in how many other places the same receipt is attached, which decides what its Delete offers.
+     */
     public List<ReceiptRow> receiptRowsFor(final String tripId, final String lineId) {
         final Trip trip = gate.viewableTrip(tripId);
         if (trip == null) {
             return new ArrayList<>();
         }
         final TripExpenseReport report = reportOrDefault(trip, Cached.YES);
-        if (lineId == null || lineId.isBlank()) {
-            return receiptRows(report.getReceiptIds(), RequestContext.currentLocale());
+        final List<String> ids = report.receiptIdsOf(lineId);
+        if (ids == null) {
+            return new ArrayList<>();
         }
-        final ExpenseLine line = report.line(lineId);
-        return (line == null) ? new ArrayList<>() : receiptRows(line.getReceiptIds(), RequestContext.currentLocale());
+        // Null would leave no holder out: the report's own list is the blank id.
+        return withHolders(receiptRows(ids, RequestContext.currentLocale()), report, (lineId == null) ? "" : lineId,
+                RequestContext.currentLocale());
+    }
+
+    /** Fills each row's {@code otherCount} and {@code usedBy} from where the report holds it, bar one holder. */
+    private static List<ReceiptRow> withHolders(final List<ReceiptRow> rows, final TripExpenseReport report,
+            final String exceptLineId, final Locale locale) {
+        for (final ReceiptRow row : rows) {
+            final List<String> holders = holderNames(report, row.getMediaId(), exceptLineId, locale);
+            row.setOtherCount(holders.size());
+            row.setUsedBy(String.join(", ", holders));
+        }
+        return rows;
+    }
+
+    /**
+     * The receipt dialog's "Already uploaded for this trip": every receipt the report holds that this line (the
+     * report itself when {@code lineId} is blank) does not, once each, with where it is now. One statement often
+     * covers several expenses, and uploading it again per expense would append it to the PDF that many times.
+     * Empty for someone who may not edit, who has nothing to attach.
+     */
+    public List<ReceiptRow> receiptChoicesFor(final String tripId, final String lineId) {
+        final Trip trip = canEditExpenses(tripId) ? gate.viewableTrip(tripId) : null;
+        final TripExpenseReport report = (trip == null) ? null : reportOrDefault(trip, Cached.YES);
+        final List<String> here = (report == null) ? null : report.receiptIdsOf(lineId);
+        if (here == null) {
+            return new ArrayList<>();
+        }
+        final Set<String> offered = new LinkedHashSet<>(report.allReceiptIds());
+        here.forEach(offered::remove);
+        final Locale locale = RequestContext.currentLocale();
+        return withHolders(receiptRows(new ArrayList<>(offered), locale), report, null, locale);
+    }
+
+    /**
+     * Where the report holds a receipt, by name and in report order ("Report receipts", then each expense's
+     * description), leaving out the holder {@code exceptLineId} names (blank = the report; null = leave none out).
+     */
+    private static List<String> holderNames(final TripExpenseReport report, final String mediaId,
+            final String exceptLineId, final Locale locale) {
+        final List<String> names = new ArrayList<>();
+        final boolean exceptReport = exceptLineId != null && exceptLineId.isBlank();
+        if (!exceptReport && report.getReceiptIds().contains(mediaId)) {
+            names.add(Text.forLocale(locale, "feedback.expenseCommands.reportReceipts"));
+        }
+        for (final ExpenseLine line : report.linesWithReceipt(mediaId)) {
+            if (!line.getId().equals(exceptLineId)) {
+                names.add(nameOr(line.getDescription(), unnamedExpense(locale)));
+            }
+        }
+        return names;
     }
 
     /** The receipt dialog's heading: the line's description, or "Report receipts" at report level. */
@@ -1084,8 +1139,11 @@ public class ExpenseCommands {
                 Text.get("feedback.expenseCommands.expenseDeleted"))) {
             return false;
         }
-        // After the put: a refused save must leave the files its line still points at.
-        receiptSource.get().purge(line.getReceiptIds());
+        // After the put: a refused save must leave the files its line still points at. A receipt another expense
+        // (or the report) still holds is theirs too, and stays.
+        final List<String> orphaned = new ArrayList<>(line.getReceiptIds());
+        orphaned.removeIf(report::holdsReceipt);
+        receiptSource.get().purge(orphaned);
         return true;
     }
 
@@ -1341,29 +1399,46 @@ public class ExpenseCommands {
     }
 
     /**
-     * Every receipt in report order (report level first, then line by line), numbered R1, R2...; fills
-     * {@code labels} with each expense's numbers ("R2, R3") for the PDF's Receipts column.
+     * Every receipt ONCE, in report order (report level first, then line by line), numbered R1, R2...; fills
+     * {@code labels} with each expense's numbers ("R2, R3") for the PDF's Receipts column. A receipt on several
+     * expenses keeps the one number on each of them and is appended once, listing everything it is for: a
+     * statement repeated per expense would triple the treasurer's attachment for nothing.
      */
     private List<ExpenseReportPdf.ReceiptDoc> receiptDocs(final TripExpenseReport report,
             final Map<String, String> labels, final Locale locale) {
-        final List<ExpenseReportPdf.ReceiptDoc> docs = new ArrayList<>();
-        final ExpenseReceipts store = receiptSource.get();
+        final Map<String, List<String>> forWhat = new LinkedHashMap<>();
         for (final String id : report.getReceiptIds()) {
-            docs.add(receiptDoc(store, id, "R" + (docs.size() + 1),
-                    Text.forLocale(locale, "pdf.expenseReport.forTheReport"), locale));
+            forWhat.computeIfAbsent(id, key -> new ArrayList<>())
+                    .add(Text.forLocale(locale, "pdf.expenseReport.forTheReport"));
         }
+        for (final ExpenseLine line : report.getLines()) {
+            for (final String id : line.getReceiptIds()) {
+                forWhat.computeIfAbsent(id, key -> new ArrayList<>()).add(line.getDescription());
+            }
+        }
+        final List<String> order = new ArrayList<>(forWhat.keySet());
         for (final ExpenseLine line : report.getLines()) {
             final List<String> mine = new ArrayList<>();
             for (final String id : line.getReceiptIds()) {
-                final String label = "R" + (docs.size() + 1);
-                mine.add(label);
-                docs.add(receiptDoc(store, id, label, line.getDescription(), locale));
+                mine.add("R" + (order.indexOf(id) + 1));
             }
             if (!mine.isEmpty()) {
                 labels.put(line.getId(), String.join(", ", mine));
             }
         }
+        final List<ExpenseReportPdf.ReceiptDoc> docs = new ArrayList<>();
+        final ExpenseReceipts store = receiptSource.get();
+        for (final String id : order) {
+            docs.add(receiptDoc(store, id, "R" + (docs.size() + 1), forWhatText(forWhat.get(id)), locale));
+        }
         return docs;
+    }
+
+    /** "Taxi, Dinner": what one receipt is for; a line with no description is skipped, as it always printed blank. */
+    private static String forWhatText(final List<String> descriptions) {
+        final List<String> named = new ArrayList<>(descriptions);
+        named.removeIf(text -> text == null || text.isBlank());
+        return named.isEmpty() ? null : String.join(", ", named);
     }
 
     private static ExpenseReportPdf.ReceiptDoc receiptDoc(final ExpenseReceipts store, final String mediaId,
@@ -1516,45 +1591,98 @@ public class ExpenseCommands {
      */
     boolean attachReceipt(final String tripId, final String lineId, final String mediaId,
             final Consumer<String> refusal) {
+        return attach(tripId, lineId, mediaId, false, refusal);
+    }
+
+    /** The receipt dialog's Attach: {@link #linkReceipt(String, String, String, Consumer)}, growling either way. */
+    public boolean linkReceipt(final String tripId, final String lineId, final String mediaId) {
+        if (!linkReceipt(tripId, lineId, mediaId, PageFeedback::refuse)) {
+            return false;
+        }
+        info(Text.get("feedback.expenseCommands.receiptAttached"));
+        return true;
+    }
+
+    /**
+     * Attaches a receipt this report ALREADY holds to one more line (or to the report when {@code lineId} is
+     * blank): nothing is uploaded or copied, the same file is simply named in a second place. The id comes from
+     * the client, so it is accepted only when this report holds it; another trip's receipt, or any other media
+     * row, is "not on this report" (the PDF and the servlet trust the report's lists).
+     */
+    public boolean linkReceipt(final String tripId, final String lineId, final String mediaId,
+            final Consumer<String> refusal) {
+        return attach(tripId, lineId, mediaId, true, refusal);
+    }
+
+    private boolean attach(final String tripId, final String lineId, final String mediaId, final boolean existing,
+            final Consumer<String> refusal) {
         final Trip trip = gate.editableTrip(tripId, mediaId, refusal, notAllowed());
         if (trip == null) {
             return false;
         }
         final TripExpenseReport report = reportOrDefault(trip, Cached.NO);
-        final List<String> ids;
-        if (lineId == null || lineId.isBlank()) {
-            ids = report.getReceiptIds();
-            if (ids.size() >= MAX_REPORT_RECEIPTS) {
-                return refuseInto(refusal,
-                        Text.get("feedback.expenseCommands.tooManyReportReceipts", MAX_REPORT_RECEIPTS));
-            }
-        } else {
-            final ExpenseLine line = report.line(lineId);
-            if (line == null) {
-                return refuseInto(refusal, Text.get("feedback.expenseCommands.expenseGone"));
-            }
-            ids = line.getReceiptIds();
-            if (ids.size() >= MAX_RECEIPTS_PER_LINE) {
-                return refuseInto(refusal,
-                        Text.get("feedback.expenseCommands.tooManyLineReceipts", MAX_RECEIPTS_PER_LINE));
-            }
+        if (existing && (mediaId == null || !report.holdsReceipt(mediaId))) {
+            return refuseInto(refusal, Text.get("feedback.expenseCommands.receiptNotHere"));
+        }
+        final List<String> ids = report.receiptIdsOf(lineId);
+        if (ids == null) {
+            return refuseInto(refusal, Text.get("feedback.expenseCommands.expenseGone"));
+        }
+        if (ids.contains(mediaId)) {
+            return refuseInto(refusal, Text.get("feedback.expenseCommands.receiptAlreadyHere"));
+        }
+        final boolean reportLevel = ids == report.getReceiptIds();
+        if (ids.size() >= (reportLevel ? MAX_REPORT_RECEIPTS : MAX_RECEIPTS_PER_LINE)) {
+            return refuseInto(refusal, reportLevel
+                    ? Text.get("feedback.expenseCommands.tooManyReportReceipts", MAX_REPORT_RECEIPTS)
+                    : Text.get("feedback.expenseCommands.tooManyLineReceipts", MAX_RECEIPTS_PER_LINE));
         }
         ids.add(mediaId);
-        return persist(trip, report, refusal, "attached a receipt", null);
+        return persist(trip, report, refusal, existing ? "attached a receipt it already held" : "attached a receipt",
+                null);
     }
 
-    /** Unlinks a receipt from wherever the report holds it; false (after refusing) when it holds it nowhere. */
+    /** What taking a receipt off ONE holder came to. */
+    enum Unlinked {
+        /** Refused; the reason went to the caller's consumer. */
+        REFUSED,
+        /** Removed there, and another expense (or the report) still holds it: the file stays. */
+        STILL_HELD,
+        /** Removed from its last holder: the caller deletes the file. */
+        LAST
+    }
+
+    /** Takes a receipt off one line (the report when {@code lineId} is blank), leaving it wherever else it is. */
+    Unlinked unlinkReceipt(final String tripId, final String lineId, final String mediaId,
+            final Consumer<String> refusal) {
+        final Trip trip = gate.editableTrip(tripId, mediaId, refusal, notAllowed());
+        if (trip == null) {
+            return Unlinked.REFUSED;
+        }
+        final TripExpenseReport report = reportOrDefault(trip, Cached.NO);
+        final List<String> ids = report.receiptIdsOf(lineId);
+        if (ids == null || !ids.remove(mediaId)) {
+            refusal.accept(Text.get("feedback.expenseCommands.receiptNotHere"));
+            return Unlinked.REFUSED;
+        }
+        if (!persist(trip, report, refusal, "removed a receipt", null)) {
+            return Unlinked.REFUSED;
+        }
+        return report.holdsReceipt(mediaId) ? Unlinked.STILL_HELD : Unlinked.LAST;
+    }
+
+    /** Unlinks a receipt from EVERY place the report holds it; false (after refusing) when it holds it nowhere. */
     boolean detachReceipt(final String tripId, final String mediaId, final Consumer<String> refusal) {
         final Trip trip = gate.editableTrip(tripId, mediaId, refusal, notAllowed());
         if (trip == null) {
             return false;
         }
         final TripExpenseReport report = reportOrDefault(trip, Cached.NO);
-        if (!report.getReceiptIds().remove(mediaId)) {
-            final ExpenseLine line = report.lineWithReceipt(mediaId);
-            if (line == null) {
-                return refuseInto(refusal, Text.get("feedback.expenseCommands.receiptNotHere"));
-            }
+        if (!report.holdsReceipt(mediaId)) {
+            return refuseInto(refusal, Text.get("feedback.expenseCommands.receiptNotHere"));
+        }
+        report.getReceiptIds().remove(mediaId);
+        for (final ExpenseLine line : report.linesWithReceipt(mediaId)) {
             line.getReceiptIds().remove(mediaId);
         }
         return persist(trip, report, refusal, "removed a receipt", null);

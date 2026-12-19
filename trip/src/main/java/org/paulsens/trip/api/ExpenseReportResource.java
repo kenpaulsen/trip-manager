@@ -60,7 +60,8 @@ public class ExpenseReportResource extends BaseResource {
 
     /**
      * The whole report: {@code {header, advances, currencies, lines, payments, receipts, summary}}, summary being
-     * the page's computed figures and {@code receipts} every receipt with the line it belongs to (null = the report).
+     * the page's computed figures and {@code receipts} every receipt with the line it is on (null = the report);
+     * a receipt attached in several places is listed once per place, under the one id.
      */
     @GET
     @Path("trips/{tripId}")
@@ -237,7 +238,7 @@ public class ExpenseReportResource extends BaseResource {
         return saveLine(tripId, lineId, csrf, body);
     }
 
-    /** Deletes an expense and its receipts. Deleting one that is already gone succeeds. */
+    /** Deletes an expense and the receipts only it held. Deleting one that is already gone succeeds. */
     @DELETE
     @Path("trips/{tripId}/lines/{lineId}")
     @Produces({V1, MediaType.APPLICATION_JSON})
@@ -292,7 +293,45 @@ public class ExpenseReportResource extends BaseResource {
         return ok(out);
     }
 
-    /** Unlinks and deletes one receipt of this report. */
+    /**
+     * Attaches a receipt this report already holds to one more place: {@code lineId}, or the report itself
+     * without it. Nothing is uploaded again. 400 when the receipt is not on this report or already there.
+     */
+    @POST
+    @Path("trips/{tripId}/receipts/{receiptId}/attach")
+    @Produces({V1, MediaType.APPLICATION_JSON})
+    public Response attachReceipt(@PathParam("tripId") final String tripId,
+            @PathParam("receiptId") final String receiptId, @QueryParam("lineId") final String lineId,
+            @HeaderParam(CSRF_HEADER) final String csrf) {
+        final Response refused = refuseWrite(tripId, csrf);
+        if (refused != null) {
+            return refused;
+        }
+        final List<String> problems = new ArrayList<>();
+        return expenses().linkReceipt(tripId, lineId, receiptId, problems::add) ? ok(Map.of("ok", true))
+                : error(400, ApiErrors.VALIDATION_FAILED,
+                        problems.isEmpty() ? Text.get("feedback.expenseReceipts.notAdded") : problems.get(0));
+    }
+
+    /**
+     * Takes a receipt off ONE place ({@code lineId}, or the report itself without it) and keeps it wherever else
+     * it is attached; the file goes only with its last place. DELETE on the receipt removes it everywhere.
+     */
+    @POST
+    @Path("trips/{tripId}/receipts/{receiptId}/detach")
+    @Produces({V1, MediaType.APPLICATION_JSON})
+    public Response detachReceipt(@PathParam("tripId") final String tripId,
+            @PathParam("receiptId") final String receiptId, @QueryParam("lineId") final String lineId,
+            @HeaderParam(CSRF_HEADER) final String csrf) {
+        final Response refused = refuseWrite(tripId, csrf);
+        if (refused != null) {
+            return refused;
+        }
+        final String problem = receipts().unlink(tripId, lineId, receiptId);
+        return (problem == null) ? ok(Map.of("ok", true)) : error(400, ApiErrors.VALIDATION_FAILED, problem);
+    }
+
+    /** Unlinks one receipt of this report from every place that holds it, and deletes it. */
     @DELETE
     @Path("trips/{tripId}/receipts/{receiptId}")
     @Produces({V1, MediaType.APPLICATION_JSON})
