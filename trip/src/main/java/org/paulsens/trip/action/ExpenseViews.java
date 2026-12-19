@@ -209,6 +209,10 @@ public final class ExpenseViews {
         private String remaining;
         private boolean remainingNegative;
         private boolean notInBudget;
+        /** "plus $1,000.00 in shared trip costs" under a split budget line's name; null otherwise. */
+        private String note;
+        /** True for a budget line that could be entered as two parts and is not: it counts in full. */
+        private boolean unsplit;
     }
 
     /** One expense. {@code first}/{@code last} drive the move buttons; the paid fields drive its chip. */

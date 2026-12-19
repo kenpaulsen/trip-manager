@@ -42,6 +42,10 @@ public class BudgetPdfTest {
         tips.setOnSite(false);
         tips.setPayee("Bus drivers");
         page.getSharedRows().add(tips);
+        final LineRow scholarship = line("Scholarship: Ana", "Scholarships", "$1,850.00");
+        scholarship.setIndividualLabel("$850.00 individual costs");
+        scholarship.setSharedTripLabel("$1,000.00 shared trip costs");
+        page.getSharedRows().add(scholarship);
         page.setSharedTotal("$1,584.00");
         final LineRow snacks = line("Snacks", "", "$5.00");
         snacks.setPerNight(true);
@@ -76,6 +80,19 @@ public class BudgetPdfTest {
         other.setCategory("Tips");
         other.setAmount("$144.00");
         page.getOtherRows().add(other);
+        final OtherRow paidAhead = new OtherRow();
+        paidAhead.setName("Scholarship: Ana");
+        paidAhead.setCategory("Scholarships");
+        paidAhead.setAmount("$850.00");
+        paidAhead.setFullNote("including shared trip costs: $1,850.00");
+        page.getOtherRows().add(paidAhead);
+        final PayeeRow leader = new PayeeRow();
+        leader.setName("Luka");
+        leader.setCategory("Leader expenses");
+        leader.setItems(1);
+        leader.setAmount("$950.00");
+        leader.setFullNote("including shared trip costs: $2,150.00");
+        page.getPayees().add(leader);
         page.setOtherTotal("$144.00");
         page.setTripTotal("$1,584.00");
         page.setMoneyToCollect("$48,000.00");
@@ -94,6 +111,9 @@ public class BudgetPdfTest {
                 "Note: A lodging option has no hotel cost yet.", "Inputs", "$1,000.00 to $1,200.00",
                 "Shared Expenses", "Medjugorje Guide (Marija)", "Tips (paid before trip)",
                 "$144.00 (10% of Medjugorje Guide (Marija))", "Shared expenses total", "$1,584.00",
+                "$1,850.00 ($850.00 individual costs, $1,000.00 shared trip costs)",
+                "$850.00 (including shared trip costs: $1,850.00)",
+                "$950.00 (including shared trip costs: $2,150.00)",
                 "Lodging", "Pansion Dragićević", "not set", "Lodging total", "$29,600.00",
                 "Snacks (per night)", "Per person by lodging option", "Payees", "Payments During Trip",
                 "Other Payments", "Estimated money to collect", "$48,000.00", "Summary", "Overall deficit",

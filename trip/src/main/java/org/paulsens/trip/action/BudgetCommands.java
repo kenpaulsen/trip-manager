@@ -178,6 +178,7 @@ public class BudgetCommands {
         page.setPeopleDiffers(page.getTripPeople() != budget.getPeople());
         page.setNightsDiffers(page.getTripNightsFromDates() != budget.getTripNights());
         page.setSharedRows(rowsOf(budget, budget.sharedLines()));
+        page.setUnsplitLines(page.getSharedRows().stream().anyMatch(LineRow::isUnsplit));
         page.setSharedTotal(money(BudgetMath.sharedTotal(budget)));
         page.setIndividualRows(rowsOf(budget, budget.individualLines()));
         page.setIndividualExtras(money(BudgetMath.individualExtras(budget)));
@@ -186,6 +187,7 @@ public class BudgetCommands {
         page.setPerPersonBudget(money(budget.getPerPersonBudgetCents()));
         page.setBudgetAboveEstimate(budget.getPerPersonBudgetCents() >= estimate);
         page.setToBill(money(budget.getToBillCents()));
+        page.setToBillDollars(dollars(budget.getToBillCents()));
         fillLodging(page, budget, offers);
         final long leftOver = BudgetMath.budgetLeftOver(budget);
         page.setBudgetLeftOver(money(leftOver));
@@ -239,6 +241,7 @@ public class BudgetCommands {
         row.setCategory(payee.categories());
         row.setItems(payee.items());
         row.setAmount(money(payee.cents()));
+        row.setFullNote(fullNote(payee.cents(), payee.fullCents()));
         return row;
     }
 
@@ -248,7 +251,14 @@ public class BudgetCommands {
         row.setCategory(item.category());
         row.setPayee(item.payee());
         row.setAmount(money(item.cents()));
+        row.setFullNote(fullNote(item.cents(), item.fullCents()));
         return row;
+    }
+
+    /** "including shared trip costs: $1,850.00" for an amount a split line made smaller; null otherwise. */
+    private static String fullNote(final long cents, final long fullCents) {
+        return (fullCents == cents) ? null
+                : Text.get("feedback.budgetCommands.includingSharedTripCosts", money(fullCents));
     }
 
     private void fillLodging(final BudgetPage page, final TripBudget budget,
@@ -363,6 +373,13 @@ public class BudgetCommands {
             row.setPayee(line.getPayee());
             row.setAmount(money(line.getAmountCents()));
             row.setPercentLabel(percentLabel(budget, line));
+            if (line.isSplit()) {
+                row.setIndividualLabel(Text.get("feedback.budgetCommands.individualCosts",
+                        money(line.payableCents())));
+                row.setSharedTripLabel(Text.get("feedback.budgetCommands.sharedTripCosts",
+                        money(line.getSharedTripCents())));
+            }
+            row.setUnsplit(couldBeSplit(line));
             row.setOnSite(line.isOnSite());
             row.setPerNight(line.isPerNight());
             row.setTotal(line.isPerNight()
@@ -374,6 +391,11 @@ public class BudgetCommands {
             rows.add(row);
         }
         return rows;
+    }
+
+    /** Whether a line could be entered as two parts and is not: it counts in full, and the pages say so. */
+    static boolean couldBeSplit(final BudgetLine line) {
+        return !line.isSplit() && BudgetLine.canSplit(line.getKind(), line.getCategory(), line.isPercent());
     }
 
     /** "10% of Guide" for a percent line; null for a typed amount. */
@@ -438,7 +460,31 @@ public class BudgetCommands {
         form.setPercent(line.isPercent() ? BigDecimal.valueOf(line.getPercentBps()).movePointLeft(2).doubleValue()
                 : null);
         form.setOffSite(line.isOffSite());
+        form.setSplit(line.isSplit());
+        if (line.isSplit()) {
+            form.setSharedTrip(dollars(line.getSharedTripCents()));
+            form.setIndividual(dollars(line.payableCents()));
+        }
         return form;
+    }
+
+    /** Whether the dialog offers "two parts" for this form ({@link BudgetLine#canSplit}). */
+    public boolean splittable(final LineForm form) {
+        return form != null && BudgetLine.canSplit(parse(BudgetLineKind.class, form.getKind()),
+                parse(BudgetCategory.class, form.getCategory()), form.isPercentMode());
+    }
+
+    /**
+     * Whether the form is saved as two parts: ticked AND still allowed. A form left ticked by an earlier
+     * category (or a body naming parts on a line that cannot have them) is one amount.
+     */
+    private boolean savesAsParts(final LineForm form) {
+        return form.isSplit() && splittable(form);
+    }
+
+    /** The two typed parts added up, for the dialog's Amount row ("$1,850.00"). */
+    public String partsTotal(final LineForm form) {
+        return (form == null) ? money(0L) : money(cents(form.getSharedTrip()) + cents(form.getIndividual()));
     }
 
     /** Every typed line as a form (the REST GET). */
@@ -566,7 +612,8 @@ public class BudgetCommands {
                     .name(line.getName()).amountCents(line.getAmountCents()).perNight(line.isPerNight())
                     .note(line.getNote()).payee(line.getPayee())
                     .percentOf(line.isPercent() ? ids.get(line.getPercentOf()) : null)
-                    .percentBps(line.getPercentBps()).offSite(line.isOffSite()).build());
+                    .percentBps(line.getPercentBps()).offSite(line.isOffSite())
+                    .sharedTripCents(line.getSharedTripCents()).build());
         }
         return out;
     }
@@ -769,9 +816,11 @@ public class BudgetCommands {
         if (adding && budget.getLines().size() >= MAX_LINES) {
             return refuseInto(refusal, Text.get("feedback.budgetCommands.tooManyLines", MAX_LINES));
         }
+        final boolean split = savesAsParts(form);
         final BudgetLine line = BudgetLine.builder().id(adding ? null : existing.getId()).kind(kind)
                 .category(category).name(form.getName())
-                .amountCents(form.isPercentMode() ? 0L : cents(form.getAmount()))
+                .amountCents(amountCentsOf(form, split))
+                .sharedTripCents(split ? Long.valueOf(cents(form.getSharedTrip())) : null)
                 .percentOf(form.isPercentMode() ? form.getPercentOf() : null)
                 .percentBps(form.isPercentMode() ? bps(form.getPercent()) : 0)
                 .perNight(form.isPerNight()).note(form.getNote()).payee(form.getPayee()).offSite(form.isOffSite())
@@ -794,7 +843,7 @@ public class BudgetCommands {
         return true;
     }
 
-    private static String lineProblem(final LineForm form, final BudgetLineKind kind, final BudgetCategory category) {
+    private String lineProblem(final LineForm form, final BudgetLineKind kind, final BudgetCategory category) {
         if (kind == null) {
             return Text.get("feedback.budgetCommands.chooseKind");
         }
@@ -807,9 +856,37 @@ public class BudgetCommands {
         if (form.getName().trim().length() > MAX_NAME) {
             return Text.get("feedback.budgetCommands.nameTooLong", MAX_NAME);
         }
-        final String amount = form.isPercentMode() ? percentProblem(form) : dollarsProblem(
-                "feedback.moneyForms.amountRange", form.getAmount());
+        final String amount = amountProblem(form);
         return (amount != null) ? amount : textProblem(form.getNote(), form.getPayee());
+    }
+
+    /** The amount a form saves: none for a percent line (derived on save), the two parts' sum, or as typed. */
+    private static long amountCentsOf(final LineForm form, final boolean split) {
+        if (form.isPercentMode()) {
+            return 0L;
+        }
+        return split ? cents(form.getSharedTrip()) + cents(form.getIndividual()) : cents(form.getAmount());
+    }
+
+    /** Why the form's amount cannot be saved, or null, by the way it is entered. */
+    private String amountProblem(final LineForm form) {
+        if (form.isPercentMode()) {
+            return percentProblem(form);
+        }
+        return savesAsParts(form) ? partsProblem(form)
+                : dollarsProblem("feedback.moneyForms.amountRange", form.getAmount());
+    }
+
+    /** Why the two typed parts cannot be saved, or null: either out of range, or their sum is. */
+    private static String partsProblem(final LineForm form) {
+        for (final Double part : new Double[] {form.getSharedTrip(), form.getIndividual()}) {
+            final String problem = dollarsProblem("feedback.moneyForms.amountRange", part);
+            if (problem != null) {
+                return problem;
+            }
+        }
+        return dollarsProblem("feedback.moneyForms.amountRange",
+                dollars(cents(form.getSharedTrip()) + cents(form.getIndividual())));
     }
 
     private static String percentProblem(final LineForm form) {

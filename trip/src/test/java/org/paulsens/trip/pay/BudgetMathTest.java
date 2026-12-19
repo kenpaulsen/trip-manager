@@ -230,12 +230,12 @@ public class BudgetMathTest {
         final List<PayeeTotal> payees = BudgetMath.payeeTotals(budget,
                 line -> BudgetMath.lodging(line, seededShape()), line -> "Pansion Ivan");
         assertEquals(payees, List.of(
-                new PayeeTotal("Huanita", 1, 14_012_00L, "Lodging"),
-                new PayeeTotal("Pansion Ivan", 1, 62_00L, "Lodging"),
-                new PayeeTotal("Guide", 1, 1_440_00L, "Guide"),
-                new PayeeTotal("Tips", 2, 750_00L, "Tips"),
-                new PayeeTotal("[Badges]", 1, 300_00L, "Supplies"),
-                new PayeeTotal("Market", 1, 460_00L, "Per-person extra")));
+                new PayeeTotal("Huanita", 1, 14_012_00L, "Lodging", 14_012_00L),
+                new PayeeTotal("Pansion Ivan", 1, 62_00L, "Lodging", 62_00L),
+                new PayeeTotal("Guide", 1, 1_440_00L, "Guide", 1_440_00L),
+                new PayeeTotal("Tips", 2, 750_00L, "Tips", 750_00L),
+                new PayeeTotal("[Badges]", 1, 300_00L, "Supplies", 300_00L),
+                new PayeeTotal("Market", 1, 460_00L, "Per-person extra", 460_00L)));
         assertEquals(BudgetMath.grandTotal(payees), 17_024_00L);
         assertEquals(BudgetMath.grandTotal(List.of()), 0L);
         final List<PayeeTotal> unknownHotel = BudgetMath.payeeTotals(TripBudget.builder()
@@ -260,14 +260,14 @@ public class BudgetMathTest {
         budget.getLodging().add(hotel);
         final List<PayeeTotal> payees = BudgetMath.payeeTotals(budget,
                 line -> BudgetMath.lodging(line, seededShape()), line -> "Pansion");
-        assertEquals(payees, List.of(new PayeeTotal("Guide", 1, 500_00L, "Guide")),
+        assertEquals(payees, List.of(new PayeeTotal("Guide", 1, 500_00L, "Guide", 500_00L)),
                 "only the line paid during the trip");
         final List<OtherItem> others = BudgetMath.otherItems(budget,
                 line -> BudgetMath.lodging(line, seededShape()), line -> "Pansion · Double", line -> "Pansion");
         assertEquals(others, List.of(
-                new OtherItem("Pansion · Double", "Lodging", "Pansion", 262_00L),
-                new OtherItem("Flights", "Transportation", "Airline", 9_000_00L),
-                new OtherItem("Insurance", "Per-person extra", null, 200_00L)));
+                new OtherItem("Pansion · Double", "Lodging", "Pansion", 262_00L, 262_00L),
+                new OtherItem("Flights", "Transportation", "Airline", 9_000_00L, 9_000_00L),
+                new OtherItem("Insurance", "Per-person extra", null, 200_00L, 200_00L)));
         assertEquals(BudgetMath.otherTotal(others), 9_462_00L);
         assertEquals(BudgetMath.otherTotal(List.of()), 0L);
     }
@@ -279,7 +279,7 @@ public class BudgetMathTest {
         budget.getLines().add(shared(BudgetCategory.TIPS, "Guide tip", 10_00, "Ivan"));
         budget.getLines().add(shared(BudgetCategory.GUIDE, "Extra day", 50_00, "ivan"));
         final List<PayeeTotal> payees = BudgetMath.payeeTotals(budget, line -> null, line -> null);
-        assertEquals(payees, List.of(new PayeeTotal("Ivan", 3, 160_00L, "Guide, Tips")));
+        assertEquals(payees, List.of(new PayeeTotal("Ivan", 3, 160_00L, "Guide, Tips", 160_00L)));
     }
 
     @Test
@@ -351,5 +351,36 @@ public class BudgetMathTest {
                 .perNight(true).build();
         budget.setPeople(3);
         assertEquals(BudgetMath.tripCents(budget, perPerson), 150_00L, "$5 × 10 nights × 3 people");
+    }
+
+    @Test
+    public void aSplitLineIsPaidOnlyForItsIndividualCosts() {
+        final TripBudget budget = TripBudget.builder().people(10).tripNights(10).build();
+        final BudgetLine scholarship = BudgetLine.builder().category(BudgetCategory.SCHOLARSHIP)
+                .name("Scholarship: Ana").amountCents(1_850_00).sharedTripCents(1_000_00L).offSite(true).build();
+        final BudgetLine leader = BudgetLine.builder().category(BudgetCategory.LEADER).name("Leader: Luka")
+                .amountCents(2_150_00).sharedTripCents(1_200_00L).payee("Luka").build();
+        final BudgetLine fund = shared(BudgetCategory.SCHOLARSHIP, "Scholarship fund", 3_000_00, "Luka");
+        final BudgetLine perPerson = BudgetLine.builder().kind(BudgetLineKind.INDIVIDUAL).name("Badge")
+                .amountCents(5_00).build();
+        budget.getLines().addAll(List.of(scholarship, leader, fund, perPerson));
+
+        assertEquals(BudgetMath.sharedTotal(budget), 7_000_00L, "the whole amounts: the group raises all of it");
+        assertEquals(BudgetMath.sharedTotal(budget, BudgetCategory.SCHOLARSHIP), 4_850_00L);
+        assertEquals(BudgetMath.estimatedPerPerson(budget), 700_00L);
+        assertEquals(BudgetMath.tripCents(budget, scholarship), 1_850_00L);
+        assertEquals(BudgetMath.payableCents(budget, scholarship), 850_00L, "its individual costs only");
+        assertEquals(BudgetMath.payableCents(budget, fund), 3_000_00L, "not split: counted in full");
+        assertEquals(BudgetMath.payableCents(budget, perPerson), 50_00L, "$5 × 10 people");
+        assertEquals(ExpenseMath.budgeted(budget, leader), 950_00L, "the expense report budgets what is paid");
+
+        final List<PayeeTotal> payees = BudgetMath.payeeTotals(budget, line -> null, line -> null);
+        assertEquals(payees, List.of(
+                new PayeeTotal("Luka", 2, 3_950_00L, "Leader expenses, Scholarships", 5_150_00L),
+                new PayeeTotal("[Badge]", 1, 50_00L, "Per-person extra", 50_00L)));
+        final List<OtherItem> others = BudgetMath.otherItems(budget, line -> null, line -> null, line -> null);
+        assertEquals(others, List.of(new OtherItem("Scholarship: Ana", "Scholarships", null, 850_00L, 1_850_00L)));
+        assertEquals(BudgetMath.grandTotal(payees) + BudgetMath.otherTotal(others), 4_850_00L,
+                "the estimated trip total leaves out the 2,200.00 the other lines already hold");
     }
 }

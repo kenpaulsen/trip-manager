@@ -94,4 +94,38 @@ public class BudgetLineTest {
         assertEquals(back, line);
         assertFalse(mapper.writeValueAsString(line).contains("shared"), "Derived flags are not stored");
     }
+
+    @Test
+    public void aLineSplitsOnlyWhereItsTwoPartsMeanSomething() {
+        final BudgetLine plain = BudgetLine.builder().category(BudgetCategory.SCHOLARSHIP).amountCents(1_850_00)
+                .build();
+        assertFalse(plain.isSplit(), "a line written before the field existed is not split");
+        assertNull(plain.getSharedTripCents());
+        assertEquals(plain.payableCents(), 1_850_00L, "and counts in full");
+
+        final BudgetLine split = BudgetLine.builder().category(BudgetCategory.SCHOLARSHIP).amountCents(1_850_00)
+                .sharedTripCents(1_000_00L).build();
+        assertTrue(split.isSplit());
+        assertEquals(split.payableCents(), 850_00L);
+        assertEquals(split.getAmountCents(), 1_850_00L, "the amount stays whole");
+
+        final BudgetLine tripOnly = BudgetLine.builder().category(BudgetCategory.LEADER).amountCents(500_00)
+                .sharedTripCents(900_00L).build();
+        assertEquals(tripOnly.getSharedTripCents(), Long.valueOf(500_00L), "never more than the amount");
+        assertEquals(tripOnly.payableCents(), 0L);
+        assertEquals(BudgetLine.builder().category(BudgetCategory.LEADER).amountCents(500_00).sharedTripCents(-1L)
+                .build().getSharedTripCents(), Long.valueOf(0L), "never negative");
+        assertTrue(BudgetLine.builder().category(BudgetCategory.LEADER).sharedTripCents(0L).build().isSplit(),
+                "split with nothing shared is still split: it was entered as two parts");
+
+        assertFalse(BudgetLine.builder().category(BudgetCategory.GUIDE).amountCents(500_00).sharedTripCents(100_00L)
+                .build().isSplit(), "only Scholarships and Leader expenses");
+        assertFalse(BudgetLine.builder().kind(BudgetLineKind.INDIVIDUAL).amountCents(500_00)
+                .sharedTripCents(100_00L).build().isSplit(), "never a per-person line");
+        assertFalse(BudgetLine.builder().category(BudgetCategory.SCHOLARSHIP).percentOf("guide").percentBps(1000)
+                .sharedTripCents(100_00L).build().isSplit(), "never a percent line: its amount is derived");
+        assertTrue(BudgetCategory.SCHOLARSHIP.isSplittable() && BudgetCategory.LEADER.isSplittable());
+        assertFalse(BudgetLine.canSplit(BudgetLineKind.SHARED, null, false), "a form with no category yet");
+        assertFalse(BudgetCategory.GENERAL.isSplittable());
+    }
 }

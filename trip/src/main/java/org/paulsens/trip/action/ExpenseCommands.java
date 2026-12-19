@@ -389,10 +389,15 @@ public class ExpenseCommands {
             page.setHasBudget(!budget.getLines().isEmpty() || !budget.getLodging().isEmpty());
             for (final BudgetLine line : budget.getLines()) {
                 final long amount = ExpenseMath.budgeted(budget, line);
-                page.getBudgetRows().add(budgetRow(report, line.getId(), line.isShared()
+                final BudgetRow row = budgetRow(report, line.getId(), line.isShared()
                         ? Text.forLocale(locale, "feedback.expenseCommands.sectionShared")
                         : Text.forLocale(locale, "common.perPerson"),
-                        line.getName(), BudgetMath.categoryOf(line, locale), amount));
+                        line.getName(), BudgetMath.categoryOf(line, locale), amount);
+                // Said on the row, so a $1,850 scholarship budgeted at $850 does not read as a mistake.
+                row.setNote((line.isSplit() && line.getSharedTripCents() > 0) ? Text.forLocale(locale,
+                        "feedback.expenseCommands.plusSharedTripCosts", money(line.getSharedTripCents())) : null);
+                row.setUnsplit(BudgetCommands.couldBeSplit(line));
+                page.getBudgetRows().add(row);
                 ids.add(line.getId());
                 planned += amount;
                 spent += ExpenseMath.spentOn(report, line.getId());

@@ -90,7 +90,7 @@ expenses, 20 currencies, 40 receipts per expense, 60 at report level, 100 paymen
 | payments / still due | Σ signed payment amounts / due + payments: the BALANCE the page shows, unsigned beside who it is due to | −9,410.41 + 9,000.00 → "Still due to Ken Paulsen" 410.41 |
 | settled | still due = 0, AND submitted or paid against, AND no missing rate (a fresh draft balances at zero too) | |
 | coverage (the bar) | paid separately; by the advance = clamp(advanced, 0, claimed); by payments = clamp(payments, 0, claimed − by the advance); still owed = the rest of claimed. These four are never negative and add up to the total. Due back = max(0, still due): an unspent advance or an overpayment, drawn apart | |
-| budgeted(line) | a typed line: `BudgetMath.tripCents` (a per-person line × people); a lodging line: its hotel COST | |
+| budgeted(line) | a typed line: `BudgetMath.payableCents` (a split Scholarships or Leader expenses line counts only its individual costs: its shared trip costs are spent through the lines that list them; a per-person line × people); a lodging line: its hotel COST | |
 | spent(line) / remaining | Σ usd of the expenses matched to it / budgeted − spent (red when negative) | |
 | Not in budget | Σ usd of unmatched expenses AND of expenses whose budget line was deleted, so the Spent column always adds up to the total | |
 | per currency | lines, foreign total, USD total (line by line) | 283.00 EUR = $340.96 |
@@ -207,8 +207,11 @@ USD, Note with a Total advanced row `exAdvanced`; an Add `p:menuButton` whose fi
 to that kind; Edit / Delete by `advanceId`); Currencies; Expenses (Edit / Up / Down / Delete in
 `WEB-INF/expenseLineActions.xhtml`, a Receipts button per expense, and a Payment column with the row's chip: "Paid
 separately", or the payment that settles it, "P1"); Budget (budget vs actual, with Not in budget and totals; below
-the expenses since 2026-12-19, at the owner's request); Payments (the table, numbered P1, P2 in the order recorded,
-Record payment / Edit / Delete for a finance admin); Report receipts; the totals card.
+the expenses since 2026-12-19, at the owner's request; a split budget line is budgeted at its individual costs
+and says "plus $1,000.00 in shared trip costs" under its name, and a Scholarships or Leader expenses line nobody
+has split wears "Not split: counted in full", `docs/budget.md`, "Split lines"); Payments (the table, numbered
+P1, P2 in the order recorded, Record payment / Edit / Delete for a finance admin); Report receipts; the totals
+card.
 
 **The totals card** (owner's pick of the prototype, "Combined", 2026-12-18; built by `action/ExpenseTotals`, which the
 PDF and the mail print too). On top, the balance: who it is due to and how much ("Due to", "Still due to" once there

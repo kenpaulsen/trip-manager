@@ -231,7 +231,8 @@ public final class ExpenseReportPdf {
     private static List<String[]> budget(final List<BudgetRow> rows) {
         final List<String[]> out = new ArrayList<>();
         for (final BudgetRow b : rows) {
-            out.add(new String[] {b.getLabel(), nonNull(b.getSection()), nonNull(b.getCategory()),
+            final String label = (b.getNote() == null) ? b.getLabel() : b.getLabel() + " (" + b.getNote() + ")";
+            out.add(new String[] {label, nonNull(b.getSection()), nonNull(b.getCategory()),
                 nonNull(b.getBudget()), b.getSpent(), nonNull(b.getRemaining())});
         }
         return out;

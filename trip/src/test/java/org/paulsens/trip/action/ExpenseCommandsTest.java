@@ -782,6 +782,37 @@ public class ExpenseCommandsTest {
     // ------------------------------------------------------------------ the budget
 
     @Test
+    public void aSplitBudgetLineBudgetsOnlyItsIndividualCosts() throws IOException {
+        final String id = newTrip().getId();
+        final BudgetLine scholarship = BudgetLine.builder().name("Scholarship: Ana")
+                .category(BudgetCategory.SCHOLARSHIP).amountCents(185_000L).sharedTripCents(100_000L).build();
+        final BudgetLine tripOnly = BudgetLine.builder().name("Leader: Luka").category(BudgetCategory.LEADER)
+                .amountCents(120_000L).sharedTripCents(0L).build();
+        final BudgetLine fund = BudgetLine.builder().name("Scholarship fund").category(BudgetCategory.SCHOLARSHIP)
+                .amountCents(300_000L).build();
+        assertTrue(DAO.getInstance().saveTripBudget(TripBudget.builder().tripId(id).orgId(orgId).people(10)
+                .tripNights(10).lines(List.of(scholarship, tripOnly, fund)).build()));
+        final ExpenseForm airfare = line(LocalDate.of(2026, 9, 20), "SCHOLARSHIP", "Ana airfare", "USD", 812.40);
+        airfare.setBudgetLineId(scholarship.getId());
+        assertTrue(admin.saveLine(id, airfare), airfare.getProblem());
+
+        final ExpensePage page = admin.reportPage(id);
+        final List<BudgetRow> rows = page.getBudgetRows();
+        assertEquals(rows.get(0).getBudget(), "$850.00", "what is paid for her; the rest is in the other lines");
+        assertEquals(rows.get(0).getNote(), "plus $1,000.00 in shared trip costs");
+        assertEquals(rows.get(0).getRemaining(), "$37.60");
+        assertFalse(rows.get(0).isUnsplit());
+        assertEquals(rows.get(1).getBudget(), "$1,200.00");
+        assertNull(rows.get(1).getNote(), "two parts with nothing shared: nothing to explain");
+        assertFalse(rows.get(1).isUnsplit());
+        assertEquals(rows.get(2).getBudget(), "$3,000.00", "not split: counted in full");
+        assertTrue(rows.get(2).isUnsplit());
+        assertNull(rows.get(2).getNote());
+        assertEquals(page.getBudgetTotal(), "$5,050.00");
+        assertEquals(admin.budgetChoices(id).get(0).getLabel(), "Shared: Scholarship: Ana ($850.00)");
+    }
+
+    @Test
     public void everyBudgetLineShowsWhatRemains() throws IOException {
         final Trip trip = newTrip();
         final String id = trip.getId();

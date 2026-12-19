@@ -9,6 +9,7 @@ import org.mockito.Mockito;
 import org.paulsens.trip.action.BudgetViews.BudgetPage;
 import org.paulsens.trip.action.BudgetViews.InputsForm;
 import org.paulsens.trip.action.BudgetViews.LineForm;
+import org.paulsens.trip.action.BudgetViews.LineRow;
 import org.paulsens.trip.action.BudgetViews.LodgingLineForm;
 import org.paulsens.trip.action.BudgetViews.LodgingRow;
 import org.paulsens.trip.action.BudgetViews.OfferChoice;
@@ -748,6 +749,91 @@ public class BudgetCommandsTest {
         assertEquals(page.getOverallLabel(), "Overall deficit");
         assertEquals(page.getOverallAmount(), "$9,300.00", "unsigned beside the label; the signed figure stays");
         assertEquals(page.getOverall(), "-$9,300.00");
+    }
+
+    @Test
+    public void aScholarshipEntersAsSharedTripCostsAndIndividualCosts() throws IOException {
+        final Trip trip = newTrip(10);
+        final String id = trip.getId();
+        assertTrue(admin.saveInputs(id, inputs(10, 10, 400.0, 1000.0)));
+        assertTrue(admin.saveLine(id, line("SHARED", "GUIDE", "Guide", 500.0, null)));
+
+        final LineForm ana = line("SHARED", "SCHOLARSHIP", "Scholarship: Ana", 99.0, null);
+        assertTrue(admin.splittable(ana));
+        assertFalse(admin.splittable(null));
+        assertFalse(admin.splittable(line("SHARED", "GUIDE", "Guide", 1.0, null)), "not every shared line");
+        assertFalse(admin.splittable(line("INDIVIDUAL", "SCHOLARSHIP", "Badge", 1.0, null)), "never per person");
+        assertEquals(admin.budgetPage(id).getToBillDollars(), 1000.0,
+                "the basic ground budget, which the dialog offers for the shared trip costs");
+        assertFalse(admin.budgetPage(id).isUnsplitLines(), "nothing to split yet");
+        ana.setSharedTrip(1000.0);
+        assertEquals(admin.partsTotal(null), "$0.00");
+        ana.setIndividual(850.0);
+        assertEquals(admin.partsTotal(ana), "$1,850.00");
+        ana.setSplit(true);
+        ana.setOnSite(false);
+        assertTrue(admin.saveLine(id, ana), ana.getProblem());
+
+        final LineForm reopened = admin.lineFormFor(id, ana.getId());
+        assertTrue(reopened.isSplit());
+        assertEquals(reopened.getAmount(), 1850.0, "the amount is the sum of the parts, not what was typed");
+        assertEquals(reopened.getSharedTrip(), 1000.0);
+        assertEquals(reopened.getIndividual(), 850.0);
+
+        // A leader paid during the trip under a payee, and an older line nobody has split.
+        final LineForm luka = line("SHARED", "LEADER", "Leader: Luka", null, "Luka");
+        luka.setSplit(true);
+        luka.setSharedTrip(1200.0);
+        luka.setIndividual(950.0);
+        assertTrue(admin.saveLine(id, luka), luka.getProblem());
+        assertTrue(admin.saveLine(id, line("SHARED", "SCHOLARSHIP", "Scholarship fund", 3000.0, "Luka")));
+
+        final BudgetPage page = admin.budgetPage(id);
+        assertEquals(page.getSharedTotal(), "$7,500.00", "the whole amounts still count in the shared total");
+        assertEquals(page.getEstimatedPerPerson(), "$750.00");
+        final LineRow row = page.getSharedRows().get(1);
+        assertEquals(row.getAmount(), "$1,850.00");
+        assertEquals(row.getIndividualLabel(), "$850.00 individual costs");
+        assertEquals(row.getSharedTripLabel(), "$1,000.00 shared trip costs");
+        assertFalse(row.isUnsplit());
+        assertNull(page.getSharedRows().get(0).getIndividualLabel(), "a guide is one amount");
+        assertFalse(page.getSharedRows().get(0).isUnsplit(), "and nothing to split");
+        assertTrue(page.getSharedRows().get(3).isUnsplit(), "the fund could be split and is not");
+        assertTrue(page.isUnsplitLines(), "so the page explains the chip");
+        assertEquals(page.getOtherRows().size(), 1);
+        assertEquals(page.getOtherRows().get(0).getAmount(), "$850.00", "only what is paid for her");
+        assertEquals(page.getOtherRows().get(0).getFullNote(), "including shared trip costs: $1,850.00");
+        assertEquals(payeeAmount(page, "Luka"), "$3,950.00", "950.00 of the leader's, and the fund in full");
+        assertEquals(page.getPayees().get(1).getFullNote(), "including shared trip costs: $5,150.00");
+        assertNull(page.getPayees().get(0).getFullNote(), "the guide's amount is the whole of it");
+        assertEquals(page.getTripTotal(), "$5,300.00", "500 + 850 + 950 + 3,000: the 2,200.00 is counted once");
+
+        // Refusals, and a category that cannot be split keeps the typed amount.
+        final LineForm tooMuch = admin.lineFormFor(id, ana.getId());
+        tooMuch.setIndividual(-1.0);
+        assertRefused(id, tooMuch, "The amount must be between $0 and $10,000,000.00.");
+        tooMuch.setIndividual(6_000_000.0);
+        tooMuch.setSharedTrip(-1.0);
+        assertRefused(id, tooMuch, "The amount must be between $0 and $10,000,000.00.");
+        tooMuch.setSharedTrip(6_000_000.0);
+        assertRefused(id, tooMuch, "The amount must be between $0 and $10,000,000.00.");
+        final LineForm nowGuide = admin.lineFormFor(id, ana.getId());
+        nowGuide.setCategory("GUIDE");
+        nowGuide.setAmount(700.0);
+        assertTrue(admin.saveLine(id, nowGuide), nowGuide.getProblem());
+        final LineForm guide = admin.lineFormFor(id, ana.getId());
+        assertFalse(guide.isSplit(), "a guide line is one amount whatever the form still said");
+        assertEquals(guide.getAmount(), 700.0);
+        assertNull(guide.getSharedTrip());
+
+        // A clone keeps the two parts.
+        final Trip copy = newTrip(4);
+        assertTrue(admin.cloneBudget(copy.getId(), id));
+        final LineForm cloned = admin.lineFormsFor(copy.getId()).get(2);
+        assertEquals(cloned.getName(), "Leader: Luka");
+        assertTrue(cloned.isSplit());
+        assertEquals(cloned.getSharedTrip(), 1200.0);
+        assertEquals(cloned.getIndividual(), 950.0);
     }
 
     @Test

@@ -1079,22 +1079,29 @@ versioned put, so two simultaneous writes can refuse one as "Saved by someone el
 - `GET /api/budget/trips/{tripId}` → `{inputs:{people, tripNights, perPersonBudget, toBill}, lines:[LineForm],
   lodging:[LodgingLineForm], summary:BudgetPage}`. `LineForm` = `{id, kind: SHARED|INDIVIDUAL, category:
   TRANSPORTATION|GUIDE|SUPPLIES|TIPS|SCHOLARSHIP|LEADER|GENERAL, name, amount, perNight, note, payee, percentMode,
-  percent, percentOf, onSite}`; `LodgingLineForm` = `{id, offerId, nights, people, rooms, singles, payee, note,
+  percent, percentOf, onSite, split, sharedTrip, individual}` (`split` lines carry their two parts, and `amount`
+  is their sum); `LodgingLineForm` = `{id, offerId, nights, people, rooms, singles, payee, note,
   onSite, needsRooms, needsSingles, defaultPayee}`. `BudgetPage` carries the page's rows and figures:
-  `sharedRows`/`individualRows` `[{id, name, category, note, payee, amount, percentLabel, onSite, perNight, total}]`,
+  `sharedRows`/`individualRows` `[{id, name, category, note, payee, amount, percentLabel, individualLabel,
+  sharedTripLabel, unsplit, onSite, perNight, total}]`,
   `lodgingRows` `[{id, label, ratePlanName, quantities, priceLabel, costLabel, revenue, hotelCost, margin,
   perPersonPrice, perPersonCost, singleAddOn, totalPerPersonGround, toBillReference, priceMissing, costMissing,
-  deletedOption}]`, `payees` `[{name, category, items, amount}]`, `otherRows` `[{name, category, payee, amount}]`,
+  deletedOption}]`, `payees` `[{name, category, items, amount, fullNote}]`, `otherRows` `[{name, category,
+  payee, amount, fullNote}]` (`fullNote` only where a split line made the amount smaller),
   and `sharedTotal, individualExtras, estimatedPerPerson, lodgingRevenue, lodgingCost, lodgingMargin,
-  perPersonBudget, toBill, toBillRange, estimatedGroundPerPerson, overallLabel, overallAmount, onSiteTotal,
+  perPersonBudget, toBill, toBillDollars, unsplitLines, toBillRange, estimatedGroundPerPerson, overallLabel,
+  overallAmount, onSiteTotal,
   otherTotal, tripTotal, moneyToCollect, warnings[]`. A trip with no budget answers `exists:false` with the
   roster's head count and the trip's nights pre-filled.
 - `PUT /api/budget/trips/{tripId}/inputs` `{people, tripNights, perPersonBudget, toBill}` → `{ok:true}`.
 - `POST /api/budget/trips/{tripId}/lines` / `PUT .../lines/{lineId}` `{kind, category, name, amount, perNight,
-  note, payee, onSite, percent, percentOf}` → `{id}`. `percentOf` (a line id of the same kind) makes it a percent
-  line taking `percent` (12.5 = 12.5%) of that line, and `amount` is ignored; `onSite` (paid during the trip)
-  defaults to true. `DELETE .../lines/{lineId}` → `{ok:true}` (already gone also succeeds; refused while a percent
-  line follows it).
+  note, payee, onSite, percent, percentOf, sharedTrip, individual}` → `{id}`. `percentOf` (a line id of the same
+  kind) makes it a percent line taking `percent` (12.5 = 12.5%) of that line, and `amount` is ignored; `onSite`
+  (paid during the trip) defaults to true. On a SHARED line whose category is SCHOLARSHIP or LEADER and that is
+  not a percent line, `sharedTrip` and/or `individual` (dollars) enter it as two parts: its amount is their sum,
+  `amount` is ignored, and only `individual` counts where payments are listed; on any other line both are
+  ignored and `amount` is used. `DELETE .../lines/{lineId}` → `{ok:true}` (already gone also succeeds; refused
+  while a percent line follows it).
 - `POST /api/budget/trips/{tripId}/lodging` / `PUT .../lodging/{lineId}` `{offerId, nights, people, rooms, singles,
   payee, note, onSite}` → `{id}`; `DELETE .../lodging/{lineId}` → `{ok:true}`.
 - `POST /api/budget/trips/{tripId}/clone` `{fromTripId}` → `{ok:true}`; 400 unless this budget has no lines and the
@@ -1135,7 +1142,10 @@ versioned put, so two simultaneous writes can refuse one as "Saved by someone el
   its operator), tone}] (the trip cost worked down to the balance), barParts:[{key (`sep|adv|pay|due|back`), cents}],
   canRecordPayments, unpaidCount, linesWithoutReceipt, currencyRows:[{code, rateText, inverseText, note, lines,
   foreignTotal, usdTotal, rateMissing}], budgetRows:[{id, section, label, category, budget, spent, remaining,
-  remainingNegative, notInBudget}], budgetTotal, spentTotal, remainingTotal, lineRows:[{id, dateText, category,
+  remainingNegative, notInBudget, note, unsplit}] (`budget` of a split Scholarships or Leader expenses line is its
+  individual costs only, and its `note` reads "plus $1,000.00 in shared trip costs", null otherwise; `unsplit`
+  marks a line that could be split and is not, which counts in full), budgetTotal, spentTotal, remainingTotal,
+  lineRows:[{id, dateText, category,
   description, amountText, usd, foreign, rateMissing, budgetLabel, receiptCount, note, paidKey, paidChip, paymentId}],
   reportReceipts, warnings[]}`. Dollar figures are computed on every read at the CURRENT rate; `balance` (the claimed
   expenses less the cash advanced and the payments) is unsigned and `balanceLabel` says who it is due to, or

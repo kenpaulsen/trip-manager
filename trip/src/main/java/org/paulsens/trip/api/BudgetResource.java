@@ -206,6 +206,9 @@ public class BudgetResource extends BaseResource {
         form.setPercentOf(JsonBody.str(body, "percentOf"));
         form.setPercentMode(form.getPercentOf() != null);
         form.setPercent(JsonBody.dbl(body, "percent"));
+        form.setSharedTrip(JsonBody.dbl(body, "sharedTrip"));
+        form.setIndividual(JsonBody.dbl(body, "individual"));
+        form.setSplit(form.getSharedTrip() != null || form.getIndividual() != null);
         if (!budget.saveLine(tripId, form)) {
             return error(400, ApiErrors.VALIDATION_FAILED, JsonBody.problemOr(form.getProblem(),
                     Text.get("api.budget.lineNotSaved")));

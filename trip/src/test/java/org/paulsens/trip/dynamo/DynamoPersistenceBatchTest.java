@@ -54,6 +54,16 @@ public class DynamoPersistenceBatchTest {
                 .batchGetItem(ArgumentMatchers.<Consumer<BatchGetItemRequest.Builder>>any());
     }
 
+    /** The override is the only check that sees a repeat falling in two different 100-key batches. */
+    @Test
+    public void aKeyNamedTwiceIsRefusedBeforeTheServiceIsCalled() {
+        final DynamoDbClient client = Mockito.mock(DynamoDbClient.class);
+
+        Assert.assertThrows(IllegalArgumentException.class,
+                () -> new DynamoPersistence(client).getItems(TABLE, List.of(key("a"), key("a")), true));
+        Mockito.verifyNoInteractions(client);
+    }
+
     @Test
     public void aBatchStillUnfinishedAfterTheRetriesFailsTheRead() {
         final BatchGetItemResponse stuck = answer(List.of(), List.of(key("a")));

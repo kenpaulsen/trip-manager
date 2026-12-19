@@ -44,12 +44,18 @@ public final class BudgetMath {
     /**
      * One payee's total: what is handed to them during the trip, from how many lines. {@code name} is the first
      * spelling seen; {@code categories} names the lines' categories, distinct and in first-seen order.
+     * {@code fullCents} is {@code cents} with the shared trip costs of any split line put back: equal to
+     * {@code cents} unless one of the lines is split.
      */
-    public record PayeeTotal(String name, int items, long cents, String categories) {
+    public record PayeeTotal(String name, int items, long cents, String categories, long fullCents) {
     }
 
-    /** One line paid BEFORE the trip (an Other Payment), with what it costs the trip; {@code payee} may be null. */
-    public record OtherItem(String name, String category, String payee, long cents) {
+    /**
+     * One line paid BEFORE the trip (an Other Payment), with what is paid for it; {@code payee} may be null.
+     * {@code fullCents} is the same amount with a split line's shared trip costs put back: equal to
+     * {@code cents} unless the line is split.
+     */
+    public record OtherItem(String name, String category, String payee, long cents, long fullCents) {
     }
 
     /** The Category a lodging line shows in the payment tables. */
@@ -249,10 +255,10 @@ public final class BudgetMath {
     /**
      * What is handed to whom during the trip: every line marked as paid during the trip (stored as NOT
      * {@code offSite}). A lodging line contributes its HOTEL COST under its payee (default: the hotel's name,
-     * which {@code defaultPayee} supplies); a SHARED line its amount; an INDIVIDUAL line its per-person total
-     * times the head count ({@link #tripCents}). A line with no payee is listed under its own name in brackets
-     * ("[Badges]"), so nothing paid during the trip goes missing from the list. Grouped case-insensitively on the
-     * trimmed payee, in first-seen order (lodging first, then the lines).
+     * which {@code defaultPayee} supplies); a SHARED line its amount, less a split line's shared trip costs; an
+     * INDIVIDUAL line its per-person total times the head count ({@link #payableCents}). A line with no payee is
+     * listed under its own name in brackets ("[Badges]"), so nothing paid during the trip goes missing from the
+     * list. Grouped case-insensitively on the trimmed payee, in first-seen order (lodging first, then the lines).
      */
     public static List<PayeeTotal> payeeTotals(final TripBudget budget,
             final Function<BudgetLodgingLine, LodgingFigures> figures,
@@ -260,13 +266,14 @@ public final class BudgetMath {
         final Map<String, PayeeTotal> totals = new LinkedHashMap<>();
         for (final BudgetLodgingLine line : budget.getLodging()) {
             if (line.isOnSite()) {
-                add(totals, lodgingPayee(line, defaultPayee), figures.apply(line).hotelCost(), LODGING_CATEGORY);
+                final long cost = figures.apply(line).hotelCost();
+                add(totals, lodgingPayee(line, defaultPayee), cost, cost, LODGING_CATEGORY);
             }
         }
         for (final BudgetLine line : budget.getLines()) {
             if (line.isOnSite()) {
                 add(totals, (line.getPayee() != null) ? line.getPayee() : bracketed(line.getName()),
-                        tripCents(budget, line), categoryOf(line));
+                        payableCents(budget, line), tripCents(budget, line), categoryOf(line));
             }
         }
         return new ArrayList<>(totals.values());
@@ -283,13 +290,15 @@ public final class BudgetMath {
         final List<OtherItem> items = new ArrayList<>();
         for (final BudgetLodgingLine line : budget.getLodging()) {
             if (!line.isOnSite()) {
+                final long cost = figures.apply(line).hotelCost();
                 items.add(new OtherItem(labeler.apply(line), LODGING_CATEGORY, lodgingPayee(line, defaultPayee),
-                        figures.apply(line).hotelCost()));
+                        cost, cost));
             }
         }
         for (final BudgetLine line : budget.getLines()) {
             if (!line.isOnSite()) {
-                items.add(new OtherItem(line.getName(), categoryOf(line), line.getPayee(), tripCents(budget, line)));
+                items.add(new OtherItem(line.getName(), categoryOf(line), line.getPayee(),
+                        payableCents(budget, line), tripCents(budget, line)));
             }
         }
         return items;
@@ -318,6 +327,15 @@ public final class BudgetMath {
     /** What a typed line costs the whole trip: a SHARED amount as is, an INDIVIDUAL per-person total × people. */
     public static long tripCents(final TripBudget budget, final BudgetLine line) {
         return line.isShared() ? line.getAmountCents() : line.totalCents(budget.getTripNights()) * budget.getPeople();
+    }
+
+    /**
+     * What is actually paid to someone for a typed line: {@link #tripCents}, less the shared trip costs of a
+     * split line (those are paid through the lines that list the coach, the guide and the lodging). The payment
+     * tables, the estimated trip total and the expense report's budget use this; the per-person figures do not.
+     */
+    public static long payableCents(final TripBudget budget, final BudgetLine line) {
+        return line.isShared() ? line.payableCents() : tripCents(budget, line);
     }
 
     /** The other items' total. */
@@ -367,16 +385,16 @@ public final class BudgetMath {
     }
 
     private static void add(final Map<String, PayeeTotal> totals, final String payee, final long cents,
-            final String category) {
+            final long fullCents, final String category) {
         if (payee == null || payee.isBlank()) {
             return;
         }
         final String name = payee.trim();
         final String key = name.toLowerCase(Locale.ROOT);
         final PayeeTotal before = totals.get(key);
-        totals.put(key, (before == null) ? new PayeeTotal(name, 1, cents, category)
+        totals.put(key, (before == null) ? new PayeeTotal(name, 1, cents, category, fullCents)
                 : new PayeeTotal(before.name(), before.items() + 1, before.cents() + cents,
-                        withCategory(before.categories(), category)));
+                        withCategory(before.categories(), category), before.fullCents() + fullCents));
     }
 
     /** "Guide, Tips": the distinct categories of a payee's lines, in first-seen order. */

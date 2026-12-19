@@ -25,6 +25,13 @@ import org.paulsens.trip.util.Util;
  * <p>{@code offSite} ("paid before the trip") is stored inverted, paid during the trip being the default, so a
  * row written before the flag existed, a builder that never mentions it, and a session-revived object all read
  * as a payment during the trip.
+ *
+ * <p><b>A split line</b> ({@code sharedTripCents} not null; only a typed Scholarships or Leader expenses line)
+ * says how much of {@code amountCents} pays for that person's share of costs the budget ALREADY lists in its
+ * other lines (the coach, the guide, the lodging). That part is nobody's to pay a second time, so
+ * {@link #payableCents} leaves it out, while {@code amountCents} stays the whole amount: the group still has to
+ * raise all of it, so the per-person figures keep counting it in full. Null means "not split", which is what
+ * every line written before the field existed reads as, and counts in full everywhere.
  */
 @Data
 public final class BudgetLine implements Serializable {
@@ -48,6 +55,8 @@ public final class BudgetLine implements Serializable {
     private int percentBps;
     /** True when the line is paid BEFORE the trip: it is an Other Payment, not one of the Payees. */
     private boolean offSite;
+    /** The part of the amount already in the budget's other lines; null when the line is not split. */
+    private Long sharedTripCents;
 
     @Builder
     @JsonCreator
@@ -62,7 +71,8 @@ public final class BudgetLine implements Serializable {
             @JsonProperty("payee") final String payee,
             @JsonProperty("percentOf") final String percentOf,
             @JsonProperty("percentBps") final int percentBps,
-            @JsonProperty("offSite") final boolean offSite) {
+            @JsonProperty("offSite") final boolean offSite,
+            @JsonProperty("sharedTripCents") final Long sharedTripCents) {
         this.id = (id == null || id.isBlank()) ? UUID.randomUUID().toString() : id;
         this.kind = (kind == null) ? BudgetLineKind.SHARED : kind;
         if (this.kind == BudgetLineKind.SHARED) {
@@ -79,10 +89,22 @@ public final class BudgetLine implements Serializable {
         this.percentOf = Util.trimToNull(percentOf);
         this.percentBps = (this.percentOf == null) ? 0 : Math.min(MAX_PERCENT_BPS, Math.max(0, percentBps));
         this.offSite = offSite;
+        this.sharedTripCents = (sharedTripCents != null && canSplit(this.kind, this.category, isPercent()))
+                ? Long.valueOf(Math.min(this.amountCents, Math.max(0L, sharedTripCents))) : null;
+    }
+
+    /**
+     * THE rule for which lines may be entered as two parts: a SHARED line of a splittable category whose amount
+     * is typed. Not a percent line: its amount is derived on every save, so a part of it typed once would go
+     * stale. The constructor, the dialog and the "Not split" hint all ask here.
+     */
+    public static boolean canSplit(final BudgetLineKind kind, final BudgetCategory category,
+            final boolean percent) {
+        return kind == BudgetLineKind.SHARED && category != null && category.isSplittable() && !percent;
     }
 
     public BudgetLine() {
-        this(null, null, null, null, 0L, false, null, null, null, 0, false);
+        this(null, null, null, null, 0L, false, null, null, null, 0, false, null);
     }
 
     /** What the line adds per person for a trip of {@code nights}: per-night lines multiply, the rest do not. */
@@ -100,6 +122,21 @@ public final class BudgetLine implements Serializable {
     @JsonIgnore
     public boolean isPercent() {
         return percentOf != null;
+    }
+
+    /** Whether the amount was entered as two parts: shared trip costs and individual costs. */
+    @JsonIgnore
+    public boolean isSplit() {
+        return sharedTripCents != null;
+    }
+
+    /**
+     * What is actually paid to someone for this line: the whole amount, or for a split line only its individual
+     * part, the rest being paid already through the budget's other lines.
+     */
+    @JsonIgnore
+    public long payableCents() {
+        return amountCents - ((sharedTripCents == null) ? 0L : sharedTripCents);
     }
 
     /** Whether the line is paid during the trip (listed with the Payees); the inverse of the stored flag. */

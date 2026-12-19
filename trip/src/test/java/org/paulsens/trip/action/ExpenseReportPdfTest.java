@@ -235,6 +235,15 @@ public class ExpenseReportPdfTest {
         budget.setSpent("$1,440.00");
         budget.setRemaining("$0.00");
         page.getBudgetRows().add(budget);
+        final ExpenseViews.BudgetRow scholarship = new ExpenseViews.BudgetRow();
+        scholarship.setLabel("Scholarship: Ana");
+        scholarship.setNote("plus $1,000.00 in shared trip costs");
+        scholarship.setSection("Shared");
+        scholarship.setCategory("Scholarships");
+        scholarship.setBudget("$850.00");
+        scholarship.setSpent("$0.00");
+        scholarship.setRemaining("$850.00");
+        page.getBudgetRows().add(scholarship);
         page.setBudgetTotal("$1,440.00");
         page.setSpentTotal("$1,548.70");
         page.setRemainingTotal("-$108.70");
@@ -320,5 +329,6 @@ public class ExpenseReportPdfTest {
                 List.of(), LocalDate.of(2026, 10, 26))));
         assertTrue(text.contains("Šibenik 2027: Expense Report") && text.contains("2 expenses have no receipt."),
                 text);
+        assertTrue(text.contains("(plus $1,000.00"), "a split budget line says where the rest of it is:\n" + text);
     }
 }

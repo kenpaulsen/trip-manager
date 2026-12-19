@@ -151,9 +151,15 @@ public final class BudgetPdf {
             final String name = r.isOnSite() ? r.getName()
                     : Text.forLocale(locale, "pdf.budget.paidBeforeTrip", r.getName());
             out.add(new String[] {name, r.getCategory(),
-                nonNull(r.getPayee()), nonNull(r.getNote()), percent(r.getAmount(), r.getPercentLabel())});
+                nonNull(r.getPayee()), nonNull(r.getNote()), amountOf(r)});
         }
         return out;
+    }
+
+    /** A shared line's amount with what explains it after it: its percent label, or a split line's two parts. */
+    private static String amountOf(final LineRow r) {
+        return withNote(r.getAmount(), (r.getIndividualLabel() == null) ? r.getPercentLabel()
+                : r.getIndividualLabel() + ", " + r.getSharedTripLabel());
     }
 
     private static List<String[]> extras(final List<LineRow> rows, final Locale locale) {
@@ -162,7 +168,7 @@ public final class BudgetPdf {
             final String name = r.isPerNight() ? Text.forLocale(locale, "pdf.budget.perNight", r.getName())
                     : r.getName();
             out.add(new String[] {name, nonNull(r.getNote()),
-                nonNull(r.getPayee()), percent(r.getTotal(), r.getPercentLabel())});
+                nonNull(r.getPayee()), withNote(r.getTotal(), r.getPercentLabel())});
         }
         return out;
     }
@@ -192,7 +198,8 @@ public final class BudgetPdf {
         out.section(Text.forLocale(locale, "common.payees"));
         final List<String[]> payees = new ArrayList<>();
         for (final PayeeRow p : page.getPayees()) {
-            payees.add(new String[] {p.getName(), p.getCategory(), String.valueOf(p.getItems()), p.getAmount()});
+            payees.add(new String[] {p.getName(), p.getCategory(), String.valueOf(p.getItems()),
+                withNote(p.getAmount(), p.getFullNote())});
         }
         out.table(payeesTable(locale), payees, new String[] {
             Text.forLocale(locale, "pdf.budget.paymentsDuringTrip"), "", "", page.getOnSiteTotal()});
@@ -200,7 +207,8 @@ public final class BudgetPdf {
         out.section(otherPayments);
         final List<String[]> others = new ArrayList<>();
         for (final OtherRow o : page.getOtherRows()) {
-            others.add(new String[] {o.getName(), o.getCategory(), nonNull(o.getPayee()), o.getAmount()});
+            others.add(new String[] {o.getName(), o.getCategory(), nonNull(o.getPayee()),
+                withNote(o.getAmount(), o.getFullNote())});
         }
         out.table(otherTable(locale), others, new String[] {otherPayments, "", "", page.getOtherTotal()});
         out.fields(List.of(
@@ -221,8 +229,8 @@ public final class BudgetPdf {
         out.bigTotal(nonNull(page.getOverallLabel()), nonNull(page.getOverallAmount()), page.isOverallNegative());
     }
 
-    /** An amount with its percent label after it ("$100.00 (10% of Guide)"). */
-    private static String percent(final String amount, final String percentLabel) {
-        return (percentLabel == null) ? nonNull(amount) : nonNull(amount) + " (" + percentLabel + ")";
+    /** An amount with what explains it after it in parentheses ("$100.00 (10% of Guide)"), when there is any. */
+    private static String withNote(final String amount, final String label) {
+        return (label == null) ? nonNull(amount) : nonNull(amount) + " (" + label + ")";
     }
 }

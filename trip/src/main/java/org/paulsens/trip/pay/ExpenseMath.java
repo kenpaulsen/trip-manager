@@ -308,9 +308,13 @@ public final class ExpenseMath {
         return BigDecimal.valueOf(perUsdMicros).movePointLeft(6).stripTrailingZeros();
     }
 
-    /** What the budget planned for a typed line, for the whole trip ({@link BudgetMath#tripCents}). */
+    /**
+     * What the budget planned to PAY for a typed line, for the whole trip ({@link BudgetMath#payableCents}): a
+     * split line's shared trip costs are left out, because the expenses that pay them are matched to the lines
+     * that list them (the coach, the guide, the lodging).
+     */
     public static long budgeted(final TripBudget budget, final BudgetLine line) {
-        return BudgetMath.tripCents(budget, line);
+        return BudgetMath.payableCents(budget, line);
     }
 
     /** What the budget planned for a lodging line: its hotel COST, never the price (0 when the option is gone). */

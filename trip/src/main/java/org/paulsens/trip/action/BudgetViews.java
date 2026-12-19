@@ -53,6 +53,15 @@ public final class BudgetViews {
         private boolean percentMode;
         private Double percent;
         private String percentOf;
+        /**
+         * True when the amount is typed as two parts, {@code sharedTrip} + {@code individual}; honored only for a
+         * typed (not percent) SHARED line of a splittable category, and {@code amount} is then ignored.
+         */
+        private boolean split;
+        /** The part already in the budget's other lines (the coach, the guide, the lodging). */
+        private Double sharedTrip;
+        /** The part bought only for this person (airfare). */
+        private Double individual;
         /** Paid BEFORE the trip; stored inverted (see {@link #isOnSite}) so a revived form reads as during-trip. */
         private boolean offSite;
         /** Why the last save was refused, shown inside the dialog. */
@@ -142,6 +151,12 @@ public final class BudgetViews {
         private String amount;
         /** "10% of Guide" for a percent line; null for a typed amount. */
         private String percentLabel;
+        /** "$850.00 individual costs" under a split line's amount; null otherwise. */
+        private String individualLabel;
+        /** "$1,000.00 shared trip costs" under a split line's amount; null otherwise. */
+        private String sharedTripLabel;
+        /** True for a line that could be entered as two parts and is not: the page hints at it. */
+        private boolean unsplit;
         private boolean onSite;
         private boolean perNight;
         /** The per-person total of an INDIVIDUAL line: the amount, or "$10.00 × 10 nights = $100.00". */
@@ -160,6 +175,8 @@ public final class BudgetViews {
         private String category;
         private String payee;
         private String amount;
+        /** "including shared trip costs: $1,850.00" under a split line's amount; null otherwise. */
+        private String fullNote;
     }
 
     /** One lodging line with its live figures. */
@@ -208,6 +225,8 @@ public final class BudgetViews {
         private String category;
         private int items;
         private String amount;
+        /** "including shared trip costs: $1,850.00" when one of the payee's lines is split; null otherwise. */
+        private String fullNote;
     }
 
     /** Everything the budget page renders, computed per request. */
@@ -238,6 +257,13 @@ public final class BudgetViews {
         private boolean budgetAboveEstimate;
         /** The typed basic ground budget (shared + lodging) per person. */
         private String toBill;
+        /**
+         * The same figure in dollars: what one participant is billed, which the line dialog's "Use" copies into
+         * a split line's shared trip costs (a scholarship covering the whole trip takes on exactly that).
+         */
+        private Double toBillDollars;
+        /** True when a shared line could be entered as two parts and is not: the page explains the chip. */
+        private boolean unsplitLines;
         /**
          * The basic ground budget as shown: the typed figure alone, or "$1,000.00 to $1,300.00" when a
          * single-room add-on or per-person extras can raise what one participant pays.

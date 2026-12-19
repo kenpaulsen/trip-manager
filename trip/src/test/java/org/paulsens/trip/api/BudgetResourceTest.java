@@ -116,6 +116,9 @@ public class BudgetResourceTest extends ResourceTestSupport {
                 "perNight", true)));
         final Response refused = api.createLine(id, CSRF_OK, Map.of("kind", "SHARED", "name", " "));
         assertError(refused, 400, ApiErrors.VALIDATION_FAILED);
+        final Response scholarship = api.createLine(id, CSRF_OK, Map.of("kind", "SHARED", "category",
+                "SCHOLARSHIP", "name", "Scholarship: Ana", "sharedTrip", 1000, "individual", 850));
+        assertOk(scholarship);
         guide.put("amount", 1500);
         final Response updated = api.updateLine(id, lineId, CSRF_OK, guide);
         assertEquals(((Map<?, ?>) updated.getEntity()).get("id"), lineId);
@@ -133,9 +136,15 @@ public class BudgetResourceTest extends ResourceTestSupport {
         final Map<String, Object> body = (Map<String, Object>) read.getEntity();
         assertEquals(((BudgetViews.InputsForm) body.get("inputs")).getPeople(), 46);
         assertEquals(((List<BudgetViews.LineForm>) body.get("lines")).get(0).getAmount(), 1500.0);
+        final BudgetViews.LineForm split = ((List<BudgetViews.LineForm>) body.get("lines")).get(2);
+        assertTrue(split.isSplit(), "two parts on the wire make a split line");
+        assertEquals(split.getAmount(), 1850.0);
+        assertEquals(split.getSharedTrip(), 1000.0);
+        assertEquals(split.getIndividual(), 850.0);
+        assertFalse(((List<BudgetViews.LineForm>) body.get("lines")).get(0).isSplit());
         assertEquals(((List<BudgetViews.LodgingLineForm>) body.get("lodging")).get(0).getNights(), 9);
         final BudgetViews.BudgetPage summary = (BudgetViews.BudgetPage) body.get("summary");
-        assertEquals(summary.getSharedTotal(), "$1,500.00");
+        assertEquals(summary.getSharedTotal(), "$3,350.00", "the guide and the whole scholarship");
         assertEquals(summary.getLodgingRows().get(0).getRevenue(), "$24,840.00", "46 x 9 x $60");
 
         final Response percent = api.createLine(id, CSRF_OK, Map.of("kind", "SHARED", "category", "TIPS",

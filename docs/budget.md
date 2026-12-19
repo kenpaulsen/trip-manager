@@ -17,7 +17,7 @@ budget's lodging comes from the trip's lodging options instead of a typed nightl
 | Type | What it is |
 |------|------------|
 | `model/TripBudget` | ONE row per trip: `people`, `tripNights`, `perPersonBudgetCents`, `toBillCents` (the four typed inputs), `lines`, `lodging`, `orgId`, `createdBy`, `created`, `version` |
-| `model/BudgetLine` | A typed line: `kind` (`BudgetLineKind`), `category` (`BudgetCategory`, SHARED only), `name`, `amountCents`, `perNight` (INDIVIDUAL only), `note`, `payee`, `percentOf` + `percentBps` (a percentage of another line), `offSite` |
+| `model/BudgetLine` | A typed line: `kind` (`BudgetLineKind`), `category` (`BudgetCategory`, SHARED only), `name`, `amountCents`, `perNight` (INDIVIDUAL only), `note`, `payee`, `percentOf` + `percentBps` (a percentage of another line), `offSite`, `sharedTripCents` (a split line's shared trip costs; null = not split) |
 | `model/BudgetLodgingLine` | A lodging line: `offerId` (one of the trip's `ReservationOffer`s), `label` (hotel and option name captured at save), `nights`, `people`, `rooms`, `singles`, `payee`, `note`, `offSite` |
 | `BudgetLineKind` | `SHARED` (a whole-group cost, divided across everyone) or `INDIVIDUAL` (each participant pays it) |
 | `BudgetCategory` | In menu order: `TRANSPORTATION`, `GUIDE`, `SUPPLIES`, `TIPS`, `SCHOLARSHIP` ("Scholarships"), `LEADER` ("Leader expenses"), `GENERAL` ("Other", the catch-all; the stored name predates the named categories, so older lines still read). Shown in the Shared Expenses table's Category column; no per-category subtotal |
@@ -34,6 +34,29 @@ another line OF THE SAME KIND (Tips = 10% of Guide; a per-person line only of an
 and every reader keeps using `amountCents`. A save is refused when the base is missing, of the other kind,
 itself, or would close a cycle (`BudgetMath.percentProblem`); a line others follow cannot be deleted or switch
 kind until they change.
+
+**Split lines: shared trip costs and individual costs** (owner, 2026-12-19). A scholarship or a leader's
+expenses is not one direct cost: part of it pays for that person's share of costs the budget ALREADY lists (the
+coach, the guide, the lodging) and part for costs bought only for them (airfare). Counted whole, the first part
+is counted twice wherever real payments are listed: once in the lodging and coach lines, again in the
+scholarship. So a typed SHARED line of a splittable category (`BudgetCategory.isSplittable`: `SCHOLARSHIP` and
+`LEADER` only) may be entered as two parts. `amountCents` stays the WHOLE amount and `sharedTripCents` records
+the part already in the other lines; `BudgetLine.payableCents` is the rest, the individual costs.
+
+- **The per-person figures keep the whole amount** (`sharedTotal`, `estimatedPerPerson`, `budgetLeftOver`,
+  `overall`): the group still has to raise all of it, because that person pays nothing.
+- **Whatever lists money paid to someone uses `BudgetMath.payableCents`**: the payee totals, the Other Payments,
+  the estimated trip total, and the expense report's budgeted amount (`ExpenseMath.budgeted`).
+- **Null means "not split"** and counts in full everywhere, so a line written before the field existed changes
+  nothing until someone edits it; the pages mark such a line "Not split" (`BudgetCommands.couldBeSplit`). A line
+  entered as two parts with nothing shared is still split (`sharedTripCents` 0), so the hint goes away.
+- The constructor refuses the split where it means nothing: any other category, a per-person line, and a percent
+  line (its amount is derived on every save, so a typed part of it would go stale); and clamps it to the amount.
+- The parts are typed, not computed. The dialog offers the basic ground budget ("One person is billed $1,000.00",
+  **Use**, from `BudgetPage.toBillDollars`) for the shared trip costs, but stores the number: nothing follows a
+  later change of the price.
+- `BudgetLine.canSplit` is THE rule (the constructor, the dialog's `splittable(form)` and the "Not split" hint
+  all ask it), so widening it to another category is one edit.
 
 **Paid during the trip or before it.** Every line, lodging lines included, is either paid during the trip, on
 site (the default; the "Payments During Trip" checkbox; listed with the Payees) or before it (Other Payments:
@@ -97,9 +120,10 @@ The whole budget:
 | lodgingRevenue / lodgingCost / lodgingMargin | Σ over the lodging lines | |
 | overall | budgetLeftOver + lodgingMargin | |
 | tripCents(line) | SHARED → amount; INDIVIDUAL → per-person total × people | |
-| payee totals | lines paid during the trip only: lodging line → its hotelCost under its payee (default: the hotel's name); a typed line → tripCents under its payee, or under its own name in brackets ("[Badges]") when it has none; grouped case-insensitively on the trimmed payee, first spelling kept; Category lists the lines' categories, distinct ("Guide, Tips"; lodging is "Lodging", a per-person line "Per-person extra") | |
+| payableCents(line) | tripCents, less a split line's shared trip costs: what is actually paid to someone | |
+| payee totals | lines paid during the trip only: lodging line → its hotelCost under its payee (default: the hotel's name); a typed line → payableCents under its payee, or under its own name in brackets ("[Badges]") when it has none; grouped case-insensitively on the trimmed payee, first spelling kept; Category lists the lines' categories, distinct ("Guide, Tips"; lodging is "Lodging", a per-person line "Per-person extra") | |
 | Payments During Trip | Σ payee totals | 29,914.19 with the lodging oracle |
-| Other Payments | the lines paid before the trip, one row each with its category, the same amounts | |
+| Other Payments | the lines paid before the trip, one row each with its category, the same amounts (a split line's row says "including shared trip costs: $1,850.00" under its amount, as a payee's does) | |
 | estimated trip total | Payments During Trip + Σ Other Payments | |
 | estimated money to collect | (perPersonBudget + individualExtras) × people + lodgingRevenue (what participants are charged for lodging: per person, people × nights × nightly + singles × nights × supplement; per room, rooms × nights × nightly). The extras count whether paid during the trip or before it | 48,000.00 with the lodging oracle (no extras) |
 | basic ground budget range | toBill, or toBill to toBill + max singleAddOn + individualExtras when either is positive | 1,000.00 to 1,200.00 |
@@ -169,7 +193,12 @@ and again after every write (`SessionScopePolicyIT` lists `budget.budgetPage` as
 scalar forms (`inputsForm`, `lineForm`, `lodgingForm`) live in viewScope. Row commands carry the line id in an
 `f:param`: `editLine` / `lineUp` / `lineDown` / `deleteLine` (`WEB-INF/budgetLineActions.xhtml`, shared by the
 shared and individual tables), `editLodging` / `deleteLodging`, plus `addLine` (`kind`, `category`),
-`addIndividual` and `addLodging`. Moves stay within the line's own group. The two dialogs show a refused save
+`addIndividual` and `addLodging`. Moves stay within the line's own group. The line dialog has NO Shared / Per
+person choice (owner, 2026-12-19): each opener fixes the kind (the Add of a table opens a line of that table's
+kind, Edit keeps the kind the line has) and the title says which, "Shared expense" or "Per-person extra". A
+Scholarships or Leader expenses line that is a dollar amount offers **Two parts**: Shared trip costs and
+Individual costs, with their sum shown as the Amount. In the Shared Expenses table such a line shows both parts
+under its amount, and one that could be split and is not wears a "Not split" chip. The two dialogs show a refused save
 INSIDE the dialog (`lineProblem`, `lodgingProblem`, the 2026-10-26 rule) and stay open through the lodging
 pages' `keepOpen` idiom; Cancel clears the form.
 
@@ -185,7 +214,7 @@ long cells wrapped and table headings repeated on a new page (`action/PdfSheet`,
 |---|---|---|
 | GET | `budget/trips/{tripId}` | `{inputs, lines, lodging, summary}` (summary = the page's `BudgetPage`) |
 | PUT | `budget/trips/{tripId}/inputs` | `{people, tripNights, perPersonBudget, toBill}` → `{ok:true}` |
-| POST / PUT / DELETE | `budget/trips/{tripId}/lines[/{lineId}]` | `{kind, category, name, amount, perNight, note, payee, onSite, percent, percentOf}` → `{id}` (`percentOf` makes it a percent line; `onSite`, paid during the trip, defaults to true) |
+| POST / PUT / DELETE | `budget/trips/{tripId}/lines[/{lineId}]` | `{kind, category, name, amount, perNight, note, payee, onSite, percent, percentOf, sharedTrip, individual}` → `{id}` (`percentOf` makes it a percent line; `onSite`, paid during the trip, defaults to true; `sharedTrip` and/or `individual` make a SCHOLARSHIP or LEADER line a split one whose amount is their sum, and are ignored on any other line) |
 | POST / PUT / DELETE | `budget/trips/{tripId}/lodging[/{lineId}]` | `{offerId, nights, people, rooms, singles, payee, note, onSite}` → `{id}` |
 | POST | `budget/trips/{tripId}/clone` | `{fromTripId}` → `{ok:true}`; 400 unless this budget is empty and the source is one this trip may clone |
 
