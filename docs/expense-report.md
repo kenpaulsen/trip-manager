@@ -204,11 +204,11 @@ and from the Budget page (`toExpenses`); back with `reportsDone`, across with `t
 trip dates, the submit line, then the fields for an editor or their values for anyone else; Save details, Submit /
 Submit again, Withdraw submission); Cash advanced (the worksheet: a numbered table `#`, Type, Date, From / to, Amount,
 USD, Note with a Total advanced row `exAdvanced`; an Add `p:menuButton` whose five items open `advanceDlg` already set
-to that kind; Edit / Delete by `advanceId`); Currencies; Budget (budget vs actual, with Not in budget and totals);
-Expenses (Edit / Up / Down / Delete in `WEB-INF/expenseLineActions.xhtml`, a Receipts button per expense, and a
-Payment column with the row's chip: "Paid separately", or the payment that settles it, "P1"); Payments (the table,
-numbered P1, P2 in the order recorded, Record payment / Edit / Delete for a finance admin); Report receipts; the
-totals card.
+to that kind; Edit / Delete by `advanceId`); Currencies; Expenses (Edit / Up / Down / Delete in
+`WEB-INF/expenseLineActions.xhtml`, a Receipts button per expense, and a Payment column with the row's chip: "Paid
+separately", or the payment that settles it, "P1"); Budget (budget vs actual, with Not in budget and totals; below
+the expenses since 2026-12-19, at the owner's request); Payments (the table, numbered P1, P2 in the order recorded,
+Record payment / Edit / Delete for a finance admin); Report receipts; the totals card.
 
 **The totals card** (owner's pick of the prototype, "Combined", 2026-12-18; built by `action/ExpenseTotals`, which the
 PDF and the mail print too). On top, the balance: who it is due to and how much ("Due to", "Still due to" once there
