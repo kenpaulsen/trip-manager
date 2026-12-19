@@ -45,6 +45,10 @@ the part already in the other lines; `BudgetLine.payableCents` is the rest, the 
 
 - **The per-person figures keep the whole amount** (`sharedTotal`, `estimatedPerPerson`, `budgetLeftOver`,
   `overall`): the group still has to raise all of it, because that person pays nothing.
+- **The estimated money to collect leaves the shared trip costs out too** (`BudgetMath.coveredTripCents`): those
+  people are counted in `people` but pay nothing, so their bill is never collected. With both sides adjusted,
+  money to collect less the trip total equals the overall figure (owner, 2026-12-19, after a trip showed a
+  surplus on one line and a deficit on the card).
 - **Whatever lists money paid to someone uses `BudgetMath.payableCents`**: the payee totals, the Other Payments,
   the estimated trip total, and the expense report's budgeted amount (`ExpenseMath.budgeted`).
 - **Null means "not split"** and counts in full everywhere, so a line written before the field existed changes
@@ -125,7 +129,7 @@ The whole budget:
 | Payments During Trip | Σ payee totals | 29,914.19 with the lodging oracle |
 | Other Payments | the lines paid before the trip, one row each with its category, the same amounts (a split line's row says "including shared trip costs: $1,850.00" under its amount, as a payee's does) | |
 | estimated trip total | Payments During Trip + Σ Other Payments | |
-| estimated money to collect | (perPersonBudget + individualExtras) × people + lodgingRevenue (what participants are charged for lodging: per person, people × nights × nightly + singles × nights × supplement; per room, rooms × nights × nightly). The extras count whether paid during the trip or before it | 48,000.00 with the lodging oracle (no extras) |
+| estimated money to collect | (perPersonBudget + individualExtras) × people + lodgingRevenue (what participants are charged for lodging: per person, people × nights × nightly + singles × nights × supplement; per room, rooms × nights × nightly). The extras count whether paid during the trip or before it. Less `coveredTripCents`, the shared trip costs of every split line: the bill of someone the group covers, counted among the people but never collected (owner, 2026-12-19), so that money to collect less the estimated trip total is the overall figure | 48,000.00 with the lodging oracle (no extras) |
 | basic ground budget range | toBill, or toBill to toBill + max singleAddOn + individualExtras when either is positive | 1,000.00 to 1,200.00 |
 | estimatedGroundPerPerson | (sharedTotal + lodgingCost) / people | 650.31 |
 

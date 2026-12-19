@@ -319,9 +319,25 @@ public final class BudgetMath {
      * people, plus what they are charged for lodging (the lodging REVENUE: per person, people × nights × the
      * nightly price + singles × nights × the single supplement; per room, rooms × nights × the room price). The
      * extras count whether they are paid during the trip or before it: the participants pay them either way.
+     * Less the shared trip costs of every split line (owner, 2026-12-19): that is the bill of someone on a
+     * scholarship or a leader whose trip the group covers, counted among the people but never collected. Without
+     * it, the estimated trip total (which leaves those costs out) and this figure disagreed with the overall
+     * figure by exactly that much.
      */
     public static long moneyToCollect(final TripBudget budget, final long lodgingRevenue) {
-        return (budget.getPerPersonBudgetCents() + individualExtras(budget)) * budget.getPeople() + lodgingRevenue;
+        return (budget.getPerPersonBudgetCents() + individualExtras(budget)) * budget.getPeople() + lodgingRevenue
+                - coveredTripCents(budget);
+    }
+
+    /** The shared trip costs of every split line: what the group covers for the people those lines pay for. */
+    public static long coveredTripCents(final TripBudget budget) {
+        long sum = 0L;
+        for (final BudgetLine line : budget.getLines()) {
+            if (line.isSplit()) {
+                sum += line.getSharedTripCents();
+            }
+        }
+        return sum;
     }
 
     /** What a typed line costs the whole trip: a SHARED amount as is, an INDIVIDUAL per-person total × people. */

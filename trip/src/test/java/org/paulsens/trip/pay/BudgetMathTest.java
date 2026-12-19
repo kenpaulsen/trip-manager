@@ -382,5 +382,12 @@ public class BudgetMathTest {
         assertEquals(others, List.of(new OtherItem("Scholarship: Ana", "Scholarships", null, 850_00L, 1_850_00L)));
         assertEquals(BudgetMath.grandTotal(payees) + BudgetMath.otherTotal(others), 4_850_00L,
                 "the estimated trip total leaves out the 2,200.00 the other lines already hold");
+        assertEquals(BudgetMath.coveredTripCents(budget), 2_200_00L);
+        assertEquals(BudgetMath.moneyToCollect(budget, 0L), 5_00L * 10 - 2_200_00L,
+                "$5 badges × 10, less the bills the group covers: Ana's and Luka's are never collected");
+        budget.setPerPersonBudgetCents(700_00);
+        assertEquals(BudgetMath.moneyToCollect(budget, 0L) - BudgetMath.grandTotal(payees)
+                - BudgetMath.otherTotal(others), BudgetMath.overall(budget, 0L),
+                "money to collect less the trip total is the overall figure, split lines or not");
     }
 }

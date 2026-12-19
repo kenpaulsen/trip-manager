@@ -807,6 +807,7 @@ public class BudgetCommandsTest {
         assertEquals(page.getPayees().get(1).getFullNote(), "including shared trip costs: $5,150.00");
         assertNull(page.getPayees().get(0).getFullNote(), "the guide's amount is the whole of it");
         assertEquals(page.getTripTotal(), "$5,300.00", "500 + 850 + 950 + 3,000: the 2,200.00 is counted once");
+        assertEquals(page.getMoneyToCollect(), "$1,800.00", "$400 × 10, less Ana's and Luka's covered 2,200.00");
 
         // Refusals, and a category that cannot be split keeps the typed amount.
         final LineForm tooMuch = admin.lineFormFor(id, ana.getId());
