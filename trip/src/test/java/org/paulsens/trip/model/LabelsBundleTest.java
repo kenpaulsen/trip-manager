@@ -60,7 +60,7 @@ public class LabelsBundleTest {
         assertEquals(ExpenseCategory.SCHOLARSHIP.getLabel(), BudgetCategory.SCHOLARSHIP.getLabel(),
                 "a category the budget also has reads the budget's word");
         assertEquals(ExpenseCategory.MEALS.getLabel(), "Meals");
-        assertEquals(ExpensePaidStatus.ORG.getChip(), "Org paid");
+        assertEquals(ExpensePaidStatus.ORG.getChip(), "Paid separately");
         assertNull(ExpensePaidStatus.NOT_PAID.getChip());
     }
 

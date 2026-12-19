@@ -22,6 +22,7 @@ import org.paulsens.trip.action.ExpenseViews.ExpenseRow;
 import org.paulsens.trip.action.ExpenseViews.HeaderForm;
 import org.paulsens.trip.action.ExpenseViews.PaymentForm;
 import org.paulsens.trip.action.ExpenseViews.PaymentRow;
+import org.paulsens.trip.action.ExpenseViews.TotalRow;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
@@ -257,20 +258,21 @@ public class ExpenseCommandsTest {
 
         final ExpensePage page = admin.reportPage(id);
         assertEquals(page.getTotal(), "$55,560.95", "Still spent");
-        assertTrue(page.isHasSettled());
-        assertEquals(page.getPaidByOrg(), "$265.06");
-        assertEquals(page.getReimbursed(), "$120.48");
-        assertEquals(page.getOutOfPocket(), "$55,175.41");
-        assertEquals(page.getDue(), "$9,410.41");
-        assertTrue(page.isDueToSubmitter());
+        assertEquals(page.getPaidSeparately(), "$385.54", "$265.06 by the organization and $120.48 reimbursed, as one");
+        assertEquals(page.getClaimed(), "$55,175.41");
+        assertEquals(page.getBalance(), "$9,410.41");
+        assertTrue(page.isBalanceToSubmitter());
         final ExpenseRow row = row(page, "Gradnici donation");
-        assertEquals(row.getPaidChip(), "Org paid");
+        assertEquals(row.getPaidChip(), "Paid separately");
         assertEquals(row.getPaidKey(), "org");
+        assertEquals(page.getLineRows().get(3).getPaidChip(), "Paid separately", "Already reimbursed reads the same");
         assertNull(row(page, "Guide").getPaidChip());
         assertEquals(row(page, "Guide").getPaidKey(), "not_paid");
         assertEquals(page.getUnpaidCount(), 16);
-        assertEquals(page.getStillDueLabel(), "Still due to Ken Paulsen");
-        assertEquals(admin.paidStatuses().get(1).getLabel(), "Paid by organization");
+        assertEquals(page.getBalanceLabel(), "Due to Ken Paulsen");
+        assertEquals(admin.paidStatuses().size(), 2, "Claimed, or one Paid separately");
+        assertEquals(admin.paidStatuses().get(0).getLabel(), "Claimed");
+        assertEquals(admin.paidStatuses().get(1).getLabel(), "Paid separately");
         assertEquals(stored(id).line(row.getId()).getPaidStatus(), ExpensePaidStatus.ORG);
 
         // An edit keeps the status (saveLine rebuilds the line from the form).
@@ -278,6 +280,16 @@ public class ExpenseCommandsTest {
         again.setNote("Paid by the office");
         assertTrue(admin.saveLine(id, again));
         assertEquals(stored(id).line(row.getId()).getPaidStatus(), ExpensePaidStatus.ORG);
+        // The menu has no "Already reimbursed": a line stored that way opens as Paid separately and keeps its
+        // own value, and only choosing Claimed changes what is due.
+        final ExpenseForm stillSeparate = admin.lineFormFor(id, tips.getId());
+        assertEquals(stillSeparate.getPaidStatus(), "ORG");
+        assertTrue(admin.saveLine(id, stillSeparate));
+        assertEquals(stored(id).line(tips.getId()).getPaidStatus(), ExpensePaidStatus.REIMBURSED);
+        assertEquals(admin.reportPage(id).getClaimed(), "$55,175.41", "Opening and saving it moved no money");
+        stillSeparate.setPaidStatus("NOT_PAID");
+        assertTrue(admin.saveLine(id, stillSeparate));
+        assertEquals(stored(id).line(tips.getId()).getPaidStatus(), ExpensePaidStatus.NOT_PAID);
         final ExpenseForm blank = line(null, null, "Blank status", "USD", 1.0);
         blank.setPaidStatus(null);
         assertTrue(admin.saveLine(id, blank));
@@ -310,10 +322,11 @@ public class ExpenseCommandsTest {
         ExpensePage page = admin.reportPage(id);
         assertEquals(page.getStatus(), "Partly paid");
         assertEquals(page.getStatusKey(), "partly_paid");
-        assertEquals(row(page, "Guide").getPaidChip(), "Paid Oct 20");
+        assertEquals(row(page, "Guide").getPaidChip(), "P1", "The payment it is in, never a date");
         assertEquals(row(page, "Guide").getPaidKey(), "paid");
         assertEquals(row(page, "Guide").getPaymentId(), first.getId());
         final PaymentRow paid = page.getPaymentRows().get(0);
+        assertEquals(paid.getRef(), "P1");
         assertEquals(paid.getAmount(), "$1,000.00");
         assertEquals(paid.getMethod(), "Zelle");
         assertEquals(paid.getLines(), "Guide, Tolls");
@@ -321,8 +334,12 @@ public class ExpenseCommandsTest {
         assertEquals(paid.getDateText(), "Oct 20, 2026");
         assertTrue(paid.getRecordedLine().startsWith("Recorded by "), paid.getRecordedLine());
         assertEquals(page.getPaymentsTotal(), "$1,000.00");
-        assertEquals(page.getStillDue(), "$8,795.95", "$9,795.95 owed, $1,000.00 paid");
-        assertTrue(page.isStillDueToSubmitter());
+        assertEquals(page.getBalance(), "$8,795.95", "$9,795.95 owed, $1,000.00 paid");
+        assertTrue(page.isBalanceToSubmitter());
+        assertEquals(page.getBalanceLabel(), "Still due to Ken Paulsen");
+        assertEquals(page.getBalanceNote(), "1 payment recorded, $1,000.00 so far.");
+        assertFalse(page.isSettled());
+        assertNull(page.getBalanceHint());
         assertEquals(page.getUnpaidCount(), 16);
         assertEquals(admin.unpaidLineChoices(id, null).size(), 16, "Paid lines leave the checklist");
         assertEquals(admin.unpaidLineChoices(id, first.getId()).size(), 18, "...except for their own payment");
@@ -346,7 +363,7 @@ public class ExpenseCommandsTest {
         assertTrue(admin.saveLine(id, org));
         final PaymentForm settled = payment(LocalDate.of(2026, 10, 21), 5.0, "Cash", org.getId());
         assertFalse(admin.recordPayment(id, settled));
-        assertEquals(settled.getProblem(), "'Party supplies' was paid by organization: it needs no payment.");
+        assertEquals(settled.getProblem(), "'Party supplies' was paid separately: it needs no payment.");
         final PaymentForm gone = payment(LocalDate.of(2026, 10, 21), 5.0, "Cash", "no-such-line");
         assertFalse(admin.recordPayment(id, gone));
         assertEquals(gone.getProblem(), "An expense you ticked no longer exists: reload the page.");
@@ -364,7 +381,7 @@ public class ExpenseCommandsTest {
         assertEquals(after.getRecordedById(), TestCallers.SITE_ADMIN_ID);
         assertEquals(admin.paymentFormsFor(id).size(), 1);
 
-        // The rest of the expenses and the balance in a second payment: Paid, Settled.
+        // The rest of the expenses and the balance in a second payment: Settled.
         final List<String> rest = new ArrayList<>();
         for (final Choice choice : admin.unpaidLineChoices(id, null)) {
             rest.add(choice.getId());
@@ -372,13 +389,16 @@ public class ExpenseCommandsTest {
         final PaymentForm second = payment(LocalDate.of(2026, 10, 22), null, "Check 2002");
         second.setLineIds(rest);
         page = admin.reportPage(id);
-        second.setAmount(Double.parseDouble(page.getStillDue().replace("$", "").replace(",", "")));
+        second.setAmount(Double.parseDouble(page.getBalance().replace("$", "").replace(",", "")));
         assertTrue(admin.recordPayment(id, second), second.getProblem());
         page = admin.reportPage(id);
-        assertEquals(page.getStatus(), "Paid");
+        assertEquals(page.getStatus(), "Settled");
+        assertEquals(page.getStatusKey(), "paid");
         assertTrue(page.isSettled());
-        assertEquals(page.getStillDueLabel(), "Settled");
-        assertEquals(page.getStillDue(), "$0.00");
+        assertEquals(page.getBalanceLabel(), "Settled");
+        assertEquals(page.getBalance(), "$0.00");
+        assertEquals(page.getBalanceHint(), "No payments outstanding");
+        assertEquals(page.getPaymentRows().get(1).getRef(), "P2");
         assertEquals(page.getUnpaidCount(), 0);
 
         // Deleting a payment unpays its lines.
@@ -398,8 +418,9 @@ public class ExpenseCommandsTest {
         assertTrue(admin.saveAdvance(id, advance("CASH", 2_000.0, null)));
         assertTrue(admin.saveLine(id, line(null, null, "Hotel", "USD", 1_500.0)));
         final ExpensePage due = admin.reportPage(id);
-        assertEquals(due.getDue(), "$500.00");
-        assertFalse(due.isDueToSubmitter(), "The advance was larger: the submitter owes the organization");
+        assertEquals(due.getBalance(), "$500.00");
+        assertFalse(due.isBalanceToSubmitter(), "The advance was larger: the submitter owes the organization");
+        assertEquals(due.getBalanceNote(), "Unspent cash advance. Nothing returned yet.");
         final PaymentForm back = payment(LocalDate.of(2026, 10, 20), -500.0, "Zelle to the office");
         back.setNote("Unused advance returned");
         assertTrue(admin.recordPayment(id, back), back.getProblem());
@@ -407,12 +428,17 @@ public class ExpenseCommandsTest {
         assertTrue(page.getPaymentRows().get(0).isNegative());
         assertEquals(page.getPaymentRows().get(0).getAmount(), "-$500.00");
         assertEquals(page.getPaymentRows().get(0).getLines(), ExpenseCommands.NO_LINES);
-        assertEquals(page.getStillDueLabel(), "Settled");
-        assertEquals(page.getStatus(), "Partly paid", "The hotel is still an unpaid expense");
+        assertEquals(page.getBalanceLabel(), "Settled");
+        assertEquals(page.getStatus(), "Settled", "The balance settles a report, not which expenses a payment ticked");
+        assertNull(row(page, "Hotel").getPaidChip(), "The advance covered it: it is in no payment");
+        final TotalRow returned = page.getTotalRows().get(2);
+        assertEquals(returned.getKey(), "Payments");
+        assertEquals(returned.getLabel(), "Returned to " + orgName);
+        assertEquals(returned.getAmount(), "+ $500.00", "Money handed back is added, not taken off");
         final PaymentForm zero = payment(LocalDate.of(2026, 10, 20), 0.0, "Netted against the advance",
                 stored(id).getLines().get(0).getId());
         assertTrue(admin.recordPayment(id, zero), zero.getProblem());
-        assertEquals(admin.reportPage(id).getStatus(), "Paid");
+        assertEquals(admin.reportPage(id).getStatus(), "Settled");
     }
 
     @Test
@@ -469,9 +495,10 @@ public class ExpenseCommandsTest {
         assertEquals(page.getOrgName(), orgName);
         assertEquals(page.getCashAdvance(), "$45,765.00");
         assertEquals(page.getTotal(), "$55,560.95");
-        assertTrue(page.isDueToSubmitter());
-        assertEquals(page.getDue(), "$9,795.95", "Unsigned beside its label");
-        assertEquals(page.getDueLabel(), "Due to Ken Paulsen");
+        assertTrue(page.isBalanceToSubmitter());
+        assertEquals(page.getBalance(), "$9,795.95", "Unsigned beside its label");
+        assertEquals(page.getBalanceLabel(), "Due to Ken Paulsen");
+        assertEquals(page.getBalanceNote(), "No payment recorded yet.");
         assertEquals(admin.expenseHeadline(id), "$55,560.95 spent");
         assertEquals(page.getStatus(), "Draft");
         assertEquals(page.getStatusKey(), "draft");
@@ -514,9 +541,9 @@ public class ExpenseCommandsTest {
         assertTrue(admin.saveAdvance(id, advance("CASH", 100.0, null)));
         assertTrue(admin.saveLine(id, line(null, null, "Postage", "USD", 40.0)));
         final ExpensePage page = admin.reportPage(id);
-        assertFalse(page.isDueToSubmitter());
-        assertEquals(page.getDue(), "$60.00");
-        assertEquals(page.getDueLabel(), "Due to " + orgName);
+        assertFalse(page.isBalanceToSubmitter());
+        assertEquals(page.getBalance(), "$60.00");
+        assertEquals(page.getBalanceLabel(), "Due to " + orgName);
         assertEquals(row(page, "Postage").getCategory(), "Other", "A blank category with no match is Other");
     }
 
@@ -948,9 +975,10 @@ public class ExpenseCommandsTest {
                     .equals("%PDF-"), "the attachment is a PDF");
             assertTrue(body.getValue().contains("<b>Holy Angels</b>") && body.getValue().contains("$1,440.00"),
                     body.getValue());
-            assertTrue(body.getValue().contains("Cash advanced: $"), body.getValue());
+            assertTrue(body.getValue().contains("Trip cost: $1,440.00<br/>Cash advanced: \u2212 $"),
+                    body.getValue());
             assertTrue(body.getValue().contains("with its receipts after it"), body.getValue());
-            assertFalse(body.getValue().contains("Payments recorded"), "No payments yet");
+            assertFalse(body.getValue().contains("Payments made to"), "No payments yet");
             assertEquals(stored(id).getEmailedTo(), "treasurer@example.org");
             assertTrue(bean.reportPage(id).getEmailedLine().startsWith("Emailed to treasurer@example.org on "));
 
@@ -967,9 +995,10 @@ public class ExpenseCommandsTest {
                     ArgumentMatchers.any(), ArgumentMatchers.any(), paidBody.capture(), ArgumentMatchers.any(),
                     ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any())).thenReturn(true);
             assertTrue(bean.emailTreasurer(id));
-            assertTrue(paidBody.getValue().contains("Paid by organization: $100.00"), paidBody.getValue());
-            assertTrue(paidBody.getValue().contains("Payments recorded: $1,440.00<br/><b>Settled</b>"),
+            assertTrue(paidBody.getValue().contains("Paid separately: \u2212 $100.00<br/>Claimed: $1,440.00"),
                     paidBody.getValue());
+            assertTrue(paidBody.getValue().contains(": \u2212 $1,440.00<br/><b>Settled</b>"
+                    + "<br/>No payments outstanding</p>"), paidBody.getValue());
             assertFalse(as(Person.Id.newInstance()).emailTreasurer(id), "a stranger emails nothing");
         } finally {
             treasurer(null);
@@ -1006,10 +1035,11 @@ public class ExpenseCommandsTest {
                     ArgumentMatchers.any(), ArgumentMatchers.any());
             assertTrue(subject.getValue().startsWith("Informe de gastos: Holy Angels"), subject.getValue());
             for (final String expected : List.of("envió el informe de gastos de <b>Holy Angels</b>",
-                    "Total gastado: $1,440.00", "Efectivo anticipado: $0.00", "con sus recibos a continuación")) {
+                    "Costo del viaje: $1,440.00", "Efectivo anticipado: \u2212 $0.00",
+                    "con sus recibos a continuación")) {
                 assertTrue(body.getValue().contains(expected), "missing '" + expected + "' in " + body.getValue());
             }
-            assertFalse(body.getValue().contains("Total spent"), body.getValue());
+            assertFalse(body.getValue().contains("Trip cost"), body.getValue());
             final String text = String.join("\n", PdfText.pages(pdf.getValue()));
             assertTrue(text.contains("Holy Angels: Informe de gastos"), text);
             assertFalse(text.contains("Expense Report"), text);
@@ -1117,8 +1147,8 @@ public class ExpenseCommandsTest {
         assertEquals(rows.get(3).getNumber(), 4);
         assertEquals(rows.get(3).getUsd(), "-$300.00");
         assertTrue(rows.get(3).isNegative());
-        assertEquals(page.getDueLabel(), "Due to " + orgName);
-        assertEquals(page.getDue(), "$1,000.00");
+        assertEquals(page.getBalanceLabel(), "Due to " + orgName);
+        assertEquals(page.getBalance(), "$1,000.00");
         assertEquals(page.getCurrencyRows().get(0).getCode(), "EUR", "the dialog added the currency");
 
         final AdvanceForm edit = admin.advanceFormFor(id, rows.get(1).getId());
@@ -1137,8 +1167,12 @@ public class ExpenseCommandsTest {
         final ExpensePage negative = admin.reportPage(id);
         assertTrue(negative.isAdvanceNegative());
         assertEquals(negative.getCashAdvance(), "-$3,650.00");
-        assertTrue(negative.isDueToSubmitter());
-        assertEquals(negative.getDue(), "$3,650.00");
+        assertTrue(negative.isBalanceToSubmitter());
+        assertEquals(negative.getBalance(), "$3,650.00");
+        final TotalRow added = negative.getTotalRows().stream().filter(r -> "Advance".equals(r.getKey())).findFirst()
+                .orElseThrow();
+        assertEquals(added.getAmount(), "+ $3,650.00", "A worksheet that nets negative adds to what is due");
+        assertNull(added.getSwatch(), "It covered none of the trip cost, so the bar draws no part for it");
     }
 
     @Test

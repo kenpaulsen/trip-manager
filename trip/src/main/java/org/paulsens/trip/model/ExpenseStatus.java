@@ -3,14 +3,16 @@ package org.paulsens.trip.model;
 import java.util.Locale;
 
 /**
- * Where a {@link TripExpenseReport} stands, DERIVED from its stamps and payments and never stored: once a
- * payment is recorded, Paid when every expense still to be paid is in a payment and Partly paid when some are
- * not; before that Submitted once someone has submitted it, else Draft. Editing stays open in every state.
+ * Where a {@link TripExpenseReport} stands, DERIVED from its stamps, payments and balance and never stored
+ * ({@code pay/ExpenseMath.status}): Settled (the constant is still {@code PAID}) once nothing is due either
+ * way on a submitted or paid report; with payments and a balance left, Overpaid or Partly paid; before any
+ * payment Submitted once someone has submitted it, else Draft. Editing stays open in every state.
  */
 public enum ExpenseStatus {
     DRAFT,
     SUBMITTED,
     PARTLY_PAID,
+    OVERPAID,
     PAID;
 
     public String getLabel() {

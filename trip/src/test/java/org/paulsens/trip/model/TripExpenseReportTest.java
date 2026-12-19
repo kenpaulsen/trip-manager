@@ -51,7 +51,8 @@ public class TripExpenseReportTest {
         report.setSubmittedOn(LocalDateTime.of(2026, 10, 7, 9, 0));
         assertEquals(report.getStatus(), ExpenseStatus.SUBMITTED);
         assertEquals(report.unpaidLines(), List.of(taxi, stamps), "An org-paid line is never unpaid");
-        final ExpensePayment first = ExpensePayment.builder().id("p1").lineIds(List.of("taxi")).build();
+        final ExpensePayment first = ExpensePayment.builder().id("p1").amountCents(2_000L).lineIds(List.of("taxi"))
+                .build();
         report.getPayments().add(first);
         assertEquals(report.getStatus(), ExpenseStatus.PARTLY_PAID);
         assertSame(report.paymentFor("taxi"), first);
@@ -59,10 +60,12 @@ public class TripExpenseReportTest {
         assertFalse(report.isPaid("stamps"));
         assertNull(report.paymentFor("hotel"));
         report.getPayments().add(ExpensePayment.builder().id("p2").lineIds(List.of("stamps")).build());
-        assertEquals(report.getStatus(), ExpenseStatus.PAID);
         assertTrue(report.unpaidLines().isEmpty());
+        assertEquals(report.getStatus(), ExpenseStatus.PARTLY_PAID, "Every expense is ticked, but $5.00 is still owed");
+        report.getPayments().get(1).setAmountCents(500L);
+        assertEquals(report.getStatus(), ExpenseStatus.PAID);
         report.setSubmittedOn(null);
-        assertEquals(report.getStatus(), ExpenseStatus.PAID, "Paid wins even without a submit stamp");
+        assertEquals(report.getStatus(), ExpenseStatus.PAID, "Settled wins even without a submit stamp");
         assertSame(report.payment("p2"), report.getPayments().get(1));
         assertNull(report.payment("p9"));
     }

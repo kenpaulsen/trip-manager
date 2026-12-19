@@ -274,9 +274,10 @@ public class ExpenseReportResourceTest extends ResourceTestSupport {
         final ExpenseViews.ExpensePage summary = (ExpenseViews.ExpensePage) got.get("summary");
         assertEquals(summary.getStatus(), "Submitted");
         assertEquals(summary.getTotal(), "$1,951.34", "25 / 0.85 + 800 / 1.66 + 1,440");
-        assertEquals(summary.getOutOfPocket(), "$511.34", "The org-paid guide is not out of pocket");
+        assertEquals(summary.getClaimed(), "$511.34", "The guide was paid separately, so it is not claimed");
+        assertEquals(summary.getPaidSeparately(), "$1,440.00");
 
-        // Payments: the candles in one, the rest of the balance in another.
+        // A payment naming the candles.
         final Response paid = api.createPayment(id, CSRF_OK, Map.of("date", "2026-10-20", "amount", 29.41,
                 "method", "Zelle", "note", "Candles", "lineIds", List.of(lineId)));
         assertOk(paid);
@@ -291,7 +292,8 @@ public class ExpenseReportResourceTest extends ResourceTestSupport {
         final List<ExpenseViews.PaymentForm> payments = (List<ExpenseViews.PaymentForm>) after.get("payments");
         assertEquals(payments.size(), 1);
         assertEquals(payments.get(0).getLineIds(), List.of(lineId));
-        assertEquals(((ExpenseViews.ExpensePage) after.get("summary")).getStatus(), "Partly paid");
+        assertEquals(((ExpenseViews.ExpensePage) after.get("summary")).getStatus(), "Overpaid",
+                "The advance already covered every expense, so a payment on top is money to return");
         assertError(api.deleteLine(id, lineId, CSRF_OK), 400, ApiErrors.VALIDATION_FAILED);
         assertOk(api.deletePayment(id, paymentId, CSRF_OK));
 

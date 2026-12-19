@@ -71,7 +71,7 @@ public class ExpenseReportPdfTest {
         for (final String expected : List.of("Holy Angels: Expense Report", "Sep 20, 2026 to Oct 5, 2026",
                 "Status: Draft", "Ken Paulsen", "Cash advanced", "Total advanced", "CFPW", "Check 1001",
                 "Budget", "Not in budget",
-                "Expenses", "R2, R3", "Party ? supplies", "Total spent", "$1,546.44", "Due to Ken Paulsen",
+                "Expenses", "R2, R3", "Party ? supplies", "Trip cost", "$1,546.44", "Due to Ken Paulsen",
                 "$546.44", "Signature", "Receipts", "R1", "The report", "advance.pdf", "PDF, 1 page", "image",
                 "PDF, 2 pages", "R2: Guide (guide.jpg)", "R1: The report (advance.pdf)", "Advance slip page 1",
                 "R3: Guide (invoice.pdf)", "Guide invoice page 2")) {
@@ -124,9 +124,9 @@ public class ExpenseReportPdfTest {
         final ExpenseViews.ExpenseForm taxi = ExpenseCommandsTest.line(null, null, "Taxi", "USD", 60.0);
         assertTrue(admin.saveLine(tripId, taxi));
         final String before = String.join("\n", PdfText.pages(admin.reportPdf(tripId, false, Locale.ENGLISH)));
-        assertTrue(before.contains("Org paid") && before.contains("Not yet reimbursed"), before);
+        assertTrue(before.contains("Paid separately") && before.contains("Claimed"), before);
         assertTrue(before.contains("Money returned") && before.contains("-$300.00"), before);
-        assertTrue(!before.contains("Payments recorded"), "No payments section yet");
+        assertTrue(!before.contains("recorded"), "No payments section yet");
 
         final ExpenseViews.PaymentForm payment = admin.newPaymentForm();
         payment.setDate(LocalDate.of(2026, 10, 20));
@@ -136,9 +136,10 @@ public class ExpenseReportPdfTest {
         payment.setLineIds(new ArrayList<>(List.of(taxi.getId())));
         assertTrue(admin.recordPayment(tripId, payment), payment.getProblem());
         final String text = String.join("\n", PdfText.pages(admin.reportPdf(tripId, false, Locale.ENGLISH)));
-        for (final String expected : List.of("Status: Paid", "Org paid", "Paid Oct 20", "Paid by organization",
-                "$500.00", "Not yet reimbursed", "$60.00", "Due to", "$40.00", "Payments", "-$40.00", "Zelle", "Taxi",
-                "Advance left over", "Payments recorded", "Settled")) {
+        for (final String expected : List.of("Status: Settled", "Paid separately", "P1", "Trip cost", "$560.00",
+                "\u2212 $500.00", "Claimed", "$60.00", "\u2212 $100.00", "Returned to", "+ $40.00", "Payments",
+                "-$40.00", "Zelle", "Taxi", "Advance left over", "recorded", "Settled",
+                "No payments outstanding")) {
             assertTrue(text.contains(expected), "missing '" + expected + "' in:\n" + text);
         }
     }
@@ -163,7 +164,7 @@ public class ExpenseReportPdfTest {
         final String text = String.join("\n", PdfText.pages(admin.reportPdf(tripId, true,
                 Language.Spanish.getLocale())));
         for (final String expected : List.of("Holy Angels: Informe de gastos", "Borrador", "Varias",
-                "Pagó la org.", "Se debe a Ken Paulsen", "Efectivo anticipado", "R1: El informe (advance.pdf)",
+                "Pagado aparte", "Se debe a Ken Paulsen", "Efectivo anticipado", "R1: El informe (advance.pdf)",
                 "20 sept 2026 a 5 oct 2026")) {
             assertTrue(text.contains(expected), "missing '" + expected + "' in:\n" + text);
         }
@@ -180,8 +181,8 @@ public class ExpenseReportPdfTest {
         page.setStatus("Draft");
         page.setCashAdvance("$0.00");
         page.setTotal("$0.00");
-        page.setDueLabel("Due to CFPW");
-        page.setDue("$0.00");
+        page.setBalanceLabel("Due to CFPW");
+        page.setBalance("$0.00");
         page.setBudgetTotal("$0.00");
         page.setSpentTotal("$0.00");
         page.setRemainingTotal("$0.00");
@@ -245,17 +246,21 @@ public class ExpenseReportPdfTest {
         guide.setAmountText("$1,440.00");
         guide.setUsd("$1,440.00");
         guide.setBudgetLabel("Guide");
-        guide.setPaidChip("Paid Oct 20");
+        guide.setPaidChip("P1");
         page.getLineRows().add(guide);
         page.setTotal("$1,548.70");
         page.setLinesWithoutReceipt(2);
-        page.setHasSettled(true);
-        page.setPaidByOrg("$0.00");
-        page.setReimbursed("$40.00");
-        page.setOutOfPocket("$508.70");
-        page.setDueLabel("Due to Šibenik Đurđević");
-        page.setDue("$548.70");
+        // The totals rows arrive worded (ExpenseTotals writes them in the reader's language); the sheet prints them.
+        final ExpenseViews.TotalRow claimed = new ExpenseViews.TotalRow();
+        claimed.setStyle("sub");
+        claimed.setLabel("Zatraženo");
+        claimed.setAmount("$548.70");
+        page.getTotalRows().add(claimed);
+        final ExpenseViews.TotalRow balance = new ExpenseViews.TotalRow();
+        balance.setStyle("final");
+        page.getTotalRows().add(balance);
         final ExpenseViews.PaymentRow payment = new ExpenseViews.PaymentRow();
+        payment.setRef("P1");
         payment.setDateText("Oct 20, 2026");
         payment.setAmount("$40.00");
         payment.setMethod("Zelle");
@@ -264,8 +269,9 @@ public class ExpenseReportPdfTest {
         payment.setRecordedLine("Oct 20 by Ken");
         page.getPaymentRows().add(payment);
         page.setPaymentsTotal("$40.00");
-        page.setStillDueLabel("Still due to Šibenik Đurđević");
-        page.setStillDue("$508.70");
+        page.setBalanceLabel("Still due to Šibenik Đurđević");
+        page.setBalance("$508.70");
+        page.setBalanceToSubmitter(true);
         page.getWarnings().add("EUR has no rate.");
         return page;
     }
@@ -282,13 +288,14 @@ public class ExpenseReportPdfTest {
                 Map.of("guide", "R1, R2"), twoReceipts(), LocalDate.of(2026, 10, 26), Locale.forLanguageTag("hr"))));
         for (final String expected : List.of("Šibenik 2027: Izvještaj o troškovima", "Status: Draft",
                 "Napomena: EUR has no rate.", "Šibenik Đurđević", "Predujam u gotovini", "Predujam ukupno", "Valute",
-                "Tečaj", "Proračun", "Troškovi", "Vodič Željko Čačić", "Ukupno potrošeno", "2 troška nemaju račun.",
-                "Uplate", "Zabilježene uplate", "Zbrojevi", "Još nije nadoknađeno", "Due to Šibenik Đurđević",
+                "Tečaj", "Proračun", "Troškovi", "Vodič Željko Čačić", "Trošak",
+                "2 troška nemaju račun.", "Uplate", "Zabilježene", "Zbrojevi", "Zatraženo",
+                "Still due to Šibenik Đurđević",
                 "Potpis: ", "Datum: ", "Računi", "račun.pdf", "PDF, 2 stranice", "nedostaje",
                 "R1: Vodič (račun.pdf)", "ispisano: 26. lis 2026.", "Stranica 1 od 4")) {
             assertTrue(text.contains(expected), "missing '" + expected + "' in:\n" + text);
         }
-        for (final String english : List.of("Expense Report", "Total spent", "Signature", "printed", "Page 1")) {
+        for (final String english : List.of("Expense Report", "Trip cost", "Signature", "printed", "Page 1")) {
             assertFalse(text.contains(english), "English '" + english + "' in a Croatian sheet:\n" + text);
         }
     }
@@ -298,12 +305,12 @@ public class ExpenseReportPdfTest {
         final String text = String.join("\n", PdfText.pages(ExpenseReportPdf.render(fullPage(),
                 Map.of("guide", "R1, R2"), twoReceipts(), LocalDate.of(2026, 10, 26), Locale.forLanguageTag("es"))));
         for (final String expected : List.of("Šibenik 2027: Informe de gastos", "Estado: Draft", "Presentado por",
-                "Efectivo anticipado", "Monedas", "Presupuesto", "Gastos", "Total gastado",
-                "2 gastos no tienen recibo.", "Pagos registrados", "Totales", "Firma: ", "Recibos",
+                "Efectivo anticipado", "Monedas", "Presupuesto", "Gastos", "Costo del",
+                "2 gastos no tienen recibo.", "registrados", "Totales", "Firma: ", "Recibos",
                 "PDF, 2 páginas", "falta", "impreso el 26 oct 2026", "Página 1 de 4")) {
             assertTrue(text.contains(expected), "missing '" + expected + "' in:\n" + text);
         }
-        assertFalse(text.contains("Total spent"), text);
+        assertFalse(text.contains("Trip cost"), text);
     }
 
     /** The treasurer's copy is mailed, so no request names its language: without one it is English. */

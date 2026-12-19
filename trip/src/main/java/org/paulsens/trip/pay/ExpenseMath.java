@@ -11,6 +11,7 @@ import org.paulsens.trip.model.CurrencyRate;
 import org.paulsens.trip.model.ExpenseLine;
 import org.paulsens.trip.model.ExpensePaidStatus;
 import org.paulsens.trip.model.ExpensePayment;
+import org.paulsens.trip.model.ExpenseStatus;
 import org.paulsens.trip.model.ReservationOffer;
 import org.paulsens.trip.model.TripBudget;
 import org.paulsens.trip.model.TripExpenseReport;
@@ -106,9 +107,20 @@ public final class ExpenseMath {
         return sum;
     }
 
-    /** What the submitter is still out of pocket for: every line neither paid by the organization nor reimbursed. */
+    /**
+     * What is claimed on the report ("Claimed"): every line that was not paid separately. The name is older
+     * than the label: these are the lines the submitter is out of pocket for until the report settles them.
+     */
     public static long outOfPocket(final TripExpenseReport report) {
         return settledBy(report, ExpensePaidStatus.NOT_PAID);
+    }
+
+    /**
+     * What was paid outside the report ("Paid separately"): by the organization directly or already reimbursed.
+     * The two stored statuses read as one, because nothing the report computes tells them apart.
+     */
+    public static long paidSeparately(final TripExpenseReport report) {
+        return total(report) - outOfPocket(report);
     }
 
     /**
@@ -131,6 +143,82 @@ public final class ExpenseMath {
     /** What is left after the payments, signed like {@link #due}: 0 is settled. */
     public static long stillDue(final TripExpenseReport report) {
         return due(report) + paymentsTotal(report);
+    }
+
+    /** Whether any line or worksheet entry has no usable rate: it counts $0, so the balance cannot be trusted. */
+    public static boolean anyRateMissing(final TripExpenseReport report) {
+        for (final ExpenseLine line : report.getLines()) {
+            if (rateMissing(report, line)) {
+                return true;
+            }
+        }
+        for (final AdvanceEntry entry : report.getAdvances()) {
+            if (rateMissing(report, entry)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether the report is settled: nothing is due either way, on a report someone has submitted or paid
+     * against. A fresh draft also balances at zero and is not settled, and neither is a report with a missing
+     * rate, whose zero may only be an unpriced line. The page's status chip and its totals both read this one
+     * answer, so they cannot disagree.
+     */
+    public static boolean settled(final TripExpenseReport report) {
+        return (report.getSubmittedOn() != null || !report.getPayments().isEmpty())
+                && stillDue(report) == 0L && !anyRateMissing(report);
+    }
+
+    /**
+     * Whether the submitter was paid more than they were owed: on balance money went TO them, and the
+     * organization is the one owed. That covers a payment made when nothing was owed at all (the advance had
+     * already covered everything), which is not "partly paid" either.
+     */
+    public static boolean overpaid(final TripExpenseReport report) {
+        return paymentsTotal(report) > 0L && stillDue(report) > 0L;
+    }
+
+    /** How much of the payments was beyond what the submitter was owed; 0 unless {@link #overpaid}. */
+    public static long overpayment(final TripExpenseReport report) {
+        return overpaid(report) ? Math.min(paymentsTotal(report), stillDue(report)) : 0L;
+    }
+
+    /**
+     * Where the report stands, from the MONEY and never from which expenses a payment ticked: Settled once
+     * {@link #settled}; with payments and a balance left, Overpaid or Partly paid; before any payment,
+     * Submitted once stamped, else Draft. (Until 2026-12 Paid meant "every expense is in a payment", which
+     * left a report whose cash advance covered everything Submitted forever.)
+     */
+    public static ExpenseStatus status(final TripExpenseReport report) {
+        if (settled(report)) {
+            return ExpenseStatus.PAID;
+        }
+        if (report.getPayments().isEmpty()) {
+            return (report.getSubmittedOn() == null) ? ExpenseStatus.DRAFT : ExpenseStatus.SUBMITTED;
+        }
+        return overpaid(report) ? ExpenseStatus.OVERPAID : ExpenseStatus.PARTLY_PAID;
+    }
+
+    /**
+     * How the trip cost was covered, for the totals bar. The first four parts are never negative and always add
+     * up to {@link #total}; {@code dueBack} is money that went out BEYOND the trip cost (an unspent advance, an
+     * overpayment) and is owed back to the organization, so it is drawn apart and never counted in the cost.
+     */
+    public record Coverage(long separately, long byAdvance, long byPayments, long stillOwed, long dueBack) {
+    }
+
+    /**
+     * {@link Coverage} of a report. The advance covers claimed expenses first, payments to the submitter the
+     * rest; a worksheet that nets negative covers nothing, and money paid back by the submitter covers no cost.
+     */
+    public static Coverage coverage(final TripExpenseReport report) {
+        final long claimed = outOfPocket(report);
+        final long byAdvance = Math.clamp(advanced(report), 0L, Math.max(0L, claimed));
+        final long byPayments = Math.clamp(paymentsTotal(report), 0L, Math.max(0L, claimed - byAdvance));
+        return new Coverage(paidSeparately(report), byAdvance, byPayments,
+                Math.max(0L, claimed - byAdvance - byPayments), Math.max(0L, stillDue(report)));
     }
 
     /** These lines in US cents (unknown ids count nothing): the payment dialog's suggested amount. */

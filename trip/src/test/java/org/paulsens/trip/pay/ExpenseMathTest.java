@@ -1,6 +1,7 @@
 package org.paulsens.trip.pay;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Set;
 import org.paulsens.trip.model.AdvanceEntry;
@@ -11,6 +12,7 @@ import org.paulsens.trip.model.BudgetLodgingLine;
 import org.paulsens.trip.model.ExpenseLine;
 import org.paulsens.trip.model.ExpensePaidStatus;
 import org.paulsens.trip.model.ExpensePayment;
+import org.paulsens.trip.model.ExpenseStatus;
 import org.paulsens.trip.model.TripBudget;
 import org.paulsens.trip.model.TripExpenseReport;
 import org.testng.annotations.Test;
@@ -74,6 +76,134 @@ public class ExpenseMathTest {
         assertEquals(ExpenseMath.due(surplus), 50_000L, "The submitter owes the organization");
         surplus.getPayments().add(ExpensePayment.builder().amountCents(-50_000L).build());
         assertEquals(ExpenseMath.stillDue(surplus), 0L, "A negative payment: the submitter paid it back");
+    }
+
+    @Test
+    public void paidSeparatelyIsBothStoredStatusesAsOne() {
+        final TripExpenseReport report = ExpenseOracle.report();
+        assertEquals(ExpenseMath.paidSeparately(report), 0L);
+        report.line("gradnici").setPaidStatus(ExpensePaidStatus.ORG);
+        report.line("tips-bam").setPaidStatus(ExpensePaidStatus.REIMBURSED);
+        assertEquals(ExpenseMath.paidSeparately(report), 38_554L, "$265.06 + $120.48");
+        assertEquals(ExpenseMath.paidSeparately(report) + ExpenseMath.outOfPocket(report), ExpenseOracle.TOTAL);
+    }
+
+    /** A report of dollar lines: {@code separate} paid separately and {@code claimed} claimed, against one advance. */
+    private static TripExpenseReport report(final long separate, final long claimed, final long advanced) {
+        final TripExpenseReport report = TripExpenseReport.builder().lines(List.of(
+                ExpenseLine.builder().id("hotel").amountMinor(separate).paidStatus(ExpensePaidStatus.ORG).build(),
+                ExpenseLine.builder().id("coach").amountMinor(claimed).build())).build();
+        if (advanced != 0L) {
+            report.getAdvances().add((advanced > 0L) ? ExpenseOracle.advance(advanced)
+                    : AdvanceEntry.builder().type(AdvanceType.RETURNED).amountMinor(-advanced).build());
+        }
+        report.setSubmittedOn(LocalDateTime.of(2026, 12, 1, 9, 0));
+        return report;
+    }
+
+    private static void pay(final TripExpenseReport report, final long cents) {
+        report.getPayments().add(ExpensePayment.builder().amountCents(cents).build());
+    }
+
+    /** The parts that make up the trip cost are never negative and always add up to it. */
+    private static void assertCovers(final TripExpenseReport report, final long byAdvance, final long byPayments,
+            final long stillOwed, final long dueBack) {
+        final ExpenseMath.Coverage cover = ExpenseMath.coverage(report);
+        assertEquals(cover.byAdvance(), byAdvance, "by the advance");
+        assertEquals(cover.byPayments(), byPayments, "by payments");
+        assertEquals(cover.stillOwed(), stillOwed, "still owed");
+        assertEquals(cover.dueBack(), dueBack, "due back");
+        assertEquals(cover.separately(), ExpenseMath.paidSeparately(report));
+        assertTrue(cover.separately() >= 0L && byAdvance >= 0L && byPayments >= 0L && stillOwed >= 0L && dueBack >= 0L);
+        assertEquals(cover.separately() + cover.byAdvance() + cover.byPayments() + cover.stillOwed(),
+                ExpenseMath.total(report), "The solid parts are the trip cost");
+    }
+
+    @Test
+    public void coverageSplitsTheTripCostByWhoCoveredIt() {
+        final TripExpenseReport report = report(10_000L, 100_000L, 60_000L);
+        assertCovers(report, 60_000L, 0L, 40_000L, 0L);
+        pay(report, 25_000L);
+        assertCovers(report, 60_000L, 25_000L, 15_000L, 0L);
+        pay(report, 15_000L);
+        assertCovers(report, 60_000L, 40_000L, 0L, 0L);
+        pay(report, 5_000L);
+        assertCovers(report, 60_000L, 40_000L, 0L, 5_000L);
+        assertTrue(ExpenseMath.overpaid(report), "Paid $50.00 more than the $400.00 owed");
+        assertEquals(ExpenseMath.overpayment(report), 5_000L);
+    }
+
+    @Test
+    public void anUnspentAdvanceIsDueBackAndNeverPartOfTheCost() {
+        final TripExpenseReport report = report(10_000L, 20_000L, 50_000L);
+        assertCovers(report, 20_000L, 0L, 0L, 30_000L);
+        assertFalse(ExpenseMath.overpaid(report), "Nothing was paid: the advance was simply not all spent");
+        assertEquals(ExpenseMath.overpayment(report), 0L);
+        pay(report, -10_000L);
+        assertCovers(report, 20_000L, 0L, 0L, 20_000L);
+        pay(report, -20_000L);
+        assertCovers(report, 20_000L, 0L, 0L, 0L);
+        assertTrue(ExpenseMath.settled(report));
+    }
+
+    @Test
+    public void coverageHoldsInTheOddCorners() {
+        assertCovers(TripExpenseReport.builder().build(), 0L, 0L, 0L, 0L);
+        final TripExpenseReport negative = report(0L, 10_000L, -2_000L);
+        assertCovers(negative, 0L, 0L, 10_000L, 0L);
+        assertEquals(ExpenseMath.stillDue(negative), -12_000L, "The $20.00 handed back is owed on top of the claim");
+        pay(negative, 12_000L);
+        assertCovers(negative, 0L, 10_000L, 0L, 0L);
+        assertTrue(ExpenseMath.settled(negative));
+        final TripExpenseReport returned = report(0L, 10_000L, 5_000L);
+        pay(returned, -1_000L);
+        assertCovers(returned, 5_000L, 0L, 5_000L, 0L);
+        assertEquals(ExpenseMath.stillDue(returned), -6_000L);
+    }
+
+    @Test
+    public void statusFollowsTheMoney() {
+        final TripExpenseReport exact = report(0L, 100_000L, 100_000L);
+        assertEquals(ExpenseMath.status(exact), ExpenseStatus.PAID, "The advance covered it: settled with no payment");
+        exact.setSubmittedOn(null);
+        assertEquals(ExpenseMath.status(exact), ExpenseStatus.DRAFT, "A draft that balances is still a draft");
+        assertEquals(ExpenseMath.status(TripExpenseReport.builder().build()), ExpenseStatus.DRAFT);
+
+        final TripExpenseReport owed = report(0L, 100_000L, 60_000L);
+        assertEquals(ExpenseMath.status(owed), ExpenseStatus.SUBMITTED);
+        pay(owed, 10_000L);
+        assertEquals(ExpenseMath.status(owed), ExpenseStatus.PARTLY_PAID);
+        pay(owed, 30_000L);
+        assertEquals(ExpenseMath.status(owed), ExpenseStatus.PAID);
+        pay(owed, 1L);
+        assertEquals(ExpenseMath.status(owed), ExpenseStatus.OVERPAID);
+
+        final TripExpenseReport exactThenPaid = report(0L, 100_000L, 100_000L);
+        pay(exactThenPaid, 2_500L);
+        assertEquals(ExpenseMath.status(exactThenPaid), ExpenseStatus.OVERPAID, "Paid when nothing was owed");
+        assertEquals(ExpenseMath.overpayment(exactThenPaid), 2_500L);
+        final TripExpenseReport unspentThenPaid = report(0L, 20_000L, 50_000L);
+        pay(unspentThenPaid, 2_500L);
+        assertEquals(ExpenseMath.status(unspentThenPaid), ExpenseStatus.OVERPAID);
+        assertEquals(ExpenseMath.overpayment(unspentThenPaid), 2_500L, "The payment, not the advance left over");
+        assertEquals(ExpenseMath.stillDue(unspentThenPaid), 32_500L);
+
+        final TripExpenseReport surplus = report(0L, 20_000L, 50_000L);
+        pay(surplus, -10_000L);
+        assertEquals(ExpenseMath.status(surplus), ExpenseStatus.PARTLY_PAID, "Part of the unspent advance is back");
+        assertEquals(surplus.getStatus(), ExpenseStatus.PARTLY_PAID, "The model answers with the same rule");
+    }
+
+    @Test
+    public void aMissingRateIsNeverSettled() {
+        final TripExpenseReport report = TripExpenseReport.builder().lines(List.of(
+                ExpenseLine.builder().id("van").currency("BAM").amountMinor(80_000L).build())).build();
+        report.setSubmittedOn(LocalDateTime.of(2026, 12, 1, 9, 0));
+        assertTrue(ExpenseMath.anyRateMissing(report));
+        assertEquals(ExpenseMath.stillDue(report), 0L, "The unpriced line counts $0.00");
+        assertFalse(ExpenseMath.settled(report), "A zero that is only a missing rate settles nothing");
+        assertEquals(ExpenseMath.status(report), ExpenseStatus.SUBMITTED);
+        assertFalse(ExpenseMath.anyRateMissing(ExpenseOracle.report()));
     }
 
     @Test

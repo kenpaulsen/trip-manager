@@ -7,7 +7,6 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -34,6 +33,7 @@ import org.paulsens.trip.action.ExpenseViews.HeaderForm;
 import org.paulsens.trip.action.ExpenseViews.PaymentForm;
 import org.paulsens.trip.action.ExpenseViews.PaymentRow;
 import org.paulsens.trip.action.ExpenseViews.ReceiptRow;
+import org.paulsens.trip.action.ExpenseViews.TotalRow;
 import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.chat.MailTemplates;
@@ -131,8 +131,6 @@ public class ExpenseCommands {
     static final String MANUAL_TX_NOTE = "Record this payment in each person's transactions yourself: the report "
             + "does not do it for more than one person.";
     static final String PAID_LINE = "This expense is in a recorded payment: remove it from the payment first.";
-    /** A month and day with no year, the paid chip's "Oct 7", in the reader's own order and month names. */
-    private static final String MONTH_DAY = "MMMd";
 
     private final Supplier<Caller> callerSource;
     private final Supplier<AuditCommands> auditSource;
@@ -236,8 +234,8 @@ public class ExpenseCommands {
         fillBudget(page, report, budget, BudgetCommands.offersById(tripId), locale);
         fillLines(page, report, budget, locale);
         page.setReportReceipts(withHolders(receiptRows(report.getReceiptIds(), locale), report, "", locale));
-        fillTotals(page, report, locale);
         fillPayments(page, report, locale);
+        ExpenseTotals.fill(page, report, locale);
         page.setCanRecordPayments(canRecordPayments(tripId));
         page.setLinesWithoutReceipt(ExpenseMath.linesWithoutReceipt(report));
         page.setTreasurerEmail(treasurerEmail(trip));
@@ -319,67 +317,26 @@ public class ExpenseCommands {
         return PersonNames.displayOr(person, Text.forLocale(locale, "feedback.expenseCommands.unnamedPerson"));
     }
 
-    /**
-     * Total spent, the part settled outside the report, and what is due: the cash advanced less what the
-     * submitter is not yet reimbursed for.
-     */
-    private static void fillTotals(final ExpensePage page, final TripExpenseReport report, final Locale locale) {
-        final long byOrg = ExpenseMath.settledBy(report, ExpensePaidStatus.ORG);
-        final long reimbursed = ExpenseMath.settledBy(report, ExpensePaidStatus.REIMBURSED);
-        final long due = ExpenseMath.due(report);
-        page.setTotal(money(ExpenseMath.total(report)));
-        page.setHasSettled(report.getLines().stream().anyMatch(line -> !line.isOutOfPocket()));
-        page.setPaidByOrg(money(byOrg));
-        page.setReimbursed(money(reimbursed));
-        page.setOutOfPocket(money(ExpenseMath.outOfPocket(report)));
-        page.setDueToSubmitter(due < 0);
-        page.setDueLabel(dueLabel(dueTo(page, report, due), due, locale));
-        page.setDue(money(Math.abs(due)));
-    }
-
-    /** The name a signed balance is owed to: the submitter when negative, else the organization; null if unnamed. */
-    private static String dueTo(final ExpensePage page, final TripExpenseReport report, final long balance) {
-        return nameOr((balance < 0) ? report.getSubmittedBy() : page.getOrgName(), null);
-    }
-
-    /** "Due to Ken Paulsen"; an unnamed party is "the submitter" or "the organization", each its own sentence. */
-    private static String dueLabel(final String name, final long balance, final Locale locale) {
-        if (name != null) {
-            return Text.forLocale(locale, "feedback.expenseCommands.dueTo", name);
-        }
-        return (balance < 0) ? Text.forLocale(locale, "feedback.expenseCommands.dueToSubmitter")
-                : Text.forLocale(locale, "feedback.expenseCommands.dueToOrganization");
-    }
-
-    private static String stillDueLabel(final String name, final long balance, final Locale locale) {
-        if (balance == 0L) {
-            return Text.forLocale(locale, "feedback.expenseCommands.settled");
-        }
-        if (name != null) {
-            return Text.forLocale(locale, "feedback.expenseCommands.stillDueTo", name);
-        }
-        return (balance < 0) ? Text.forLocale(locale, "feedback.expenseCommands.stillDueToSubmitter")
-                : Text.forLocale(locale, "feedback.expenseCommands.stillDueToOrganization");
-    }
-
-    /** The payments table and what is still due after them. */
+    /** The payments table, numbered P1, P2 in the order recorded: an expense's chip points at its row. */
     private static void fillPayments(final ExpensePage page, final TripExpenseReport report, final Locale locale) {
-        for (final ExpensePayment payment : report.getPayments()) {
-            page.getPaymentRows().add(paymentRow(report, payment, locale));
+        final List<ExpensePayment> payments = report.getPayments();
+        for (int i = 0; i < payments.size(); i++) {
+            page.getPaymentRows().add(paymentRow(report, payments.get(i), paymentRef(i), locale));
         }
-        final long stillDue = ExpenseMath.stillDue(report);
         page.setPaymentsTotal(money(ExpenseMath.paymentsTotal(report)));
-        page.setSettled(stillDue == 0L);
-        page.setStillDueToSubmitter(stillDue < 0);
-        page.setStillDueLabel(stillDueLabel(dueTo(page, report, stillDue), stillDue, locale));
-        page.setStillDue(money(Math.abs(stillDue)));
         page.setUnpaidCount(report.unpaidLines().size());
     }
 
+    /** "P1" for the first payment recorded: the label its row carries and an expense's chip repeats. */
+    static String paymentRef(final int index) {
+        return "P" + (index + 1);
+    }
+
     private static PaymentRow paymentRow(final TripExpenseReport report, final ExpensePayment payment,
-            final Locale locale) {
+            final String ref, final Locale locale) {
         final PaymentRow row = new PaymentRow();
         row.setId(payment.getId());
+        row.setRef(ref);
         row.setDateText((payment.getDate() == null) ? "" : Formats.date(payment.getDate(), locale));
         row.setAmount(money(payment.getAmountCents()));
         row.setNegative(payment.getAmountCents() < 0);
@@ -503,17 +460,17 @@ public class ExpenseCommands {
         }
     }
 
-    /** The line's chip: "Paid Oct 7" once a payment settles it, else its own paid status (none when unreimbursed). */
+    /**
+     * The line's chip: the payment that settles it ("P1", never a date: a payment reconciles expenses, and the
+     * cash advance may have paid for them long before), else "Paid separately", else none.
+     */
     private static void paidChip(final ExpenseRow row, final TripExpenseReport report, final ExpenseLine line,
             final Locale locale) {
         final ExpensePayment payment = report.paymentFor(line.getId());
         if (payment != null) {
             row.setPaidKey("paid");
             row.setPaymentId(payment.getId());
-            row.setPaidChip((payment.getDate() == null) ? Text.forLocale(locale, "common.paid")
-                    : Text.forLocale(locale, "feedback.expenseCommands.paidChipOn",
-                            DateTimeFormatter.ofLocalizedPattern(MONTH_DAY).withLocale(locale)
-                                    .format(payment.getDate())));
+            row.setPaidChip(paymentRef(report.getPayments().indexOf(payment)));
             return;
         }
         row.setPaidKey(line.getPaidStatus().name().toLowerCase(Locale.ROOT));
@@ -695,7 +652,7 @@ public class ExpenseCommands {
         form.setAmount(dollars(line.getAmountMinor()));
         form.setBudgetLineId(line.getBudgetLineId());
         form.setNote(line.getNote());
-        form.setPaidStatus(line.getPaidStatus().name());
+        form.setPaidStatus((line.isOutOfPocket() ? ExpensePaidStatus.NOT_PAID : ExpensePaidStatus.ORG).name());
         return form;
     }
 
@@ -794,9 +751,13 @@ public class ExpenseCommands {
         return choicesOf(ExpenseCategory.values(), ExpenseCategory::getLabel);
     }
 
-    /** The Paid status menu: Not yet reimbursed, Paid by organization, Already reimbursed; value = the enum name. */
+    /**
+     * The Payment menu: Claimed or Paid separately; value = the enum name. {@code REIMBURSED} reads "Paid
+     * separately" too and is not offered: a stored one opens as {@code ORG} and {@link #saveLine} keeps it.
+     */
     public List<Choice> paidStatuses() {
-        return choicesOf(ExpensePaidStatus.values(), ExpensePaidStatus::getLabel);
+        return choicesOf(new ExpensePaidStatus[] {ExpensePaidStatus.NOT_PAID, ExpensePaidStatus.ORG},
+                ExpensePaidStatus::getLabel);
     }
 
     /** The budget line just chosen in the dialog sets the category to match it (still editable after). */
@@ -1029,7 +990,7 @@ public class ExpenseCommands {
         if (adding && report.getLines().size() >= MAX_LINES) {
             return refuseInto(refusal, Text.get("feedback.expenseCommands.tooManyExpenses", MAX_LINES));
         }
-        final ExpensePaidStatus paidStatus = paidStatusOf(form);
+        final ExpensePaidStatus paidStatus = keptPaidStatus(existing, paidStatusOf(form));
         if (!adding && paidStatus.isSettled() && report.isPaid(existing.getId())) {
             return refuseInto(refusal, Text.get("feedback.expenseCommands.paidLine"));
         }
@@ -1052,7 +1013,16 @@ public class ExpenseCommands {
         return true;
     }
 
-    /** The form's paid status; Not yet reimbursed when it names none. */
+    /**
+     * The status to store: the menu offers one "Paid separately" ({@code ORG}), so a line stored
+     * {@code REIMBURSED} that is still paid separately keeps its own value instead of being rewritten.
+     */
+    private static ExpensePaidStatus keptPaidStatus(final ExpenseLine existing, final ExpensePaidStatus asked) {
+        return (existing != null && asked.isSettled() && existing.getPaidStatus().isSettled())
+                ? existing.getPaidStatus() : asked;
+    }
+
+    /** The form's paid status; Claimed when it names none. */
     private static ExpensePaidStatus paidStatusOf(final ExpenseForm form) {
         final ExpensePaidStatus status = parse(ExpensePaidStatus.class, form.getPaidStatus());
         return (status == null) ? ExpensePaidStatus.NOT_PAID : status;
@@ -1504,7 +1474,7 @@ public class ExpenseCommands {
         final String who = nameOr(report.getSubmittedBy(), Text.forLocale(locale, "common.someone"));
         final boolean dated = page.getTripDates() != null && !page.getTripDates().isBlank();
         final String title = Util.orDefault(trip.getTitle(), "");
-        final String totals = treasurerBody(page, locale);
+        final String totals = treasurerBody(page);
         final String instructions = instructionsBlock(report, locale);
         final String attached = Text.forLocale(locale, receiptsLeftOut ? "mail.expenseReport.attachedAlone"
                 : "mail.expenseReport.attachedWithReceipts");
@@ -1529,29 +1499,24 @@ public class ExpenseCommands {
     }
 
     /**
-     * The bottom line: what was spent, settled and advanced, and what is still due. Its name is the one the
+     * The bottom line: the totals' own rows, the trip cost worked down to the balance. Its name is the one the
      * accepted SpotBugs finding names ({@code spotbugs-exclude.xml}: every value goes through {@link #esc}); it held
      * the whole body before the body's words became editable.
      */
-    private String treasurerBody(final ExpensePage page, final Locale locale) {
-        final StringBuilder html = new StringBuilder();
-        html.append("<p>").append(labeled(locale, "pdf.expenseReport.totalSpent", page.getTotal()));
-        if (page.isHasSettled()) {
-            html.append("<br/>").append(labeled(ExpensePaidStatus.ORG.getLabel(locale), page.getPaidByOrg()))
-                    .append("<br/>").append(labeled(ExpensePaidStatus.REIMBURSED.getLabel(locale),
-                            page.getReimbursed()));
+    private String treasurerBody(final ExpensePage page) {
+        final StringBuilder html = new StringBuilder("<p>");
+        for (final TotalRow row : page.getTotalRows()) {
+            final boolean balance = TotalRow.STYLE_FINAL.equals(row.getStyle());
+            // A settled balance is the word alone: "Settled: $0.00" on one line reads as "$0 has been settled".
+            html.append(balance ? "<b>" : "")
+                    .append((balance && page.isSettled()) ? esc(row.getLabel())
+                            : labeled(row.getLabel(), row.getAmount()))
+                    .append(balance ? "</b>" : "<br/>");
         }
-        html.append("<br/>").append(labeled(locale, "pdf.expenseReport.cashAdvanced", page.getCashAdvance()))
-                .append("<br/><b>").append(labeled(page.getDueLabel(), page.getDue())).append("</b>");
-        if (!page.getPaymentRows().isEmpty()) {
-            html.append("<br/>").append(labeled(locale, "pdf.expenseReport.paymentsRecorded",
-                    page.getPaymentsTotal())).append("<br/><b>")
-                    .append(page.isSettled() ? esc(page.getStillDueLabel())
-                            : labeled(page.getStillDueLabel(), page.getStillDue()))
-                    .append("</b>");
+        if (page.getBalanceHint() != null) {
+            html.append("<br/>").append(esc(page.getBalanceHint()));
         }
-        html.append("</p>");
-        return html.toString();
+        return html.append("</p>").toString();
     }
 
     /** The submitter's payment instructions as a paragraph; empty when they gave none. */
@@ -1560,7 +1525,7 @@ public class ExpenseCommands {
                 "pdf.expenseReport.paymentInstructions", report.getPaymentInstructions()) + "</p>";
     }
 
-    /** "Total spent: $1,234.00": a label read from {@code key}, a colon, and the value, escaped. */
+    /** "Trip cost: $1,234.00": a label read from {@code key}, a colon, and the value, escaped. */
     private static String labeled(final Locale locale, final String key, final String value) {
         return labeled(Text.forLocale(locale, key), value);
     }

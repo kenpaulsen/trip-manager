@@ -13,6 +13,7 @@ import org.paulsens.trip.action.ExpenseViews.CurrencyRow;
 import org.paulsens.trip.action.ExpenseViews.ExpensePage;
 import org.paulsens.trip.action.ExpenseViews.ExpenseRow;
 import org.paulsens.trip.action.ExpenseViews.PaymentRow;
+import org.paulsens.trip.action.ExpenseViews.TotalRow;
 import org.paulsens.trip.action.PdfSheet.Table;
 import org.paulsens.trip.i18n.Text;
 
@@ -50,8 +51,8 @@ public final class ExpenseReportPdf {
     private static final boolean[] BUDGET_RIGHT = {false, false, false, true, true, true};
     private static final float[] EXPENSES_WEIGHTS = {70, 62, 104, 62, 60, 70, 64, 40};
     private static final boolean[] EXPENSES_RIGHT = {false, false, false, true, true, false, false, false};
-    private static final float[] PAYMENTS_WEIGHTS = {70, 66, 80, 130, 110, 76};
-    private static final boolean[] PAYMENTS_RIGHT = {false, true, false, false, false, false};
+    private static final float[] PAYMENTS_WEIGHTS = {26, 88, 60, 72, 114, 98, 74};
+    private static final boolean[] PAYMENTS_RIGHT = {false, false, true, false, false, false, false};
     private static final float[] INDEX_WEIGHTS = {50, 220, 170, 92};
     private static final boolean[] INDEX_RIGHT = {false, false, false, false};
     /** A currency code, not a word: the same in every language. */
@@ -110,7 +111,7 @@ public final class ExpenseReportPdf {
                 page.getRemainingTotal()});
             out.section(Text.forLocale(locale, "common.expenses"));
             out.table(expensesTable(locale), expenses(page.getLineRows(), receiptLabels), new String[] {
-                Text.forLocale(locale, "pdf.expenseReport.totalSpent"), "", "", "", page.getTotal(), "", "", ""});
+                Text.forLocale(locale, "pdf.expenseReport.tripCost"), "", "", "", page.getTotal(), "", "", ""});
             if (page.getLinesWithoutReceipt() > 0) {
                 out.paragraph(Text.forLocale(locale, "pdf.expenseReport.withoutReceipt",
                         page.getLinesWithoutReceipt()), true);
@@ -118,8 +119,8 @@ public final class ExpenseReportPdf {
             if (!page.getPaymentRows().isEmpty()) {
                 out.section(Text.forLocale(locale, "common.payments"));
                 out.table(paymentsTable(locale), payments(page.getPaymentRows()), new String[] {
-                    Text.forLocale(locale, "pdf.expenseReport.paymentsRecorded"), page.getPaymentsTotal(), "", "",
-                    "", ""});
+                    "", Text.forLocale(locale, "pdf.expenseReport.paymentsRecorded"), page.getPaymentsTotal(), "",
+                    "", "", ""});
             }
             totals(out, page, locale);
             out.gap(30);
@@ -164,12 +165,12 @@ public final class ExpenseReportPdf {
         return Table.of(new String[] {Text.forLocale(locale, "common.date"),
             Text.forLocale(locale, "common.category"), Text.forLocale(locale, "common.description"),
             Text.forLocale(locale, "common.amount"), USD, Text.forLocale(locale, "common.budgetLine"),
-            Text.forLocale(locale, "common.paid"), Text.forLocale(locale, "common.receipts")},
+            Text.forLocale(locale, "common.payment"), Text.forLocale(locale, "common.receipts")},
                 EXPENSES_WEIGHTS, EXPENSES_RIGHT);
     }
 
     private static Table paymentsTable(final Locale locale) {
-        return Table.of(new String[] {Text.forLocale(locale, "common.date"),
+        return Table.of(new String[] {"#", Text.forLocale(locale, "common.date"),
             Text.forLocale(locale, "common.amount"), Text.forLocale(locale, "common.method"),
             Text.forLocale(locale, "common.expenses"), Text.forLocale(locale, "common.note"),
             Text.forLocale(locale, "pdf.expenseReport.recorded")}, PAYMENTS_WEIGHTS, PAYMENTS_RIGHT);
@@ -181,27 +182,23 @@ public final class ExpenseReportPdf {
             Text.forLocale(locale, "pdf.expenseReport.attachedAs")}, INDEX_WEIGHTS, INDEX_RIGHT);
     }
 
-    /** Total spent, what was settled outside the report, the due figure, and what is still due after payments. */
+    /**
+     * The page's own totals rows, the trip cost worked down to the balance, which is the document's bottom line.
+     * The rows' hints stay on the page; only the note under a settled balance is printed.
+     */
     private static void totals(final PdfSheet out, final ExpensePage page, final Locale locale)
             throws IOException {
         out.section(Text.forLocale(locale, "pdf.expenseReport.totals"), 70);
         final List<String[]> fields = new ArrayList<>();
-        fields.add(new String[] {Text.forLocale(locale, "pdf.expenseReport.totalSpent"), page.getTotal()});
-        if (page.isHasSettled()) {
-            fields.add(new String[] {Text.forLocale(locale, "labels.enum.ExpensePaidStatus.ORG"),
-                page.getPaidByOrg()});
-            fields.add(new String[] {Text.forLocale(locale, "labels.enum.ExpensePaidStatus.REIMBURSED"),
-                page.getReimbursed()});
-            fields.add(new String[] {Text.forLocale(locale, "labels.enum.ExpensePaidStatus.NOTPAID"),
-                page.getOutOfPocket()});
+        for (final TotalRow row : page.getTotalRows()) {
+            if (!TotalRow.STYLE_FINAL.equals(row.getStyle())) {
+                fields.add(new String[] {row.getLabel(), row.getAmount()});
+            }
         }
-        fields.add(new String[] {Text.forLocale(locale, "pdf.expenseReport.cashAdvanced"), page.getCashAdvance()});
         out.fields(fields);
-        out.bigTotal(page.getDueLabel(), page.getDue(), page.isDueToSubmitter());
-        if (!page.getPaymentRows().isEmpty()) {
-            out.fields(List.<String[]>of(new String[] {
-                Text.forLocale(locale, "pdf.expenseReport.paymentsRecorded"), page.getPaymentsTotal()}));
-            out.bigTotal(page.getStillDueLabel(), page.getStillDue(), page.isStillDueToSubmitter());
+        out.bigTotal(page.getBalanceLabel(), page.getBalance(), page.isBalanceToSubmitter());
+        if (page.getBalanceHint() != null) {
+            out.paragraph(page.getBalanceHint(), true);
         }
     }
 
@@ -252,7 +249,7 @@ public final class ExpenseReportPdf {
     private static List<String[]> payments(final List<PaymentRow> rows) {
         final List<String[]> out = new ArrayList<>();
         for (final PaymentRow p : rows) {
-            out.add(new String[] {p.getDateText(), p.getAmount(), nonNull(p.getMethod()), p.getLines(),
+            out.add(new String[] {p.getRef(), p.getDateText(), p.getAmount(), nonNull(p.getMethod()), p.getLines(),
                 nonNull(p.getNote()), nonNull(p.getRecordedLine())});
         }
         return out;

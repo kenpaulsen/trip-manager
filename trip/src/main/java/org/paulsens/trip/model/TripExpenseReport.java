@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import lombok.Builder;
 import lombok.Data;
+import org.paulsens.trip.pay.ExpenseMath;
 import org.paulsens.trip.util.Util;
 
 /**
@@ -218,15 +219,9 @@ public final class TripExpenseReport implements Serializable {
         return out;
     }
 
-    /**
-     * Once a payment is recorded: Paid when no line is left unpaid, else Partly paid. Before that Submitted
-     * once stamped, else Draft.
-     */
+    /** Where the report stands; the rule is the money's, {@code pay/ExpenseMath.status}. */
     @JsonIgnore
     public ExpenseStatus getStatus() {
-        if (!payments.isEmpty()) {
-            return unpaidLines().isEmpty() ? ExpenseStatus.PAID : ExpenseStatus.PARTLY_PAID;
-        }
-        return (submittedOn == null) ? ExpenseStatus.DRAFT : ExpenseStatus.SUBMITTED;
+        return ExpenseMath.status(this);
     }
 }

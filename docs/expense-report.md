@@ -22,11 +22,20 @@ budget it was spending against, or keep the receipts.
 - The expense categories are their own list: Transportation, Guide, Supplies, Tips, Scholarships, Leader
   expenses, Lodging, Postage, Meals, Other.
 - The budget table lists EVERY budget line (shared, per person, lodging) and an expense may match any of them.
-- A Submit stamp (who, when) and a Draft / Submitted / Partly paid / Paid status, the last two from payments.
-- Paid status per expense (asked 2026-10-26): Not yet reimbursed (called "Not paid" until 2026-10-30, which
-  confused the people who HAD paid, out of pocket), Paid by organization, Already reimbursed. The last two still
-  count as spent (total, budget vs actual) but are left out of what is due; the totals card's row for the first
-  reads "Not yet reimbursed" too.
+- A Submit stamp (who, when) and a Draft / Submitted / Partly paid / Overpaid / Settled status. The status follows
+  the MONEY (owner, 2026-12-18): Settled is a zero balance on a submitted or paid report, with or without a payment.
+  Until then "Paid" meant "every expense is ticked on a payment", so a report whose cash advance covered everything
+  stayed Submitted forever unless someone recorded a $0.00 payment.
+- Each expense is Claimed or Paid separately (owner, 2026-12-18). Claimed counts in the balance. Paid separately (the
+  organization paid it directly, or it was already reimbursed) still counts as spent (trip cost, budget vs actual)
+  but is left out of the balance. History: the first was "Not paid" until 2026-10-30 (it confused the people who HAD
+  paid, out of pocket), then "Not yet reimbursed", which went stale once payments were recorded and never fit
+  spending from a cash advance. The second was two statuses, "Paid by organization" and "Already reimbursed": nothing
+  ever computed told them apart, and "Already reimbursed" read like the report's own recorded payments. The two
+  stored values remain (`ORG`, `REIMBURSED`) and read as one.
+- A settled balance is said in WORDS (owner, 2026-12-18): "Settled", with "No payments outstanding" under it, because
+  "Settled $0.00" was read as "$0 has been settled", the opposite. The treasurer's mail prints the word with no
+  amount beside it; the page's and the PDF's last row keep the amount in its own column.
 - The cash advanced is a WORKSHEET (asked 2026-10-30), not one number with a note: several advances per trip, of
   five kinds (Cash advance, Credit applied, Cash given by participant(s), Money returned / transferred, Other),
   each in its own currency with an optional date, a free note and the kind's own question (who gave it, where the
@@ -55,9 +64,9 @@ budget it was spending against, or keep the receipts.
 | `model/CurrencyRate` | `code` (three letters, upper-cased), `perUsdMicros` (foreign units per ONE dollar, in millionths: 0.83 EUR is 830,000), `note`. USD never has a row |
 | `model/ExpenseLine` | `id`, `date` (null reads "Various"), `category` (`ExpenseCategory`), `description`, `currency` (USD by default), `amountMinor` (hundredths of the line's own currency), `budgetLineId` (a `BudgetLine` or `BudgetLodgingLine` id, or null), `note`, `receiptIds`, `paidStatus` (`ExpensePaidStatus`, NOT_PAID by default) |
 | `model/ExpensePayment` | `id`, `date`, `amountCents` (SIGNED: positive paid to the submitter, negative paid back to the organization), `method`, `note`, `lineIds` (the expenses it settles; may be empty, a pure settlement of the balance), `recordedById`, `recordedBy`, `recordedOn` |
-| `ExpensePaidStatus` | NOT_PAID ("Not yet reimbursed", no chip), ORG ("Paid by organization", chip "Org paid"), REIMBURSED ("Already reimbursed", chip "Reimbursed") |
+| `ExpensePaidStatus` | NOT_PAID ("Claimed", no chip), ORG and REIMBURSED (both "Paid separately", label and chip). The page's menu offers NOT_PAID and ORG; a line stored REIMBURSED opens as ORG and `saveLine` keeps its stored value while it stays paid separately |
 | `ExpenseCategory` | The menu above; `ofBudget(BudgetCategory)` maps by name |
-| `ExpenseStatus` | DRAFT, SUBMITTED, PARTLY_PAID, PAID: with no payment, Submitted once stamped else Draft; with any, Paid when every Not-paid expense is in a payment, else Partly paid |
+| `ExpenseStatus` | DRAFT, SUBMITTED, PARTLY_PAID, OVERPAID, PAID (labeled "Settled"), from `ExpenseMath.status`: Settled when nothing is due either way on a report that is submitted or has a payment, and no rate is missing; else, with payments, Overpaid (they went past what the submitter was owed) or Partly paid; else Submitted once stamped, else Draft |
 
 The rate runs the way the sheet wrote it ("USD / EUR 0.83"), with the inverse ("1 EUR = $1.2048") shown
 beside it. Every dollar figure is DERIVED on read and never stored, so fine-tuning a rate later re-prices every
@@ -76,9 +85,11 @@ expenses, 20 currencies, 40 receipts per expense, 60 at report level, 100 paymen
 | usd(line) | USD: the amount; else amount × 1,000,000 / perUsdMicros; a currency with no rate counts $0 and the page warns | 23 EUR → 27.71; 220 EUR → 265.06; 800 KM → 481.93; 200 KM → 120.48 |
 | advanceUsd(entry) / advanced | sign(type) × usd(entry), the same rate rule; advanced = Σ over the worksheet, SIGNED (it can be negative) | Cash 45,765 + Credit 200 + 83 EUR from a participant (100.00) − Returned 300 → 45,765.00 |
 | total | Σ usd | 55,560.95 |
-| settled / not yet reimbursed | Σ usd of the ORG (or REIMBURSED) expenses / Σ usd of the NOT_PAID ones (`ExpenseMath.outOfPocket`) | with 220 EUR org-paid and 200 KM reimbursed: 265.06, 120.48, 55,175.41 |
-| due | advanced − not yet reimbursed; positive is "Due to {organization}", negative "Due to {submitter}", shown unsigned | −9,795.95 on 45,765.00 (nothing settled); −9,410.41 with the two above |
-| payments / still due | Σ signed payment amounts / due + payments; 0 reads "Settled" | −9,410.41 + 9,000.00 → "Still due to Ken Paulsen" 410.41 |
+| paid separately / claimed | Σ usd of the ORG and REIMBURSED expenses (`paidSeparately`) / Σ usd of the NOT_PAID ones (`outOfPocket`, the older name) | with 220 EUR org-paid and 200 KM reimbursed: 385.54, 55,175.41 |
+| due | advanced − claimed; positive is owed to the organization, negative to the submitter | −9,795.95 on 45,765.00 (nothing paid separately); −9,410.41 with the two above |
+| payments / still due | Σ signed payment amounts / due + payments: the BALANCE the page shows, unsigned beside who it is due to | −9,410.41 + 9,000.00 → "Still due to Ken Paulsen" 410.41 |
+| settled | still due = 0, AND submitted or paid against, AND no missing rate (a fresh draft balances at zero too) | |
+| coverage (the bar) | paid separately; by the advance = clamp(advanced, 0, claimed); by payments = clamp(payments, 0, claimed − by the advance); still owed = the rest of claimed. These four are never negative and add up to the total. Due back = max(0, still due): an unspent advance or an overpayment, drawn apart | |
 | budgeted(line) | a typed line: `BudgetMath.tripCents` (a per-person line × people); a lodging line: its hotel COST | |
 | spent(line) / remaining | Σ usd of the expenses matched to it / budgeted − spent (red when negative) | |
 | Not in budget | Σ usd of unmatched expenses AND of expenses whose budget line was deleted, so the Spent column always adds up to the total | |
@@ -146,8 +157,9 @@ expenses, 20 currencies, 40 receipts per expense, 60 at report level, 100 paymen
 ## PDF and email
 
 - **PDF** (`action/ExpenseReportPdf`, drawn with the shared `action/PdfSheet`): the page's own `ExpensePage`, section
-  for section (details, currencies, budget, expenses with a Paid column (the row's chip) and a Receipts column naming
-  R1, R2..., the payments, totals with the settled split and what is still due, a signature line). "Download PDF" is the
+  for section (details, currencies, budget, expenses with a Payment column (the row's chip) and a Receipts column
+  naming R1, R2..., the payments numbered P1, P2..., the totals' rows down to the balance, a signature line).
+  "Download PDF" is the
   report alone; "PDF with receipts" appends them: an index (number, what it is for, file, "image" / "PDF, n pages" /
   "missing"), then each image on a page of its own under its number and each receipt PDF's own pages with its number
   stamped across the top of the first. A receipt on several expenses has ONE number, printed on each of them, and is
@@ -166,7 +178,7 @@ expenses, 20 currencies, 40 receipts per expense, 60 at report level, 100 paymen
   `MailCommands.MAX_ATTACHMENT_BYTES` (7 MB, under SES's 10 MB raw limit after base64) it carries the report
   alone and says the receipts are online. From is the site address, Reply-To the submitter, and the report
   records who it went to and when ("Emailed to ... on ..."). A refused email never undoes the submit. The body
-  repeats the totals, with the settled split and the payments and what is still due once there are any.
+  repeats the totals' rows (the trip cost worked down to the balance), one per line.
   `MailCommands.sendWithAttachment` is the first attachment-capable send: raw MIME (`action/RawMime`) over SES
   `SendRawEmail`, with `send`'s local-mode guard, recipient filtering and `EMAIL` audit.
 
@@ -189,11 +201,26 @@ trip dates, the submit line, then the fields for an editor or their values for a
 Submit again, Withdraw submission); Cash advanced (the worksheet: a numbered table `#`, Type, Date, From / to, Amount,
 USD, Note with a Total advanced row `exAdvanced`; an Add `p:menuButton` whose five items open `advanceDlg` already set
 to that kind; Edit / Delete by `advanceId`); Currencies; Budget (budget vs actual, with Not in budget and totals);
-Expenses (Edit / Up / Down / Delete in `WEB-INF/expenseLineActions.xhtml`, and a Receipts button per expense, and a Paid
-column with the row's chip: "Org paid", "Reimbursed" or "Paid Oct 20"); Payments (the table, Record payment / Edit /
-Delete for a finance admin); Report receipts; the totals card (total spent; paid by organization, already reimbursed and
-not yet reimbursed when any expense was settled outside; cash advanced (red when the worksheet nets negative); the due
-line; payments recorded and the Still due / Settled line once there are payments; the payment instructions).
+Expenses (Edit / Up / Down / Delete in `WEB-INF/expenseLineActions.xhtml`, a Receipts button per expense, and a
+Payment column with the row's chip: "Paid separately", or the payment that settles it, "P1"); Payments (the table,
+numbered P1, P2 in the order recorded, Record payment / Edit / Delete for a finance admin); Report receipts; the
+totals card.
+
+**The totals card** (owner's pick of the prototype, "Combined", 2026-12-18; built by `action/ExpenseTotals`, which the
+PDF and the mail print too). On top, the balance: who it is due to and how much ("Due to", "Still due to" once there
+are payments, "Overpaid. Due back to"), or "Settled" with "No payments outstanding", and one sentence on how it got
+there ("2 payments recorded, $400.00 in all."). Under it ONE chain: Trip cost, less Paid separately, Claimed (those
+two only when something was paid separately), less Cash advanced, less Payments made to the submitter (or plus
+Returned to the organization), the balance. A bar above the chain draws how the trip cost was covered, and each
+row taken off carries its part's color, so the rows are the bar's legend; money out beyond the trip cost (an unspent
+advance, an overpayment) is a striped part at the end. The card it replaced listed "Due to X" above "Payments
+recorded" and a separate "Settled $0.00": the first line never moved when a payment was recorded, which read as
+"the payments did nothing".
+
+An expense's payment chip is the payment's number and never a date (owner, 2026-12-18): a payment reconciles
+expenses, and the cash advance may have paid for them long before. A claimed expense on a settled report may be in
+no payment at all (the advance covered it), so its Payment cell is blank. The chip is a button: it scrolls to its
+row in the Payments table and marks it for a moment (`resources/trip-js/expenseReport.js`).
 
 The advance dialog (`advanceDlg`) shows the kind's help text and question (`typeHelp`, `partyLabel`): a text
 answer for Cash advance (prefilled with the organization), Credit applied and Money returned (prefilled with the
@@ -210,8 +237,8 @@ recorded for Y on Z. If the amount, date or person changed, adjust their transac
 
 The payment dialog (`paymentDlg`) lists every expense still to be paid as a checklist (plus the payment's own
 when editing); ticking one refills the amount with the ticked expenses' dollars (`prefillAmount`), which stays
-editable and may be negative. A ticked expense must be Not paid and in no other payment. An expense in a payment
-cannot be deleted or switched to a settled status until the payment goes (its text and amount stay editable).
+editable and may be negative. A ticked expense must be Claimed and in no other payment. An expense in a payment
+cannot be deleted or switched to Paid separately until the payment goes (its text and amount stay editable).
 
 The expense dialog asks for the description first (a date picker first would pop its calendar over the menus
 when the dialog focuses it), then the date, the budget line (choosing one sets the category to match, still
@@ -247,7 +274,9 @@ reason; an unknown trip is 404.
 ## Tests
 
 Unit (`trip/`): `TripExpenseReportTest`, `ExpenseLineTest`, `CurrencyRateTest`, `ExpenseMathTest` (the oracle in
-`pay/ExpenseOracle`), `ExpenseReportDAOTest`, `ExpenseCommandsTest` (gates, the oracle on the page rows, every refusal,
+`pay/ExpenseOracle`; the status rule and the bar's coverage in every corner), `ExpenseTotalsTest` (the chain, the bar
+and the balance in each state and language), `ExpenseReportDAOTest`, `ExpenseCommandsTest` (gates, the oracle on the
+page rows, every refusal,
 a currency from the dialog, budget vs actual for all three kinds of budget line, submit, paid statuses, payments either
 way and with no expense, the settle gate), `ExpenseReceiptsTest` (both renditions, PDFs, refusals, rollbacks, the S3
 branch), `ExpenseReceiptServletTest`, `ExpenseReportResourceTest`, `MoneyFormsTest`, `ExpensePaymentTest`,
@@ -256,8 +285,9 @@ branch), `ExpenseReceiptServletTest`, `ExpenseReportResourceTest`, `MoneyFormsTe
 
 Browser (`medjugorje/webtest`): `ExpenseReportPwIT` (the oracle and the print view, a currency from the dialog
 then fine-tuned, a matched expense moving its budget line, row commands by identity, receipts uploaded on an
-expense and on the report and served only to the report's readers, submitting, an org-paid expense leaving the
-due, payments recorded against ticked expenses then edited and deleted by identity, the gate matrix including a
+expense and on the report and served only to the report's readers, submitting, an expense paid separately leaving
+the balance, payments recorded against ticked expenses then edited and deleted by identity, a payment chip finding
+its row, an advance spent exactly settling with no payment and then overpaid, the gate matrix including a
 trip manager who may not record a payment), with the card
 and page added to `ReportsDashboardPwIT`, `AdminReportsPwIT` and `AuthGatePwIT`.
 

@@ -77,9 +77,10 @@ public class ExpenseLineTest {
     public void paidStatusesNameTheirChips() {
         assertNull(ExpensePaidStatus.NOT_PAID.getChip());
         assertFalse(ExpensePaidStatus.NOT_PAID.isSettled());
-        assertEquals(ExpensePaidStatus.ORG.getLabel(), "Paid by organization");
-        assertEquals(ExpensePaidStatus.ORG.getChip(), "Org paid");
-        assertEquals(ExpensePaidStatus.REIMBURSED.getChip(), "Reimbursed");
+        assertEquals(ExpensePaidStatus.NOT_PAID.getLabel(), "Claimed");
+        assertEquals(ExpensePaidStatus.ORG.getLabel(), "Paid separately");
+        assertEquals(ExpensePaidStatus.ORG.getChip(), "Paid separately");
+        assertEquals(ExpensePaidStatus.REIMBURSED.getChip(), "Paid separately", "Two stored values, one label");
         assertTrue(ExpensePaidStatus.REIMBURSED.isSettled());
     }
 }

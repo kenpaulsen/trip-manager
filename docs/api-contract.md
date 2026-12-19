@@ -1115,24 +1115,31 @@ versioned put, so two simultaneous writes can refuse one as "Saved by someone el
   the Payment transaction a participant entry recorded (null until it did); `CurrencyForm` = `{code, rate, note,
   existing}` where `rate` is foreign units per ONE US dollar (`0.83` = "1 USD = 0.83 EUR"); `ExpenseForm` = `{id, date,
   category, description, currency, amount, budgetLineId, note, paidStatus}` with `paidStatus` one of
-  `NOT_PAID|ORG|REIMBURSED` ("Not yet reimbursed"; paid by the organization or already reimbursed: still spent, but not
-  part of what is due), `date` a LocalDate or null ("Various"), `amount` in the line's OWN currency, `category` one of
+  `NOT_PAID|ORG|REIMBURSED` (`NOT_PAID` is "Claimed" and counts in the balance; `ORG` and `REIMBURSED` both read "Paid
+  separately": still spent, but not part of the balance. A read answers `ORG` for either, and a write of either onto
+  a line already paid separately keeps the stored one), `date` a LocalDate or null ("Various"), `amount` in the line's
+  OWN currency, `category` one of
   `TRANSPORTATION|GUIDE|SUPPLIES|TIPS|SCHOLARSHIP|LEADER|LODGING|POSTAGE|MEALS|GENERAL`, and `budgetLineId` a budget
   line or lodging line id (null = not in budget). `PaymentForm` = `{id, date, amount, method, note, lineIds}` with
   `amount` SIGNED dollars (negative = the submitter paid the organization back) and `lineIds` the expenses it settles
   (may be empty). `receipts` = `[{id, lineId, title, pdf, url, thumbUrl}]`, `lineId` null for a report-level receipt.
-  `ExpensePage` = `{exists, status (Draft|Submitted|Partly paid|Paid), statusKey, tripTitle, tripDates, orgName,
+  `ExpensePage` = `{exists, status (Draft|Submitted|Partly paid|Overpaid|Settled, from the balance and never from
+  which expenses a payment names), statusKey (`draft|submitted|partly_paid|overpaid|paid`), tripTitle, tripDates,
+  orgName,
   submittedBy, submittedLine, submitted, cashAdvance (the worksheet's signed total), advanceNegative, advanceRows:[{id,
   number, typeLabel, dateText, party, amount, usd, negative, rateMissing, note, transactionLine}], advanceCount, total,
-  hasSettled, paidByOrg, reimbursed, outOfPocket, dueLabel, due, dueToSubmitter, paymentRows:[{id, dateText, amount,
-  negative, method, note, lines, lineCount, recordedLine}], paymentsTotal, stillDueLabel, stillDue, stillDueToSubmitter,
-  settled, canRecordPayments, unpaidCount, linesWithoutReceipt, currencyRows:[{code, rateText, inverseText, note, lines,
+  paidSeparately, claimed, paymentRows:[{id, ref ("P1", "P2": its number), dateText, amount, negative, method, note,
+  lines, lineCount, recordedLine}], paymentsTotal, balanceLabel ("Due to X", "Still due to X", "Overpaid. Due back
+  to X" or "Settled"), balance (unsigned), balanceToSubmitter, settled, balanceHint ("No payments outstanding" once
+  settled, else null), balanceNote, totalRows:[{key, style (`head|less|sub|final`), swatch, label, hint, amount (with
+  its operator), tone}] (the trip cost worked down to the balance), barParts:[{key (`sep|adv|pay|due|back`), cents}],
+  canRecordPayments, unpaidCount, linesWithoutReceipt, currencyRows:[{code, rateText, inverseText, note, lines,
   foreignTotal, usdTotal, rateMissing}], budgetRows:[{id, section, label, category, budget, spent, remaining,
   remainingNegative, notInBudget}], budgetTotal, spentTotal, remainingTotal, lineRows:[{id, dateText, category,
   description, amountText, usd, foreign, rateMissing, budgetLabel, receiptCount, note, paidKey, paidChip, paymentId}],
-  reportReceipts, warnings[]}`. Dollar figures are computed on every read at the CURRENT rate; `due` (the cash advanced
-  less the NOT_PAID expenses) is unsigned and `dueLabel` says who is owed; `stillDue` is `due` after the payments
-  ("Settled" at zero).
+  reportReceipts, warnings[]}`. Dollar figures are computed on every read at the CURRENT rate; `balance` (the claimed
+  expenses less the cash advanced and the payments) is unsigned and `balanceLabel` says who it is due to, or
+  "Settled". A row's `paidChip` is "Paid separately" or the `ref` of the payment that settles it.
 - `PUT /api/expenses/trips/{tripId}/header` `{submittedBy, paymentInstructions}` → `{ok:true}`.
 - `POST /api/expenses/trips/{tripId}/advances` / `PUT .../advances/{advanceId}` `{type, date, currency, amount,
   party, personIds, note, recordTransaction, newCode, rate}` → `{id, transactionId}`; `DELETE .../advances/{advanceId}`
@@ -1157,7 +1164,7 @@ versioned put, so two simultaneous writes can refuse one as "Saved by someone el
   budgetLineId, note, paidStatus}` → `{id}`. A blank `category` takes the matched budget line's. `currency` must be
   `USD` or one the report has, unless `rate` is sent too, which adds that currency in the same save. An edit keeps the
   line's receipts. `DELETE .../lines/{lineId}` → `{ok:true}` and deletes its receipts. An expense in a recorded payment
-  cannot be deleted or given a settled `paidStatus` (400) until the payment goes.
+  cannot be deleted or given `ORG` or `REIMBURSED` (400) until the payment goes.
 - `POST /api/expenses/trips/{tripId}/payments` / `PUT .../payments/{paymentId}` `{date, amount, method, note,
   lineIds}` → `{id}`; `DELETE .../payments/{paymentId}` → `{ok:true}`. FINANCE ADMINS ONLY (site admin or
   `tripFinAdmin`): a trip manager gets 403 "Finance admin required.". Each `lineIds` entry must be a NOT_PAID

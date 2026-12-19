@@ -233,7 +233,7 @@ public final class ExpenseViews {
         private String note;
         /** "org", "reimbursed" or "paid" for the chip's style; "not_paid" when there is no chip. */
         private String paidKey;
-        /** "Org paid", "Reimbursed" or "Paid Oct 7"; null for an expense still to be paid. */
+        /** "Paid separately", or the settling payment's {@code ref} ("P1"); null for a claimed expense in none. */
         private String paidChip;
         /** The payment that settles it; null while none does. */
         private String paymentId;
@@ -248,6 +248,8 @@ public final class ExpenseViews {
         @Serial
         private static final long serialVersionUID = 1L;
         private String id;
+        /** "P1", "P2": its place in the payments table, which an expense's chip points at. */
+        private String ref;
         private String dateText;
         /** Signed: "-$500.00" is the submitter paying the organization back. */
         private String amount;
@@ -259,6 +261,43 @@ public final class ExpenseViews {
         private int lineCount;
         /** "Recorded by Ken Paulsen on Oct 7, 2026". */
         private String recordedLine;
+    }
+
+    /**
+     * One line of the totals: the trip cost worked down to the balance. The page, the PDF and the treasurer's
+     * mail all print these rows, so the three cannot tell different stories.
+     */
+    @Data
+    @NoArgsConstructor
+    public static final class TotalRow implements Serializable {
+        /** The {@link #getStyle style} of the balance row, which the PDF and the mail print apart from the rest. */
+        public static final String STYLE_FINAL = "final";
+        @Serial
+        private static final long serialVersionUID = 1L;
+        /** "Total", "PaidSeparately", "Claimed", "Advance", "Payments" or "Balance": the page's element id. */
+        private String key;
+        /** "head" (the starting figure), "less" (taken off), "sub" (a subtotal) or "final" (the balance). */
+        private String style;
+        /** The bar part this row is the legend of ({@link BarPart#getKey}); null when it has none. */
+        private String swatch;
+        private String label;
+        /** A smaller line under the label; null when there is nothing to add. */
+        private String hint;
+        /** Formatted, with its operator: "$33,627.35", "\u2212 $3,738.12", "+ $3,000.00". */
+        private String amount;
+        /** "neg" (owed to the submitter) or "pos" on the balance row; null elsewhere. */
+        private String tone;
+    }
+
+    /** One part of the totals bar; the parts' cents are their relative widths. */
+    @Data
+    @NoArgsConstructor
+    public static final class BarPart implements Serializable {
+        @Serial
+        private static final long serialVersionUID = 1L;
+        /** "sep", "adv", "pay", "due" (the trip cost, in that order) or "back" (money out beyond the cost). */
+        private String key;
+        private long cents;
     }
 
     /** One receipt: what to call it and the two app URLs that serve it (never the media CDN). */
@@ -313,27 +352,31 @@ public final class ExpenseViews {
         private boolean remainingNegative;
         private List<ExpenseRow> lineRows = new ArrayList<>();
         private List<ReceiptRow> reportReceipts = new ArrayList<>();
+        /** The trip cost: everything spent. */
         private String total;
-        /** Whether any line was settled outside the report, so the totals show the split below. */
-        private boolean hasSettled;
-        private String paidByOrg;
-        private String reimbursed;
-        /** What the submitter is not yet reimbursed for (out of pocket): the total less the two above. */
-        private String outOfPocket;
-        /** "Due to CFPW" or "Due to the submitter". */
-        private String dueLabel;
-        /** The amount due, unsigned. */
-        private String due;
-        private boolean dueToSubmitter;
+        /** What was paid outside the report (by the organization directly, or already reimbursed). */
+        private String paidSeparately;
+        /** What is claimed on the report: the trip cost less {@link #paidSeparately}. */
+        private String claimed;
         private List<PaymentRow> paymentRows = new ArrayList<>();
         /** The payments added up, signed. */
         private String paymentsTotal;
-        /** "Still due to CFPW", "Still due to the submitter", or "Settled". */
-        private String stillDueLabel;
-        /** What is left after the payments, unsigned. */
-        private String stillDue;
-        private boolean stillDueToSubmitter;
+        /** "Due to CFPW", "Still due to Ken Paulsen", "Overpaid. Due back to CFPW", or "Settled". */
+        private String balanceLabel;
+        /** What is due, unsigned: "$0.00" once settled. */
+        private String balance;
+        /** Whether the balance is owed to the submitter (the page draws it red) rather than the organization. */
+        private boolean balanceToSubmitter;
+        /** Nothing is due either way on a submitted or paid report; the status chip reads the same answer. */
         private boolean settled;
+        /** "No payments outstanding" once settled, so "$0.00 Settled" is not read as nothing paid; else null. */
+        private String balanceHint;
+        /** How the balance got there, one sentence: "1 payment recorded, $5,000.00 so far."; null for none. */
+        private String balanceNote;
+        /** The trip cost worked down to the balance, top to bottom. */
+        private List<TotalRow> totalRows = new ArrayList<>();
+        /** How the trip cost was covered; empty when there is nothing to draw. */
+        private List<BarPart> barParts = new ArrayList<>();
         /** Whether this caller may record payments (site admin or the trip's finance admins). */
         private boolean canRecordPayments;
         /** How many expenses are still to be paid: out of pocket and in no payment. */
