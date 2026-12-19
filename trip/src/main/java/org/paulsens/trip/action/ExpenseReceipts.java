@@ -238,7 +238,7 @@ public class ExpenseReceipts {
     public boolean unlinkReceipt(final String tripId, final String lineId, final String mediaId) {
         final String problem = unlink(tripId, lineId, mediaId);
         if (problem != null) {
-            return refuse(problem);
+            return refuseKeepingOpen(problem);
         }
         final boolean kept = DAO.getInstance().getMedia(mediaId, Cached.NO).isPresent();
         info(Text.get(kept ? "feedback.expenseReceipts.unlinked" : "feedback.expenseReceipts.deleted"));
@@ -260,10 +260,19 @@ public class ExpenseReceipts {
     public boolean deleteReceipt(final String tripId, final String mediaId) {
         final String problem = remove(tripId, mediaId);
         if (problem != null) {
-            return refuse(problem);
+            return refuseKeepingOpen(problem);
         }
         info(Text.get("feedback.expenseReceipts.deleted"));
         return true;
+    }
+
+    /**
+     * A refused delete, the way the page's other dialogs refuse: the reason is growled, and {@code keepOpen}
+     * tells the ask that put the question to stay up, where the same reason shows inside it.
+     */
+    private static boolean refuseKeepingOpen(final String problem) {
+        PageFeedback.callbackParam("keepOpen", true);
+        return refuse(problem);
     }
 
     /** Unlinks one receipt of this trip's report EVERYWHERE and deletes it; null on success, else why not. */

@@ -129,11 +129,17 @@ expenses, 20 currencies, 40 receipts per expense, 60 at report level, 100 paymen
   "Already uploaded for this trip" (`receiptChoicesFor`: everything the report holds that this line does not, once
   each, with where it is), and each row of `receiptRowsFor` carries `otherCount` / `usedBy`. Nothing may assume a
   receipt has one home: use `linesWithReceipt` and `receiptIdsOf`, and note `allReceiptIds` repeats a shared id.
-- **Deleted** from the dialog by id (`f:param`). A receipt that is only there is deleted after a confirm. One that
-  is also somewhere else asks (`receiptShareDlg`): "Remove from this expense" (`ExpenseReceipts.unlink`: off that
-  one holder, the file kept; the file goes only with its LAST holder) or "Delete everywhere"
-  (`ExpenseReceipts.remove`: off every holder in one save, then the file). Deleting an expense purges only the
-  receipts nothing else still holds.
+- **Deleted** from the dialog through ONE ask, `receiptAskDlg`, whatever the receipt. A row's Delete only names
+  the receipt (`viewScope.receiptAskId`); what the ask offers is decided when it RENDERS, from the receipt as it
+  is then. Only there: "Delete". Also somewhere else: "Remove from this expense" or "Delete everywhere". The
+  first two are `ExpenseReceipts.unlinkReceipt` (off that one holder; the file goes only with its LAST holder, so
+  a receipt attached elsewhere since the row rendered is kept), the last is `deleteReceipt` (`remove`: off every
+  holder in one save, then the file). Each answer carries its own receipt id (`f:param`) and exists only inside
+  the row that matched, so a leftover id from an earlier ask can never be acted on; the id is cleared when the
+  ask is answered or cancelled and when the receipt dialog opens. A refusal shows inside the dialog as well as
+  in the growl (`receiptMsgs`, `receiptAskMsgs`), and both bean calls publish `keepOpen` so the ask stays up;
+  `trip-js/receiptAsk.js` opens the ask only when it has an answer to offer. There is no `p:confirm` here.
+  Deleting an expense purges only the receipts nothing else still holds.
 - **Kept** by a trip delete, with the report: they are the record of money that was spent
   ([trip-delete.md](trip-delete.md), "Financial history is never destroyed").
 
