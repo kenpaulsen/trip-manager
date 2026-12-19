@@ -1120,7 +1120,8 @@ versioned put, so two simultaneous writes can refuse one as "Saved by someone el
   transactionId}` with `type` one of `CASH|CREDIT|PARTICIPANT|RETURNED|OTHER`, `amount` a positive magnitude in
   `currency` (RETURNED is subtracted), `party` the kind's "who" answer, `personIds` the participants, `transactionId`
   the Payment transaction a participant entry recorded (null until it did); `CurrencyForm` = `{code, rate, note,
-  existing}` where `rate` is foreign units per ONE US dollar (`0.83` = "1 USD = 0.83 EUR"); `ExpenseForm` = `{id, date,
+  existing, rateLocked}` where `rate` is foreign units per ONE US dollar (`0.83` = "1 USD = 0.83 EUR") and
+  `rateLocked` is why the rate cannot change now (null while it can); `ExpenseForm` = `{id, date,
   category, description, currency, amount, budgetLineId, note, paidStatus}` with `paidStatus` one of
   `NOT_PAID|ORG|REIMBURSED` (`NOT_PAID` is "Claimed" and counts in the balance; `ORG` and `REIMBURSED` both read "Paid
   separately": still spent, but not part of the balance. A read answers `ORG` for either, and a write of either onto
@@ -1170,6 +1171,9 @@ versioned put, so two simultaneous writes can refuse one as "Saved by someone el
   bearer token today.
 - `POST /api/expenses/trips/{tripId}/currencies` `{code, rate, note}` → `{code}`; `PUT .../currencies/{code}`
   `{rate, note}`; `DELETE .../currencies/{code}` (400 while an expense or an advance uses it). USD never has a row.
+  A currency's rate is locked (2026-12-19) while the report is submitted and while an expense in that currency is in
+  a recorded payment: a PUT that changes `rate` is refused (400) with the form's `rateLocked` reason. A PUT that
+  changes only `note` is always allowed, and so is adding a new currency.
 - `POST /api/expenses/trips/{tripId}/lines` / `PUT .../lines/{lineId}` `{date, category, description, currency, amount,
   budgetLineId, note, paidStatus}` → `{id}`. A blank `category` takes the matched budget line's. `currency` must be
   `USD` or one the report has, unless `rate` is sent too, which adds that currency in the same save. An edit keeps the

@@ -297,6 +297,39 @@ public class ExpenseCommandsTest {
     }
 
     @Test
+    public void aRateIsLockedOnceSubmittedAndWhileAPaidExpenseUsesIt() throws IOException {
+        final String id = newTrip().getId();
+        assertTrue(admin.saveCurrency(id, currency("EUR", 0.92)));
+        assertTrue(admin.saveLine(id, line(LocalDate.of(2026, 9, 20), "MEALS", "Dinner", "EUR", 92.0)));
+        assertNull(admin.currencyFormFor(id, "EUR").getRateLocked(), "a draft with nothing paid: free");
+
+        assertTrue(admin.submit(id));
+        final CurrencyForm locked = admin.currencyFormFor(id, "EUR");
+        assertEquals(locked.getRateLocked(),
+                "The report is submitted, so this rate is locked: withdraw the submission to change it.");
+        locked.setRate(0.80);
+        assertFalse(admin.saveCurrency(id, locked));
+        assertEquals(locked.getProblem(), locked.getRateLocked());
+        final CurrencyForm noteOnly = admin.currencyFormFor(id, "EUR");
+        noteOnly.setNote("Bank rate on Sep 20");
+        assertTrue(admin.saveCurrency(id, noteOnly), "a note changes no dollar: " + noteOnly.getProblem());
+        assertTrue(admin.saveCurrency(id, currency("BAM", 1.8)), "a new currency changes no dollar either");
+
+        assertTrue(admin.unsubmit(id));
+        final String dinner = lineId(id, "Dinner");
+        assertTrue(admin.recordPayment(id, payment(LocalDate.of(2026, 10, 1), 100.0, "Zelle", dinner)));
+        final CurrencyForm paid = admin.currencyFormFor(id, "EUR");
+        assertEquals(paid.getRateLocked(), "An expense in this currency is in a recorded payment, so this rate is "
+                + "locked: remove it from the payment first.", "withdrawing the submission does not free it");
+        paid.setRate(0.80);
+        assertFalse(admin.saveCurrency(id, paid));
+        assertEquals(row(admin.reportPage(id), "Dinner").getUsd(), "$100.00", "the paid dollars stand");
+        assertNull(admin.currencyFormFor(id, "BAM").getRateLocked(), "nothing paid in marks");
+        assertEquals(admin.currencyFormsFor(id).get(0).getRateLocked(), paid.getRateLocked(),
+                "the REST list says so too");
+    }
+
+    @Test
     public void paymentsSettleLinesAndTheBalance() throws IOException {
         final String id = newTrip().getId();
         saveSheet(id);

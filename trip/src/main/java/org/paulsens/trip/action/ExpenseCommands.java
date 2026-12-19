@@ -710,7 +710,23 @@ public class ExpenseCommands {
         if (rate == null) {
             return newCurrencyForm();
         }
-        return currencyForm(rate);
+        final CurrencyForm form = currencyForm(rate);
+        form.setRateLocked(rateLock(reportOrDefault(trip, Cached.YES), rate.getCode()));
+        return form;
+    }
+
+    /**
+     * Why a currency's rate may not change, or null. A rate sets the dollars of every expense in it, so it is
+     * fixed once the report is submitted (owner, 2026-12-19: withdrawing the submission frees it), and while an
+     * expense in it is in a recorded payment, which a withdrawn submission does not undo. A new currency, and a
+     * note, are never locked: neither changes a dollar already claimed.
+     */
+    static String rateLock(final TripExpenseReport report, final String code) {
+        if (report.getSubmittedOn() != null) {
+            return Text.get("feedback.expenseCommands.rateLockedSubmitted");
+        }
+        final boolean paid = report.linesUsing(code).stream().anyMatch(line -> report.isPaid(line.getId()));
+        return paid ? Text.get("feedback.expenseCommands.rateLockedPaid") : null;
     }
 
     private static CurrencyForm currencyForm(final CurrencyRate rate) {
@@ -729,8 +745,11 @@ public class ExpenseCommands {
         if (trip == null) {
             return forms;
         }
-        for (final CurrencyRate rate : reportOrDefault(trip, Cached.YES).getCurrencies()) {
-            forms.add(currencyForm(rate));
+        final TripExpenseReport report = reportOrDefault(trip, Cached.YES);
+        for (final CurrencyRate rate : report.getCurrencies()) {
+            final CurrencyForm form = currencyForm(rate);
+            form.setRateLocked(rateLock(report, rate.getCode()));
+            forms.add(form);
         }
         return forms;
     }
@@ -916,6 +935,11 @@ public class ExpenseCommands {
         }
         if (!form.isExisting() && existing != null) {
             return refuseInto(refusal, Text.get("feedback.expenseCommands.currencyAlreadyThere", code));
+        }
+        final String locked = (existing == null || existing.getPerUsdMicros() == micros(form.getRate())) ? null
+                : rateLock(report, code);
+        if (locked != null) {
+            return refuseInto(refusal, locked);
         }
         if (existing == null && report.getCurrencies().size() >= MAX_CURRENCIES) {
             return refuseInto(refusal, Text.get("feedback.expenseCommands.tooManyCurrencies", MAX_CURRENCIES));

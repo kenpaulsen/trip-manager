@@ -148,8 +148,9 @@ public final class BudgetPdf {
     private static List<String[]> shared(final List<LineRow> rows, final Locale locale) {
         final List<String[]> out = new ArrayList<>();
         for (final LineRow r : rows) {
-            final String name = r.isOnSite() ? r.getName()
-                    : Text.forLocale(locale, "pdf.budget.paidBeforeTrip", r.getName());
+            final String named = r.isUnsplit() ? Text.forLocale(locale, "pdf.budget.notSplit", r.getName())
+                    : r.getName();
+            final String name = r.isOnSite() ? named : Text.forLocale(locale, "pdf.budget.paidBeforeTrip", named);
             out.add(new String[] {name, r.getCategory(),
                 nonNull(r.getPayee()), nonNull(r.getNote()), amountOf(r)});
         }

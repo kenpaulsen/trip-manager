@@ -49,6 +49,8 @@ public final class ExpenseViews {
         private String note;
         /** True when editing a currency the report already has: the code is then fixed. */
         private boolean existing;
+        /** Why the rate cannot change (submitted, or a paid expense uses it); null while it can. */
+        private String rateLocked;
         /** Why the last save was refused, shown inside the dialog. */
         private String problem;
     }

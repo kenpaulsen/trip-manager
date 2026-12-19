@@ -211,6 +211,9 @@ pages' `keepOpen` idiom; Cancel clears the form.
 "Download PDF" on the page (`GET /reports/budget?trip=`, `web/TripMoneyPdfServlet`, the budget's view gate) and
 `GET /api/budget/trips/{id}/pdf`: `action/BudgetPdf` draws the page's own `BudgetPage` in the page's order, with
 long cells wrapped and table headings repeated on a new page (`action/PdfSheet`, shared with the expense report).
+A split line prints its two parts after its amount, and an unsplit Scholarships or Leader expenses line prints
+"(not split)" after its name, as the page's chip says (the expense report's PDF prints "(not split: counted in
+full)" on its budget row).
 
 ## REST (`api/BudgetResource`, `application/vnd.trip.budget.v1+json`)
 

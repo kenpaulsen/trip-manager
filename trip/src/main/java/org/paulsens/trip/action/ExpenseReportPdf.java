@@ -106,7 +106,7 @@ public final class ExpenseReportPdf {
                 out.table(currenciesTable(locale), currencies(page.getCurrencyRows()), null);
             }
             out.section(Text.forLocale(locale, "common.budget"));
-            out.table(budgetTable(locale), budget(page.getBudgetRows()), new String[] {
+            out.table(budgetTable(locale), budget(page.getBudgetRows(), locale), new String[] {
                 Text.forLocale(locale, "common.total"), "", "", page.getBudgetTotal(), page.getSpentTotal(),
                 page.getRemainingTotal()});
             out.section(Text.forLocale(locale, "common.expenses"));
@@ -228,10 +228,11 @@ public final class ExpenseReportPdf {
         return out;
     }
 
-    private static List<String[]> budget(final List<BudgetRow> rows) {
+    private static List<String[]> budget(final List<BudgetRow> rows, final Locale locale) {
         final List<String[]> out = new ArrayList<>();
         for (final BudgetRow b : rows) {
-            final String label = (b.getNote() == null) ? b.getLabel() : b.getLabel() + " (" + b.getNote() + ")";
+            final String noted = (b.getNote() == null) ? b.getLabel() : b.getLabel() + " (" + b.getNote() + ")";
+            final String label = b.isUnsplit() ? Text.forLocale(locale, "pdf.expenseReport.notSplit", noted) : noted;
             out.add(new String[] {label, nonNull(b.getSection()), nonNull(b.getCategory()),
                 nonNull(b.getBudget()), b.getSpent(), nonNull(b.getRemaining())});
         }

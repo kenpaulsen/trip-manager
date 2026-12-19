@@ -260,8 +260,11 @@ separately were refused, and its text and amount stayed editable. Now:
 - The report's own receipts belong to no expense, so they are never locked.
 - The way out is the payment: a finance admin unticks the expense in it, or deletes it, and the expense is as free
   as before. That is on purpose the person who tracks the payments.
-- Not locked, and deliberately left for the owner: a currency's rate, which changes the dollars of every expense
-  in that currency, a paid one included.
+- A currency's rate, which sets the dollars of every expense in that currency, is locked once the report is
+  submitted (owner, 2026-12-19; withdrawing the submission frees it) and while an expense in that currency is in
+  a recorded payment (which a withdrawn submission does not undo). `ExpenseCommands.rateLock` says why; the
+  currency dialog disables the rate and shows the reason (`CurrencyForm.rateLocked`), and `saveCurrency` refuses
+  a changed rate. A note, and a new currency, change no dollar and are never locked.
 
 The expense dialog asks for the description first (a date picker first would pop its calendar over the menus
 when the dialog focuses it), then the date, the budget line (choosing one sets the category to match, still

@@ -46,6 +46,9 @@ public class BudgetPdfTest {
         scholarship.setIndividualLabel("$850.00 individual costs");
         scholarship.setSharedTripLabel("$1,000.00 shared trip costs");
         page.getSharedRows().add(scholarship);
+        final LineRow fund = line("Scholarship fund", "Scholarships", "$3,000.00");
+        fund.setUnsplit(true);
+        page.getSharedRows().add(fund);
         page.setSharedTotal("$1,584.00");
         final LineRow snacks = line("Snacks", "", "$5.00");
         snacks.setPerNight(true);
@@ -112,7 +115,7 @@ public class BudgetPdfTest {
                 "Shared Expenses", "Medjugorje Guide (Marija)", "Tips (paid before trip)",
                 "$144.00 (10% of Medjugorje Guide (Marija))", "Shared expenses total", "$1,584.00",
                 "$1,850.00 ($850.00 individual costs, $1,000.00 shared trip costs)",
-                "$850.00 (including shared trip costs: $1,850.00)",
+                "$850.00 (including shared trip costs: $1,850.00)", "Scholarship fund (not split)",
                 "$950.00 (including shared trip costs: $2,150.00)",
                 "Lodging", "Pansion Dragićević", "not set", "Lodging total", "$29,600.00",
                 "Snacks (per night)", "Per person by lodging option", "Payees", "Payments During Trip",
