@@ -6,6 +6,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 import org.mockito.Mockito;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.CacheKeys;
@@ -185,7 +186,7 @@ public class PageTranslateCommandsTest {
         Assert.assertFalse(editor().isOffered(spanish()), "switched off");
         Mockito.when(config.getBoolean(KnownSettings.TRANSLATE_ENABLED)).thenReturn(true);
         Assert.assertFalse(as(EDITOR, org.paulsens.trip.translate.TranslatorRuntime.UNCONFIGURED)
-                .isOffered(spanish()), "no key");
+                .isOffered(spanish()), "no federation configured");
         Assert.assertTrue(rows(spanish()).isEmpty(), "every refusal wrote nothing");
         Assert.assertTrue(started.isEmpty());
     }
@@ -591,6 +592,7 @@ public class PageTranslateCommandsTest {
         commands.setSpawner(PageTranslateCommandsTest::noThreads);
         Assert.assertThrows(IllegalStateException.class, () -> commands.start(spanish()));
         Assert.assertTrue(cache.getValue(CacheKeys.translateLockKey(spanish())).isEmpty(), "no phantom running job");
+        Assert.assertNull(commands.job(spanish()), "no progress bar left for a job that never ran");
         Assert.assertEquals(cache.getValue(month).orElse("0"), before);
         Assert.assertTrue(editor().start(spanish()));
     }
@@ -888,5 +890,88 @@ public class PageTranslateCommandsTest {
         Assert.assertTrue(DAO.getInstance().saveContent(mine, 5));
         Assert.assertEquals(editor().earlierWords(mine.getId()), List.of(), "another page's history is never read");
         DAO.getInstance().deleteContent(stranger.getId());
+    }
+
+    // ------------------------------------------------------------------ where new rows land, and failed writes
+
+    @Test
+    public void aSectionInsertedInTheOriginalLandsWhereThePageShowedIt() {
+        final ContentInstance[] source = aboutPage();
+        final ContentInstance closing = saved(pageKey(), SECTION_TPL, "Contact", 2, Map.of("body", "<p>Call</p>"));
+        Assert.assertTrue(editor().start(spanish()));
+        final List<ContentInstance> before = rows(spanish());
+        final ContentInstance only = saved(spanish(), SECTION_TPL, "Solo aqui", 0, Map.of());
+        Assert.assertTrue(DAO.getInstance().reorderContent(spanish(), List.of(only.getId(), before.get(0).getId(),
+                before.get(1).getId(), before.get(2).getId())));
+
+        // An insert renumbers the whole original: the new section's number ties with the version's group, and the
+        // new item's with the group's second item.
+        final ContentInstance inserted = saved(pageKey(), SECTION_TPL, "Our story", 1, Map.of("body", "<p>1990</p>"));
+        Assert.assertTrue(DAO.getInstance().reorderContent(pageKey(), List.of(source[0].getId(), inserted.getId(),
+                source[1].getId(), closing.getId())));
+        final ContentInstance item = saved(source[1].getId(), SECTION_TPL, "Treasurer", 1, Map.of());
+        Assert.assertTrue(DAO.getInstance().reorderContent(source[1].getId(), List.of(source[2].getId(),
+                item.getId(), source[3].getId())));
+
+        Assert.assertTrue(editor().updateAll(spanish()));
+        final List<ContentInstance> top = rows(spanish());
+        Assert.assertEquals(top.stream().map(ContentInstance::getTitle).toList(), List.of("Solo aqui",
+                "[es] About us", "[es] Our story", "[es] Our team", "[es] Contact"));
+        Assert.assertEquals(top.stream().map(ContentInstance::getPosition).toList(), List.of(0, 1, 2, 3, 4),
+                "renumbered, so no two rows tie");
+        final List<ContentInstance> items = rows(top.get(3).getId());
+        Assert.assertEquals(items.stream().map(ContentInstance::getTitle).toList(), List.of("[es] Leader",
+                "[es] Treasurer", ""));
+        Assert.assertEquals(items.stream().map(ContentInstance::getPosition).toList(), List.of(0, 1, 2));
+        Assert.assertEquals(editor().missing(spanish()), List.of());
+    }
+
+    @Test
+    public void aWriteThatFailsMidJobNamesTheRowAndKeepsWhatWasWritten() {
+        aboutPage();
+        final String month = CacheKeys.translateCharsKey("2026-12", PageTranslateCommands.SHARED_BUCKET);
+        final long before = Long.parseLong(cache.getValue(month).orElse("0"));
+        final PageTranslateCommands commands = editor();
+        commands.setContents(who -> failingWrites(who, row -> "[es] Our team".equals(row.getTitle())));
+        Assert.assertTrue(commands.start(spanish()));
+        Assert.assertEquals(rows(spanish()).stream().map(ContentInstance::getTitle).toList(),
+                List.of("[es] About us"), "the section written before the failure stays");
+        final PageTranslateCommands.Job job = commands.job(spanish());
+        Assert.assertEquals(job.state(), PageTranslateCommands.JobState.DONE, "never \"wrote nothing\"");
+        Assert.assertEquals(job.notSaved(), List.of("[es] Our team", "[es] Leader", ""),
+                "the group, and its items, which had no group to go under");
+        Assert.assertTrue(Long.parseLong(cache.getValue(month).orElse("0")) > before, "spent, so not given back");
+        Assert.assertTrue(cache.getValue(CacheKeys.translateLockKey(spanish())).isEmpty());
+    }
+
+    @Test
+    public void aJobWhoseEveryWriteFailsWroteNothingAndGivesTheAllowanceBack() {
+        aboutPage();
+        final String month = CacheKeys.translateCharsKey("2026-12", PageTranslateCommands.SHARED_BUCKET);
+        final String before = cache.getValue(month).orElse("0");
+        final PageTranslateCommands commands = editor();
+        commands.setContents(who -> failingWrites(who, row -> true));
+        Assert.assertTrue(commands.start(spanish()));
+        Assert.assertTrue(rows(spanish()).isEmpty());
+        final PageTranslateCommands.Job job = commands.job(spanish());
+        Assert.assertEquals(job.state(), PageTranslateCommands.JobState.FAILED);
+        Assert.assertEquals(job.notSaved(), List.of("[es] About us", "[es] Our team", "[es] Leader", ""));
+        Assert.assertEquals(cache.getValue(month).orElse("0"), before);
+        Assert.assertTrue(editor().start(spanish()), "and a retry may write it");
+    }
+
+    /** Content commands whose store throws, as a DynamoDB error does, for each row {@code fails} picks. */
+    private static ContentCommands failingWrites(final Caller who, final Predicate<ContentInstance> fails) {
+        final ContentCommands content = new ContentCommands() {
+            @Override
+            boolean storeContent(final ContentInstance instance, final int retain) {
+                if (fails.test(instance)) {
+                    throw new IllegalStateException("the table is unreachable");
+                }
+                return super.storeContent(instance, retain);
+            }
+        };
+        content.setCallerSource(() -> who);
+        return content;
     }
 }

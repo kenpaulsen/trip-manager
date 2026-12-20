@@ -5,7 +5,8 @@ import java.util.Map;
 /**
  * The one seam between a page's automatic translation and whatever engine does it ({@code PushGateway}'s pattern):
  * {@link ClaudeTranslator} in production, {@link FakeTranslator} in local mode and tests, and
- * {@link TranslatorRuntime#UNCONFIGURED} when production has no key. {@link TranslatorRuntime#current} picks.
+ * {@link TranslatorRuntime#UNCONFIGURED} when production has no federation configured.
+ * {@link TranslatorRuntime#current} picks.
  *
  * <p>Implementations block their calling thread (the app's threading model) and never write anything: what to do
  * with the answer (checking its markup, cleaning it, storing it) is the caller's.

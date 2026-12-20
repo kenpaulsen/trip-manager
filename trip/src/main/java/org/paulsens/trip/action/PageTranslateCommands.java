@@ -10,17 +10,21 @@ import java.time.Duration;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.StructuredTaskScope;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
@@ -58,7 +62,7 @@ import org.paulsens.trip.util.TripThreads;
  * the original has changed since offers an update, and each one new in the original offers "Add and translate".
  *
  * <p>Every command checks in the REQUEST (the content gate {@code ContentCommands.mayEdit} on the version, the
- * {@code translate.enabled} switch, an engine with a key, the version's claim, the month's allowance), then runs as
+ * {@code translate.enabled} switch, a configured engine, the version's claim, the month's allowance), then runs as
  * one background job ({@link TripThreads#startAs}, so its audit lines name the editor). The job translates the
  * top-level sections in parallel, keeps everything in memory, and writes the rows in one short pass at the end, so
  * readers never see half a translation. Its progress lives in the shared cache, where the page's poll reads it
@@ -66,7 +70,10 @@ import org.paulsens.trip.util.TripThreads;
  *
  * <p>A failed engine call never passes for a translation: a whole-page translation then writes nothing (and gives
  * the month's allowance back), an update leaves its row as it was, and a field that got no usable answer keeps
- * what it held and leaves its row offered for an update. Everything a command writes from is read uncached.
+ * what it held and leaves its row offered for an update. Everything a command writes from is read uncached. A row
+ * whose write fails is named, not hidden behind "failed": the rows written before it stay, the job is done with that
+ * row not saved, and a job whose writes failed before any row was stored fails and gives the allowance back. A
+ * new section goes where the page previewed it ({@link #placeMissing}), and the section around it is renumbered.
  *
  * <p>Any direction (owner, 2026-12-15): the target is any empty version whose language is known, the page's own
  * included, and the source any other written version of the SAME page ({@link #defaultSource}: the page's own when
@@ -126,7 +133,7 @@ public class PageTranslateCommands {
 
     /**
      * What the page shows of a job: its stage, units done of all, each field left untranslated, and the title of each
-     * row that could not be saved (someone changed it while the job ran).
+     * row that could not be saved (someone changed it while the job ran, or its write failed).
      */
     public record Job(JobState state, int done, int total, List<Kept> kept, List<String> notSaved,
             List<String> finished) {
@@ -158,6 +165,25 @@ public class PageTranslateCommands {
 
     /** One source row to translate, with its translatable fields. */
     record RowWork(ContentInstance source, List<Placeholder> fields) {
+    }
+
+    /**
+     * What a job's write pass came to: how many rows it stored, the title (and id) of each it could not, and whether
+     * a write threw rather than being refused. Read by {@link #run}'s catch too, so a job cut short after writing
+     * never claims it wrote nothing.
+     */
+    private static final class Writes {
+        private final List<String> notSaved = new ArrayList<>();
+        private final Set<String> lostIds = new HashSet<>();
+        private int stored;
+        private boolean threw;
+
+        /** Notes a row not written; always false, for {@link #store}'s answer. */
+        private boolean lost(final ContentInstance row) {
+            notSaved.add(row.getTitle());
+            lostIds.add(row.getId());
+            return false;
+        }
     }
 
     /**
@@ -198,6 +224,9 @@ public class PageTranslateCommands {
     /** Test seam: how a job is started (a test runs it inline). */
     @Setter
     private BiConsumer<AuditActor, Runnable> spawner = PageTranslateCommands::spawn;
+    /** Test seam: the content commands a job writes its rows through. */
+    @Setter
+    private Function<Caller, ContentCommands> contents = PageTranslateCommands::content;
     /** Test seam: the shared cache. */
     @Setter
     private Supplier<CacheClient> caches = PageTranslateCommands::sharedCache;
@@ -363,22 +392,42 @@ public class PageTranslateCommands {
         if (sourceKey == null) {
             return placed;
         }
-        final Map<String, Integer> order = new HashMap<>();
-        final List<ContentInstance> sources = read(sourceKey, Cached.YES);
-        for (int i = 0; i < sources.size(); i++) {
-            order.put(sources.get(i).getId(), i);
-        }
+        final Map<String, Integer> order = orderOf(read(sourceKey, Cached.YES));
         final List<ContentInstance> rows = read(versionKey, Cached.YES);
         for (final ContentInstance added : missing(versionKey)) {
             final Integer at = order.get(added.getId());
             if (at == null) {
                 continue;
             }
-            final String anchorId = rows.stream().filter(row -> order.getOrDefault(row.getSourceId(), -1) > at)
-                    .map(ContentInstance::getId).findFirst().orElse(AT_END);
+            final int anchor = anchorIndex(rows, order, at);
+            final String anchorId = anchor < rows.size() ? rows.get(anchor).getId() : AT_END;
             placed.computeIfAbsent(anchorId, key -> new ArrayList<>()).add(added);
         }
         return placed;
+    }
+
+    /** Each source row's place in its section, by id. */
+    private static Map<String, Integer> orderOf(final List<ContentInstance> sources) {
+        final Map<String, Integer> order = new HashMap<>();
+        for (int i = 0; i < sources.size(); i++) {
+            order.put(sources.get(i).getId(), i);
+        }
+        return order;
+    }
+
+    /**
+     * Where a row new in the source, at {@code at} in the source's {@code order}, goes among a version's
+     * {@code rows}: in front of the first whose source comes after it, else at the end ({@code rows.size()}). A row
+     * linked to nothing in the source (written only in the version) never anchors one. The page's preview and the
+     * job both place by this, so a section lands where "Add and translate" showed it.
+     */
+    private static int anchorIndex(final List<ContentInstance> rows, final Map<String, Integer> order, final int at) {
+        for (int i = 0; i < rows.size(); i++) {
+            if (order.getOrDefault(rows.get(i).getSourceId(), -1) > at) {
+                return i;
+            }
+        }
+        return rows.size();
     }
 
     /** How many places on the version need a look: sections not current, and sections new in the source. */
@@ -490,6 +539,10 @@ public class PageTranslateCommands {
         if (job == null || job.isRunning() || !content().mayEdit(callerSource.get(), versionKey)) {
             return false;
         }
+        return forgetJob(versionKey);
+    }
+
+    private boolean forgetJob(final String versionKey) {
         RequestMemo.forget(RequestMemo.facesRequestMap(), JOB_MEMO + versionKey);
         return caches.get().removeKey(CacheKeys.translateJobKey(versionKey));
     }
@@ -653,6 +706,7 @@ public class PageTranslateCommands {
         final String month = month();
         final String bucket = bucketOf(versionKey);
         int reserved = 0;
+        boolean shown = false;
         try {
             final List<Unit> units = planner.get();
             if (units.isEmpty()) {
@@ -668,6 +722,7 @@ public class PageTranslateCommands {
             }
             reserved = chars;
             progress(versionKey, new Job(JobState.RUNNING, 0, units.size(), null, null, null));
+            shown = true;
             final boolean menuTitle = wholePage && OrgPageBootstrap.orgOf(versionKey) != null
                     && !versionKey.equals(PageVersions.baseOf(versionKey));
             final Plan plan = new Plan(versionKey, sourceKey, claim, languageOfKey(sourceKey),
@@ -676,6 +731,11 @@ public class PageTranslateCommands {
             return true;
         } catch (final RuntimeException ex) {
             refund(month, bucket, reserved);
+            if (shown) {
+                // The RUNNING state would show a progress bar nobody can dismiss until RUNNING_TTL. Only this
+                // launch's own: a refusal before it wrote one leaves an earlier job's finished message alone.
+                forgetJob(versionKey);
+            }
             release(versionKey, claim);
             throw ex;
         }
@@ -684,6 +744,7 @@ public class PageTranslateCommands {
     /** The job: every unit translated (in parallel), then every row written, then the menu title. */
     void run(final Caller caller, final Plan plan) {
         final Progress tally = new Progress();
+        final Writes writes = new Writes();
         try {
             final List<UnitResult> results = translateAll(caller, plan, tally);
             final boolean anyFailed = results.stream().anyMatch(UnitResult::failed);
@@ -692,23 +753,28 @@ public class PageTranslateCommands {
                 // A whole page is written whole or not at all: an engine outage must not publish the original's
                 // words as the translation, and a version someone filled meanwhile is never written over. An update
                 // that got no answer at all changed nothing either.
-                failed(plan, tally);
+                failed(plan, tally, null);
                 return;
             }
-            final ContentCommands content = content(caller);
-            final List<String> notSaved = new ArrayList<>();
+            final Map<String, List<String>> orders = placeAdded(plan, results);
+            final ContentCommands content = contents.apply(caller);
             for (final UnitResult result : results) {
-                result.rows().stream().filter(row -> !store(content, caller, row, plan.versionKey()))
-                        .forEach(row -> notSaved.add(row.getTitle()));
+                storeUnit(content, caller, plan.versionKey(), result.rows(), writes);
             }
+            if (writes.stored == 0 && writes.threw) {
+                // The store itself failed (a DynamoDB error) before anything was written: nothing is live, so the
+                // job failed and the month's allowance is given back.
+                failed(plan, tally, writes.notSaved);
+                return;
+            }
+            orders.forEach((section, ids) -> renumber(content, section, ids, writes));
             if (plan.menuTitle()) {
                 translateMenuTitle(caller, plan);
             }
-            finish(plan.versionKey(), new Job(JobState.DONE, plan.units().size(), plan.units().size(), tally.kept(),
-                    notSaved, tally.finished()));
+            done(plan, tally, writes);
         } catch (final RuntimeException ex) {
             log.error("Translation of " + plan.versionKey() + " failed", ex);
-            failed(plan, tally);
+            ended(plan, tally, writes);
         } finally {
             release(plan.versionKey(), plan.claim());
         }
@@ -741,11 +807,32 @@ public class PageTranslateCommands {
         }
     }
 
-    /** A job that wrote nothing: shown as failed, and its characters given back to the month's allowance. */
-    private void failed(final Plan plan, final Progress tally) {
+    /**
+     * A job that wrote nothing: shown as failed, naming any row whose write was refused, and its characters given
+     * back to the month's allowance.
+     */
+    private void failed(final Plan plan, final Progress tally, final List<String> notSaved) {
         refund(plan.month(), plan.bucket(), plan.chars());
         finish(plan.versionKey(), new Job(JobState.FAILED, tally.done().get(), plan.units().size(), tally.kept(),
-                null, null));
+                notSaved, null));
+    }
+
+    /** A job that wrote what it could: done, naming each row it could not save. */
+    private void done(final Plan plan, final Progress tally, final Writes writes) {
+        finish(plan.versionKey(), new Job(JobState.DONE, plan.units().size(), plan.units().size(), tally.kept(),
+                writes.notSaved, tally.finished()));
+    }
+
+    /**
+     * A job cut short by something unexpected: failed (and refunded) while nothing is written, else done with what
+     * it wrote, since those rows are live and telling the editor "nothing was written" would be false.
+     */
+    private void ended(final Plan plan, final Progress tally, final Writes writes) {
+        if (writes.stored == 0) {
+            failed(plan, tally, writes.notSaved);
+        } else {
+            done(plan, tally, writes);
+        }
     }
 
     private List<UnitResult> translateAll(final Caller caller, final Plan plan, final Progress tally) {
@@ -777,11 +864,13 @@ public class PageTranslateCommands {
         final Map<String, String> answers = answered.get();
         final List<ContentInstance> rows = new ArrayList<>();
         if (unit.target() == null) {
-            final ContentInstance first = copyOf(caller, own.source(), unit.section());
+            // The unit's own row is placed when the job writes (placeAdded); a new group's items are numbered here,
+            // in their source order: the source's own numbers may tie, and nothing else is in the new group.
+            final ContentInstance first = copyOf(caller, own.source(), unit.section(), own.source().getPosition());
             noteKept(kept, own, PageTranslation.apply(own.source(), first, own.fields(), answers));
             rows.add(first);
             for (final RowWork item : unit.rows().subList(1, unit.rows().size())) {
-                final ContentInstance copy = copyOf(caller, item.source(), first.getId());
+                final ContentInstance copy = copyOf(caller, item.source(), first.getId(), rows.size() - 1);
                 noteKept(kept, item, PageTranslation.apply(item.source(), copy, item.fields(), answers));
                 rows.add(copy);
             }
@@ -837,8 +926,9 @@ public class PageTranslateCommands {
         return batches;
     }
 
-    private static ContentInstance copyOf(final Caller caller, final ContentInstance source, final String section) {
-        return ContentCommands.copyOf(caller, source, UUID.randomUUID().toString(), section, source.getPosition(),
+    private static ContentInstance copyOf(final Caller caller, final ContentInstance source, final String section,
+            final int position) {
+        return ContentCommands.copyOf(caller, source, UUID.randomUUID().toString(), section, position,
                 new HashMap<>(source.getValues()), true);
     }
 
@@ -878,15 +968,98 @@ public class PageTranslateCommands {
         row.setMachineHash(PageTranslation.wordsHash(row, fields));
     }
 
-    private boolean store(final ContentCommands content, final Caller caller, final ContentInstance row,
-            final String versionKey) {
-        if (!content.storeContent(row, content.retainCount())) {
-            log.warn("Could not store translated row {} of {}", row.getId(), versionKey);
-            return false;
+    /**
+     * Writes one unit's rows: its own row, then (for a new group) its items. Items whose group row was not stored are
+     * not written at all: they would sit under a group id that does not exist.
+     */
+    private void storeUnit(final ContentCommands content, final Caller caller, final String versionKey,
+            final List<ContentInstance> rows, final Writes writes) {
+        if (rows.isEmpty()) {
+            return;
         }
+        if (!store(content, caller, rows.get(0), versionKey, writes)) {
+            rows.subList(1, rows.size()).forEach(writes::lost);
+            return;
+        }
+        for (final ContentInstance item : rows.subList(1, rows.size())) {
+            store(content, caller, item, versionKey, writes);
+        }
+    }
+
+    private boolean store(final ContentCommands content, final Caller caller, final ContentInstance row,
+            final String versionKey, final Writes writes) {
+        final boolean saved;
+        try {
+            saved = content.storeContent(row, content.retainCount());
+        } catch (final RuntimeException ex) {
+            // Caught per row, as restoreContent does: the rows written before this one are live, and a throw that
+            // ended the job here would report "wrote nothing" and refund characters that were spent.
+            log.error("Could not store translated row " + row.getId() + " of " + versionKey, ex);
+            writes.threw = true;
+            return writes.lost(row);
+        }
+        if (!saved) {
+            log.warn("Could not store translated row {} of {}", row.getId(), versionKey);
+            return writes.lost(row);
+        }
+        writes.stored++;
         ContentCommands.audit(caller, row.getId(), "Translated '" + row.getTitle() + "' into " + versionKey
                 + " from " + row.getSourceId());
         return true;
+    }
+
+    /**
+     * Places each unit's new row where the page previewed it ({@link #placeMissing}: in front of the first of the
+     * section's rows whose source comes after it, else at the end) and gives it that place as its position, before
+     * anything is written. A source's position number says nothing about the version's: an insert renumbers the whole
+     * source, so the number alone would tie with a row already there. Answers, for each section that already had
+     * rows, the section's whole new order, which {@link #renumber} applies once the rows are stored; spliced here by
+     * hand, because a read right after the write may not list the new rows yet.
+     */
+    private static Map<String, List<String>> placeAdded(final Plan plan, final List<UnitResult> results) {
+        final Map<String, List<ContentInstance>> added = new LinkedHashMap<>();
+        final Map<String, ContentInstance> made = new HashMap<>();
+        for (int i = 0; i < results.size(); i++) {
+            final Unit unit = plan.units().get(i);
+            if (unit.target() == null && !results.get(i).rows().isEmpty()) {
+                final ContentInstance source = unit.rows().get(0).source();
+                added.computeIfAbsent(unit.section(), key -> new ArrayList<>()).add(source);
+                made.put(source.getId(), results.get(i).rows().get(0));
+            }
+        }
+        final Map<String, List<String>> orders = new LinkedHashMap<>();
+        for (final Map.Entry<String, List<ContentInstance>> entry : added.entrySet()) {
+            final List<ContentInstance> rows = new ArrayList<>(read(entry.getKey(), Cached.NO));
+            final boolean renumber = !rows.isEmpty();
+            final Map<String, Integer> order = orderOf(read(entry.getValue().get(0).getSection(), Cached.NO));
+            // In source order, so each lands after the new rows before it in the source, as the preview lists them.
+            final List<ContentInstance> sources = entry.getValue().stream()
+                    .sorted(Comparator.comparingInt(source -> order.getOrDefault(source.getId(), Integer.MAX_VALUE)))
+                    .toList();
+            for (final ContentInstance source : sources) {
+                rows.add(anchorIndex(rows, order, order.getOrDefault(source.getId(), Integer.MAX_VALUE)),
+                        made.get(source.getId()));
+            }
+            for (int i = 0; i < rows.size(); i++) {
+                rows.get(i).setPosition(i);
+            }
+            if (renumber) {
+                orders.put(entry.getKey(), rows.stream().map(ContentInstance::getId).toList());
+            }
+        }
+        return orders;
+    }
+
+    /**
+     * Gives a section that got new rows its order (the rows already there move up behind them), through the arrange
+     * dialog's version-silent path. A new row that was not stored is left out. Its failure is logged only: the rows
+     * are written, and only their neighbors' numbers are off.
+     */
+    private static void renumber(final ContentCommands content, final String section, final List<String> ids,
+            final Writes writes) {
+        if (!content.applyOrder(section, ids.stream().filter(id -> !writes.lostIds.contains(id)).toList())) {
+            log.warn("Could not renumber {} after adding translated sections", section);
+        }
     }
 
     /**
@@ -961,7 +1134,7 @@ public class PageTranslateCommands {
 
     /**
      * Adds {@code chars} to a counter, taking them back when that passes {@code cap}. A cache that answers nothing
-     * lets the work through: the hard stop is the spending limit on the engine's key, not this count.
+     * lets the work through: the hard stop is the spending limit on the engine's account, not this count.
      */
     private boolean within(final String key, final int chars, final int cap) {
         final Optional<Long> total = caches.get().increment(key, chars, COUNTER_TTL);
