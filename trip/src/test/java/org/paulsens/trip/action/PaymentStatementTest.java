@@ -130,7 +130,10 @@ public class PaymentStatementTest {
         assertEquals(statement.total(), "$1.30");
     }
 
-    /** A fee higher than quoted: the credit is smaller and the fee larger, and the lines still add up. */
+    /**
+     * A fee higher than quoted: the credit is smaller and the fee larger, and the lines still add up; the note says the
+     * extra came out of the credit (never all "added to the total"), as the confirmation mail does.
+     */
     @Test
     public void aCreditShortStillAddsUpToTheTotal() throws IOException {
         final Payment payment = row(ProcessorType.STRIPE, "pi_" + TestPeople.unique());
@@ -140,7 +143,8 @@ public class PaymentStatementTest {
         assertNotNull(statement);
         assertEquals(statement.lines().getFirst().amount(), "$1.28", "as credited");
         assertEquals(statement.fee(), "$0.06");
-        assertEquals(statement.feeNote(), "added to the total");
+        assertEquals(statement.feeNote(),
+                "$0.04 added to the total as estimated, the other $0.02 taken from the credit");
         final long sum = statement.lines().stream().mapToLong(line -> cents(line.amount())).sum()
                 + cents(statement.fee());
         assertEquals(sum, 134L, "the lines add up to the total");
@@ -231,6 +235,7 @@ public class PaymentStatementTest {
                 .totalChargedCents(134L).capturedGrossCents(134L).status(Payment.Status.RECORDED)
                 .createdAt(LocalDateTime.now()).build();
         payment.setTestKeys(false);
+        payment.setCreditFeeCents(4L);
         return payment;
     }
 

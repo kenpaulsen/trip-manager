@@ -349,26 +349,22 @@ public class PaymentMailer {
         return label == null ? "" : Text.forLocale(locale, "mail.payment.paidWith", label);
     }
 
+    /** The fee sentence for the payment's {@link FeeCase}, which the statement and the result page share. */
     private static String feeNote(final Payment payment, final String orgName, final String processorName,
             final Locale locale) {
         final long shortfall = payment.getCreditShortCents();
-        if (payment.isCoveredBankPaidOtherwise() && shortfall > 0) {
-            return Text.forLocale(locale, "mail.payment.feeNotCovered", orgName, processorName,
+        return switch (FeeCase.of(payment)) {
+            case FROM_CREDIT -> Text.forLocale(locale, "mail.payment.feeNotCovered", orgName, processorName,
                     MoneyMath.formatCents(shortfall));
-        }
-        if (payment.isPayerPaysFee() && shortfall > 0) {
             // The fee the processor actually took on the trip portion: the quote plus what it took beyond it.
-            return Text.forLocale(locale, "mail.payment.feeHigher",
+            case OVER_QUOTE -> Text.forLocale(locale, "mail.payment.feeHigher",
                     MoneyMath.formatCents(payment.getCreditFeeCents() + shortfall), processorName,
                     MoneyMath.formatCents(shortfall), MoneyMath.formatCents(payment.getCreditFeeCents()));
-        }
-        if (payment.isPayerPaysFee() && payment.getCreditFeeCents() > 0) {
-            return Text.forLocale(locale, "mail.payment.feeIncluded",
+            case ADDED -> Text.forLocale(locale, "mail.payment.feeIncluded",
                     MoneyMath.formatCents(payment.getCreditFeeCents()), processorName);
-        }
-        return (payment.getCreditFeeCents() > 0)
-                ? Text.forLocale(locale, "mail.payment.feeCovered", orgName, processorName)
-                : "";
+            case COVERED -> Text.forLocale(locale, "mail.payment.feeCovered", orgName, processorName);
+            case NONE -> "";
+        };
     }
 
     /**

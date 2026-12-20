@@ -11,6 +11,7 @@ import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.ProcessorType;
+import org.paulsens.trip.pay.FeeCase;
 import org.paulsens.trip.pay.MoneyMath;
 import org.paulsens.trip.pay.PaymentMailer;
 import org.paulsens.trip.pay.PaymentRecorder;
@@ -171,19 +172,20 @@ public class PaymentStatement {
     }
 
     /**
-     * Whose the fee was, chosen as the confirmation mail chooses it ({@code PaymentMailer.feeNote}): a bank-priced
-     * total the trip covers the fee of, paid some other way, had its fee taken from the credit; a payer-pays fee was
-     * added to the total; an organization-paid one was covered by it; and with no fee at all, nothing is said.
+     * Whose the fee was, by the payment's {@link FeeCase} (the confirmation mail's choice too): a bank-priced total the
+     * trip covers the fee of, paid some other way, had its fee taken from the credit; a payer-pays fee over the quote
+     * was added to the total as quoted, the rest taken from the credit; one as quoted was added to the total; an
+     * organization-paid one was covered by it; and with no fee at all, nothing is said.
      */
     private static String feeNoteOf(final Payment payment) {
-        if (payment.isCoveredBankPaidOtherwise() && payment.getCreditShortCents() > 0L) {
-            return Text.get(KEY + "feeFromCredit");
-        }
-        if (payment.isPayerPaysFee()) {
-            return payment.getFeesChargedCents() > 0L ? Text.get(KEY + "feeAdded") : null;
-        }
-        return payment.getCreditFeeCents() > 0L
-                ? Text.get(KEY + "feeCovered", PaymentLookup.orgNameOf(payment)) : null;
+        return switch (FeeCase.of(payment)) {
+            case FROM_CREDIT -> Text.get(KEY + "feeFromCredit");
+            case OVER_QUOTE -> Text.get(KEY + "feeOverQuote", MoneyMath.formatCents(payment.getCreditFeeCents()),
+                    MoneyMath.formatCents(payment.getCreditShortCents()));
+            case ADDED -> Text.get(KEY + "feeAdded");
+            case COVERED -> Text.get(KEY + "feeCovered", PaymentLookup.orgNameOf(payment));
+            case NONE -> null;
+        };
     }
 
     private static Line lineOf(final Payment.Allocation allocation, final Payment payment, final Person.Id reader) {

@@ -14,6 +14,7 @@ import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.i18n.Formats;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.Payment;
+import org.paulsens.trip.pay.FeeCase;
 import org.paulsens.trip.pay.MoneyMath;
 
 /**
@@ -216,16 +217,16 @@ public final class PaymentResults {
      */
     private static String receivedBody(final Payment payment, final Facts facts) {
         final long shortfall = payment.getCreditShortCents();
-        if (shortfall <= 0L) {
-            return text("received.body", facts.orgName());
-        }
-        if (payment.isCoveredBankPaidOtherwise()) {
-            return text("received.shortCoveredBody", facts.orgName(), MoneyMath.formatCents(payment.getCreditedCents()),
-                    MoneyMath.formatCents(shortfall), MoneyMath.formatCents(payment.getCreditTotalCents()));
-        }
-        return text("received.shortBody", facts.orgName(), MoneyMath.formatCents(payment.getCreditedCents()),
-                MoneyMath.formatCents(shortfall), MoneyMath.formatCents(payment.getCreditFeeCents()),
-                MoneyMath.formatCents(payment.getCreditTotalCents()));
+        return switch (FeeCase.of(payment)) {
+            case FROM_CREDIT -> text("received.shortCoveredBody", facts.orgName(),
+                    MoneyMath.formatCents(payment.getCreditedCents()), MoneyMath.formatCents(shortfall),
+                    MoneyMath.formatCents(payment.getCreditTotalCents()));
+            case OVER_QUOTE -> text("received.shortBody", facts.orgName(),
+                    MoneyMath.formatCents(payment.getCreditedCents()), MoneyMath.formatCents(shortfall),
+                    MoneyMath.formatCents(payment.getCreditFeeCents()),
+                    MoneyMath.formatCents(payment.getCreditTotalCents()));
+            case ADDED, COVERED, NONE -> text("received.body", facts.orgName());
+        };
     }
 
     /** A recorded payment that was refunded, in full or in part: the page says so, never "on its way". */
