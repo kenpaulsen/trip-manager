@@ -140,18 +140,9 @@ public class PushChatNotifierTest {
      */
     @Test
     public void aRecipientWithNoPhoneReachesTheirManagersPhones() throws Exception {
-        final Person child = Person.builder().first("Lucy").last("Pushed").build();
-        Assert.assertTrue(DAO.getInstance().savePerson(child));
         final Person.Id mom = person("Mom");
         final Person.Id dad = person("Dad");
-        final org.paulsens.trip.model.Family family = org.paulsens.trip.model.Family.builder()
-                .id(org.paulsens.trip.model.Family.Id.from("fam-" + System.nanoTime()))
-                .memberIds(List.of(mom, dad, child.getId())).managerIds(List.of(mom, dad)).createdBy(mom).build();
-        Assert.assertTrue(DAO.getInstance().saveFamily(family));
-        child.setFamilyId(family.getId());
-        Assert.assertTrue(DAO.getInstance().savePerson(child));
-        Mockito.when(sender.sendAlert(ArgumentMatchers.eq(child.getId()), ArgumentMatchers.any(),
-                ArgumentMatchers.any())).thenReturn(PushSender.Report.skipped(PushSender.SKIPPED_NO_DEVICES));
+        final Person child = childWithNoPhone(mom, dad);
 
         // Mom is named herself; dad is only reached on Lucy's behalf.
         notifier.notify(notification(ChatNotification.Reason.MENTION, List.of(child.getId(), mom), "bus at 7", null));
@@ -170,6 +161,46 @@ public class PushChatNotifierTest {
                 null), child), "Ada Author replied to Lucy");
         Assert.assertEquals(PushChatNotifier.subtitleOf(notification(ChatNotification.Reason.PHOTO_COMMENT,
                 List.of(), "x", null), child), "Ada Author commented on Lucy's photo");
+    }
+
+    /**
+     * A manager's own push choice for this chat decides on Lucy's behalf too, on both reads: one person's row for a
+     * mention, and the channel's rows read once for an announcement, which names everyone.
+     */
+    @Test
+    public void aManagersOwnOffIsHonoredOnBehalfOfTheirMember() throws Exception {
+        final Person.Id mom = person("Mom");
+        final Person.Id dad = person("Dad");
+        final Person child = childWithNoPhone(mom, dad);
+        final ChatMembership row = ChatMembership.joining(ChatChannel.Id.forTrip(tripId), dad, Instant.now());
+        Assert.assertTrue(DAO.getInstance().saveChatMembership(
+                row.withNotify(row.getNotify().withPushMode(ChatNotifyPref.PushMode.OFF))));
+
+        notifier.notify(notification(ChatNotification.Reason.MENTION, List.of(child.getId()), "bus at 7", null));
+        notifier.notify(notification(ChatNotification.Reason.ADMIN_ANNOUNCEMENT, List.of(child.getId(), fan),
+                "bus at 7", null));
+
+        Mockito.verify(sender, Mockito.times(2)).sendAlert(ArgumentMatchers.eq(mom), ArgumentMatchers.any(),
+                ArgumentMatchers.contains(":for:"));
+        Mockito.verify(sender, Mockito.never()).sendAlert(ArgumentMatchers.eq(dad), ArgumentMatchers.any(),
+                ArgumentMatchers.any());
+    }
+
+    /** Lucy, with no phone (every alert to her is skipped for no devices), in a family {@code managers} manage. */
+    private Person childWithNoPhone(final Person.Id... managers) throws Exception {
+        final Person child = Person.builder().first("Lucy").last("Pushed").build();
+        Assert.assertTrue(DAO.getInstance().savePerson(child));
+        final List<Person.Id> members = new java.util.ArrayList<>(List.of(managers));
+        members.add(child.getId());
+        final org.paulsens.trip.model.Family family = org.paulsens.trip.model.Family.builder()
+                .id(org.paulsens.trip.model.Family.Id.from("fam-" + System.nanoTime()))
+                .memberIds(members).managerIds(List.of(managers)).createdBy(managers[0]).build();
+        Assert.assertTrue(DAO.getInstance().saveFamily(family));
+        child.setFamilyId(family.getId());
+        Assert.assertTrue(DAO.getInstance().savePerson(child));
+        Mockito.when(sender.sendAlert(ArgumentMatchers.eq(child.getId()), ArgumentMatchers.any(),
+                ArgumentMatchers.any())).thenReturn(PushSender.Report.skipped(PushSender.SKIPPED_NO_DEVICES));
+        return child;
     }
 
     /** Every message is a per-person opt-in; a child's silence there is not answered for by their managers. */

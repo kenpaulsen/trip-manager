@@ -149,13 +149,14 @@ public final class PushChatNotifier implements ChatNotifier {
     }
 
     /**
-     * Each person's choice for one notification. A notification to several people reads the channel's rows ONCE:
-     * an every-message notification names most of the trip, and asking for each row in turn was one cache round
-     * trip per traveler per message. A notification to one person (a mention, a reply) asks for that row alone.
+     * Each person's choice for one notification. An every-message notification or an announcement names most of the
+     * trip, so it reads the channel's rows ONCE: asking for each row in turn was one cache round trip per traveler
+     * per message. A mention, a reply or a photo comment names a few people, and asks for each of their rows.
      */
     private static Function<Person.Id, ChatNotifyPref.PushMode> modesFor(final ChatNotification notification) {
         final ChatChannel.Id home = prefHome(notification);
-        if (notification.getRecipients().size() <= 1) {
+        if (notification.getReason() != ChatNotification.Reason.ALL_MESSAGES
+                && notification.getReason() != ChatNotification.Reason.ADMIN_ANNOUNCEMENT) {
             return recipient -> modeFor(home, recipient);
         }
         final Map<Person.Id, ChatNotifyPref.PushMode> stored = new HashMap<>();
