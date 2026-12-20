@@ -621,9 +621,11 @@ public class CheckoutCommands {
                 .withRegistrationType(breakdown.getRegistrationType())
                 .withPriceBreakdown(breakdown)
                 .withAttestations(attestationTexts(trip, attested));
-        if (trip.getChatEnabled()) {
-            new ChatCommands().setDigestChoice(row,
-                    !Boolean.FALSE.equals(draft.getDigest().get(person.getId().getValue())));
+        // Only a given answer is parked (the page always gives one; the app may not): an absent one is the
+        // defaults with no choice behind them, never a ticked box (ChatNotifyPref.digestChosen).
+        final Object digest = draft.getDigest().get(person.getId().getValue());
+        if (trip.getChatEnabled() && digest != null) {
+            new ChatCommands().setDigestChoice(row, Boolean.TRUE.equals(digest));
         }
         return RegistrationCommands.withTicket(row);
     }

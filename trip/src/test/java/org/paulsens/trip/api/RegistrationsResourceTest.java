@@ -491,7 +491,8 @@ public class RegistrationsResourceTest extends ResourceTestSupport {
                 "no options posted leaves the stored answers alone");
         final Map<String, Object> digests = digestCaptor.getValue();
         Assert.assertEquals(digests.get(ME.getValue()), Boolean.FALSE, "an explicit digest answer is kept");
-        Assert.assertEquals(digests.get(OTHER.getValue()), Boolean.TRUE, "absent means the form default: on");
+        Assert.assertFalse(digests.containsKey(OTHER.getValue()),
+                "an absent answer is no answer: nothing is parked, so nothing reads as chosen");
         Mockito.verify(audit).registered(me, trip, resource.actor());
         Mockito.verify(audit, Mockito.never()).registered(ArgumentMatchers.eq(other), ArgumentMatchers.any(),
                 ArgumentMatchers.any());

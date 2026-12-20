@@ -94,6 +94,8 @@ public class RegistrationDigestChoiceTest {
         Assert.assertTrue(chat.applyRegistrationDigestChoice(trip, reg));
         Assert.assertTrue(chat.dailyDigestForTrip(trip.getId(), joining),
                 "approval is when the answer given at registration becomes real");
+        Assert.assertTrue(DAO.getInstance().getChatMembership(ChatChannel.Id.forTrip(trip.getId()), joining, Cached.NO)
+                .orElseThrow().getNotify().isDigestChosen(), "a given answer is stored as chosen");
     }
 
     @Test

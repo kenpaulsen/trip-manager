@@ -20,7 +20,6 @@ import java.util.Locale;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.action.AuditCommands;
-import org.paulsens.trip.action.ChatCommands;
 import org.paulsens.trip.action.CheckinCommands;
 import org.paulsens.trip.action.CheckoutCommands;
 import org.paulsens.trip.action.PaymentCommands;
@@ -388,7 +387,6 @@ public class RegistrationsResource extends BaseResource {
         }
         final Trip trip = requireTrip(tripId);
         final RegistrationCommands registrations = callerBoundRegistrations();
-        final ChatCommands chat = new ChatCommands();
         final Map<String, Registration> regs = new LinkedHashMap<>();
         final Map<String, Object> selected = new LinkedHashMap<>();
         final Map<String, Object> digests = new LinkedHashMap<>();
@@ -406,8 +404,12 @@ public class RegistrationsResource extends BaseResource {
             final Registration existing = registrations.getRegistration(tripId, travelerId);
             regs.put(key, traveler.options() == null ? existing : withAnswers(existing, trip, traveler.options()));
             selected.put(key, Boolean.TRUE);
-            digests.put(key, traveler.dailyDigest() != null ? traveler.dailyDigest()
-                    : chat.digestChoiceOrDefault(existing));
+            // Only an answer the client sent is parked: an unanswered traveler keeps the defaults with no choice
+            // behind them, so a member with no address of their own is never summarized to their managers on a
+            // box nobody ticked (ChatNotifyPref.digestChosen). A parked earlier answer stays as it was.
+            if (traveler.dailyDigest() != null) {
+                digests.put(key, traveler.dailyDigest());
+            }
             agreements.put(key, agreementsOf(traveler.waivers()));
         }
         final RegistrationCommands.PartyOutcome outcome = registrations.registerPartyOutcome(trip, selected, regs,

@@ -418,7 +418,9 @@ public class RegistrationCommands {
             }
             reg.getOptions().put(Registration.OPT_REGISTERED_BY, me.getId().getValue());
             reg.getOptions().put(Registration.OPT_PARTY, party);
-            if (digests != null && trip.getChatEnabled()) {
+            // A traveler the caller gave no answer for (the app may omit it) parks nothing: approval then
+            // writes no choice, and the defaults hold without one (ChatNotifyPref.digestChosen).
+            if (digests != null && digests.containsKey(entry.getKey()) && trip.getChatEnabled()) {
                 new ChatCommands().setDigestChoice(reg, Boolean.TRUE.equals(digests.get(entry.getKey())));
             }
             final Registration.Status status = initialStatus(trip, travelerId);

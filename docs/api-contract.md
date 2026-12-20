@@ -256,8 +256,10 @@ questions above, the documents and priced checkout below. Every traveler named i
 when already on the trip's roster
 (`people`), with one party stamp; `registered[].status` echoes which. Already-registered ones get their
 answers updated when the server's `reg.allowEdits` allows, and a refusal is per traveler -- mixed outcomes
-are a 200. Only the trip's own `regOptions[].id` keys are taken from `options`; `dailyDigest` absent means
-the form's default (on). 400 for an empty party, a blank or duplicate `personId`; 404 unknown trip/person.
+are a 200. Only the trip's own `regOptions[].id` keys are taken from `options`; `dailyDigest` absent is no
+answer: the traveler keeps the default (on) for themself, but nothing is recorded as chosen, so a member with no
+address of their own is not summarized to their family managers (send `true` for that). 400 for an empty party, a
+blank or duplicate `personId`; 404 unknown trip/person.
 The server sends the office note and the registrant's receipt itself.
 
 `GET /api/trips/{tripId}/registrations/{personId}` also answers `waiversSatisfied` (2026-10-27): false when the

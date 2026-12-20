@@ -74,6 +74,39 @@ public class FamilyRegistrationAndMailTest {
                 "the roster is untouched");
     }
 
+    /**
+     * Only a given digest answer is parked on the filed row: an unanswered traveler (the app may omit it) parks
+     * nothing, so approval writes no choice and a member with no address is never summarized to their managers on
+     * a box nobody ticked.
+     */
+    @Test
+    public void onlyAGivenDigestAnswerIsParked() throws IOException {
+        final Person member = savedPerson("dig");
+        final Person other = savedPerson("dig2");
+        final Trip trip = savedTrip();
+        trip.setChatEnabled(true);
+        trip.getPeople().add(member.getId());
+        trip.getPeople().add(other.getId());
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
+        // Each registers themself: one with no answer in the map, one with an answer.
+        assertEquals(registerSelf(trip, member, Map.of()), 1);
+        assertEquals(registerSelf(trip, other, Map.of(other.getId().getValue(), Boolean.TRUE)), 1);
+
+        assertFalse(dao.getRegistration(trip.getId(), member.getId(), Cached.NO).orElseThrow().getOptions()
+                .containsKey(ChatCommands.DIGEST_REG_OPTION), "no answer, nothing parked");
+        assertEquals(dao.getRegistration(trip.getId(), other.getId(), Cached.NO).orElseThrow().getOptions()
+                .get(ChatCommands.DIGEST_REG_OPTION), "true", "a given answer is parked");
+    }
+
+    /** Files {@code who}'s own registration with the given digest answers; the number registered. */
+    private int registerSelf(final Trip trip, final Person who, final Map<String, Object> digests) {
+        final String key = who.getId().getValue();
+        final Map<String, Registration> regs = new HashMap<>();
+        regs.put(key, new Registration(trip.getId(), who.getId()));
+        return regCommandsFor(who).registerPartyOutcome(trip, Map.of(key, Boolean.TRUE), regs, digests)
+                .registered().size();
+    }
+
     @Test
     public void registerPartyWritesOrdinaryRowsWithThePartyStamps() throws IOException {
         final Person owner = savedPerson("own");
