@@ -22,6 +22,9 @@ import org.paulsens.trip.model.TemplateKind;
  * <p>Indexes arrive from the page as request parameters or hidden fields, so each is read leniently ({@link #index}):
  * anything that is not a row's index reads as "none". A removed row is kept for its undo as TEXT (JSON with its
  * place) in a hidden field: nothing of the dialog's rows is kept in the view.
+ *
+ * <p>A row's Move and Remove name it by a key baked in at render ({@link #find}), never by its place alone: a second
+ * click that left before the first one's redraw would otherwise act on whichever row has slid into that place.
  */
 public final class PlaceholderRows {
 
@@ -54,16 +57,49 @@ public final class PlaceholderRows {
     }
 
     /**
-     * Swaps row {@code from} with its neighbor {@code delta} places away (-1 up, +1 down), when there is one.
+     * The row a row command's key names, or {@link #NONE} when the list has been redrawn since the command was. The
+     * page bakes {@code "index:draw"} into the command at render: the row's place and the list's draw number, which
+     * a hidden field beside the list carries and every command that reorders the rows advances ({@link #nextDraw}).
+     * A key from an older draw is refused: it is the second request of a double click, sent after the first one's
+     * redraw (PrimeFaces queues it and reads the form only when it sends it), and its place may now hold another row.
+     *
+     * <p>Not the row's name: a new row's is blank, two rows may share one while the author types, and the name
+     * field's own ajax redraws only the summary line, so the buttons would still carry the name from before it.
+     *
+     * @param drawn the draw number the hidden field posted, the list's current one
+     */
+    public static int find(final ContentTemplate template, final Object key, final Object drawn) {
+        final String[] parts = key == null ? new String[0] : String.valueOf(key).split(":", 2);
+        if (template == null || parts.length < 2 || index(parts[1]) != index(drawn)) {
+            return NONE;
+        }
+        final int row = index(parts[0]);
+        return row < template.getPlaceholders().size() ? row : NONE;
+    }
+
+    /** Whether {@code key} still names a row ({@link #find}), so a refused command can leave the page untouched. */
+    public static boolean isRow(final ContentTemplate template, final Object key, final Object drawn) {
+        return find(template, key, drawn) != NONE;
+    }
+
+    /** The draw number after {@code drawn}: a list a command reorders is drawn anew ({@link #find}). */
+    public static int nextDraw(final Object drawn) {
+        return Math.max(index(drawn), 0) + 1;
+    }
+
+    /**
+     * Swaps the row {@code key} names ({@link #find}) with its neighbor {@code delta} places away (-1 up, +1 down),
+     * when there is one.
      *
      * @return the row open afterwards: an open row moves with its placeholder
      */
-    public static int move(final ContentTemplate template, final Object from, final int delta, final Object open) {
-        final int row = index(from);
+    public static int move(final ContentTemplate template, final Object key, final Object drawn, final int delta,
+            final Object open) {
+        final int row = find(template, key, drawn);
         final int opened = index(open);
         final List<Placeholder> rows = template == null ? List.of() : template.getPlaceholders();
         final int to = row + delta;
-        if (row < 0 || row >= rows.size() || to < 0 || to >= rows.size()) {
+        if (row < 0 || to < 0 || to >= rows.size()) {
             return opened;
         }
         Collections.swap(rows, row, to);
@@ -82,10 +118,13 @@ public final class PlaceholderRows {
         return template.getPlaceholders().size() - 1;
     }
 
-    /** Removes row {@code at}; answers it with its place as text, for {@link #restore}, or null when there was none. */
-    public static String remove(final ContentTemplate template, final Object at) {
-        final int row = index(at);
-        if (template == null || row < 0 || row >= template.getPlaceholders().size()) {
+    /**
+     * Removes the row {@code key} names ({@link #find}); answers it with its place as text, for {@link #restore}, or
+     * null when the key names no row.
+     */
+    public static String remove(final ContentTemplate template, final Object key, final Object drawn) {
+        final int row = find(template, key, drawn);
+        if (row < 0) {
             return null;
         }
         final Placeholder removed = template.getPlaceholders().remove(row);

@@ -38,24 +38,33 @@ public class PlaceholderRowsTest {
         Assert.assertEquals(PlaceholderRows.index(-7), PlaceholderRows.NONE);
     }
 
+    /** The draw number every key below is baked from, as the hidden field beside the list posts it. */
+    private static final String DRAW = "4";
+
+    /** The key a row's Move and Remove carry when rendered in draw {@link #DRAW}. */
+    private static String key(final int row) {
+        return row + ":" + DRAW;
+    }
+
     @Test
     public void aMovedRowTakesItsOpenStateWithIt() {
         final ContentTemplate template = cta();
-        Assert.assertEquals(PlaceholderRows.move(template, "1", -1, 1), 0, "the open row moved up");
+        Assert.assertEquals(PlaceholderRows.move(template, key(1), DRAW, -1, 1), 0, "the open row moved up");
         Assert.assertEquals(names(template), List.of("buttonText", "heading", "buttonUrl", "tone"));
-        Assert.assertEquals(PlaceholderRows.move(template, "1", 1, 2), 1, "the open row was the neighbor");
+        Assert.assertEquals(PlaceholderRows.move(template, key(1), DRAW, 1, 2), 1, "the open row was the neighbor");
         Assert.assertEquals(names(template), List.of("buttonText", "buttonUrl", "heading", "tone"));
-        Assert.assertEquals(PlaceholderRows.move(template, "0", 1, 3), 3, "another row open: it stays");
-        Assert.assertEquals(PlaceholderRows.move(template, "0", -1, 3), 3, "nothing above the first");
-        Assert.assertEquals(PlaceholderRows.move(template, "3", 1, null), PlaceholderRows.NONE, "nothing below");
-        Assert.assertEquals(PlaceholderRows.move(null, "0", 1, 0), 0);
+        Assert.assertEquals(PlaceholderRows.move(template, key(0), DRAW, 1, 3), 3, "another row open: it stays");
+        Assert.assertEquals(PlaceholderRows.move(template, key(0), DRAW, -1, 3), 3, "nothing above the first");
+        Assert.assertEquals(PlaceholderRows.move(template, key(3), DRAW, 1, null), PlaceholderRows.NONE,
+                "nothing below");
+        Assert.assertEquals(PlaceholderRows.move(null, key(0), DRAW, 1, 0), 0);
         Assert.assertEquals(names(template), List.of("buttonUrl", "buttonText", "heading", "tone"));
     }
 
     @Test
     public void aRemovedRowComesBackWhereItWasWithEverySetting() {
         final ContentTemplate template = cta();
-        final String removed = PlaceholderRows.remove(template, "3");
+        final String removed = PlaceholderRows.remove(template, key(3), DRAW);
         Assert.assertEquals(names(template), List.of("heading", "buttonText", "buttonUrl"));
         Assert.assertEquals(PlaceholderRows.removedName(removed), "tone");
         Assert.assertEquals(PlaceholderRows.restore(template, removed), 3);
@@ -63,15 +72,78 @@ public class PlaceholderRowsTest {
         Assert.assertEquals(back.getOptions(), List.of("light", "dark"));
         Assert.assertEquals(back.getType(), Placeholder.Type.CHOICE);
 
-        PlaceholderRows.remove(template, 0);
-        final String last = PlaceholderRows.remove(template, 2);
-        PlaceholderRows.remove(template, 0);
+        PlaceholderRows.remove(template, key(0), DRAW);
+        final String last = PlaceholderRows.remove(template, key(2), DRAW);
+        PlaceholderRows.remove(template, key(0), DRAW);
         Assert.assertEquals(PlaceholderRows.restore(template, last), 1, "its old place is past the end: the end");
-        Assert.assertNull(PlaceholderRows.remove(template, 9));
-        Assert.assertNull(PlaceholderRows.remove(null, 0));
+        Assert.assertNull(PlaceholderRows.remove(template, key(9), DRAW));
+        Assert.assertNull(PlaceholderRows.remove(null, key(0), DRAW));
         Assert.assertEquals(PlaceholderRows.restore(template, null), PlaceholderRows.NONE);
         Assert.assertEquals(PlaceholderRows.restore(template, "not json"), PlaceholderRows.NONE);
         Assert.assertEquals(PlaceholderRows.removedName("{}"), "");
+    }
+
+    /**
+     * A double click sends two requests baked from the same render; the second is sent after the first one's redraw,
+     * so it posts the draw number the first advanced to.
+     */
+    @Test
+    public void aSecondIdenticalRemoveNeverTakesTheRowThatSlidIntoItsPlace() {
+        final ContentTemplate template = cta();
+        Assert.assertEquals(PlaceholderRows.removedName(PlaceholderRows.remove(template, key(1), DRAW)), "buttonText");
+        final int redrawn = PlaceholderRows.nextDraw(DRAW);
+        Assert.assertNull(PlaceholderRows.remove(template, key(1), redrawn), "the second request is refused");
+        Assert.assertEquals(names(template), List.of("heading", "buttonUrl", "tone"), "buttonUrl slid up and stays");
+    }
+
+    @Test
+    public void aSecondIdenticalMoveOfARowRenamedSinceTheRenderMovesItOnce() {
+        // A new row's buttons keep the blank name it was drawn with: its name field redraws only the summary line.
+        final ContentTemplate template = cta();
+        template.getPlaceholders().get(1).setName("x");
+        Assert.assertEquals(PlaceholderRows.move(template, key(1), DRAW, 1, PlaceholderRows.NONE),
+                PlaceholderRows.NONE);
+        final int redrawn = PlaceholderRows.nextDraw(DRAW);
+        Assert.assertFalse(PlaceholderRows.isRow(template, key(1), redrawn));
+        PlaceholderRows.move(template, key(1), redrawn, 1, PlaceholderRows.NONE);
+        Assert.assertEquals(names(template), List.of("heading", "buttonUrl", "x", "tone"), "moved once");
+    }
+
+    @Test
+    public void rowsThatShareABlankNameAreStillTold() {
+        final ContentTemplate template = cta();
+        PlaceholderRows.add(template);
+        PlaceholderRows.add(template);
+        template.getPlaceholders().get(5).setLabel("second");
+        Assert.assertNotNull(PlaceholderRows.remove(template, key(4), DRAW));
+        Assert.assertNull(PlaceholderRows.remove(template, key(4), PlaceholderRows.nextDraw(DRAW)));
+        Assert.assertEquals(template.getPlaceholders().get(4).getLabel(), "second");
+    }
+
+    @Test
+    public void theDrawNumberStartsBlankAndOnlyGoesUp() {
+        Assert.assertEquals(PlaceholderRows.nextDraw(null), 1);
+        Assert.assertEquals(PlaceholderRows.nextDraw(""), 1);
+        Assert.assertEquals(PlaceholderRows.nextDraw("1"), 2);
+        Assert.assertEquals(PlaceholderRows.nextDraw(7), 8);
+        final ContentTemplate template = cta();
+        Assert.assertTrue(PlaceholderRows.isRow(template, "0:", ""), "the dialog's first draw has no number yet");
+        Assert.assertTrue(PlaceholderRows.isRow(template, "0:", null));
+        Assert.assertFalse(PlaceholderRows.isRow(template, "0:", "1"));
+    }
+
+    @Test
+    public void aKeyThatIsNotOneNamesNoRow() {
+        final ContentTemplate template = cta();
+        Assert.assertFalse(PlaceholderRows.isRow(template, null, DRAW));
+        Assert.assertFalse(PlaceholderRows.isRow(template, "", DRAW));
+        Assert.assertFalse(PlaceholderRows.isRow(template, "1", DRAW));
+        Assert.assertFalse(PlaceholderRows.isRow(template, "x:4", DRAW));
+        Assert.assertFalse(PlaceholderRows.isRow(template, "-1:4", DRAW));
+        Assert.assertFalse(PlaceholderRows.isRow(template, "4:4", DRAW), "past the last row");
+        Assert.assertFalse(PlaceholderRows.isRow(template, "0:3", DRAW), "drawn before the list was redrawn");
+        Assert.assertFalse(PlaceholderRows.isRow(null, "0:4", DRAW));
+        Assert.assertTrue(PlaceholderRows.isRow(template, "3:4", DRAW));
     }
 
     @Test
@@ -128,8 +200,10 @@ public class PlaceholderRowsTest {
         final TemplateCommands bean = new TemplateCommands();
         final ContentTemplate template = cta();
         Assert.assertEquals(bean.placeholderRow(""), PlaceholderRows.NONE, "blank is no row, never the first");
-        Assert.assertEquals(bean.movePlaceholder(template, "1", -1, 1), 0);
-        final String removed = bean.removePlaceholderAt(template, 0);
+        Assert.assertEquals(bean.movePlaceholder(template, "1:", "", -1, 1), 0);
+        Assert.assertEquals(bean.nextPlaceholderDraw(""), 1);
+        Assert.assertTrue(bean.isPlaceholderRow(template, "0:1", 1));
+        final String removed = bean.removePlaceholder(template, "0:1", "1");
         Assert.assertEquals(bean.removedPlaceholderName(removed), "buttonText");
         Assert.assertEquals(bean.restorePlaceholder(template, removed), 0);
         Assert.assertEquals(bean.undeclaredTokens(template), List.of("eyebrow"));

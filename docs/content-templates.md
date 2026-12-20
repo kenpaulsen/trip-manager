@@ -725,16 +725,22 @@ renderer cannot read as a token, a name used twice, a name not in the body, a me
 that row's fields under it and closes any other; only the fields a type can use are shown (Options for a menu,
 the length check for plain text; Required off for formatted text, Translate only for words), and a new type or
 format redraws the list. The up and down arrows move a placeholder (the order is the order the content drawer asks
-for them in), Remove takes it out with a "Put it back", Add opens a blank one at the end, and the body's tokens
-that have no placeholder yet are named above "Detect from body". A save drops a setting the placeholder's type
-cannot use (`TemplateCommands.normalizePlaceholders`: Options only on a menu, the length check only on plain text, a
-Translate choice only on words and only when it differs from the type's default): the dialog hides those fields for
-other types, so a value left from an earlier type would otherwise be stored where no one sees it.
+for them in), Remove takes it out with a "Put it back" (both name their row by a key baked in at render, its place
+and the list's draw number, and do nothing when the list was redrawn after it: `PlaceholderRows.find`), Add opens a
+blank one at the end, and the body's tokens that have no placeholder yet are named above "Detect from body".
+A save drops a setting the placeholder's type cannot use (`TemplateCommands.normalizePlaceholders`: Options only on a
+menu, the length check only on plain text, a Translate choice only on words and only when it differs from the type's
+default): the dialog hides those fields for other types, so a value left from an earlier type would otherwise be
+stored where no one sees it.
 
 The logic is `content/PlaceholderRows`, reached through `#{contentTemplate}`; opening, closing and focus after a
 redraw are `trip-js/templatePlaceholders.js`. Nothing is kept in the view: every row's fields are always rendered
 (a closed row is only hidden), so every postback carries every row, and the open row and the removed placeholder
-ride two hidden fields in `requestScope` (`phOpen`, `phRemoved`, the latter as JSON). The Undo bar is always
+ride two hidden fields in `requestScope` (`phOpen`, `phRemoved`, the latter as JSON), and a third, `phDraw`, numbers
+the list's draws: every command that reorders the rows advances it, so the second request of a double click, which
+PrimeFaces sends after the first one's redraw, carries an older number than the form posts and is refused. Not the
+placeholder's name: a new row's is blank, two may share one while the author types, and the name field's ajax
+redraws only the summary line, so the arrows would still carry the name from before it. The Undo bar is always
 rendered and only hidden, because a `rendered=` test would read `phRemoved` before the postback set it. Webtests
 reach the rows only through `pw/TemplatePlaceholders`, which finds a row by its place: its summary follows the name
 as it is typed.

@@ -1191,22 +1191,33 @@ public class TemplateCommands {
         return PlaceholderRows.typeKey(type);
     }
 
-    /** Moves a placeholder up (-1) or down (+1); answers the row open afterwards. */
-    public int movePlaceholder(final ContentTemplate template, final Object from, final int delta, final Object open) {
-        return PlaceholderRows.move(template, from, delta, open);
+    /** Whether a row command's key (index:draw, baked in at render) still names a row; see PlaceholderRows.find. */
+    public boolean isPlaceholderRow(final ContentTemplate template, final Object key, final Object drawn) {
+        return PlaceholderRows.isRow(template, key, drawn);
     }
 
-    /** Removes a placeholder by its row; answers it as text for the undo (a view holds scalars only). */
-    public String removePlaceholderAt(final ContentTemplate template, final Object at) {
-        return PlaceholderRows.remove(template, at);
+    /** The placeholder list's next draw number, for a command that reorders its rows; see PlaceholderRows.find. */
+    public int nextPlaceholderDraw(final Object drawn) {
+        return PlaceholderRows.nextDraw(drawn);
     }
 
-    /** Puts back what {@link #removePlaceholderAt} answered; answers its row. */
+    /** Moves the placeholder a row key names up (-1) or down (+1); answers the row open afterwards. */
+    public int movePlaceholder(final ContentTemplate template, final Object key, final Object drawn, final int delta,
+            final Object open) {
+        return PlaceholderRows.move(template, key, drawn, delta, open);
+    }
+
+    /** Removes the placeholder a row key names; answers it as text for the undo (a view holds scalars only). */
+    public String removePlaceholder(final ContentTemplate template, final Object key, final Object drawn) {
+        return PlaceholderRows.remove(template, key, drawn);
+    }
+
+    /** Puts back what {@link #removePlaceholder} answered; answers its row. */
     public int restorePlaceholder(final ContentTemplate template, final String removed) {
         return PlaceholderRows.restore(template, removed);
     }
 
-    /** The name of what {@link #removePlaceholderAt} answered, for the undo line. */
+    /** The name of what {@link #removePlaceholder} answered, for the undo line. */
     public String removedPlaceholderName(final String removed) {
         return PlaceholderRows.removedName(removed);
     }

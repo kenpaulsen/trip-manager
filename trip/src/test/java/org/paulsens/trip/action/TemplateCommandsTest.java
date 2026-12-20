@@ -845,4 +845,22 @@ public class TemplateCommandsTest {
             DAO.getInstance().deleteTemplate(byAdmin);
         }
     }
+
+    @Test
+    public void aPlaceholderRowCommandActsOnlyOnTheRowItWasRenderedFor() {
+        // The dialog's Remove carries "index:draw" from its render; a double click posts it twice, the second time
+        // beside the draw number the first one's redraw advanced to.
+        final TemplateCommands bean = new TemplateCommands();
+        final ContentTemplate template = new ContentTemplate("tc-rows", 0, "Rows", null, "<p>{{a}}{{b}}{{c}}</p>",
+                new ArrayList<>(List.of(new Placeholder("a", Placeholder.Type.TEXT, "A", null, false),
+                        new Placeholder("b", Placeholder.Type.TEXT, "B", null, false),
+                        new Placeholder("c", Placeholder.Type.TEXT, "C", null, false))), null, null);
+        Assert.assertTrue(bean.isPlaceholderRow(template, "1:2", "2"));
+        Assert.assertNotNull(bean.removePlaceholder(template, "1:2", "2"));
+        final int redrawn = bean.nextPlaceholderDraw("2");
+        Assert.assertFalse(bean.isPlaceholderRow(template, "1:2", redrawn), "the page guards its script with this");
+        Assert.assertNull(bean.removePlaceholder(template, "1:2", redrawn), "c slid into b's place and is not removed");
+        Assert.assertEquals(bean.movePlaceholder(template, "0:2", redrawn, 1, 0), 0, "stale move: nothing moves");
+        Assert.assertEquals(template.getPlaceholders().stream().map(Placeholder::getName).toList(), List.of("a", "c"));
+    }
 }
