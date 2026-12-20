@@ -59,11 +59,11 @@ public class ChatNotifyPrefTest {
 
     @Test
     public void anEmptyRowTakesTheDefaults() {
-        final ChatNotifyPref pref = new ChatNotifyPref(null, null, null, null, null, null, null, null, null);
+        final ChatNotifyPref pref = new ChatNotifyPref(null, null, null, null, null, null, null, null, null, null);
         Assert.assertTrue(pref.isMentionEmail());
         Assert.assertTrue(pref.isDailyDigest());
         Assert.assertEquals(pref.getPushMode(), ChatNotifyPref.PushMode.ALL);
-        final ChatNotifyPref chose = new ChatNotifyPref(null, true, false, null, null,
+        final ChatNotifyPref chose = new ChatNotifyPref(null, true, false, null, null, null,
                 ChatNotifyPref.PushMode.MENTIONS, null, null, null);
         Assert.assertFalse(chose.isDailyDigest(), "a stored false is kept");
         Assert.assertEquals(chose.getPushMode(), ChatNotifyPref.PushMode.MENTIONS, "a stored mode is kept");
@@ -116,5 +116,23 @@ public class ChatNotifyPrefTest {
 
     private static ChatNotifyPref legacy(final String mode) throws Exception {
         return MAPPER.readValue("{\"inApp\":true,\"email\":\"" + mode + "\"}", ChatNotifyPref.class);
+    }
+
+    /**
+     * Only a choice marks the digest chosen, and the mark survives the row's round trip: the family-manager summary
+     * depends on it, and every row stores {@code dailyDigest}, the default included.
+     */
+    @Test
+    public void onlyAChoiceMarksTheDigestChosen() throws Exception {
+        Assert.assertFalse(ChatNotifyPref.defaults().isDigestChosen());
+        Assert.assertFalse(MAPPER.readValue("{\"dailyDigest\":true}", ChatNotifyPref.class).isDigestChosen(),
+                "a row written before the mark existed is not a choice");
+        final ChatNotifyPref chosen = ChatNotifyPref.defaults().withEmail(true, true);
+        Assert.assertTrue(chosen.isDigestChosen());
+        final ChatNotifyPref read = MAPPER.readValue(MAPPER.writeValueAsString(chosen), ChatNotifyPref.class);
+        Assert.assertTrue(read.isDigestChosen());
+        Assert.assertTrue(read.withPushMode(ChatNotifyPref.PushMode.OFF).isDigestChosen(), "a push choice keeps it");
+        Assert.assertFalse(MAPPER.readValue(MAPPER.writeValueAsString(ChatNotifyPref.defaults()),
+                ChatNotifyPref.class).isDigestChosen());
     }
 }

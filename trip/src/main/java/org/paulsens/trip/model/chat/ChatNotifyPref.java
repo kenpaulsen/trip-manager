@@ -21,7 +21,8 @@ import lombok.Value;
  * 2026-12-16, reversing "digest off, push for mentions": a traveler who never opens the chat should still hear what
  * the group is saying). Because a null normalises to the default, this holds for rows written before the fields
  * existed <em>and</em> for the trip's travelers who have no row at all (the digest and every-message fan-outs walk
- * them too); a value a row stores is kept, since a stored row cannot say whether its person chose it.
+ * them too); a value a row stores is kept, since a stored row cannot say whether its person chose it (for the
+ * digest, {@link #digestChosen} says, because the family-manager summary depends on it).
  */
 @Value
 public class ChatNotifyPref implements Serializable {
@@ -58,6 +59,15 @@ public class ChatNotifyPref implements Serializable {
     /** Email me one summary a day of what I have missed. */
     boolean dailyDigest;
     /**
+     * Whether {@link #dailyDigest} was CHOSEN (a person's own switch, or the box ticked when registering them:
+     * {@link #withEmail}), not just written: every row stores {@code dailyDigest}, the default included, so the
+     * value alone cannot say. A member with no address of their own is summarized to their family managers only
+     * on a chosen digest; a row the system wrote (a roster backfill, an added member) must not start mailing
+     * them, since no switch a manager can reach turns a member's digest off. False for every row written before
+     * the field existed, and for a session revived from before it (a primitive revives false).
+     */
+    boolean digestChosen;
+    /**
      * The old reserved push slot. Read-only-legacy like {@code email}: {@link #defaults()} and
      * {@link #withEmail} wrote {@code OFF} into every existing row while it was inert, so it must never be
      * interpreted -- reusing it would have switched every existing member off silently. The live choice is
@@ -78,6 +88,7 @@ public class ChatNotifyPref implements Serializable {
             @JsonProperty("inApp") final Boolean inApp,
             @JsonProperty("mentionEmail") final Boolean mentionEmail,
             @JsonProperty("dailyDigest") final Boolean dailyDigest,
+            @JsonProperty("digestChosen") final Boolean digestChosen,
             @JsonProperty("email") final DeliveryMode legacyEmail,
             @JsonProperty("push") final DeliveryMode push,
             @JsonProperty("pushMode") final PushMode pushMode,
@@ -89,6 +100,7 @@ public class ChatNotifyPref implements Serializable {
         // so no migration script is needed: rows convert themselves the first time they are read.
         this.mentionEmail = mentionEmail != null ? mentionEmail : mentionsFrom(legacyEmail);
         this.dailyDigest = dailyDigest != null ? dailyDigest : digestFrom(legacyEmail);
+        this.digestChosen = Boolean.TRUE.equals(digestChosen);
         this.push = push == null ? DeliveryMode.OFF : push;
         this.pushMode = pushMode == null ? DEFAULT_PUSH : pushMode;
         this.quietHoursStart = quietHoursStart;
@@ -113,19 +125,19 @@ public class ChatNotifyPref implements Serializable {
     }
 
     public static ChatNotifyPref defaults() {
-        return new ChatNotifyPref(true, true, true, null, DeliveryMode.OFF, null, null, null, null);
+        return new ChatNotifyPref(true, true, true, false, null, DeliveryMode.OFF, null, null, null, null);
     }
 
-    /** The same preferences with the two email choices replaced. */
+    /** The same preferences with the two email choices replaced: a choice, so the digest is now chosen. */
     public ChatNotifyPref withEmail(final boolean mentions, final boolean digest) {
-        return new ChatNotifyPref(inApp, mentions, digest, null, push, pushMode, quietHoursStart, quietHoursEnd,
-                timeZone);
+        return new ChatNotifyPref(inApp, mentions, digest, true, null, push, pushMode, quietHoursStart,
+                quietHoursEnd, timeZone);
     }
 
     /** The same preferences with the push choice replaced (null = back to the default). */
     public ChatNotifyPref withPushMode(final PushMode mode) {
-        return new ChatNotifyPref(inApp, mentionEmail, dailyDigest, null, push, mode, quietHoursStart,
-                quietHoursEnd, timeZone);
+        return new ChatNotifyPref(inApp, mentionEmail, dailyDigest, digestChosen, null, push, mode,
+                quietHoursStart, quietHoursEnd, timeZone);
     }
 
     /**

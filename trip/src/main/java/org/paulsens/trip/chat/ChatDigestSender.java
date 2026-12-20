@@ -10,8 +10,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
-import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.action.ChatOnBehalf;
 import org.paulsens.trip.action.ConfigCommands;
@@ -125,10 +123,10 @@ public class ChatDigestSender {
         }
         final List<ChatMembership> rows = dao.listChatMembers(channel.getId(), Cached.NO);
         for (final ChatMembership member : rows) {
-            collectForMember(out, channel, trip, member, now, true);
+            collectForMember(out, channel, trip, member, now);
         }
         for (final ChatMembership member : rowless(trip, channel, rows)) {
-            collectForMember(out, channel, trip, member, now, false);
+            collectForMember(out, channel, trip, member, now);
         }
     }
 
@@ -139,8 +137,7 @@ public class ChatDigestSender {
      */
     private static List<ChatMembership> rowless(final Trip trip, final ChatChannel channel,
             final List<ChatMembership> rows) {
-        final Set<Person.Id> withRows = rows.stream().map(ChatMembership::getPersonId).collect(Collectors.toSet());
-        return trip.getPeople().stream().filter(id -> id != null && !withRows.contains(id)).distinct()
+        return ChatNotifications.rowlessTravelers(trip, rows).stream()
                 .map(id -> ChatMembership.joining(channel.getId(), id, null)).toList();
     }
 
@@ -149,9 +146,8 @@ public class ChatDigestSender {
             final ChatChannel channel,
             final Trip trip,
             final ChatMembership member,
-            final Instant now,
-            final boolean stored) {
-        if (!wantsDigest(member, stored)) {
+            final Instant now) {
+        if (!wantsDigest(member)) {
             return;
         }
         final ChatMessage.Id floor = digestFloor(channel, member, now);
@@ -190,12 +186,13 @@ public class ChatDigestSender {
      * <p>An unusable address counts as opted out. Without this the run would attempt a send per person per day
      * for someone whose email field holds a bare name, and the retry protocol would keep re-attempting it.
      *
-     * <p>{@code stored} is false for a traveler with no row ({@link #rowless}). Such a person is mailed only at an
-     * address of their own, never through their family managers: nothing a manager can reach turns a member's
-     * digest off (every switch writes the signed-in person's own row), so a summary for the member reaches the
-     * managers only when one ticked it at registration, which stores the row.
+     * <p>A member with no address of their own is summarized to their family managers only on a CHOSEN digest
+     * ({@code ChatNotifyPref.digestChosen}: the box ticked when registering them, or a switch). Nothing a manager
+     * can reach turns a member's digest off (every switch writes the signed-in person's own row), so neither a
+     * traveler with no row ({@link #rowless}) nor a row the system wrote with the defaults (a roster backfill, an
+     * added member) mails the managers.
      */
-    private boolean wantsDigest(final ChatMembership member, final boolean stored) {
+    private boolean wantsDigest(final ChatMembership member) {
         if (member.getState() == ChatMembership.MemberState.LEFT
                 || member.getState() == ChatMembership.MemberState.REMOVED) {
             return false;
@@ -205,10 +202,11 @@ public class ChatDigestSender {
         }
         // this.dao, not DAO.getInstance(): the injected one is what the tests substitute. A person with no
         // address of their own still gets a digest when a family manager can be mailed for them (OnBehalf),
-        // but only from a stored row: the daily-digest box ticked by the parent registering the child.
+        // but only a chosen one: the daily-digest box ticked by the parent registering the child.
+        final boolean chosen = member.getNotify().isDigestChosen();
         return dao.getPerson(member.getPersonId(), Cached.NO)
                 .filter(person -> EmailAddresses.isValid(person.getEmail())
-                        || (stored && !OnBehalf.mailableManagers(person).isEmpty()))
+                        || (chosen && !OnBehalf.mailableManagers(person).isEmpty()))
                 .isPresent();
     }
 

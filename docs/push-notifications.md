@@ -133,8 +133,9 @@ devices. A person with a phone and no mailbox is still told, and vice versa.
 notification to their family managers on that same route -- a parent registers a child and often not
 themselves, so the child is the one mentioned and has neither mailbox nor phone. Email: no usable address
 ⇒ every `mailableManagers` (creator first). Push: `SKIPPED_NO_DEVICES` ⇒ every `managersOf` (a device is
-the reachability test, as for approvals). Digest: no address ⇒ the mailable managers in one send. Each
-manager is gated by their OWN preference, skipped when they were named directly (told once, as
+the reachability test, as for approvals). Digest: no address ⇒ the mailable managers in one send, and only on a
+chosen digest (`ChatNotifyPref.digestChosen`, the box ticked at registration; never the defaults of a row the
+system wrote). Each manager is gated by their OWN preference, skipped when they were named directly (told once, as
 themselves), and deduped under a key naming the child (`EMAIL:for:{childId}`), so two children in one
 message mean two mails. Copy names the child ("Ada mentioned Lucy", "New messages … for Lucy") and the
 footer says why the manager got it. Not for `ALL_MESSAGES` (a per-person choice) and never for `OFF`
@@ -293,10 +294,12 @@ problems first, one open at a time. It stores nothing of its own (`action/MyEmai
   person's open browser must not be able to take the account over with one edit.
 - **What language is my email in?** Read from `Person.language`; it links to the profile, its one editor.
 - **When does the trip chat email me?** Each trip chat's mention email and daily summary only, flipped through
-  `ChatCommands.setEmailPrefs`. Each button posts the value it shows ("Turn off" posts off), so a page drawn
-  before a change in the chat dialog, or a second press, never flips the choice back.
+  `ChatCommands.setEmailPrefs`, through the chat dialog's own controls (a switch per choice, 2026-12-20). Each
+  switch posts the value it now shows, with its trip id baked in at render, so a page drawn before a change in the
+  chat dialog never flips the choice back, and a list that moved only rewrites that chat's current value.
 - **When do my phone and browser alert me?** The ONE place on the page for each chat's `pushMode` (the owner: the email
-  question must not repeat it), through `ChatCommands.setPushMode`. The master switch, quiet hours and devices stay on
+  question must not repeat it), through `ChatCommands.setPushMode`: the chat dialog's three-way choice, posting the
+  value it shows. The master switch, quiet hours and devices stay on
   the profile and are linked from here.
 - **Who gets my family's email?** For a family manager only: each member with no usable address and the managers
   `PersonCommands.mailableManagers` mails for them, flagged when that list is empty. Addresses are changed on the

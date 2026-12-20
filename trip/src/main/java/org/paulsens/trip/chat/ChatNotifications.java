@@ -221,20 +221,31 @@ public final class ChatNotifications {
      * row (they never chose, so the default decides). A row that left or was removed decides for its person too.
      */
     private static List<Person.Id> wantingEveryMessage(final ChatChannel channel, final Trip trip) {
-        final Set<Person.Id> withRows = new HashSet<>();
+        final List<ChatMembership> rows = DAO.getInstance().listChatMembers(channel.getId(), Cached.NO);
         final List<Person.Id> out = new ArrayList<>();
-        for (final ChatMembership row : DAO.getInstance().listChatMembers(channel.getId(), Cached.NO)) {
-            withRows.add(row.getPersonId());
+        for (final ChatMembership row : rows) {
             if (row.getState() == ChatMembership.MemberState.JOINED && row.getPersonId() != null
                     && row.getNotify().getPushMode() == ChatNotifyPref.PushMode.ALL) {
                 out.add(row.getPersonId());
             }
         }
         if (trip != null && ChatNotifyPref.DEFAULT_PUSH == ChatNotifyPref.PushMode.ALL) {
-            trip.getPeople().stream().filter(id -> id != null && !withRows.contains(id) && !out.contains(id))
-                    .forEach(out::add);
+            out.addAll(rowlessTravelers(trip, rows));
         }
         return out;
+    }
+
+    /**
+     * The trip's travelers with no membership row among {@code rows}, each once, in roster order: the people who
+     * never chose, so the defaults decide for them. The one walk the every-message push and the digest share, so
+     * the two never disagree about who holds the defaults.
+     */
+    public static List<Person.Id> rowlessTravelers(final Trip trip, final List<ChatMembership> rows) {
+        final Set<Person.Id> withRows = new HashSet<>();
+        for (final ChatMembership row : rows) {
+            withRows.add(row.getPersonId());
+        }
+        return trip.getPeople().stream().filter(id -> id != null && !withRows.contains(id)).distinct().toList();
     }
 
     /**

@@ -1,9 +1,12 @@
 package org.paulsens.trip.push;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.action.ConfigCommands;
 import org.paulsens.trip.cache.Cached;
@@ -78,8 +81,9 @@ public final class PushChatNotifier implements ChatNotifier {
         final Trip trip = tripOf(notification.getTripId());
         final List<Person.Id> alerted = new ArrayList<>();
         final List<Person.Id> unreachable = new ArrayList<>();
+        final Function<Person.Id, ChatNotifyPref.PushMode> modes = modesFor(notification);
         for (final Person.Id recipient : notification.getRecipients()) {
-            if (!wantsPush(notification, recipient)) {
+            if (!wantsPush(notification, modes.apply(recipient))) {
                 continue;
             }
             final String dedupe = ChatNotification.dedupeKeyFor(notification.getMessageId(), recipient,
@@ -95,7 +99,7 @@ public final class PushChatNotifier implements ChatNotifier {
         }
         if (notification.getReason() != ChatNotification.Reason.ALL_MESSAGES) {
             for (final Person.Id person : unreachable) {
-                alertManagers(notification, trip, person, alerted);
+                alertManagers(notification, trip, person, alerted, modes);
             }
         }
         if (notification.getReason() == ChatNotification.Reason.ALL_MESSAGES && isTripChannel(notification)) {
@@ -110,7 +114,7 @@ public final class PushChatNotifier implements ChatNotifier {
      * is a per-person choice (on by default for the person's own phone), and a manager gets it as themselves.
      */
     private void alertManagers(final ChatNotification notification, final Trip trip, final Person.Id personId,
-            final List<Person.Id> alerted) {
+            final List<Person.Id> alerted, final Function<Person.Id, ChatNotifyPref.PushMode> modes) {
         final Person person = DAO.getInstance().getPerson(personId, Cached.NO).orElse(null);
         if (person == null) {
             return;
@@ -118,7 +122,7 @@ public final class PushChatNotifier implements ChatNotifier {
         for (final Person manager : org.paulsens.trip.chat.OnBehalf.managers(person)) {
             final Person.Id managerId = manager.getId();
             if (managerId == null || alerted.contains(managerId) || notification.getRecipients().contains(managerId)
-                    || !wantsPush(notification, managerId)) {
+                    || !wantsPush(notification, modes.apply(managerId))) {
                 continue;
             }
             final String dedupe = ChatNotification.dedupeKeyFor(notification.getMessageId(), managerId,
@@ -136,13 +140,31 @@ public final class PushChatNotifier implements ChatNotifier {
      * "off". A traveler with no row IS on the every-message notification (ChatNotifications walks the trip's
      * people too), so a missing row must keep reading as the default here.
      */
-    private boolean wantsPush(final ChatNotification notification, final Person.Id recipient) {
-        final ChatNotifyPref.PushMode mode = modeFor(prefHome(notification), recipient);
+    private static boolean wantsPush(final ChatNotification notification, final ChatNotifyPref.PushMode mode) {
         if (mode == ChatNotifyPref.PushMode.OFF) {
             return false;
         }
         return notification.getReason() != ChatNotification.Reason.ALL_MESSAGES
                 || mode == ChatNotifyPref.PushMode.ALL;
+    }
+
+    /**
+     * Each person's choice for one notification. A notification to several people reads the channel's rows ONCE:
+     * an every-message notification names most of the trip, and asking for each row in turn was one cache round
+     * trip per traveler per message. A notification to one person (a mention, a reply) asks for that row alone.
+     */
+    private static Function<Person.Id, ChatNotifyPref.PushMode> modesFor(final ChatNotification notification) {
+        final ChatChannel.Id home = prefHome(notification);
+        if (notification.getRecipients().size() <= 1) {
+            return recipient -> modeFor(home, recipient);
+        }
+        final Map<Person.Id, ChatNotifyPref.PushMode> stored = new HashMap<>();
+        for (final ChatMembership row : DAO.getInstance().listChatMembers(home, Cached.NO)) {
+            if (row.getPersonId() != null) {
+                stored.put(row.getPersonId(), row.getNotify().getPushMode());
+            }
+        }
+        return recipient -> stored.getOrDefault(recipient, ChatNotifyPref.DEFAULT_PUSH);
     }
 
     private static ChatNotifyPref.PushMode modeFor(final ChatChannel.Id home, final Person.Id recipient) {

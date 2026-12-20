@@ -3,6 +3,7 @@ package org.paulsens.trip.chat;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -15,6 +16,7 @@ import org.paulsens.trip.cache.CacheClient;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.TripWindow;
+import org.paulsens.trip.model.Family;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.chat.ChatChannel;
@@ -142,19 +144,7 @@ public class ChatDigestSenderTest {
         final Person mom = Person.builder().first("Mom").last("Digest")
                 .email("mom-" + System.nanoTime() + "@example.org").build();
         final Person dad = Person.builder().first("Dad").last("Digest").build();   // no address
-        Assert.assertTrue(DAO.getInstance().savePerson(mom));
-        Assert.assertTrue(DAO.getInstance().savePerson(dad));
-        final org.paulsens.trip.model.Family family = org.paulsens.trip.model.Family.builder()
-                .id(org.paulsens.trip.model.Family.Id.from("fam-" + System.nanoTime()))
-                .memberIds(List.of(mom.getId(), dad.getId(), MEMBER)).managerIds(List.of(mom.getId(), dad.getId()))
-                .createdBy(mom.getId()).build();
-        Assert.assertTrue(DAO.getInstance().saveFamily(family));
-        final Person child = new Person();
-        child.setId(MEMBER);
-        child.setFirst("Lucy");
-        child.setFamilyId(family.getId());
-        Mockito.when(dao.getPerson(ArgumentMatchers.eq(MEMBER), ArgumentMatchers.eq(Cached.NO)))
-                .thenReturn(Optional.of(child));
+        childManagedBy(mom, dad);
         Mockito.when(mail.formatEmail(ArgumentMatchers.argThat(p -> p != null && MEMBER.equals(p.getId()))))
                 .thenReturn(null);
         Mockito.when(mail.formatEmail(ArgumentMatchers.argThat(p -> p != null && mom.getId().equals(p.getId()))))
@@ -377,27 +367,26 @@ public class ChatDigestSenderTest {
     }
 
     /**
-     * A row-less member with no address of their own is NOT digested to their family managers: no switch a manager
-     * can reach turns the member's summary off, so only a stored row (ticked at registration) mails the managers.
+     * A member with no address of their own is digested to their family managers only on a CHOSEN digest: no switch
+     * a manager can reach turns the member's summary off, so neither a row the system wrote with the defaults (a
+     * roster backfill) nor no row at all mails the managers; the box ticked at registration does.
      */
     @Test
-    public void aRowlessMemberWithNoAddressIsNotDigestedToTheirManagers() throws Exception {
+    public void aMemberWithNoAddressIsDigestedToTheirManagersOnlyOnAChosenDigest() throws Exception {
         final Person mom = Person.builder().first("Mom").last("Rowless")
                 .email("mom-rowless-" + System.nanoTime() + "@example.org").build();
-        Assert.assertTrue(DAO.getInstance().savePerson(mom));
-        final org.paulsens.trip.model.Family family = org.paulsens.trip.model.Family.builder()
-                .id(org.paulsens.trip.model.Family.Id.from("fam-" + System.nanoTime()))
-                .memberIds(List.of(mom.getId(), MEMBER)).managerIds(List.of(mom.getId()))
-                .createdBy(mom.getId()).build();
-        Assert.assertTrue(DAO.getInstance().saveFamily(family));
-        final Person child = new Person();
-        child.setId(MEMBER);
-        child.setFirst("Lucy");
-        child.setFamilyId(family.getId());
-        Mockito.when(dao.getPerson(ArgumentMatchers.eq(MEMBER), ArgumentMatchers.eq(Cached.NO)))
-                .thenReturn(Optional.of(child));
+        childManagedBy(mom);
         tripPipeline(trip(), channel(null), membership(ChatMembership.MemberState.JOINED, true));
-        Assert.assertEquals(sender.candidates(Instant.now()).size(), 1, "a stored row reaches the managers");
+        Assert.assertEquals(sender.candidates(Instant.now()).size(), 1, "a chosen digest reaches the managers");
+
+        // As stored, then read back: the defaults (digest on) with no choice behind them.
+        final com.fasterxml.jackson.databind.ObjectMapper rows = DAO.createObjectMapper();
+        final ChatMembership backfilled = rows.readValue(rows.writeValueAsString(
+                ChatMembership.joining(ChatChannel.Id.forTrip("t1"), MEMBER, Instant.now())), ChatMembership.class);
+        Assert.assertTrue(backfilled.getNotify().isDailyDigest());
+        Mockito.when(dao.listChatMembers(ArgumentMatchers.any(), ArgumentMatchers.eq(Cached.NO)))
+                .thenReturn(List.of(backfilled));
+        Assert.assertTrue(sender.candidates(Instant.now()).isEmpty(), "a backfilled row mails nobody for them");
 
         Mockito.when(dao.listChatMembers(ArgumentMatchers.any(), ArgumentMatchers.eq(Cached.NO)))
                 .thenReturn(List.of());
@@ -532,5 +521,28 @@ public class ChatDigestSenderTest {
                 ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.eq(Cached.NO));
         Assert.assertNotNull(floor.getValue(), "a null floor digests the trip's opening conversation");
         Assert.assertEquals(floor.getValue(), ChatMessage.Id.of(now.minus(Duration.ofDays(7)).toEpochMilli()));
+    }
+
+    /**
+     * Lucy ({@link #MEMBER}), with no address of her own, in a saved family that {@code managers} manage: each
+     * manager is saved, and the mocked DAO answers Lucy.
+     */
+    private void childManagedBy(final Person... managers) throws Exception {
+        final List<Person.Id> managerIds = new ArrayList<>();
+        for (final Person manager : managers) {
+            Assert.assertTrue(DAO.getInstance().savePerson(manager));
+            managerIds.add(manager.getId());
+        }
+        final List<Person.Id> memberIds = new ArrayList<>(managerIds);
+        memberIds.add(MEMBER);
+        final Family family = Family.builder().id(Family.Id.from("fam-" + System.nanoTime())).memberIds(memberIds)
+                .managerIds(managerIds).createdBy(managerIds.get(0)).build();
+        Assert.assertTrue(DAO.getInstance().saveFamily(family));
+        final Person child = new Person();
+        child.setId(MEMBER);
+        child.setFirst("Lucy");
+        child.setFamilyId(family.getId());
+        Mockito.when(dao.getPerson(ArgumentMatchers.eq(MEMBER), ArgumentMatchers.eq(Cached.NO)))
+                .thenReturn(Optional.of(child));
     }
 }
