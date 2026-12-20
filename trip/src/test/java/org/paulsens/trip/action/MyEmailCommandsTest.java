@@ -51,6 +51,19 @@ public class MyEmailCommandsTest {
         assertTrue(myEmail.chats(null).isEmpty());
     }
 
+    /**
+     * The chats are listed by title, never by latest activity: the page's switches bind into their rows, so a row
+     * that moved between render and click would decode a press into the wrong chat.
+     */
+    @Test
+    public void theChatsAreInAStableOrderWhateverWasPostedLast() throws IOException {
+        final String earlier = UUID.randomUUID().toString();
+        ChatTrips.save(earlier, "Assisi 2027", me);
+        ChatCommands.getChatCommands().ensureChannel(earlier, AuditActor.system());
+        final List<String> titles = myEmail.chats(me).stream().map(MyEmailCommands.ChatRow::title).toList();
+        assertTrue(titles.indexOf("Assisi 2027") < titles.indexOf("Rome 2027"), titles.toString());
+    }
+
     @Test(dependsOnMethods = "aTravelerWithNoChatSettingsSeesTheDefaults")
     public void eachSwitchFlipsOnlyItselfAndIsWhatTheChatReads() {
         assertTrue(myEmail.setDigest(tripId, me, false));

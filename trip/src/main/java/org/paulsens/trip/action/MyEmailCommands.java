@@ -3,6 +3,7 @@ package org.paulsens.trip.action;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Named;
 import java.text.ListFormat;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,6 +37,10 @@ public class MyEmailCommands {
     public record ChatRow(String tripId, String title, boolean mention, boolean digest, String pushMode) {
     }
 
+    private static final Comparator<ChatRow> STABLE_ORDER = Comparator
+            .comparing((final ChatRow row) -> row.title() == null ? "" : row.title(), String.CASE_INSENSITIVE_ORDER)
+            .thenComparing(ChatRow::tripId, Comparator.nullsLast(Comparator.naturalOrder()));
+
     /** A family member with no address of their own, and who gets their email instead. Per request only. */
     public record FamilyLine(String name, List<String> mailedTo) {
     }
@@ -57,9 +62,13 @@ public class MyEmailCommands {
         if (me == null) {
             return List.of();
         }
+        // A STABLE order (title, then trip id), not the chat list's most-recent-activity one: the page's switches
+        // bind into their rows, and a row that moved between render and click (someone posted in another chat)
+        // would decode a press into the wrong chat and silently drop it.
         return chat().myChats(me).stream()
                 .filter(summary -> summary.channel().getKind() == ChatChannel.Kind.TRIP)
                 .map(summary -> rowFor(summary.channel().getTripId(), summary.tripTitle(), me))
+                .sorted(STABLE_ORDER)
                 .toList();
     }
 
