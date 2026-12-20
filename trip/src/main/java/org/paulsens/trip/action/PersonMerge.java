@@ -240,7 +240,8 @@ final class PersonMerge {
 
     /**
      * Re-files every live transaction under the keeper (owner decision 2026-12-19, option b): a NEW row with the
-     * same id, amount, date and organization under the keeper, then the old row soft-deleted. Nothing is
+     * same id (a per-person id re-pointed at the keeper, {@link PersonRemovalCommands#keeperTxId}), amount, date and
+     * organization under the keeper, then the old row soft-deleted. Nothing is
      * destroyed; the old row stays, hidden, and its note names where it went. A shared row's other members have
      * their copy's group re-pointed too, so its split is unchanged.
      */
@@ -248,8 +249,10 @@ final class PersonMerge {
         final LocalDateTime now = LocalDateTime.now();
         for (final Transaction tx : removal.transactionsOf(dup)) {
             final List<Person.Id> group = repoint(tx.getGroupPeople());
-            if (dao().getTransaction(keep, tx.getTxId(), Cached.NO).isEmpty()) {
-                final Transaction copy = new Transaction(tx.getTxId(), keep, tx.getGroupId(), tx.getType(),
+            final String keepersId = PersonRemovalCommands.keeperTxId(tx.getTxId(), dup, keep);
+            // The inventory refused any keeper row with this id that is not this row's own re-filed copy.
+            if (dao().getTransaction(keep, keepersId, Cached.NO).isEmpty()) {
+                final Transaction copy = new Transaction(keepersId, keep, tx.getGroupId(), tx.getType(),
                         tx.getTxType(), tx.getTxDate(), tx.getAmount(), tx.getCategory(), tx.getNote(), group);
                 copy.setOrgId(tx.getOrgId());
                 copy.setStoreOrderId(tx.getStoreOrderId());
@@ -257,7 +260,7 @@ final class PersonMerge {
                     throw new IOException("Transaction " + tx.getTxId() + " was not re-filed.");
                 }
             }
-            moveBindings(tx.getTxId());
+            moveBindings(tx.getTxId(), keepersId);
             if (tx.getGroupId() != null && tx.getGroupPeople() != null) {
                 for (final Person.Id member : tx.getGroupPeople()) {
                     if (!member.equals(dup) && !member.equals(keep)) {
@@ -278,9 +281,9 @@ final class PersonMerge {
      * ({@code LedgerStatements.keyOf}): the re-filed row gets the same bindings under its new key, and the old
      * key's go, so the trip's finance pages count the money once, under the keeper.
      */
-    private void moveBindings(final String txId) {
+    private void moveBindings(final String txId, final String keepersId) {
         final String from = CompositeKey.join(dup.getValue(), txId);
-        final String to = CompositeKey.join(keep.getValue(), txId);
+        final String to = CompositeKey.join(keep.getValue(), keepersId);
         for (final BindingType destType : List.of(BindingType.TRIP, BindingType.TRIP_EVENT)) {
             for (final String dest : dao().getBindings(from, BindingType.TRANSACTION, destType, Cached.NO)) {
                 dao().saveBinding(to, BindingType.TRANSACTION, dest, destType, true);

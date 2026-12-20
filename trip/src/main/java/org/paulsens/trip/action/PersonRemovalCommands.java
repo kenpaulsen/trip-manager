@@ -5,11 +5,13 @@ import jakarta.inject.Named;
 import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -169,6 +171,43 @@ public class PersonRemovalCommands {
             log.error("Could not decide whether {} may be kept by a merge.", keeperId, ex);
             return false;
         }
+    }
+
+    /** Whether the caller is a site admin; no on any doubt. */
+    private boolean callerIsSiteAdmin() {
+        try {
+            return orgSource.get().isSiteAdmin();
+        } catch (final RuntimeException ex) {
+            log.error("Could not decide whether the caller is a site admin.", ex);
+            return false;
+        }
+    }
+
+    /** Whether the caller manages this organization (and so may give its admin seat); no on any doubt. */
+    private boolean callerManages(final Organization.Id orgId) {
+        try {
+            return orgSource.get().canManageOrg(orgId.getValue());
+        } catch (final RuntimeException ex) {
+            log.error("Could not decide whether the caller manages organization {}.", orgId, ex);
+            return false;
+        }
+    }
+
+    /**
+     * The id a duplicate's ledger row takes under the keeper. A per-person row's id ends in its person's id (a
+     * lodging bill or credit, a checkout bill, a shared charge's share): the billers find a person's row by that
+     * id, so under the keeper it must end in the keeper's, or the next recompute bills them again.
+     */
+    static String keeperTxId(final String txId, final Person.Id duplicate, final Person.Id keeper) {
+        final String dup = duplicate.getValue();
+        return txId.endsWith(dup) && txId.length() > dup.length()
+                ? txId.substring(0, txId.length() - dup.length()) + keeper.getValue() : txId;
+    }
+
+    /** Whether two ledger rows say the same thing: what a re-filed copy says of the row it came from. */
+    static boolean sameRow(final Transaction a, final Transaction b) {
+        return Objects.equals(a.getTxDate(), b.getTxDate()) && Float.compare(a.getAmount(), b.getAmount()) == 0
+                && a.getTxType() == b.getTxType() && Objects.equals(a.getGroupId(), b.getGroupId());
     }
 
     // ------------------------------------------------------------------ the inventory
@@ -453,8 +492,27 @@ public class PersonRemovalCommands {
          * the keeper two shares of it. Which share is right is staff's to say, on the charge itself.
          */
         private void sharedWithKeeper(final List<Transaction> txs) {
+            final List<Transaction> keepers = transactionsOf(keeper.getId());
             final Set<String> keepersGroups = new HashSet<>();
-            for (final Transaction tx : transactionsOf(keeper.getId())) {
+            final Map<String, Transaction> keepersIds = new HashMap<>();
+            for (final Transaction tx : keepers) {
+                keepersIds.put(tx.getTxId(), tx);
+            }
+            for (final Transaction tx : txs) {
+                final Transaction copy = keepersIds.get(keeperTxId(tx.getTxId(), me, keeper.getId()));
+                if (copy != null && sameRow(copy, tx)) {
+                    // A merge that stopped part way already re-filed this one: not a conflict, just done.
+                    keepersIds.remove(copy.getTxId());
+                    continue;
+                }
+                final String what = Util.orDefault(tx.getCategory(), tx.getTxId());
+                if (copy != null) {
+                    addFix("BILLED:" + tx.getTxId(), Group.MONEY, 1, t("feedback.personRemoval.billedBoth", what),
+                            Check.PAYMENT, t("feedback.personRemoval.billedBothWhy", k()), "/admin/payments.jsf",
+                            t("feedback.personRemoval.fixPayments"));
+                }
+            }
+            for (final Transaction tx : keepersIds.values()) {
                 if (tx.getGroupId() != null) {
                     keepersGroups.add(tx.getGroupId());
                 }
@@ -531,9 +589,14 @@ public class PersonRemovalCommands {
                     continue;
                 }
                 final String label = t("feedback.personRemoval.orgAdmin", org.getName());
-                if (merging()) {
+                // A merge passes the seat on only for a caller who could give it themselves: otherwise a people
+                // admin could merge an organization's admin into their own record and take the seat.
+                if (merging() && callerManages(orgId)) {
                     addFixed("ORG_ADMIN:" + orgId.getValue(), Group.ORGANIZATIONS, 1, label, Fate.MOVE,
                             t("feedback.personRemoval.orgAdminMoves", k()));
+                } else if (merging() && org.getAdminIds().size() > 1) {
+                    add("ORG_ADMIN:" + orgId.getValue(), Group.ORGANIZATIONS, 1, label, null, Fate.DELETE, null,
+                            t("feedback.personRemoval.orgAdminStays", k()));
                 } else if (org.getAdminIds().size() <= 1) {
                     addFix("ORG_ADMIN:" + orgId.getValue(), Group.ORGANIZATIONS, 1, label, Check.SOLE_ADMIN,
                             t("feedback.personRemoval.soleAdminWhy"), "/admin/organizations.jsf",
@@ -550,7 +613,11 @@ public class PersonRemovalCommands {
             }
             final int privileges = cascade().privilegesNaming(me).size();
             if (privileges > 0) {
-                if (merging()) {
+                if (merging() && !callerIsSiteAdmin()) {
+                    // Who may grant a privilege differs row by row; only a site admin may grant them all.
+                    add("PRIVILEGES", Group.ORGANIZATIONS, privileges, t("common.privileges"), null, Fate.DELETE,
+                            null, t("feedback.personRemoval.privilegesStay", k()));
+                } else if (merging()) {
                     addChoices("PRIVILEGES", Group.ORGANIZATIONS, privileges, t("common.privileges"),
                             null, false, List.of(choice(MOVE, "feedback.personRemoval.choice.giveTo", null, Fate.MOVE),
                                     choice(DROP, "feedback.personRemoval.choice.drop", null, Fate.DELETE)));
@@ -826,9 +893,9 @@ public class PersonRemovalCommands {
         final Map<String, Long> duplicates = balancesByOrg(transactionsOf(inventory.getSubjectId()));
         final Map<String, Long> before = balancesByOrg(transactionsOf(inventory.getKeeperId()));
         final List<BalanceLine> out = new ArrayList<>();
-        for (final String orgId : duplicates.keySet()) {
-            final long moved = refile ? duplicates.get(orgId) : 0L;
-            out.add(new BalanceLine(orgName(orgId), before.getOrDefault(orgId, 0L), moved));
+        for (final Map.Entry<String, Long> each : duplicates.entrySet()) {
+            final long moved = refile ? each.getValue() : 0L;
+            out.add(new BalanceLine(orgName(each.getKey()), before.getOrDefault(each.getKey(), 0L), moved));
         }
         return out;
     }

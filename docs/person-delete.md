@@ -88,11 +88,11 @@ When the person has chat messages, photos or comments, the removal drawer sugges
 | Store orders | Move to the keeper; Leave |
 | Chat messages, photos, comments | Move to the keeper; Keep as record |
 | Chat memberships | Add the keeper to the chats they have no row in (a chat they left or were removed from stands); Drop |
-| Privileges | Give to the keeper; Drop |
+| Privileges | Give to the keeper; Drop (a site admin only: for anyone else they go with the duplicate) |
 | Pictures and reservations created (chat-album photos are the chat choice's) | Credit to the keeper; Keep as record |
 | Named on block lists | Block the keeper instead; Take off the list |
 | To-dos, notes, block list | Combine with the keeper's (never the duplicate's push devices); Drop |
-| Family manager, organization admin seats, memberships, past rooms | Fixed: the keeper takes the place |
+| Family manager, organization admin seats, memberships, past rooms | Fixed: the keeper takes the place (an admin seat only when the caller manages that organization; otherwise it goes with the duplicate, and a sole admin's seat refuses) |
 | Login, devices, picture, mail problem, profile, waivers, message history | Fixed: as for a removal |
 
 In a merge, Registered and a balance owed are choices, not refusals (owner, 2026-12-19); a payment in flight
@@ -108,13 +108,14 @@ number, passport, emergency contact, notes). The sign-in email is not one of the
 signs in, so it is changed on the profile, under the sign-in rule.
 
 **Re-filing money** (owner decision 2026-12-19, option b): each live transaction gets a NEW row under the keeper
-with the same id, type, date, amount, organization and store order; its trip and event bindings move to the new
-key; a shared row's other members (each holds a row of its own, tied by the group id) have the duplicate
-replaced by the keeper in their row's member list; then the old
-row is soft-deleted with a note naming where it went. Nothing is destroyed, but this is the one place a money
-row changes owner. Processor `payments` rows keep their payer id (they are the processor's record). The Review
-step shows the keeper's balance per organization before and after; a credit (both paid for the same trip) is
-refunded or applied by staff on the Payments page afterwards.
+with the same id (a per-person id that ends in the duplicate's id, such as a lodging bill or a checkout bill, ends
+in the keeper's instead, so the billers find it as the keeper's own; a keeper already holding that id refuses),
+type, date, amount, organization and store order; its trip and event bindings move to the new key; a shared row's
+other members (each holds a row of its own, tied by the group id) have the duplicate replaced by the keeper in their
+row's member list; then the old row is soft-deleted with a note naming where it went. Nothing is destroyed, but this
+is the one place a money row changes owner. Processor `payments` rows keep their payer id (they are the processor's
+record). The Review step shows the keeper's balance per organization before and after; a credit (both paid for the
+same trip) is refunded or applied by staff on the Payments page afterwards.
 
 The merge refuses when the challenge word is wrong, when either person is gone, when anything still refuses, or
 when the posted choices are not exactly the inventory's (a finding gone, or one with choices the admin never saw,

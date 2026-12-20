@@ -21,6 +21,7 @@ import org.paulsens.trip.model.Family;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.PersonDataValue;
+import org.paulsens.trip.model.Privilege;
 import org.paulsens.trip.model.Reservation;
 import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
@@ -29,6 +30,7 @@ import org.paulsens.trip.model.chat.ChatAttachment;
 import org.paulsens.trip.model.chat.ChatChannel;
 import org.paulsens.trip.model.chat.ChatMembership;
 import org.paulsens.trip.model.chat.ChatMessage;
+import org.paulsens.trip.pay.LodgingBiller;
 import org.paulsens.trip.push.PushDevices;
 import org.paulsens.trip.security.TokenService;
 import org.paulsens.trip.util.RandomData;
@@ -196,6 +198,96 @@ public class PersonMergeTest {
                 actor(newcomer)).isOk());
         Assert.assertTrue(dao.getPerson(parent.getId(), Cached.NO).orElseThrow().getManagedUsers()
                 .contains(newcomer.getId()), "the family's manager manages the member who took the place");
+    }
+
+    /**
+     * A people admin who is not a site admin, nor the organization's admin, merges a privilege holder and org
+     * admin into their own record: neither the privileges nor the seat may come with it (round 2, F1).
+     */
+    @Test
+    public void aScopedPeopleAdminTakesNoPrivilegesOrSeats() throws IOException {
+        final Person admin = saved("Scoped");
+        final Person ann = saved("Ann");
+        final Person other = saved("OtherAdmin");
+        final Organization org = savedOrg("Scoped org", null, ann);
+        join(admin, org);
+        join(ann, org);
+        join(other, org);
+        final Organization stored = dao.getOrganization(org.getId(), Cached.NO).orElseThrow();
+        stored.getAdminIds().add(other.getId());
+        Assert.assertTrue(dao.saveOrganization(stored));
+        TenancyFixtures.grantPeopleAdmin(org, admin);
+        final String privilegeId = "paymentsAdmin" + org.getId().getValue();
+        Assert.assertTrue(dao.savePrivilege(new Privilege(privilegeId, "Payments Admin",
+                new ArrayList<>(List.of(ann.getId())))));
+        final OrgCommands orgs = TenancyFixtures.orgsFor(admin);
+        final PhotoChatCommands photoChat = new PhotoChatCommands(new ChatRateLimiter(new InMemoryCacheClient()));
+        final PersonRemovalCommands scoped = new PersonRemovalCommands(() -> orgs, () -> chat, () -> photoChat,
+                () -> Mockito.mock(ProfilePhotoCommands.class), TokenService::getInstance);
+
+        final PersonInventory inventory = scoped.mergeInventory(ann.getId(), admin.getId());
+        Assert.assertNotNull(inventory);
+        Assert.assertFalse(inventory.isBlocked(), "" + inventory.getBlockers());
+        Assert.assertEquals(inventory.finding("PRIVILEGES").getFate(), Fate.DELETE, "no choice to take them");
+        Assert.assertFalse(inventory.finding("PRIVILEGES").isHasChoices());
+        Assert.assertEquals(inventory.finding("ORG_ADMIN:" + org.getId().getValue()).getFate(), Fate.DELETE);
+        final Outcome outcome = scoped.merge(ann.getId(), admin.getId(),
+                RemovalFixtures.answered(inventory, Map.of(), null), "merge", actor(admin));
+        Assert.assertTrue(outcome.isOk(), outcome.getMessage());
+        Assert.assertFalse(dao.getPrivilege(privilegeId, Cached.NO).map(row -> row.getPeople().contains(admin.getId()))
+                .orElse(false), "the privilege did not come to the merging admin");
+        Assert.assertFalse(dao.getOrganization(org.getId(), Cached.NO).orElseThrow().isAdmin(admin.getId()),
+                "nor the admin seat");
+
+        final Person sole = saved("Sole");
+        final Organization theirs = savedOrg("Sole org", null, sole);
+        join(sole, theirs);
+        join(admin, theirs);
+        TenancyFixtures.grantPeopleAdmin(theirs, admin);
+        Assert.assertEquals(scoped.mergeInventory(sole.getId(), admin.getId())
+                .finding("ORG_ADMIN:" + theirs.getId().getValue()).getCheck(), Check.SOLE_ADMIN,
+                "a sole admin's seat it cannot pass on is a refusal, as in a removal");
+    }
+
+    /**
+     * A per-person ledger id (a lodging bill) is re-filed under the keeper's id, so the biller finds it as the
+     * keeper's own and does not bill the bed again; a keeper already billed under that id refuses (round 2, F2).
+     */
+    @Test
+    public void aLodgingBillIsReFiledUnderTheKeepersOwnId() throws IOException {
+        final Person keeper = saved("Keeper");
+        final Person dup = saved("Dupe");
+        final Organization org = savedOrg("Lodging bills", null, null);
+        join(keeper, org);
+        join(dup, org);
+        final Trip trip = savedTrip("Lodging trip", -40, -30, org, dup);
+        final Reservation res = room(trip, dup);
+        final Transaction bill = new Transaction(LodgingBiller.billTxId(res.getId(), dup.getId()), dup.getId(),
+                null, Transaction.Type.Tx, Transaction.TransactionType.Bill, LocalDateTime.now(), -600f, "Lodging",
+                null, null);
+        bill.setOrgId(org.getId().getValue());
+        Assert.assertTrue(dao.saveTransaction(bill));
+        Assert.assertTrue(removal.merge(dup.getId(), keeper.getId(), RemovalFixtures.answered(
+                removal.mergeInventory(dup.getId(), keeper.getId()), Map.of(), null), "merge", actor(keeper)).isOk());
+        Assert.assertTrue(dao.getTransaction(keeper.getId(), LodgingBiller.billTxId(res.getId(), keeper.getId()),
+                Cached.NO).isPresent(), "the bill is the keeper's under the keeper's bill id");
+        Assert.assertTrue(dao.getTransaction(keeper.getId(), bill.getTxId(), Cached.NO).isEmpty());
+
+        final Person twice = saved("Twice");
+        final Person again = saved("Again");
+        join(twice, org);
+        join(again, org);
+        final Reservation both = room(savedTrip("Both billed", -40, -30, org, twice, again), twice, again);
+        for (final Person each : List.of(twice, again)) {
+            final Transaction row = new Transaction(LodgingBiller.billTxId(both.getId(), each.getId()), each.getId(),
+                    null, Transaction.Type.Tx, Transaction.TransactionType.Bill, LocalDateTime.now(),
+                    each == twice ? -300f : -450f, "Lodging", null, null);
+            row.setOrgId(org.getId().getValue());
+            Assert.assertTrue(dao.saveTransaction(row));
+        }
+        final PersonInventory conflict = removal.mergeInventory(twice.getId(), again.getId());
+        Assert.assertTrue(conflict.isBlocked(), "both billed for the same bed is staff's to settle first");
+        Assert.assertNotNull(conflict.finding("BILLED:" + LodgingBiller.billTxId(both.getId(), twice.getId())));
     }
 
     @Test
