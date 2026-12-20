@@ -110,6 +110,7 @@ public class PageTranslateCommands {
     private static final String PLACED_MEMO = "pageTranslate.placed:";
     private static final String JOB_MEMO = "pageTranslate.job:";
     private static final String WORDS_MEMO = "pageTranslate.words:";
+    private static final String OFFERED_MEMO = "pageTranslate.offered:";
     /** {@link #placedMissing}'s key for the sections that go after the version's last one. */
     private static final String AT_END = "";
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -132,11 +133,13 @@ public class PageTranslateCommands {
     }
 
     /**
-     * What the page shows of a job: its stage, units done of all, each field left untranslated, and the title of each
-     * row that could not be saved (someone changed it while the job ran, or its write failed).
+     * What the page shows of a job: its stage, units done of all, each field left untranslated, the title of each
+     * row that could not be saved (someone changed it while the job ran, or its write failed), and the version it
+     * translates from. The page previews a running whole-page job from {@code source}: the editor's choice lives
+     * only in the view, and every command reloads the page into a fresh one.
      */
     public record Job(JobState state, int done, int total, List<Kept> kept, List<String> notSaved,
-            List<String> finished) {
+            List<String> finished, String source) {
         public Job {
             kept = kept == null ? List.of() : List.copyOf(kept);
             notSaved = notSaved == null ? List.of() : List.copyOf(notSaved);
@@ -241,6 +244,12 @@ public class PageTranslateCommands {
      * is known, the page's own included (a page written first in another language gets its own version made).
      */
     public boolean isOffered(final String versionKey) {
+        // Memoized: the page asks for every section and group item, and again on each poll while a job runs.
+        return RequestMemo.get(RequestMemo.facesRequestMap(), OFFERED_MEMO + versionKey,
+                () -> offered(versionKey));
+    }
+
+    private boolean offered(final String versionKey) {
         return config.getBoolean(KnownSettings.TRANSLATE_ENABLED) && engines.get().isAvailable()
                 && targetLanguageOf(versionKey) != null && content().mayEdit(callerSource.get(), versionKey);
     }
@@ -721,7 +730,7 @@ public class PageTranslateCommands {
                         YearMonth.parse(month).plusMonths(1).atDay(1).toString());
             }
             reserved = chars;
-            progress(versionKey, new Job(JobState.RUNNING, 0, units.size(), null, null, null));
+            progress(versionKey, new Job(JobState.RUNNING, 0, units.size(), null, null, null, sourceKey));
             shown = true;
             final boolean menuTitle = wholePage && OrgPageBootstrap.orgOf(versionKey) != null
                     && !versionKey.equals(PageVersions.baseOf(versionKey));
@@ -814,13 +823,13 @@ public class PageTranslateCommands {
     private void failed(final Plan plan, final Progress tally, final List<String> notSaved) {
         refund(plan.month(), plan.bucket(), plan.chars());
         finish(plan.versionKey(), new Job(JobState.FAILED, tally.done().get(), plan.units().size(), tally.kept(),
-                notSaved, null));
+                notSaved, null, plan.sourceKey()));
     }
 
     /** A job that wrote what it could: done, naming each row it could not save. */
     private void done(final Plan plan, final Progress tally, final Writes writes) {
         finish(plan.versionKey(), new Job(JobState.DONE, plan.units().size(), plan.units().size(), tally.kept(),
-                writes.notSaved, tally.finished()));
+                writes.notSaved, tally.finished(), plan.sourceKey()));
     }
 
     /**
@@ -1327,7 +1336,7 @@ public class PageTranslateCommands {
             tally.finished().add(sourceId);
         }
         progress(plan.versionKey(), new Job(JobState.RUNNING, tally.done().incrementAndGet(), plan.units().size(),
-                tally.kept(), null, tally.finished()));
+                tally.kept(), null, tally.finished(), plan.sourceKey()));
     }
 
     private void progress(final String versionKey, final Job job) {

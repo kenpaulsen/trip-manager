@@ -706,11 +706,16 @@ public class PageTranslateCommandsTest {
         try {
             TenancyFixtures.runOnSite(TenancyFixtures.siteOf(FakeData.BETA_ORG_ID), () -> defaultSourceOn(key));
         } finally {
-            for (final String section : List.of(key, key + "@es", key + "@hr")) {
-                for (final ContentInstance row : rows(section)) {
-                    rows(row.getId()).forEach(child -> DAO.getInstance().deleteContent(child.getId()));
-                    DAO.getInstance().deleteContent(row.getId());
-                }
+            deleteVersions(key);
+        }
+    }
+
+    /** Deletes every row of a page's own, Spanish and Croatian versions, group items included. */
+    private static void deleteVersions(final String key) {
+        for (final String section : List.of(key, key + "@es", key + "@hr")) {
+            for (final ContentInstance row : rows(section)) {
+                rows(row.getId()).forEach(child -> DAO.getInstance().deleteContent(child.getId()));
+                DAO.getInstance().deleteContent(row.getId());
             }
         }
     }
@@ -729,6 +734,42 @@ public class PageTranslateCommandsTest {
         Assert.assertFalse(commands.start(key));
         Assert.assertTrue(commands.start(key, key + "@hr"), "any written version will do");
         Assert.assertEquals(commands.defaultSource(key + "@es"), key, "the own, once it is written");
+    }
+
+    @Test
+    public void aRunningJobPreviewsTheSourceItWasStartedFromNotTheDefault() {
+        final String key = "page:org:" + FakeData.BETA_ORG_ID + ":pt-run-" + page;
+        try {
+            TenancyFixtures.runOnSite(TenancyFixtures.siteOf(FakeData.BETA_ORG_ID), () -> chosenSourceOn(key));
+        } finally {
+            deleteVersions(key);
+        }
+    }
+
+    /**
+     * Two written versions and an empty own one, so the editor chose the source: after the command the page reloads
+     * into a fresh view that no longer holds the choice, and the job's own record of it is what the preview reads.
+     */
+    private void chosenSourceOn(final String key) {
+        final PageTranslateCommands commands = editor();
+        commands.setCallerSource(PageTranslateCommandsTest::siteAdmin);
+        spanishFirst(key + "@es");
+        Assert.assertTrue(commands.start(key + "@hr"));
+        final List<Runnable> held = new ArrayList<>();
+        commands.setSpawner((actor, job) -> held.add(job));
+        Assert.assertNull(commands.defaultSource(key), "a choice to make");
+        Assert.assertTrue(commands.start(key, key + "@hr"));
+
+        final PageTranslateCommands.Job running = commands.job(key);
+        Assert.assertTrue(running.isRunning());
+        Assert.assertEquals(running.source(), key + "@hr");
+        Assert.assertEquals(commands.sourceSections(key, null), List.of(), "the fresh view's empty choice");
+        Assert.assertEquals(commands.sourceSections(key, running.source()).stream().map(ContentInstance::getId)
+                .toList(), rows(key + "@hr").stream().map(ContentInstance::getId).toList());
+
+        held.forEach(Runnable::run);
+        Assert.assertEquals(commands.job(key).state(), PageTranslateCommands.JobState.DONE);
+        Assert.assertEquals(commands.job(key).source(), key + "@hr", "kept once the job is over");
     }
 
     @Test
@@ -804,7 +845,7 @@ public class PageTranslateCommandsTest {
     public void aRunningJobsMessageCannotBeCleared() {
         aboutPage();
         cache.putValue(CacheKeys.translateJobKey(spanish()), PageTranslateCommands.writeJob(
-                new PageTranslateCommands.Job(PageTranslateCommands.JobState.RUNNING, 0, 2, null, null, null)),
+                new PageTranslateCommands.Job(PageTranslateCommands.JobState.RUNNING, 0, 2, null, null, null, null)),
                 PageTranslateCommands.RUNNING_TTL);
         Assert.assertFalse(editor().dismiss(spanish()));
         Assert.assertTrue(editor().job(spanish()).isRunning());
@@ -868,11 +909,11 @@ public class PageTranslateCommandsTest {
         final PageTranslateCommands commands = editor();
         Assert.assertEquals(commands.percent(null), 0);
         Assert.assertEquals(commands.percent(new PageTranslateCommands.Job(PageTranslateCommands.JobState.RUNNING, 0,
-                0, null, null, null)), 0);
+                0, null, null, null, null)), 0);
         Assert.assertEquals(commands.percent(new PageTranslateCommands.Job(PageTranslateCommands.JobState.RUNNING, 1,
-                3, null, null, null)), 33);
+                3, null, null, null, null)), 33);
         Assert.assertEquals(commands.percent(new PageTranslateCommands.Job(PageTranslateCommands.JobState.DONE, 4,
-                3, null, null, null)), 100);
+                3, null, null, null, null)), 100);
     }
 
     @Test
