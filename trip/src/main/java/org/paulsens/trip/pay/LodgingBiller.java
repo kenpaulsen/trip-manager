@@ -29,8 +29,8 @@ import org.paulsens.trip.model.Transaction;
 @Slf4j
 public class LodgingBiller {
     public static final String CATEGORY = "Lodging";
-    static final String BILL_SUFFIX = "-lodging-";
-    static final String CANCEL_SUFFIX = "-cancel-";
+    public static final String BILL_SUFFIX = "-lodging-";
+    public static final String CANCEL_SUFFIX = "-cancel-";
 
     private final TransactionsCommands txCmds;
 

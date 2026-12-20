@@ -960,11 +960,17 @@ public class OrgCommands {
                 && managesEveryOrgAdministeredBy(subjectId);
     }
 
+    /** Whether this id is the signed-in user's own. */
+    public boolean isCaller(final Person.Id personId) {
+        return personId != null && personId.equals(caller().personId());
+    }
+
     /**
      * Whether the signed-in user may REMOVE this person, or merge them away into someone else
      * ({@code docs/person-delete.md}): a site admin; anyone else needs {@code peopleAdmin} in EVERY organization
      * the person belongs to (owner decision 2026-12-19: the removal is global, so one organization's reach is not
-     * enough), and, when the person signs in, the sign-in rule ({@link #canChangeSignInOf}). Never yourself.
+     * enough), and, when the person signs in, the sign-in rule ({@link #canChangeSignInOf}); and management of every
+     * organization the person administers, login or not. Never yourself.
      */
     public boolean canRemovePerson(final Person.Id subjectId) {
         final Caller current = caller();
@@ -979,7 +985,10 @@ public class OrgCommands {
                 && canAdminPerson(subjectId)
                 && subject.getOrgIds().stream()
                         .allMatch(orgId -> current.has(PrivilegeCommands.PEOPLE_ADMIN, orgId.getValue()))
-                && (!PassCommands.hasOwnLogin(subject) || canChangeSignInOf(subjectId));
+                && (!PassCommands.hasOwnLogin(subject) || canChangeSignInOf(subjectId))
+                // Login or not: removing an organization's admin takes their seat, which only someone who
+                // manages that organization may do (the organizations page's own rule).
+                && managesEveryOrgAdministeredBy(subjectId);
     }
 
     /**

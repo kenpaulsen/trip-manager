@@ -65,12 +65,13 @@ reports, chat channels and invite links.
 3. **Sole manager** of a family with other members. The finding lists the members; "Make manager" promotes
    one (`makeManager`; a member without an email cannot manage).
 4. **Sole admin** of an organization. Fix: the organization's admins.
-5. **Reach:** a site admin, or `peopleAdmin` in EVERY organization the person belongs to, plus the sign-in rule
-   when the person signs in (`OrgCommands.canRemovePerson`). Never yourself. Without it the inventory holds this
-   one finding and nothing else, so nothing from an organization the admin does not manage is listed; the page
-   points the admin to a site admin. Someone the admin cannot reach at all (`canAdminPerson`) has no inventory,
-   in a removal or on either side of a merge: the ids are request parameters. A merge's balance lines name only
-   the duplicate's organizations.
+5. **Reach:** a site admin, or `peopleAdmin` in EVERY organization the person belongs to, plus the sign-in rule when
+   the person signs in, and management of every organization the person administers, login or not
+   (`OrgCommands.canRemovePerson`). Never yourself: your own record shows its own refusal and lists everything.
+   Without it the inventory holds this one finding and nothing else, so nothing from an organization the admin does
+   not manage is listed; the page points the admin to a site admin. Someone the admin cannot reach at all
+   (`canAdminPerson`) has no inventory, in a removal or on either side of a merge: the ids are request parameters. A
+   merge's balance lines name only the duplicate's organizations.
 
 When the person has chat messages, photos or comments, the removal drawer suggests a merge instead.
 
@@ -83,16 +84,16 @@ When the person has chat messages, photos or comments, the removal drawer sugges
 | Upcoming trip only the duplicate is on | Move to the keeper; Cancel it |
 | Upcoming trip both are on (marked Both) | Drop the duplicate's, keep the keeper's; Use the duplicate's instead (the keeper's registration is deleted first) |
 | Past trips | Move to the keeper; Drop |
-| Upcoming room | Give the bed to the keeper; Free the bed |
+| Upcoming room | Give the bed to the keeper; Free the bed (the only choice when the keeper already sleeps elsewhere on one of those nights) |
 | Payments and charges | Re-file under the keeper; Leave under "Deleted Account" |
 | Store orders | Move to the keeper; Leave |
-| Chat messages, photos, comments | Move to the keeper; Keep as record |
+| Chat messages, album photos, comments | Move to the keeper; Keep as record (album photos count even when their messages have expired) |
 | Chat memberships | Add the keeper to the chats they have no row in (a chat they left or were removed from stands); Drop |
 | Privileges | Give to the keeper; Drop (a site admin only: for anyone else they go with the duplicate) |
 | Pictures and reservations created (chat-album photos are the chat choice's) | Credit to the keeper; Keep as record |
 | Named on block lists | Block the keeper instead; Take off the list |
 | To-dos, notes, block list | Combine with the keeper's (never the duplicate's push devices); Drop |
-| Family manager, organization admin seats, memberships, past rooms | Fixed: the keeper takes the place (an admin seat only when the caller manages that organization; otherwise it goes with the duplicate, and a sole admin's seat refuses) |
+| Family manager, organization admin seats, memberships, past rooms | Fixed: the keeper takes the place (an organization admin is merged away only by someone who manages each organization they administer, so the seat always passes) |
 | Login, devices, picture, mail problem, profile, waivers, message history | Fixed: as for a removal |
 
 In a merge, Registered and a balance owed are choices, not refusals (owner, 2026-12-19); a payment in flight
@@ -102,6 +103,11 @@ Reach over the keeper's other organizations is not required: their rows there ar
 joins the duplicate's organizations before any trip moves, since a roster takes members only. The duplicate's
 family-manager seat passes to the keeper, whether the keeper joins the family or was in it already; managers'
 `managedUsers` follow the family row, as `FamilyCommands` keeps them (Make manager does the same).
+
+Standing moves only with a caller who could give it: a trip's coordinator seats (director, facilitator) pass to the
+keeper only when the caller manages the trip's organization (a site admin does), and a family's manager seat only to
+a keeper with a working email address (otherwise the merge refuses, as `FamilyCommands` does). Every write the merge
+makes is checked; a failed one stops it before the duplicate is removed.
 
 Field values: the merge copies the fields the admin picked (names, cell, address, birthdate, known traveler
 number, passport, emergency contact, notes). The sign-in email is not one of them: it decides how the keeper

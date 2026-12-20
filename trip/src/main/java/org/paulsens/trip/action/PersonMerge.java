@@ -66,6 +66,13 @@ final class PersonMerge {
         this.keep = keeper.getId();
     }
 
+    /** Each merge write must land before the cascade removes the duplicate: a failed one stops the merge. */
+    private static void require(final Boolean saved, final String what) throws IOException {
+        if (!Boolean.TRUE.equals(saved)) {
+            throw new IOException("The merge did not save " + what + ".");
+        }
+    }
+
     private DAO dao() {
         return removal.dao();
     }
@@ -103,7 +110,7 @@ final class PersonMerge {
         if (moves("PRIVILEGES")) {
             for (final Privilege row : removal.cascade().privilegesNaming(dup)) {
                 if (!row.getPeople().contains(keep)) {
-                    dao().savePrivilege(row.withNewPerson(keep));
+                    require(dao().savePrivilege(row.withNewPerson(keep)), "privilege " + row.getId());
                 }
             }
         }
@@ -183,11 +190,14 @@ final class PersonMerge {
             trip.setPeople(people);
             changed = true;
         }
-        if (trip.getDirectorIds() != null && trip.getDirectorIds().contains(dup)) {
+        // A coordinator seat carries standing (a facilitator manages the trip's reminders), so it passes on only
+        // for a caller who manages the trip's organization; otherwise it goes with the duplicate.
+        final boolean seats = removal.callerManagesTrip(trip);
+        if (seats && trip.getDirectorIds() != null && trip.getDirectorIds().contains(dup)) {
             trip.addDirectorId(keep);
             changed = true;
         }
-        if (trip.getFacilitatorIds() != null && trip.getFacilitatorIds().contains(dup)) {
+        if (seats && trip.getFacilitatorIds() != null && trip.getFacilitatorIds().contains(dup)) {
             trip.addFacilitatorId(keep);
             changed = true;
         }
@@ -211,7 +221,10 @@ final class PersonMerge {
             event.setParticipants(participants);
         }
         if (note != null) {
-            event.getPrivNotes().merge(keep, note, (mine, theirs) -> mine + "\n" + theirs);
+            // A merge run again after a stop part way must not append the same note twice.
+            event.getPrivNotes().merge(keep, note,
+                    (mine, theirs) -> mine.equals(theirs) || mine.endsWith("\n" + theirs) ? mine
+                            : mine + "\n" + theirs);
         }
         if (!Boolean.TRUE.equals(dao().saveTripEvent(event))) {
             throw new IOException("Trip event " + event.getId() + " was not saved after the merge.");
@@ -219,6 +232,9 @@ final class PersonMerge {
     }
 
     private void moveRooms(final String tripId) throws IOException {
+        if (PersonRemovalCommands.keeperSleepsElsewhere(tripId, dup, keep)) {
+            return;
+        }
         for (final Reservation res : dao().getReservations(tripId, Cached.NO)) {
             if (res.getOccupants() != null && res.getOccupants().contains(dup)) {
                 final List<Person.Id> occupants = new ArrayList<>(res.getOccupants());
@@ -281,12 +297,12 @@ final class PersonMerge {
      * ({@code LedgerStatements.keyOf}): the re-filed row gets the same bindings under its new key, and the old
      * key's go, so the trip's finance pages count the money once, under the keeper.
      */
-    private void moveBindings(final String txId, final String keepersId) {
+    private void moveBindings(final String txId, final String keepersId) throws IOException {
         final String from = CompositeKey.join(dup.getValue(), txId);
         final String to = CompositeKey.join(keep.getValue(), keepersId);
         for (final BindingType destType : List.of(BindingType.TRIP, BindingType.TRIP_EVENT)) {
             for (final String dest : dao().getBindings(from, BindingType.TRANSACTION, destType, Cached.NO)) {
-                dao().saveBinding(to, BindingType.TRANSACTION, dest, destType, true);
+                require(dao().saveBinding(to, BindingType.TRANSACTION, dest, destType, true), "binding " + to);
                 dao().removeBinding(from, BindingType.TRANSACTION, dest, destType, true);
             }
         }
@@ -406,7 +422,7 @@ final class PersonMerge {
                 final Organization org = dao().getOrganization(orgId, Cached.NO).orElse(null);
                 if (org != null && !org.getAdminIds().contains(keep)) {
                     org.getAdminIds().add(keep);
-                    dao().saveOrganization(org);
+                    require(dao().saveOrganization(org), "organization " + org.getId().getValue());
                 }
             }
         }
@@ -418,7 +434,7 @@ final class PersonMerge {
      * The duplicate's messages, photo comments and album photos become the keeper's, everywhere the duplicate
      * wrote: every trip chat, the photo threads of its photos, and the support channel.
      */
-    private void moveChat() {
+    private void moveChat() throws IOException {
         for (final Trip trip : removal.cascade().everyTrip()) {
             final Set<String> photoKeys = new LinkedHashSet<>();
             reassign(ChatChannel.Id.forTrip(trip.getId()), photoKeys);
@@ -429,13 +445,17 @@ final class PersonMerge {
         reassign(ChatChannel.Id.forSupport(), null);
         for (final MediaItem item : removal.uploadsOf(duplicate)) {
             if (ChatPhotos.isChatSlot(item.getSlot())) {
-                dao().saveMedia(item.withUploadedBy(keep.getValue()));
+                require(dao().saveMedia(item.withUploadedBy(keep.getValue())), "picture " + item.getId());
+                if (item.getS3Key() != null) {
+                    // The album row outlives its message, so its comment thread is found from the row as well.
+                    reassign(ChatChannel.Id.forPhoto(item.getS3Key()), null);
+                }
             }
         }
     }
 
     /** Re-points the duplicate's live messages in one channel; collects every photo key seen there. */
-    private void reassign(final ChatChannel.Id channel, final Set<String> photoKeys) {
+    private void reassign(final ChatChannel.Id channel, final Set<String> photoKeys) throws IOException {
         for (final ChatMessage message : removal.cascade().rawMessages(channel)) {
             if (photoKeys != null) {
                 for (final ChatAttachment attachment : message.getAttachments()) {
@@ -445,13 +465,14 @@ final class PersonMerge {
                 }
             }
             if (dup.equals(message.getAuthorId()) && !message.isDeleted()) {
+                // Empty only when the message is gone (expired or removed since the page): nothing to move.
                 dao().reassignChatMessageAuthor(channel, message.getId(), keep);
             }
         }
     }
 
     /** Joins the keeper to every chat the duplicate had joined that the keeper has no membership row in. */
-    private void moveMemberships() {
+    private void moveMemberships() throws IOException {
         final Instant now = Instant.now();
         final List<ChatChannel.Id> channels = new ArrayList<>();
         for (final Trip trip : removal.cascade().everyTrip()) {
@@ -468,10 +489,12 @@ final class PersonMerge {
                 continue;
             }
             if (guestOf.contains(channel)) {
-                dao().addGuestChatChannel(keep, channel);
-                dao().saveChatMembership(ChatMembership.guestJoining(channel, keep, now, theirs.getInvitedVia()));
+                require(dao().addGuestChatChannel(keep, channel), "guest channel " + channel);
+                require(dao().saveChatMembership(ChatMembership.guestJoining(channel, keep, now,
+                        theirs.getInvitedVia())), "chat membership " + channel);
             } else {
-                dao().saveChatMembership(ChatMembership.joining(channel, keep, now).withRole(theirs.getRole()));
+                require(dao().saveChatMembership(ChatMembership.joining(channel, keep, now)
+                        .withRole(theirs.getRole())), "chat membership " + channel);
             }
         }
     }
@@ -485,7 +508,7 @@ final class PersonMerge {
     private void creditCreated() throws IOException {
         for (final MediaItem item : removal.uploadsOf(duplicate)) {
             if (!ChatPhotos.isChatSlot(item.getSlot())) {
-                dao().saveMedia(item.withUploadedBy(keep.getValue()));
+                require(dao().saveMedia(item.withUploadedBy(keep.getValue())), "picture " + item.getId());
             }
         }
         for (final Trip trip : removal.cascade().everyTrip()) {
@@ -518,8 +541,9 @@ final class PersonMerge {
                 // The duplicate's phones: their sign-in is revoked, so pushes to them would reach nobody signed in.
                 continue;
             } else if (!mine.containsKey(theirs.getDataId())) {
-                dao().savePersonDataValue(PersonDataValue.builder().userId(keep).dataId(theirs.getDataId())
-                        .type(theirs.getType()).content(theirs.getContent()).build());
+                require(dao().savePersonDataValue(PersonDataValue.builder().userId(keep).dataId(theirs.getDataId())
+                        .type(theirs.getType()).content(theirs.getContent()).build()),
+                        "person data " + theirs.getDataId());
             }
         }
     }

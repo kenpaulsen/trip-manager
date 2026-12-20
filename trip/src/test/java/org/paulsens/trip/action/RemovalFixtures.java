@@ -20,6 +20,7 @@ import org.paulsens.trip.model.Reservation;
 import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.chat.ChatMessage;
+import org.paulsens.trip.pay.LodgingBiller;
 import org.paulsens.trip.util.RandomData;
 import org.testng.Assert;
 
@@ -121,6 +122,17 @@ final class RemovalFixtures {
         tx.setOrgId(org.getId().getValue());
         Assert.assertTrue(dao().saveTransaction(tx));
         return tx;
+    }
+
+    /** A saved lodging bill for the person's bed in the reservation, under the biller's own id. */
+    static Transaction lodgingBill(final Reservation res, final Person person, final Organization org,
+            final float amount) throws IOException {
+        final Transaction bill = new Transaction(LodgingBiller.billTxId(res.getId(), person.getId()), person.getId(),
+                null, Transaction.Type.Tx, Transaction.TransactionType.Bill, LocalDateTime.now(), amount, "Lodging",
+                null, null);
+        bill.setOrgId(org.getId().getValue());
+        Assert.assertTrue(dao().saveTransaction(bill));
+        return bill;
     }
 
     /** A message the person sent in the trip's chat. */
