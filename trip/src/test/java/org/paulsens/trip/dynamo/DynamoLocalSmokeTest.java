@@ -2,6 +2,7 @@ package org.paulsens.trip.dynamo;
 
 import com.amazonaws.services.dynamodbv2.local.main.ServerRunner;
 import com.amazonaws.services.dynamodbv2.local.server.DynamoDBProxyServer;
+import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.URI;
 import java.util.Map;
@@ -39,7 +40,8 @@ public class DynamoLocalSmokeTest {
     @BeforeClass
     public void start() throws Exception {
         final int port;
-        try (ServerSocket socket = new ServerSocket(0)) {
+        // Loopback, as DynamoLocal says why.
+        try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
             port = socket.getLocalPort();
         }
         server = ServerRunner.createServerFromCommandLineArgs(
@@ -47,7 +49,7 @@ public class DynamoLocalSmokeTest {
         server.start();
         client = DynamoDbAsyncClient.builder()
                 .region(Region.US_WEST_2)
-                .endpointOverride(URI.create("http://localhost:" + port))
+                .endpointOverride(URI.create("http://127.0.0.1:" + port))
                 .credentialsProvider(StaticCredentialsProvider.create(
                         AwsBasicCredentials.create("fake", "fake")))
                 .build();

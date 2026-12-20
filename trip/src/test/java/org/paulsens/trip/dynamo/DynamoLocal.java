@@ -2,6 +2,7 @@ package org.paulsens.trip.dynamo;
 
 import com.amazonaws.services.dynamodbv2.local.main.ServerRunner;
 import com.amazonaws.services.dynamodbv2.local.server.DynamoDBProxyServer;
+import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.URI;
 import java.util.List;
@@ -79,13 +80,16 @@ public final class DynamoLocal {
             }
             try {
                 final int port;
-                try (ServerSocket socket = new ServerSocket(0)) {
+                // Probed on loopback and dialed at 127.0.0.1: a wildcard probe can hand back a port another
+                // process holds on 127.0.0.1 (SO_REUSEADDR on macOS), and the SDK then reaches that listener
+                // instead of this engine (cache/LoopbackRedis records the same trap for the mock Valkey).
+                try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
                     port = socket.getLocalPort();
                 }
                 server = ServerRunner.createServerFromCommandLineArgs(
                         new String[] {"-inMemory", "-port", String.valueOf(port)});
                 server.start();
-                endpoint = URI.create("http://localhost:" + port);
+                endpoint = URI.create("http://127.0.0.1:" + port);
                 createTables();
                 persistence = new DynamoPersistence(endpoint);
                 Runtime.getRuntime().addShutdownHook(new Thread(DynamoLocal::stop, "dynamo-local-stop"));

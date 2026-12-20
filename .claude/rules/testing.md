@@ -39,12 +39,16 @@ paths:
   with its reason.
 - Policy tests in `org.paulsens.trip` scan the sources and docs instead of running code: `ArchitectureTest` (threading
   and `trimToNull` invariants), `NoEmDashLiteralTest`, `DocsLineLengthTest` (docs, `CLAUDE.md`, `.claude/rules`),
-  `SourceTextHygieneTest` (no review-report ids, no raw invisible spaces), `ShippedLicensesTest` (the WAR's
-  license rule, `dependencies.md`) and `DuplicationTest` (CPD at 100 tokens
-  against the ratchet `src/test/resources/policy/cpd-baseline.txt`: a new copy is extracted, or listed there under
-  a `#` reason; a listed copy that is gone is deleted from it).
+  `SourceTextHygieneTest` (no review-report ids, no raw invisible spaces), `LoopbackPortsPolicyTest` (a test
+  picks its ports on loopback, below), `ShippedLicensesTest` (the WAR's license rule, `dependencies.md`) and
+  `DuplicationTest` (CPD at 100 tokens against the ratchet `src/test/resources/policy/cpd-baseline.txt`: a new
+  copy is extracted, or listed there under a `#` reason; a listed copy that is gone is deleted from it).
 - New tests go in `trip/src/test/java/`; useful harnesses: `dynamo/DynamoLocal` (real DynamoDB engine),
-  `cache/LocalRedisCluster`, `api/ResourceTestSupport`.
+  `cache/LocalRedisCluster`, `cache/LoopbackRedis` (a mock Valkey; never jedis-mock's own
+  `RedisServer.newRedisServer()`), `api/ResourceTestSupport`. Every port a test picks is picked on loopback,
+  `new ServerSocket(0, 1, InetAddress.getLoopbackAddress())`, and dialed at `127.0.0.1`: a wildcard pick can
+  hand back a port another process holds on 127.0.0.1 (macOS shares it), and the test then talks to that
+  process. `LoopbackPortsPolicyTest` refuses the wildcard forms.
 - Shared fixtures, public so any package can use them; reach for these before writing a private helper:
   `util/TestPeople` (saved people; refuses an `admin*`/`user*` tag, a local-mode sign-in persona's address),
   `util/TestWaits` (`awaitTrue`, `captureStdout`), `util/CountingLoaders` (a cache loader that counts its calls),
