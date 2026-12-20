@@ -41,6 +41,9 @@ public final class PushChatNotifier implements ChatNotifier {
     static final String OPEN_THE_CHAT = Text.forLocale(Locale.ENGLISH, "push.chat.openChat");
     static final String PHOTO_BODY = Text.forLocale(Locale.ENGLISH, "push.chat.photo");
 
+    /** Up to this many recipients, each one's row is read on its own; beyond it, the channel's rows once. */
+    private static final int FEW_RECIPIENTS = 8;
+
     private final PushSender sender;
     private final ConfigCommands config;
 
@@ -149,14 +152,16 @@ public final class PushChatNotifier implements ChatNotifier {
     }
 
     /**
-     * Each person's choice for one notification. An every-message notification or an announcement names most of the
-     * trip, so it reads the channel's rows ONCE: asking for each row in turn was one cache round trip per traveler
-     * per message. A mention, a reply or a photo comment names a few people, and asks for each of their rows.
+     * Each person's choice for one notification. One that names most of the trip (every message, an announcement,
+     * an @all mention) reads the channel's rows ONCE: asking for each row in turn was one round trip per traveler
+     * per message. One that names a few people (a mention, a reply, a photo comment) asks for each of their rows,
+     * rather than reading a large chat's whole list for two of them.
      */
     private static Function<Person.Id, ChatNotifyPref.PushMode> modesFor(final ChatNotification notification) {
         final ChatChannel.Id home = prefHome(notification);
         if (notification.getReason() != ChatNotification.Reason.ALL_MESSAGES
-                && notification.getReason() != ChatNotification.Reason.ADMIN_ANNOUNCEMENT) {
+                && notification.getReason() != ChatNotification.Reason.ADMIN_ANNOUNCEMENT
+                && notification.getRecipients().size() <= FEW_RECIPIENTS) {
             return recipient -> modeFor(home, recipient);
         }
         final Map<Person.Id, ChatNotifyPref.PushMode> stored = new HashMap<>();
