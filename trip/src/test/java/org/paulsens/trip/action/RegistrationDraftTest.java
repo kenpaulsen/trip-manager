@@ -45,15 +45,19 @@ public class RegistrationDraftTest {
     public void freshDraftDefaultsSelectTheCallerAndDigestOn() throws IOException {
         final Person me = savedPerson();
         final Person kid = savedPerson();
+        final Person lucy = Person.builder().first("Lucy").last("NoAddress").build();
+        assertTrue(dao.savePerson(lucy));
         final Trip trip = savedTrip();
         final Map<String, Object> session = new HashMap<>();
 
         try (MockedStatic<FacesContext> ignored = facesWithSession(session)) {
-            final RegistrationDraft draft = commandsFor(me).loadDraft(trip, List.of(me, kid));
+            final RegistrationDraft draft = commandsFor(me).loadDraft(trip, List.of(me, kid, lucy));
             assertEquals(draft.getSel().get(key(me)), Boolean.TRUE, "The caller starts selected");
             assertEquals(draft.getSel().get(key(kid)), Boolean.FALSE, "Everyone else starts unselected");
             assertEquals(draft.getDigest().get(key(me)), Boolean.TRUE, "Daily digest defaults ON");
             assertEquals(draft.getDigest().get(key(kid)), Boolean.TRUE);
+            assertFalse(draft.getDigest().containsKey(key(lucy)),
+                    "the page never asks a member with no address, so the draft holds no answer for her");
             assertSame(session.get(RegistrationCommands.DRAFT_KEY_PREFIX + trip.getId()), draft,
                     "The draft is stored in the session under its trip key");
         }

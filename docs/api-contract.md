@@ -284,7 +284,8 @@ All three take one body, `{payerId?, travelers:[{personId, options{"<optId>":"ch
 attested?:["choiceId"], dailyDigest?, waivers?:[...]}], sandbox?, returnUrl?, offline?, client?}`. Every traveler
 must be someone the caller may act for, unless the caller is a registration admin (403 otherwise: a price reveals
 the person's age band); 409 `CONFLICT` when the trip does not use checkout; 400 for an empty party or a blank or
-duplicate `personId`.
+duplicate `personId`. An absent `dailyDigest` is no answer, as for `POST .../registrations/party` above: nothing is
+recorded as chosen.
 
 - `POST .../registrations/party/quote` → `{persons:[{personId, name, breakdown{inputs, lines[{label, kind, deltaCents}],
   totalCents, registrationType}, problems[]}], problems[], priceCents, creditCents, balanceCents, depositCents,

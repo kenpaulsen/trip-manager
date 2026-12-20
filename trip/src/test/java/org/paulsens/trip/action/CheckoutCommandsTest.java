@@ -325,6 +325,34 @@ public class CheckoutCommandsTest {
         assertEquals(txCmds.getBalance(infant.getId()), 0.0, "no bill for a free registration");
     }
 
+    /**
+     * A checkout parks only a given digest answer: one the request never gave (the app may omit it) parks nothing,
+     * so approval stores no choice; a given one, yes or no, is parked as given.
+     */
+    @Test
+    public void aCheckoutParksOnlyAGivenDigestAnswer() throws IOException {
+        final Trip trip = pricedTrip(true);
+        trip.setChatEnabled(true);  // the question is only asked on a trip with chat
+        assertTrue(DAO.getInstance().saveTrip(trip));
+        assertFalse(freeCheckout(trip, null).getOptions().containsKey(ChatCommands.DIGEST_REG_OPTION),
+                "no answer, nothing parked");
+        assertEquals(freeCheckout(trip, Boolean.FALSE).getOptions().get(ChatCommands.DIGEST_REG_OPTION), "false");
+        assertEquals(freeCheckout(trip, Boolean.TRUE).getOptions().get(ChatCommands.DIGEST_REG_OPTION), "true");
+    }
+
+    /** One free traveler checked out on {@code trip}, with {@code digest} as the draft's answer (null: none). */
+    private Registration freeCheckout(final Trip trip, final Boolean digest) throws IOException {
+        final Person infant = savedPerson(trip.getStartDate().toLocalDate().minusYears(2));
+        final RegistrationDraft draft = new RegistrationDraft();
+        pick(draft, infant, "full", null);
+        if (digest != null) {
+            draft.getDigest().put(infant.getId().getValue(), digest);
+        }
+        flowFor(infant, false).checkout.start(trip, draft, List.of(infant), null, false,
+                "http://localhost/trip/joinTrip.jsf");
+        return registration(trip, infant);
+    }
+
     @Test
     public void aRegistrationAdminRecordsAnOfflinePayment() throws IOException {
         final Trip trip = pricedTrip(true);

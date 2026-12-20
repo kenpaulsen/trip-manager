@@ -584,6 +584,10 @@ public class RegistrationCommands {
                 continue;
             }
             final String key = member.getId().getValue();
+            // The page asks the digest question only of a member with an address of their own: anyone else holds
+            // no answer at all, never a default nobody saw, or approval would store it as their choice and mail
+            // their family managers a daily summary none of them ticked (ChatNotifyPref.digestChosen).
+            final boolean asked = org.paulsens.trip.util.EmailAddresses.isValid(member.getEmail());
             final Registration fresh = getRegistration(trip.getId(), member.getId());
             final Registration oldReg = (old == null) ? null : old.getRegs().get(key);
             if (oldReg != null && fresh != null && oldReg.getStatus() == fresh.getStatus()) {
@@ -593,12 +597,16 @@ public class RegistrationCommands {
                 // outright: a draft must never resurrect or overwrite a registration that moved on.
                 draft.getRegs().put(key, oldReg);
                 draft.getSel().put(key, Boolean.TRUE.equals(old.getSel().get(key)));
-                draft.getDigest().put(key, Boolean.TRUE.equals(old.getDigest().get(key)));
+                if (asked && old.getDigest().containsKey(key)) {
+                    draft.getDigest().put(key, Boolean.TRUE.equals(old.getDigest().get(key)));
+                }
                 draft.carryCheckoutFrom(old, key);
             } else {
                 draft.getRegs().put(key, fresh);
                 draft.getSel().put(key, caller.isAuthenticated() && member.getId().equals(caller.personId()));
-                draft.getDigest().put(key, chat.digestChoiceOrDefault(fresh));
+                if (asked) {
+                    draft.getDigest().put(key, chat.digestChoiceOrDefault(fresh));
+                }
             }
         }
         if (old != null) {
@@ -606,8 +614,10 @@ public class RegistrationCommands {
                 if (!draft.getRegs().containsKey(entry.getKey()) && stillDraftable(entry.getValue())) {
                     draft.getRegs().put(entry.getKey(), entry.getValue());
                     draft.getSel().put(entry.getKey(), Boolean.TRUE.equals(old.getSel().get(entry.getKey())));
-                    draft.getDigest().put(entry.getKey(),
-                            Boolean.TRUE.equals(old.getDigest().get(entry.getKey())));
+                    if (old.getDigest().containsKey(entry.getKey())) {
+                        draft.getDigest().put(entry.getKey(),
+                                Boolean.TRUE.equals(old.getDigest().get(entry.getKey())));
+                    }
                     draft.carryCheckoutFrom(old, entry.getKey());
                 }
             }
