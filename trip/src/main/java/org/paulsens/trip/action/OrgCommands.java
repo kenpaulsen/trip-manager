@@ -961,6 +961,28 @@ public class OrgCommands {
     }
 
     /**
+     * Whether the signed-in user may REMOVE this person, or merge them away into someone else
+     * ({@code docs/person-delete.md}): a site admin; anyone else needs {@code peopleAdmin} in EVERY organization
+     * the person belongs to (owner decision 2026-12-19: the removal is global, so one organization's reach is not
+     * enough), and, when the person signs in, the sign-in rule ({@link #canChangeSignInOf}). Never yourself.
+     */
+    public boolean canRemovePerson(final Person.Id subjectId) {
+        final Caller current = caller();
+        if (subjectId == null || !current.isAuthenticated() || subjectId.equals(current.personId())) {
+            return false;
+        }
+        if (current.isSiteAdmin()) {
+            return true;
+        }
+        final Person subject = DAO.getInstance().getPerson(subjectId, Cached.NO).orElse(null);
+        return subject != null
+                && canAdminPerson(subjectId)
+                && subject.getOrgIds().stream()
+                        .allMatch(orgId -> current.has(PrivilegeCommands.PEOPLE_ADMIN, orgId.getValue()))
+                && (!PassCommands.hasOwnLogin(subject) || canChangeSignInOf(subjectId));
+    }
+
+    /**
      * Whether this person holds a privilege that is not tied to one organization or trip ({@code privilegeAdmin},
      * {@code configAdmin}, the site deployer, ...). Such a login is an ordinary "user" row, so the site-admin
      * check does not see it, yet {@code privilegeAdmin} alone can grant anything on the platform. Read fresh,

@@ -188,6 +188,12 @@ public class ChatMessage implements Serializable {
                 forwardedFrom, editedAt, deletedAt, deletedBy, expiresAt, clientMessageId, schemaVersion);
     }
 
+    /** The same message under another author: a person merge re-points a duplicate's words at the keeper. */
+    public ChatMessage withAuthorId(final Person.Id newAuthorId) {
+        return new ChatMessage(id, channelId, newAuthorId, onBehalfOfId, sentAt, kind, body, quote, attachments,
+                forwardedFrom, editedAt, deletedAt, deletedBy, expiresAt, clientMessageId, schemaVersion);
+    }
+
     public ChatMessage withExpiresAt(final Long newExpiresAt) {
         return new ChatMessage(id, channelId, authorId, onBehalfOfId, sentAt, kind, body, quote, attachments,
                 forwardedFrom, editedAt, deletedAt, deletedBy, newExpiresAt, clientMessageId, schemaVersion);

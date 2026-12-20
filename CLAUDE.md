@@ -150,6 +150,7 @@ caveat, is `.claude/rules/dependencies.md` (it loads with any `pom.xml`).
 | `security-headers.md` | adding a foreign script, frame, font or style source to any page |
 | `migrations/` | one-time data migrations (`conference-import.md` holds the owner's rules) |
 | `code-map.md` | finding a bean by EL name; the conference / trip page / checkout / check-in overview |
+| `person-delete.md` (required) | removing a person or merging a duplicate; a new table or a new person-id field anywhere (`PersonDataStore`) |
 | `moderation.md`, `shared-itineraries.md`, `trip-delete.md` | those features |
 | `airports.md` | the airport list behind a flight's From and To: `AirportDAO`, `AirportCommands`, `FlightTimes` |
 | `mail-problems.md` | bounces and complaints: `SesWebhookResource`, `MailEvents`, `MailProblems`, `mail_problems`, the send-time skip |

@@ -69,6 +69,12 @@ registration, so nothing there depends on the deleted rows. The `Person` row sta
 `first = "Deleted"`, `last = "Account"`, everything else null, and the existing soft-delete marker set, which the
 DAO already honours (invisible to lookups, email index and search). Rosters and ledgers show "Deleted Account".
 
+The steps themselves live in `action/PersonCascade` since 2026-12-19, shared with an admin's removal and merge
+(`docs/person-delete.md`). Moving them there closed gaps the trip walk had missed: the support channel (words
+and seat), guest-channel rows, other people's block lists, privileges on trips the person was never rostered on,
+room occupancy, trip messages still waiting to go to them, a dependent's organization memberships, and the
+address's recorded mail problem.
+
 **Dependents:** family members the person alone manages (created members with no login and no other manager)
 are deleted with the account -- they exist only as that person's household. Members with a login, or with another
 manager, stay; the leaver is removed from the family and from every remaining member's `managedUsers`.

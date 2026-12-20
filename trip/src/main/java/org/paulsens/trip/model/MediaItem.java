@@ -176,6 +176,12 @@ public class MediaItem implements Serializable {
                 uploadedBy, smallKey, nowHidden, orgId, rev);
     }
 
+    /** The same item credited to another uploader (a person merge, {@code docs/person-delete.md}). */
+    public MediaItem withUploadedBy(final String newUploadedBy) {
+        return new MediaItem(id, s3Key, title, description, contentType, size, slot, position, uploaded,
+                newUploadedBy, smallKey, hidden, orgId, rev);
+    }
+
     /** @return a copy of this item owned by {@code newOrgId} (null = site-level); all other fields unchanged. */
     @JsonIgnore
     public MediaItem withOrg(final String newOrgId) {

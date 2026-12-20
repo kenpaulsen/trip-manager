@@ -1121,6 +1121,10 @@ public final class DAO {
         return NearCacheContext.call(cached,
                 () -> chatDao.getVisibleMessage(channelId, msgId, member, channel, trip, now));
     }
+    public Optional<ChatMessage> reassignChatMessageAuthor(
+            final ChatChannel.Id channelId, final ChatMessage.Id msgId, final Person.Id newAuthorId) {
+        return chatDao.reassignAuthor(channelId, msgId, newAuthorId);
+    }
     public Optional<ChatMessage> tombstoneChatMessage(
             final ChatChannel.Id channelId, final ChatMessage.Id msgId, final String deletedBy) {
         return chatDao.tombstoneMessage(channelId, msgId, deletedBy);

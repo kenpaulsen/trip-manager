@@ -9,8 +9,11 @@ import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.model.DataId;
 import org.paulsens.trip.model.Family;
+import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
+import org.paulsens.trip.model.PersonDataValue;
 import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.util.RandomData;
@@ -171,6 +174,24 @@ public class FamilyCommandsTest {
     }
 
     // ------------------------------------------------------------------ delete
+
+    @Test
+    public void aDeletedMemberLeavesNothingBehind() throws IOException {
+        final Person owner = savedOwner();
+        final FamilyCommands commands = commandsFor(owner);
+        final Person child = commands.createFamilyMember("Gone", "Kid", LocalDate.of(2015, 1, 1), Person.Sex.Male,
+                null, false);
+        assertNotNull(child);
+        final Organization org = RemovalFixtures.savedOrg("Family org", null, null);
+        RemovalFixtures.join(child, org);
+        assertTrue(dao.savePersonDataValue(PersonDataValue.builder().userId(child.getId())
+                .dataId(DataId.from("note-" + unique())).type("Note").content("x").build()));
+
+        assertTrue(commands.deleteFamilyMember(child.getId()));
+
+        assertTrue(dao.getOrgMember(org.getId(), child.getId(), Cached.NO).isEmpty(), "membership gone");
+        assertTrue(dao.getPersonDataValues(child.getId(), Cached.NO).isEmpty(), "person data gone");
+    }
 
     @Test
     public void deleteIsBlockedByTripMembershipOrTransactions() throws IOException {

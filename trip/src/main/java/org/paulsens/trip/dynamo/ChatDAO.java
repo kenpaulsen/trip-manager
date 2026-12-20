@@ -605,6 +605,17 @@ public class ChatDAO {
     }
 
     /**
+     * Re-points one message at another author, body and attachments untouched: a person merge
+     * ({@code docs/person-delete.md}). The same write as a tombstone, so polling clients refetch it. Empty when the
+     * message is gone.
+     */
+    protected Optional<ChatMessage> reassignAuthor(
+            final ChatChannel.Id channelId, final ChatMessage.Id msgId, final Person.Id newAuthorId) {
+        final Optional<ChatMessage> existing = getMessage(channelId, msgId);
+        return existing.isEmpty() ? Optional.empty() : rewriteMessage(existing.get().withAuthorId(newAuthorId));
+    }
+
+    /**
      * Tombstones ONE attachment of a message, leaving the rest (and the body) untouched. Same shape as a
      * message tombstone — never a removal from the list, so an already-polled client is told the photo was
      * withdrawn rather than watching it silently vanish. Empty when the message is gone, tombstoned as a

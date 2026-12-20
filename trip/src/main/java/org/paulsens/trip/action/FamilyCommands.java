@@ -507,10 +507,31 @@ public class FamilyCommands {
         if (notSaved != null) {
             return notSaved;
         }
+        final String described = AuditCommands.describe(member);
         syncMemberRemoved(family, member, memberId, wasManager, true);
+        removeLeftovers(member);
         audit.family(member, AuditCommands.describe(me) + " deleted family member "
-                + AuditCommands.describe(member) + " (no registrations or transactions).");
+                + described + " (no registrations or transactions).");
         return FamilyResult.ok(member, family);
+    }
+
+    /**
+     * What a deleted member still left behind once the family let go of them ({@code docs/person-delete.md}): the
+     * member cannot have a login, trips or money (the checks above), so what remains is their organization
+     * memberships, person data, a recorded mail problem, and the personal details on the row, which are scrubbed.
+     * The steps are the removal cascade's own. A failure is logged and the member stays deleted: the family
+     * write already happened, and each step can run again.
+     */
+    private void removeLeftovers(final Person member) {
+        final PersonCascade cascade = new PersonCascade(null, null, null, null, DAO::getInstance);
+        try {
+            cascade.leaveOrganizations(member);
+            cascade.forgetPersonData(member);
+            cascade.forgetMailProblem(member);
+            cascade.scrubAndSoftDelete(member);
+        } catch (final IOException | RuntimeException ex) {
+            log.error("A deleted family member's leftovers were not all removed: {}", member.getId(), ex);
+        }
     }
 
     /**

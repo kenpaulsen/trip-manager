@@ -7,7 +7,6 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.UUID;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
@@ -21,7 +20,6 @@ import org.paulsens.trip.model.Creds;
 import org.paulsens.trip.model.Family;
 import org.paulsens.trip.model.MailProblem;
 import org.paulsens.trip.model.MediaItem;
-import org.paulsens.trip.model.OrgMember;
 import org.paulsens.trip.model.OrgOutreach;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.OutreachStop;
@@ -76,6 +74,30 @@ public class AccountDeletionCommandsTest {
         config = Mockito.spy(new ConfigCommands());
         deletion = new AccountDeletionCommands(config, () -> mail, () -> new MailAddressCommands(config),
                 () -> chat, () -> photoChat, () -> profilePhotos, TokenService::getInstance);
+    }
+
+    // ------------------------------------------------------------------ the stores the trip walk missed
+
+    @Test
+    public void supportSeatGuestRowsAndMailProblemGoToo() throws IOException {
+        final Person me = saved("Helper");
+        final Organization org = savedOrg("Guest Org", "office@example.org", null);
+        final Trip trip = savedTrip("Past pilgrimage", -30, -20, org);
+        final ChatChannel.Id guestOf = ChatChannel.Id.forTrip(trip.getId());
+        Assert.assertTrue(dao.addGuestChatChannel(me.getId(), guestOf));
+        final ChatChannel.Id support = ChatChannel.Id.forSupport();
+        Assert.assertTrue(dao.saveChatMembership(ChatMembership.joining(support, me.getId(), Instant.now())));
+        Assert.assertTrue(dao.saveMailProblem(new MailProblem(me.getEmail(), MailProblem.Kind.BOUNCE,
+                Instant.now(), "gone", null)));
+
+        final AccountDeletionCommands.Outcome outcome = deletion.deleteOwnAccount(me.getId(),
+                AccountDeletionCommands.CONFIRMATION, actor(me));
+
+        Assert.assertTrue(outcome.ok(), outcome.message());
+        Assert.assertTrue(dao.getGuestChatChannelIds(me.getId(), Cached.NO).isEmpty(), "guest rows go");
+        Assert.assertFalse(dao.getChatMembership(support, me.getId(), Cached.NO).orElseThrow().isJoined(),
+                "the support seat is left");
+        Assert.assertTrue(dao.getMailProblem(me.getEmail(), Cached.NO).isEmpty(), "the address problem goes");
     }
 
     // ------------------------------------------------------------------ the happy path
@@ -627,69 +649,32 @@ public class AccountDeletionCommandsTest {
     // ------------------------------------------------------------------ fixtures
 
     private Person saved(final String first) throws IOException {
-        final Person person = Person.builder()
-                .first(first).last(RandomData.genAlpha(8))
-                .email(first.toLowerCase() + "." + RandomData.genAlpha(10).toLowerCase(Locale.ROOT) + "@example.com")
-                .build();
-        Assert.assertTrue(dao.savePerson(person));
-        return person;
+        return RemovalFixtures.saved(first);
     }
 
     private Organization savedOrg(final String name, final String contact, final Person admin) throws IOException {
-        final Organization org = Organization.builder()
-                .name(name + " " + RandomData.genAlpha(4))
-                .contactEmail(contact)
-                .adminIds(admin == null ? new ArrayList<>() : new ArrayList<>(List.of(admin.getId())))
-                .created(LocalDateTime.now())
-                .build();
-        Assert.assertTrue(dao.saveOrganization(org));
-        return org;
+        return RemovalFixtures.savedOrg(name, contact, admin);
     }
 
     private void join(final Person person, final Organization org) throws IOException {
-        Assert.assertTrue(dao.saveOrgMember(new OrgMember(org.getId(), person.getId(), LocalDateTime.now())));
-        final Person fresh = dao.getPerson(person.getId(), Cached.NO).orElseThrow();
-        final List<Organization.Id> orgs = new ArrayList<>(fresh.getOrgIds());
-        orgs.add(org.getId());
-        fresh.setOrgIds(orgs);
-        Assert.assertTrue(dao.savePerson(fresh));
+        RemovalFixtures.join(person, org);
     }
 
     private Trip savedTrip(final String title, final int startInDays, final int endInDays, final Organization org,
             final Person... people) throws IOException {
-        final List<Person.Id> ids = new ArrayList<>();
-        for (final Person person : people) {
-            ids.add(person.getId());
-        }
-        final Trip trip = Trip.builder()
-                .id(UUID.randomUUID().toString())
-                .title(title)
-                .openToPublic(false)
-                .startDate(LocalDateTime.now().plusDays(startInDays))
-                .endDate(LocalDateTime.now().plusDays(endInDays))
-                .people(ids)
-                .build();
-        trip.setOrgId(org.getId().getValue());
-        Assert.assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
-        return trip;
+        return RemovalFixtures.savedTrip(title, startInDays, endInDays, org, people);
     }
 
     private void transaction(final Person person, final Organization org, final Transaction.TransactionType type,
             final float amount, final String category) throws IOException {
-        final Transaction tx = new Transaction(null, person.getId(), null, Transaction.Type.Tx, type,
-                LocalDateTime.now(), amount, category, null, null);
-        tx.setOrgId(org.getId().getValue());
-        Assert.assertTrue(dao.saveTransaction(tx));
+        RemovalFixtures.transaction(person, org, type, amount, category);
     }
 
     private ChatMessage sent(final Trip trip, final Person person, final String body) {
-        final ChatCommands.SendResult result = chat.send(trip.getId(), person.getId(), body, null, null,
-                actor(person));
-        Assert.assertTrue(result.isOk(), result.getMessage());
-        return result.getMessageObj();
+        return RemovalFixtures.sent(chat, trip, person, body);
     }
 
     private static AuditActor actor(final Person person) {
-        return new AuditActor(person.getEmail(), person.getId().getValue());
+        return RemovalFixtures.actor(person);
     }
 }

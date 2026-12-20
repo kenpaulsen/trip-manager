@@ -192,13 +192,16 @@ public class ArchitectureTest {
             "action/OrgSet.java",
             "action/SystemAuthority.java",
             "action/AccountDeletionCommands.java",
+            // Removing a person, by themself or by an admin (docs/person-delete.md), must reach every trip.
+            "action/PersonCascade.java",
             // A manager's delete of a family member is account deletion too: its guard must see every trip.
             "action/FamilyCommands.java",
             "chat/ChatDigestSender.java",
             "reminder/ReminderSweep.java",
             "site/DiscoverIndex.java",
             "migrate/HtmlCleanCli.java",
-            "migrate/NoteElFlattenCli.java");
+            "migrate/NoteElFlattenCli.java",
+            "migrate/PersonOrphanReport.java");
 
     /** Every spelling that reaches every organization: the set itself and each way to the authority it needs. */
     private static final List<String> CROSS_ORG_NEEDLES = List.of("OrgSet.all(", "SystemAuthority.background(",

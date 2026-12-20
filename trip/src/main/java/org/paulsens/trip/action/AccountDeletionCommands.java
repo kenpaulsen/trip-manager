@@ -7,7 +7,6 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -19,37 +18,23 @@ import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.audit.Audit;
 import org.paulsens.trip.audit.AuditActor;
-import org.paulsens.trip.audit.AuditEventBuilder;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.chat.MailTemplates;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.content.NoticeStarters;
 import org.paulsens.trip.dynamo.DAO;
-import org.paulsens.trip.dynamo.TripWindow;
 import org.paulsens.trip.i18n.ReaderLanguage;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.mail.EditableMail;
 import org.paulsens.trip.mail.MailProblems;
 import org.paulsens.trip.model.AuditAction;
 import org.paulsens.trip.model.AuditOutcome;
-import org.paulsens.trip.model.Creds;
-import org.paulsens.trip.model.DataId;
 import org.paulsens.trip.model.Family;
 import org.paulsens.trip.model.Organization;
-import org.paulsens.trip.model.PasskeyCredential;
 import org.paulsens.trip.model.Person;
-import org.paulsens.trip.model.PrivacySettings;
-import org.paulsens.trip.model.Privilege;
 import org.paulsens.trip.model.Registration;
 import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
-import org.paulsens.trip.model.TripEvent;
-import org.paulsens.trip.model.TripReminderPlan;
-import org.paulsens.trip.model.chat.ChatAttachment;
-import org.paulsens.trip.model.chat.ChatChannel;
-import org.paulsens.trip.model.chat.ChatMessage;
-import org.paulsens.trip.model.chat.ChatPage;
-import org.paulsens.trip.security.RememberMeService;
 import org.paulsens.trip.security.TokenService;
 import org.paulsens.trip.util.Util;
 
@@ -107,10 +92,6 @@ public class AccountDeletionCommands {
     public static final String REFUSED_CONFIRMATION = "confirmation";
     public static final String REFUSED_FAILED = "failed";
 
-    private static final String DELETED_FIRST = "Deleted";
-    private static final String DELETED_LAST = "Account";
-    private static final int PAGE = 200;
-    private static final int MAX_PAGES = 500;
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US);
 
     /** One reason deletion is refused; {@code personName} names the dependent when it is not the caller. */
@@ -263,22 +244,25 @@ public class AccountDeletionCommands {
                 + person.getId().getValue() + ")";
         final List<Person> dependents = dependents(person);
         notifyOrganizations(person, dependents, who);
+        final PersonCascade cascade = cascade();
         try {
-            revokeAccess(person);
+            cascade.revokeAccess(person, who);
             for (final Person dependent : dependents) {
-                erasePresence(dependent, who);
+                cascade.erasePresence(dependent, who, PersonCascade.Words.ERASE);
             }
-            erasePresence(person, who);
+            cascade.erasePresence(person, who, PersonCascade.Words.ERASE);
             for (final Person dependent : dependents) {
-                leaveTrips(dependent);
+                cascade.leaveTrips(dependent);
             }
-            leaveTrips(person);
-            detachFamily(person, dependents);
+            cascade.leaveTrips(person);
+            cascade.detachFamily(person, dependents);
             for (final Person dependent : dependents) {
-                scrubAndSoftDelete(dependent);
+                cascade.leaveOrganizations(dependent);
+                cascade.scrubAndSoftDelete(dependent);
             }
-            leaveOrganizations(person);
-            scrubAndSoftDelete(person);
+            cascade.leaveOrganizations(person);
+            cascade.forgetMailProblem(person);
+            cascade.scrubAndSoftDelete(person);
         } catch (final RuntimeException | IOException ex) {
             log.error("Account deletion did not complete for {}", identity, ex);
             Audit.builder(AuditAction.ALARM, AuditOutcome.FAILURE).actor(who)
@@ -294,323 +278,6 @@ public class AccountDeletionCommands {
                         + "; owed=" + money(preview.amountOwedCents())
                         + "; credit=" + money(preview.amountCreditCents())).log();
         return Outcome.success();
-    }
-
-    /**
-     * Password, passkeys, bearer tokens, remember-me: nothing signs in as this person after this. The login
-     * row is removed straight through the DAO, owner-checked: {@code PassCommands.deleteCreds} reads the row
-     * through a JSF-admin-view gate that no REST call satisfies, so from the app it refused every time and the
-     * password row outlived the account (2026-09-16). A row that will not go is fatal -- an account that is
-     * "deleted" but still signs in is the one outcome worse than a failed deletion.
-     */
-    private void revokeAccess(final Person person) throws IOException {
-        tokenSource.get().revokeAllFor(person.getId());
-        for (final PasskeyCredential passkey : dao().getPasskeysForUser(person.getId(), Cached.NO)) {
-            dao().deletePasskey(passkey.getCredentialId(), person.getId());
-        }
-        final String email = person.getEmail();
-        if (email == null || email.isBlank()) {
-            return;   // a created family member: never had a login
-        }
-        final Creds login = dao().getCredsForCodeLogin(email, Cached.NO);
-        if (login == null || !person.getId().equals(login.getUserId())) {
-            return;   // no login, or the address already belongs to somebody else's login: not ours to remove
-        }
-        final boolean removed = Boolean.TRUE.equals(dao().removeCredsForAccountDeletion(email, person.getId()));
-        Audit.builder(AuditAction.DELETE_CREDS, AuditOutcome.of(removed))
-                .actor(email, person.getId().getValue())
-                .targetPerson(email, person.getId().getValue())
-                .message((removed ? "Removed" : "Could not remove") + " credentials for " + email
-                        + " (account deletion)")
-                .log();
-        if (!removed) {
-            throw new IOException("The login row for " + email + " was not removed.");
-        }
-        RememberMeService.getInstance().revokeAllFor(person.getId());
-    }
-
-    /** Chat messages and photos, photo comments, drafts, chat memberships, profile pictures, person data. */
-    private void erasePresence(final Person person, final AuditActor who) {
-        final Person.Id me = person.getId();
-        final Caller self = Caller.forActor(new AuditActor(Util.orDefault(person.getEmail(), ""), me.getValue()));
-        final ChatCommands chat = chatSource.get();
-        final PhotoChatCommands photoChat = photoChatSource.get();
-        // Every trip's chat as STORED, never the person's own view (myChats): a chat they left, were removed
-        // from or that an admin switched off is one they can no longer read, and still holds their words.
-        for (final Trip trip : everyTrip()) {
-            final ChatChannel channel = dao().getChatChannel(ChatChannel.Id.forTrip(trip.getId()), Cached.NO)
-                    .orElse(null);
-            if (channel != null) {
-                eraseChannel(trip, channel, me, chat, photoChat, who);
-            }
-        }
-        final ProfilePhotoCommands profilePhotos = profilePhotoSource.get();
-        for (int slot = 1; slot <= ProfilePhotos.MAX_SLOTS; slot++) {
-            profilePhotos.deleteSlotFor(self, person, slot);
-        }
-        for (final DataId dataId : new ArrayList<>(dao().getPersonDataValues(me, Cached.NO).keySet())) {
-            dao().deletePersonDataValue(me, dataId);
-        }
-        revokePrivileges(person);
-    }
-
-    /**
-     * One trip chat: their messages tombstoned (photos removed everywhere), their album photos, comments and
-     * reactions gone, their draft dropped and their membership LEFT. The words are erased, never copied: the
-     * moderation path ({@code ChatCommands.deleteMessage}) audits a snippet of each body, so erasure tombstones
-     * directly and writes one line per chat that counts what went.
-     */
-    private void eraseChannel(final Trip trip, final ChatChannel channel, final Person.Id me,
-            final ChatCommands chat, final PhotoChatCommands photoChat, final AuditActor who) {
-        // Read as stored, not as the person would see it: a message the channel's retention or join date now
-        // hides is still a row, and would come back into view if an admin later lengthened the retention.
-        final Set<String> photoKeys = new LinkedHashSet<>();
-        int messages = 0;
-        ChatMessage.Id before = null;
-        for (int page = 0; page < MAX_PAGES; page++) {
-            final List<ChatMessage> batch = dao().getRawChatMessagesBefore(channel.getId(), before, PAGE, Cached.NO);
-            for (final ChatMessage message : batch) {
-                for (final ChatAttachment attachment : message.getAttachments()) {
-                    if (attachment.getS3Key() != null) {
-                        photoKeys.add(attachment.getS3Key());
-                    }
-                }
-                if (me.equals(message.getAuthorId()) && !message.isDeleted() && erase(channel, message, me)) {
-                    messages++;
-                }
-            }
-            if (batch.size() < PAGE) {
-                break;
-            }
-            before = batch.getLast().getId();
-        }
-        photoKeys.addAll(ChatPhotos.getChatPhotos().deleteAlbumPhotosBy(trip.getId(), me));
-        int comments = 0;
-        for (final String key : photoKeys) {
-            comments += eraseComments(photoChat, key, me);
-            dao().deleteChatReactionsBy(ChatChannel.Id.forPhoto(key), me);
-        }
-        dao().deleteChatReactionsBy(channel.getId(), me);
-        dao().deleteChatDraft(channel.getId(), me);
-        if (messages + comments > 0) {
-            Audit.builder(AuditAction.CHAT_ADMIN, AuditOutcome.SUCCESS)
-                    .actor(who)
-                    .target(AuditEventBuilder.TARGET_CHAT_CHANNEL, channel.getId().getValue())
-                    .message("account deletion: erased " + messages + " message(s) and " + comments
-                            + " photo comment(s) by " + me.getValue())
-                    .log();
-        }
-        if (dao().getChatMembership(channel.getId(), me, Cached.NO).isPresent()
-                || (trip.getPeople() != null && trip.getPeople().contains(me))) {
-            chat.leave(trip.getId(), me, who);
-        }
-    }
-
-    /** Tombstones one of their messages and removes its photos everywhere; true when it was erased. */
-    private boolean erase(final ChatChannel channel, final ChatMessage message, final Person.Id me) {
-        // Taken before the write: the tombstone clears the stored message's attachments.
-        final List<ChatAttachment> photos = List.copyOf(message.getAttachments());
-        if (dao().tombstoneChatMessage(channel.getId(), message.getId(), me.getValue()).isEmpty()) {
-            return false;
-        }
-        ChatPhotos.getChatPhotos().deleteEverywhere(photos);
-        return true;
-    }
-
-    /** Tombstones their comments on one photo's thread; the number erased. */
-    private int eraseComments(final PhotoChatCommands photoChat, final String key, final Person.Id me) {
-        final ChatChannel.Id thread = ChatChannel.Id.forPhoto(key);
-        int erased = 0;
-        ChatMessage.Id before = null;
-        for (int page = 0; page < MAX_PAGES; page++) {
-            final ChatPage comments = photoChat.thread(key, before, PAGE);
-            for (final ChatMessage comment : comments.getMessages()) {
-                if (me.equals(comment.getAuthorId()) && !comment.isDeleted()
-                        && dao().tombstoneChatMessage(thread, comment.getId(), me.getValue()).isPresent()) {
-                    erased++;
-                }
-            }
-            if (!comments.isHasMore() || comments.getCursor() == null) {
-                break;
-            }
-            before = comments.getCursor();
-        }
-        if (erased > 0) {
-            dao().invalidatePhotoChatMeta(key);
-        }
-        return erased;
-    }
-
-    /**
-     * Registrations and seats, on every trip. Every trip is walked rather than the membership index, because a
-     * PENDING registration is not membership: that is exactly the row that used to survive.
-     */
-    private void leaveTrips(final Person person) throws IOException {
-        final Person.Id me = person.getId();
-        for (final Trip trip : everyTrip()) {
-            // The record of reminder emails (docs/reminders.md) holds a name and the address mailed. Every trip
-            // is checked, not only the person's own: a family manager's address is on their dependents' rows.
-            dao().scrubReminderSends(trip.getId(), me, person.getEmail(), DELETED_FIRST + " " + DELETED_LAST);
-            if (dao().getRegistration(trip.getId(), me, Cached.NO).isPresent()
-                    && !Boolean.TRUE.equals(dao().deleteRegistration(trip.getId(), me))) {
-                throw new IOException("The registration on trip " + trip.getId() + " was not deleted.");
-            }
-            for (final TripEvent event : trip.getTripEvents()) {
-                leaveEvent(event, me);
-            }
-            if (leaveRoster(trip, me) && !Boolean.TRUE.equals(dao().saveTrip(trip))) {
-                throw new IOException("Trip " + trip.getId() + " was not saved after removing the person.");
-            }
-        }
-        leaveOutreach(person);
-    }
-
-    /**
-     * Every organization's "Can we help you?" record (docs/reminders.md, "Organization messages"): their sent
-     * rows lose the name and address, as a trip's do, and their stop row goes. EVERY organization, not only the
-     * ones they still belong to: one they were removed from still holds the row it mailed them. The rows stay
-     * otherwise, so the email still never goes to that person twice.
-     */
-    private void leaveOutreach(final Person person) throws IOException {
-        for (final Organization org : dao().getOrganizations(Cached.NO)) {
-            final String orgId = org.getId().getValue();
-            dao().scrubReminderSends(TripReminderPlan.orgKey(orgId), person.getId(), person.getEmail(),
-                    DELETED_FIRST + " " + DELETED_LAST);
-            dao().deleteOutreachStop(orgId, person.getId());
-        }
-    }
-
-    /**
-     * Every organization: deleting an account must reach every trip that names the person, including one of an
-     * organization they have left (the allow-listed exception to "a list names its organizations").
-     */
-    private static OrgSet everyOrg() {
-        return OrgSet.all(SystemAuthority.accountDeletion());
-    }
-
-    /** Every trip of every organization, uncached: what a deletion sweep walks. */
-    private List<Trip> everyTrip() {
-        return dao().listTrips(everyOrg(), TripWindow.recent(0), Cached.NO);
-    }
-
-    /** Roster, directors, facilitators; true when the trip changed and needs saving. */
-    private static boolean leaveRoster(final Trip trip, final Person.Id me) {
-        final boolean member = trip.getPeople() != null && trip.getPeople().contains(me);
-        final boolean staff = (trip.getDirectorIds() != null && trip.getDirectorIds().contains(me))
-                || (trip.getFacilitatorIds() != null && trip.getFacilitatorIds().contains(me));
-        if (member) {
-            final List<Person.Id> people = new ArrayList<>(trip.getPeople());
-            people.remove(me);
-            trip.setPeople(people);
-        }
-        trip.removeDirectorId(me);
-        trip.removeFacilitatorId(me);
-        return member || staff;
-    }
-
-    /** Participation and the person's private note on an event; the event is only saved when it changed. */
-    private void leaveEvent(final TripEvent event, final Person.Id me) throws IOException {
-        final boolean participant = event.getParticipants() != null && event.getParticipants().contains(me);
-        final boolean noted = event.getPrivNotes().containsKey(me);
-        if (!participant && !noted) {
-            return;
-        }
-        if (participant) {
-            final List<Person.Id> participants = new ArrayList<>(event.getParticipants());
-            participants.remove(me);
-            event.setParticipants(participants);
-        }
-        event.getPrivNotes().remove(me);
-        if (!Boolean.TRUE.equals(dao().saveTripEvent(event))) {
-            throw new IOException("Trip event " + event.getId() + " was not saved after removing the person.");
-        }
-    }
-
-    /** Global, per-trip and per-organization grants alike: the row loses this person, nothing else changes. */
-    private void revokePrivileges(final Person person) {
-        final Person.Id me = person.getId();
-        final List<Privilege> rows = new ArrayList<>(dao().getGlobalPrivileges(Cached.NO));
-        for (final Trip trip : dao().listTripsForPerson(everyOrg(), me, Cached.NO)) {
-            rows.addAll(dao().getTripPrivileges(trip.getId(), Cached.NO));
-        }
-        for (final Organization.Id orgId : person.getOrgIds()) {
-            rows.addAll(dao().getTripPrivileges(orgId.getValue(), Cached.NO));
-        }
-        for (final Privilege row : rows) {
-            if (row.getPeople() != null && row.getPeople().contains(me)) {
-                dao().savePrivilege(row.withoutPerson(me));
-            }
-        }
-    }
-
-    /** Every membership row and admin seat goes; the last-org rule does not apply to an account that is leaving. */
-    private void leaveOrganizations(final Person person) throws IOException {
-        for (final Organization org : organizationsOf(person)) {
-            if (org.getAdminIds().remove(person.getId())) {
-                dao().saveOrganization(org);
-            }
-            dao().deleteOrgMember(org.getId(), person.getId());
-        }
-        person.setOrgIds(new ArrayList<>());
-    }
-
-    /**
-     * Leaves the family. Dependents (created members with no login and no other manager) are deleted with
-     * the account -- they exist only as this person's household. Everyone else stays, minus this person.
-     */
-    private void detachFamily(final Person person, final List<Person> dependents) throws IOException {
-        final Family family = familyOf(person);
-        if (family == null) {
-            person.getManagedUsers().clear();
-            person.setFamilyId(null);
-            return;
-        }
-        final Set<Person.Id> leaving = new HashSet<>();
-        leaving.add(person.getId());
-        for (final Person dependent : dependents) {
-            leaving.add(dependent.getId());
-        }
-        family.getMemberIds().removeAll(leaving);
-        family.getManagerIds().removeAll(leaving);
-        for (final Person.Id remainingId : family.getMemberIds()) {
-            final Person remaining = dao().getPerson(remainingId, Cached.NO).orElse(null);
-            if (remaining != null && remaining.getManagedUsers().removeAll(leaving)) {
-                dao().savePerson(remaining);
-            }
-        }
-        if (family.getMemberIds().isEmpty()) {
-            dao().deleteFamily(family.getId());
-        } else {
-            dao().saveFamily(family);
-        }
-        person.getManagedUsers().clear();
-        person.setFamilyId(null);
-    }
-
-    /** The PII scrub, then the soft delete the DAO already honours (lookups, email index, search tokens). */
-    private void scrubAndSoftDelete(final Person person) throws IOException {
-        person.setFirst(DELETED_FIRST);
-        person.setLast(DELETED_LAST);
-        person.setNickname(null);
-        person.setMiddle(null);
-        person.setEmail(null);
-        person.setCell(null);
-        person.setTsa(null);
-        person.setAddress(null);
-        person.setPassport(null);
-        person.setNotes(null);
-        person.setBirthdate(null);
-        person.setEmergencyContactName(null);
-        person.setEmergencyContactPhone(null);
-        person.setProfilePhotoSlot(null);
-        person.setPrivacy(new PrivacySettings());
-        person.getManagedUsers().clear();
-        person.setFamilyId(null);
-        person.setOrgIds(new ArrayList<>());
-        person.delete();
-        if (!Boolean.TRUE.equals(dao().savePerson(person))) {
-            throw new IOException("The person row was not saved.");
-        }
     }
 
     // ------------------------------------------------------------------ the notice
@@ -858,7 +525,7 @@ public class AccountDeletionCommands {
     private List<TripLine> tripLines(final Person.Id personId) {
         final LocalDateTime now = LocalDateTime.now();
         final List<TripLine> lines = new ArrayList<>();
-        for (final Trip trip : everyTrip()) {
+        for (final Trip trip : cascade().everyTrip()) {
             final boolean member = trip.getPeople() != null && trip.getPeople().contains(personId);
             final Optional<Registration> registration = dao().getRegistration(trip.getId(), personId, Cached.NO);
             final boolean filed = registration.isPresent()
@@ -985,6 +652,11 @@ public class AccountDeletionCommands {
     /** Seam for tests that swap the store; production is the singleton. */
     protected DAO dao() {
         return DAO.getInstance();
+    }
+
+    /** The shared removal steps, wired to this command's collaborators. */
+    private PersonCascade cascade() {
+        return new PersonCascade(chatSource, photoChatSource, profilePhotoSource, tokenSource, this::dao);
     }
 
     /** Undated rows sort first: a legacy row without a date belongs at the top of a history, not at the end. */
