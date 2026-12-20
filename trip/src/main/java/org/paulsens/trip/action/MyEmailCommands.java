@@ -72,6 +72,28 @@ public class MyEmailCommands {
                 .toList();
     }
 
+    /** The trip ids of {@code rows}, in order: the scalar key list the page freezes in its view. */
+    public List<String> tripIdsOf(final List<ChatRow> rows) {
+        return rows.stream().map(ChatRow::tripId).toList();
+    }
+
+    /**
+     * This person's chat rows in the FROZEN order of {@code tripIds} (docs/page-state-and-identity.md, "Frozen key
+     * list"): the page's switches bind into their rows and decode by position, so a postback must see the rows the
+     * render produced, whatever chat started or was renamed since. A chat that vanished is skipped, not shifted;
+     * a chat that appeared waits for the next page load.
+     */
+    public List<ChatRow> chatsForFrozenIds(final Person.Id me, final List<String> tripIds) {
+        if (tripIds == null) {
+            return chats(me);
+        }
+        final Map<String, ChatRow> byTrip = new HashMap<>();
+        for (final ChatRow row : chats(me)) {
+            byTrip.put(row.tripId(), row);
+        }
+        return tripIds.stream().map(byTrip::get).filter(Objects::nonNull).toList();
+    }
+
     private ChatRow rowFor(final String tripId, final String title, final Person.Id me) {
         final ChatNotifyPref pref = chat().notifyPrefFor(tripId, me);
         return new ChatRow(tripId, title, pref.isMentionEmail(), pref.isDailyDigest(), pref.getPushMode().name());

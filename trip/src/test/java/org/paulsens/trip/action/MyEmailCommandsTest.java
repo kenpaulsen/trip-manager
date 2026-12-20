@@ -52,16 +52,25 @@ public class MyEmailCommandsTest {
     }
 
     /**
-     * The chats are listed by title, never by latest activity: the page's switches bind into their rows, so a row
-     * that moved between render and click would decode a press into the wrong chat.
+     * The page's switches bind into their rows and decode by position, so a postback resolves the rows in the order
+     * the render froze, whatever the chats' own order is now; a chat that vanished is skipped. The first render lists
+     * them by title, never by latest activity.
      */
     @Test
-    public void theChatsAreInAStableOrderWhateverWasPostedLast() throws IOException {
+    public void thePostbackSeesTheRowsInTheFrozenOrder() throws IOException {
         final String earlier = UUID.randomUUID().toString();
         ChatTrips.save(earlier, "Assisi 2027", me);
         ChatCommands.getChatCommands().ensureChannel(earlier, AuditActor.system());
         final List<String> titles = myEmail.chats(me).stream().map(MyEmailCommands.ChatRow::title).toList();
-        assertTrue(titles.indexOf("Assisi 2027") < titles.indexOf("Rome 2027"), titles.toString());
+        assertTrue(titles.contains("Assisi 2027") && titles.contains("Rome 2027"), titles.toString());
+        assertTrue(titles.indexOf("Assisi 2027") < titles.indexOf("Rome 2027"), "by title: " + titles);
+
+        final List<String> frozen = List.of(tripId, "gone-" + UUID.randomUUID(), earlier);
+        assertEquals(myEmail.chatsForFrozenIds(me, frozen).stream().map(MyEmailCommands.ChatRow::tripId).toList(),
+                List.of(tripId, earlier), "the frozen order wins, and a vanished chat is skipped, not shifted");
+        assertEquals(myEmail.tripIdsOf(myEmail.chats(me)), myEmail.chats(me).stream()
+                .map(MyEmailCommands.ChatRow::tripId).toList());
+        assertEquals(myEmail.chatsForFrozenIds(me, null), myEmail.chats(me), "nothing frozen yet: the first render");
     }
 
     @Test(dependsOnMethods = "aTravelerWithNoChatSettingsSeesTheDefaults")
