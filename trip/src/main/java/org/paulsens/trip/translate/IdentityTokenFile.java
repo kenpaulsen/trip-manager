@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Objects;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 import org.paulsens.trip.dynamo.LocalMode;
 import org.paulsens.trip.security.SecretsManagerReader;
@@ -39,8 +40,11 @@ public final class IdentityTokenFile {
     private final Supplier<String> mint;
     private final Path file;
     private final Path folder;
-    /** A private lock: the instance itself is reachable by any caller of {@link #forThisServer}. */
-    private final Object writing = new Object();
+    /**
+     * One refresh at a time, so two calls never race their moves. A lock, not {@code synchronized}: it is held across
+     * the STS call and the file write, and callers are virtual threads.
+     */
+    private final ReentrantLock writing = new ReentrantLock();
 
     /** Test seam: where tokens come from, and the file they go to (in a folder of its own). */
     IdentityTokenFile(final Supplier<String> mint, final Path file) {
@@ -94,8 +98,11 @@ public final class IdentityTokenFile {
 
     /** Writes a new token, replacing the one before in a single move. */
     public void refresh() {
-        synchronized (writing) {
+        writing.lock();
+        try {
             write(mint.get());
+        } finally {
+            writing.unlock();
         }
     }
 

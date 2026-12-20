@@ -7,6 +7,7 @@ import java.io.UncheckedIOException;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
@@ -40,11 +41,13 @@ public final class TranslatorRuntime {
     };
 
     private static final PageTranslator FAKE = new FakeTranslator();
-    private static final Map<String, PageTranslator> REAL = new ConcurrentHashMap<>();
+    private static final Map<EngineKey, PageTranslator> REAL = new ConcurrentHashMap<>();
     private static final Map<Federation, AnthropicClient> CLIENTS = new ConcurrentHashMap<>();
     private static volatile PageTranslator override;
     private static volatile Supplier<Optional<Federation>> federation = Federation::fromEnv;
     private static volatile IdentityTokenFile tokens;
+    /** Guards making the token file (an STS client, a temp folder): a lock, not a monitor, around that I/O. */
+    private static final ReentrantLock MAKING_TOKENS = new ReentrantLock();
 
     private TranslatorRuntime() {
     }
@@ -67,7 +70,7 @@ public final class TranslatorRuntime {
     static PageTranslator resolve(final String model) {
         try {
             return federation.get()
-                    .map(fed -> REAL.computeIfAbsent(model + ":" + fed.hashCode(), ignored -> claude(model, fed)))
+                    .map(fed -> engine(model, fed))
                     .orElse(UNCONFIGURED);
         } catch (final RuntimeException ex) {
             log.error("Automatic translation could not be set up; it is unavailable until it can", ex);
@@ -75,18 +78,37 @@ public final class TranslatorRuntime {
         }
     }
 
-    private static PageTranslator claude(final String model, final Federation fed) {
-        final IdentityTokenFile token = tokenFile();
-        final AnthropicClient client = CLIENTS.computeIfAbsent(fed,
-                ignored -> ClaudeTranslator.federatedClient(fed, token.path()));
-        return new ClaudeTranslator(model, new FreshToken(token, client.messages()::create));
+    /** What a real engine is cached by: the record itself, so two federations never share one by a hash. */
+    record EngineKey(String model, Federation fed) {
     }
 
-    private static synchronized IdentityTokenFile tokenFile() {
-        if (tokens == null) {
-            tokens = IdentityTokenFile.forThisServer();
+    private static PageTranslator engine(final String model, final Federation fed) {
+        // Made before computeIfAbsent, which holds a map bin's monitor while it computes.
+        final IdentityTokenFile token = tokenFile();
+        return REAL.computeIfAbsent(new EngineKey(model, fed), key -> claude(key, token));
+    }
+
+    private static PageTranslator claude(final EngineKey key, final IdentityTokenFile token) {
+        final AnthropicClient client = CLIENTS.computeIfAbsent(key.fed(),
+                fed -> ClaudeTranslator.federatedClient(fed, token.path()));
+        return new ClaudeTranslator(key.model(), new FreshToken(token, client.messages()::create));
+    }
+
+    /** The token file, made once; one that could not be made is not kept, so the next page tries again. */
+    static IdentityTokenFile tokenFile() {
+        final IdentityTokenFile made = tokens;
+        if (made != null) {
+            return made;
         }
-        return tokens;
+        MAKING_TOKENS.lock();
+        try {
+            if (tokens == null) {
+                tokens = IdentityTokenFile.forThisServer();
+            }
+            return tokens;
+        } finally {
+            MAKING_TOKENS.unlock();
+        }
     }
 
     /**

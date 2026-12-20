@@ -18,6 +18,8 @@ import software.amazon.awssdk.services.sts.model.StsException;
 public class TranslatorRuntimeTest {
 
     private static final Federation FEDERATION = new Federation("fdrl_test", "org-test", "svac_test", "wrkspc_test");
+    private static final Federation OTHER_FEDERATION =
+            new Federation("fdrl_other", "org-test", "svac_test", "wrkspc_test");
 
     @AfterMethod
     public void restore() {
@@ -49,6 +51,29 @@ public class TranslatorRuntimeTest {
         TranslatorRuntime.setFederation(Optional::empty, file);
         Assert.assertSame(TranslatorRuntime.resolve("claude-haiku-5-5"), TranslatorRuntime.UNCONFIGURED,
                 "no federation, no engine: there is no key to fall back on");
+    }
+
+    @Test
+    public void eachFederationGetsItsOwnEngine() throws Exception {
+        final IdentityTokenFile file = new IdentityTokenFile(() -> "jwt",
+                Files.createTempDirectory("tr-two").resolve("token"));
+        TranslatorRuntime.setFederation(() -> Optional.of(FEDERATION), file);
+        final PageTranslator first = TranslatorRuntime.resolve("claude-haiku-5-5");
+        TranslatorRuntime.setFederation(() -> Optional.of(OTHER_FEDERATION), file);
+        Assert.assertNotSame(TranslatorRuntime.resolve("claude-haiku-5-5"), first);
+        final Federation same = new Federation("fdrl_test", "org-test", "svac_test", "wrkspc_test");
+        Assert.assertEquals(new TranslatorRuntime.EngineKey("m", FEDERATION),
+                new TranslatorRuntime.EngineKey("m", same), "keyed by the federation's value");
+        Assert.assertNotEquals(new TranslatorRuntime.EngineKey("m", FEDERATION),
+                new TranslatorRuntime.EngineKey("m", OTHER_FEDERATION));
+    }
+
+    @Test
+    public void theServersOwnTokenFileIsMadeOnce() {
+        TranslatorRuntime.setFederation(() -> Optional.of(FEDERATION), null);
+        final IdentityTokenFile made = TranslatorRuntime.tokenFile();
+        Assert.assertSame(TranslatorRuntime.tokenFile(), made);
+        Assert.assertTrue(TranslatorRuntime.resolve("claude-haiku-5-5") instanceof ClaudeTranslator);
     }
 
     @Test

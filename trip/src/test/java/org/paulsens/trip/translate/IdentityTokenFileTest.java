@@ -4,6 +4,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Duration;
 import java.util.List;
 import org.mockito.Mockito;
 import org.testng.Assert;
@@ -65,6 +66,18 @@ public class IdentityTokenFileTest {
     }
 
     @Test
+    public void aFailedRefreshLetsTheNextOneThrough() throws Exception {
+        final Path path = Files.createTempDirectory("tr-retry").resolve("identity-token");
+        final int[] asked = {0};
+        final IdentityTokenFile file = new IdentityTokenFile(() -> mintAfterOneRefusal(++asked[0]), path);
+        Assert.assertThrows(TranslationException.class, file::refresh);
+        final Thread other = Thread.ofVirtual().start(file::refresh);
+        other.join(Duration.ofSeconds(10));
+        Assert.assertFalse(other.isAlive(), "the refusal released the lock");
+        Assert.assertEquals(Files.readString(path), "jwt-2");
+    }
+
+    @Test
     public void aFileIsWrittenInAFolder() {
         Assert.assertThrows(NullPointerException.class, () -> new IdentityTokenFile(() -> "jwt", Path.of("/")));
     }
@@ -76,5 +89,12 @@ public class IdentityTokenFileTest {
                 "the one audience the task role's policy allows");
         Assert.assertEquals(request.signingAlgorithm(), "RS256");
         Assert.assertEquals(request.durationSeconds(), Integer.valueOf(900), "at most what the policy allows");
+    }
+
+    private static String mintAfterOneRefusal(final int asked) {
+        if (asked == 1) {
+            throw new TranslationException("STS is slow today");
+        }
+        return "jwt-" + asked;
     }
 }
