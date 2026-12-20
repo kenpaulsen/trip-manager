@@ -54,18 +54,36 @@ public final class PageTranslation {
         return hash(row.getTemplateId() + "\u0000" + row.getTitle() + "\u0000" + new TreeMap<>(row.getValues()));
     }
 
-    /** A row's own words as they are now: its title and its translatable values. */
+    /**
+     * A row's own words as they are now: its title and each translatable value that holds text. An empty or absent
+     * field is left out, so a field the template gains later (a property added to a type, a placeholder added or
+     * made translatable) does not change the hash of a row whose words nobody touched.
+     */
     public static String wordsHash(final ContentInstance row, final List<Placeholder> fields) {
-        final StringBuilder words = new StringBuilder(String.valueOf(row.getTitle()));
-        for (final Placeholder field : fields) {
-            words.append('\u0000').append(field.getName()).append('=').append(row.getValues().get(field.getName()));
-        }
-        return hash(words.toString());
+        return wordsHash(row, fields, false);
     }
 
-    /** Whether a person has changed this row's words since the engine wrote them. */
+    /**
+     * Whether a person has changed this row's words since the engine wrote them. Rows written before empty fields
+     * were left out hashed them as {@code name=null}; those still match through the old form, so the change does
+     * not mark every such row as corrected at once.
+     */
     public static boolean correctedByHand(final ContentInstance row, final List<Placeholder> fields) {
-        return row.getMachineHash() != null && !row.getMachineHash().equals(wordsHash(row, fields));
+        final String stored = row.getMachineHash();
+        return stored != null && !stored.equals(wordsHash(row, fields, false))
+                && !stored.equals(wordsHash(row, fields, true));
+    }
+
+    private static String wordsHash(final ContentInstance row, final List<Placeholder> fields,
+            final boolean withEmpty) {
+        final StringBuilder words = new StringBuilder(String.valueOf(row.getTitle()));
+        for (final Placeholder field : fields) {
+            final String value = row.getValues().get(field.getName());
+            if (withEmpty || (value != null && !value.isEmpty())) {
+                words.append('\u0000').append(field.getName()).append('=').append(value);
+            }
+        }
+        return hash(words.toString());
     }
 
     /** The answer key of a row's title. */

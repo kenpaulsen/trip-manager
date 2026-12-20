@@ -107,6 +107,42 @@ public class PageTranslationTest {
     }
 
     @Test
+    public void aFieldTheTemplateGainsLaterIsNotAHandCorrection() {
+        final ContentInstance source = source();
+        final ContentInstance target = row("tgt", "old", source.getValues());
+        PageTranslation.apply(source, target, FIELDS, Map.of("src|title", "Sobre nosotros",
+                "src|value|body", "<p><b>Viajamos</b></p>", "src|value|caption", "Una foto del grupo"));
+        final Placeholder subtitle = new Placeholder("subtitle", Placeholder.Type.TEXT, "Subtitle", null, false);
+        final List<Placeholder> today = List.of(BODY, subtitle, CAPTION);
+        Assert.assertFalse(PageTranslation.correctedByHand(target, today), "a new, empty field is neutral");
+        target.getValues().put("subtitle", "");
+        Assert.assertFalse(PageTranslation.correctedByHand(target, today), "an empty string is as good as absent");
+        target.getValues().put("subtitle", "Desde 1990");
+        Assert.assertTrue(PageTranslation.correctedByHand(target, today), "a person filled the new field");
+    }
+
+    @Test
+    public void aWordChangeStillReadsAsCorrectedUnderANewFieldList() {
+        final ContentInstance copy = row("c", "Sobre nosotros", Map.of("body", "<p>Viajamos</p>"));
+        PageTranslation.link(copy, source(), FIELDS);
+        final Placeholder subtitle = new Placeholder("subtitle", Placeholder.Type.TEXT, "Subtitle", null, false);
+        final List<Placeholder> today = List.of(BODY, CAPTION, subtitle);
+        Assert.assertFalse(PageTranslation.correctedByHand(copy, today), "the empty caption and subtitle are neutral");
+        copy.getValues().put("body", "<p>Viajamos juntos</p>");
+        Assert.assertTrue(PageTranslation.correctedByHand(copy, today), "a person changed the words");
+    }
+
+    @Test
+    public void aRowHashedWithItsEmptyFieldsStillMatches() {
+        final ContentInstance copy = row("c", "Sobre nosotros", Map.of("body", "<p>Viajamos</p>"));
+        // The form rows were written in before empty fields were left out.
+        copy.setMachineHash(PageTranslation.hash("Sobre nosotros\u0000body=<p>Viajamos</p>\u0000caption=null"));
+        Assert.assertFalse(PageTranslation.correctedByHand(copy, FIELDS));
+        copy.getValues().put("body", "<p>Viajamos juntos</p>");
+        Assert.assertTrue(PageTranslation.correctedByHand(copy, FIELDS));
+    }
+
+    @Test
     public void aPlainTitleMayNotBringMarkup() {
         Assert.assertNull(PageTranslation.checked("Hi", "<b>Hola</b>", TextKind.PLAIN, true));
         Assert.assertEquals(PageTranslation.checked("Hi", " Hola ", TextKind.PLAIN, true), "Hola");
