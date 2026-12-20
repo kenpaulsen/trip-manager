@@ -3,6 +3,7 @@ package org.paulsens.trip.action;
 import java.io.IOException;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.dynamo.DAO;
@@ -80,6 +81,27 @@ public class MyEmailCommandsTest {
         assertFalse(myEmail.sameEmailChoice(List.of(a, b)));
         assertTrue(myEmail.samePushChoice(List.of(a, b)));
         assertTrue(myEmail.sameEmailChoice(List.of()));
+    }
+
+    @Test
+    public void theSwitchesBindIntoMapsKeyedByTrip() {
+        final MyEmailCommands.ChatRow a = new MyEmailCommands.ChatRow("a", "A", true, false, "ALL");
+        final MyEmailCommands.ChatRow b = new MyEmailCommands.ChatRow("b", "B", false, true, "OFF");
+        assertEquals(myEmail.mentionByTrip(List.of(a, b)), Map.of("a", true, "b", false));
+        assertEquals(myEmail.digestByTrip(List.of(a, b)), Map.of("a", false, "b", true));
+        final Map<String, String> push = myEmail.pushByTrip(List.of(a, b));
+        assertEquals(push, Map.of("a", "ALL", "b", "OFF"));
+        push.put("a", "MENTIONS");
+        assertEquals(push.get("a"), "MENTIONS", "a switch posts its value into the map");
+    }
+
+    @Test
+    public void pressingTheOpenQuestionClosesIt() {
+        assertEquals(myEmail.toggledTopic("", "addr"), "addr");
+        assertEquals(myEmail.toggledTopic(null, "addr"), "addr");
+        assertEquals(myEmail.toggledTopic("lang", "addr"), "addr", "one question open at a time");
+        assertEquals(myEmail.toggledTopic("addr", "addr"), "");
+        assertEquals(myEmail.toggledTopic("addr", null), "");
     }
 
     @Test

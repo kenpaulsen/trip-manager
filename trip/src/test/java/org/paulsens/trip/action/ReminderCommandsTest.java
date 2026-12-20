@@ -498,6 +498,10 @@ public class ReminderCommandsTest {
         assertEquals(admin().anchorChoices().get(3).getLabel(), "A date I choose");
         assertEquals(admin().audienceChoices().size(), TripReminder.Audience.values().length);
         assertEquals(admin().audienceChoices().get(0).getLabel(), "Everyone confirmed on the trip");
+        assertEquals(admin().unitChoices().stream().map(ReminderViews.Choice::getId).toList(),
+                List.of("HOURS", "DAYS"), "the ids the form's unit holds");
+        assertEquals(admin().unitChoices().get(0).getLabel(), "hours");
+        assertEquals(admin().unitChoices().get(1).getLabel(), "days");
 
         final ReminderViews.Form custom = admin().newForm();
         assertTrue(custom.isCustom());

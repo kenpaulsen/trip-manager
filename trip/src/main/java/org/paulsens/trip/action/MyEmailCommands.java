@@ -3,8 +3,11 @@ package org.paulsens.trip.action;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Named;
 import java.text.ListFormat;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
 import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
@@ -72,8 +75,8 @@ public class MyEmailCommands {
 
     /**
      * Turns "email me when I am named" on or off for one trip chat, keeping the daily summary as it is. The page
-     * posts the value its button shows ("Turn off" posts false), never "the other way": a flip would undo a change
-     * made in the chat's own dialog since this page was drawn, or a second press of the same button.
+     * posts the value its switch now shows, never "the other way": a flip would undo a change made in the chat's
+     * own dialog since this page was drawn, or a second press of the same switch.
      */
     public boolean setMention(final String tripId, final Person.Id me, final boolean on) {
         return chat().setEmailPrefs(tripId, me, on, chat().dailyDigestForTrip(tripId, me));
@@ -87,6 +90,42 @@ public class MyEmailCommands {
     /** Stores one trip chat's phone and browser choice; an unknown value is refused, never guessed. */
     public boolean setPush(final String tripId, final Person.Id me, final String mode) {
         return chat().setPushMode(tripId, me, ChatCommands.pushModeOf(mode));
+    }
+
+    /**
+     * Each chat's "email me when I am named" choice by trip id, for the page's switches to bind into. A mutable map
+     * on purpose: the switch writes its posted value here, and its command reads the entry named by its own
+     * {@code tripId} f:param, so a list that moved between render and click changes no other chat.
+     */
+    public Map<String, Boolean> mentionByTrip(final List<ChatRow> rows) {
+        return byTrip(rows, ChatRow::mention);
+    }
+
+    /** Each chat's daily summary choice by trip id; mutable for the same reason as {@link #mentionByTrip}. */
+    public Map<String, Boolean> digestByTrip(final List<ChatRow> rows) {
+        return byTrip(rows, ChatRow::digest);
+    }
+
+    /** Each chat's phone and browser choice by trip id; mutable for the same reason as {@link #mentionByTrip}. */
+    public Map<String, String> pushByTrip(final List<ChatRow> rows) {
+        return byTrip(rows, ChatRow::pushMode);
+    }
+
+    private static <T> Map<String, T> byTrip(final List<ChatRow> rows, final Function<ChatRow, T> choice) {
+        final Map<String, T> out = new HashMap<>();
+        for (final ChatRow row : rows) {
+            out.put(row.tripId(), choice.apply(row));
+        }
+        return out;
+    }
+
+    /**
+     * The question that is open after its button is pressed: pressing the open one closes it ("" for none). A
+     * method because the page's one question include names its topic in an f:param, and a page script comparing two
+     * values, rather than a value and a literal, is a parse error waiting to happen.
+     */
+    public String toggledTopic(final String open, final String pressed) {
+        return (pressed == null || pressed.equals(open)) ? "" : pressed;
     }
 
     /** Whether every chat shares one email answer, so the page can say it once instead of chat by chat. */

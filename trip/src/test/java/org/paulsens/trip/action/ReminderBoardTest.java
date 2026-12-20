@@ -196,6 +196,8 @@ public class ReminderBoardTest {
         assertEquals(people.getTotal(), 2, "The pending registrant is not in this audience");
         assertEquals(segments(people), List.of("All (2)", "Not approved (2)"));
         assertEquals(lineOf(people, ann).getAction(), "", "An unapproved message sends to nobody");
+        assertEquals(lineOf(people, ann).getActionLabel(), "", "no button, so no label");
+        assertEquals(lineOf(people, ann).getActionConfirm(), "");
 
         assertTrue(on().approve(trip.getId(), id, on().review(trip.getId(), id).getHash()));
         people = on().board(trip.getId()).people(id);
@@ -223,6 +225,9 @@ public class ReminderBoardTest {
         assertNull(lineOf(people, late));
         assertEquals(segments(people), List.of("All (2)", "Sent (2)"));
         assertEquals(lineOf(people, bob).getAction(), "again");
+        assertEquals(lineOf(people, bob).getActionLabel(), "Resend");
+        assertEquals(lineOf(people, bob).getActionConfirm(),
+                "Send this message again to: " + lineOf(people, bob).getName() + "?");
         assertEquals(lineOf(people, bob).getNote(), "sent by hand");
         assertEquals(lineOf(people, bob).getTo(), bob.getEmail());
         assertFalse(off().board(trip.getId()).getDatedRows().get(0).isPaused(), "It has gone: off changes nothing");
@@ -282,6 +287,9 @@ public class ReminderBoardTest {
         final ReminderViews.PersonLine failed = lineOf(people, ann);
         assertEquals(failed.getStateLabel(), "Failed");
         assertEquals(failed.getAction(), "allow");
+        assertEquals(failed.getActionLabel(), "Allow resend");
+        assertEquals(failed.getActionConfirm(),
+                "Release this failed send so this traveler can be sent the message again?");
         assertEquals(on().board(trip.getId()).getDatedRows().get(0).getStatusHint(),
                 "2 did not go: open the row to see who.");
 
@@ -293,6 +301,9 @@ public class ReminderBoardTest {
         people = on().board(trip.getId()).people(id);
         assertEquals(lineOf(people, ann).getStateLabel(), "Not sent");
         assertEquals(lineOf(people, ann).getAction(), "send");
+        assertEquals(lineOf(people, ann).getActionLabel(), "Send now");
+        assertEquals(lineOf(people, ann).getActionConfirm(),
+                "Send this message now to: " + lineOf(people, ann).getName() + "?");
         assertEquals(people.getTotal(), 2, "A released send stays listed: the person is still owed the message");
 
         assertTrue(on().personAction(trip.getId(), "send", id, ann.getId().getValue(), ""));

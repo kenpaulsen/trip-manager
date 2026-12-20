@@ -96,6 +96,10 @@ public final class ReminderViews {
         String seg;
         /** again (a second copy), allow (release a failed send), send (send it now), or "" for nothing. */
         String action;
+        /** The button's label for {@link #action}, and the header of its confirmation; "" for nothing. */
+        String actionLabel;
+        /** What the confirmation asks before {@link #action} runs; "" for nothing. */
+        String actionConfirm;
         /** The ledger row's sort key when the line has one: the identity "allow" acts on. */
         String key;
     }

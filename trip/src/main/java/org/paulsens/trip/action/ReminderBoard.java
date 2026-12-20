@@ -215,9 +215,11 @@ public final class ReminderBoard {
         final State state = entry.state();
         final ReminderSend row = entry.row();
         final String to = (row == null || row.getToEmail() == null) ? "" : row.getToEmail();
+        final String name = (entry.name() == null) ? "" : entry.name();
+        final String action = actionOf(reminder, entry, sendable);
         return ReminderViews.PersonLine.builder()
                 .personId((entry.personId() == null) ? "" : entry.personId().getValue())
-                .name((entry.name() == null) ? "" : entry.name())
+                .name(name)
                 .when((entry.at() == null) ? "" : momentText.apply(entry.at()))
                 .whenIso((entry.at() == null) ? "" : entry.at().toString())
                 .note(noteOf(reminder, entry, paused))
@@ -225,8 +227,29 @@ public final class ReminderBoard {
                 .stateLabel(stateLabel(state, paused))
                 .stateClass((state == State.COMING && paused) ? "off" : state.styleClass())
                 .seg(state.segment())
-                .action(actionOf(reminder, entry, sendable))
+                .action(action)
+                .actionLabel(actionLabelOf(action))
+                .actionConfirm(actionConfirmOf(action, name))
                 .key((row == null) ? "" : row.getSortKey()).build();
+    }
+
+    /** The person's one button, named once here so its label and its confirmation can never disagree. */
+    private static String actionLabelOf(final String action) {
+        return switch (action) {
+            case "again" -> Text.get("feedback.reminderCommands.resend");
+            case "allow" -> Text.get("feedback.reminderCommands.allowResend");
+            case "send" -> Text.get("common.sendNow");
+            default -> "";
+        };
+    }
+
+    private static String actionConfirmOf(final String action, final String name) {
+        return switch (action) {
+            case "again" -> Text.get("feedback.reminderCommands.resendConfirm", name);
+            case "allow" -> Text.get("feedback.reminderCommands.allowResendConfirm");
+            case "send" -> Text.get("feedback.reminderCommands.sendOneConfirm", name);
+            default -> "";
+        };
     }
 
     private static String noteOf(final TripReminder reminder, final Entry entry, final boolean paused) {

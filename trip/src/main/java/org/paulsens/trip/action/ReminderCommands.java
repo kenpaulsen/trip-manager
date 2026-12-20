@@ -467,6 +467,15 @@ public class ReminderCommands {
         return out;
     }
 
+    /**
+     * The units a flight or action message's wait is counted in, for the dialog's two menus ("hours", "days"):
+     * one list, so the two menus cannot offer different units.
+     */
+    public List<ReminderViews.Choice> unitChoices() {
+        return List.of(new ReminderViews.Choice("HOURS", Text.get("common.hours")),
+                new ReminderViews.Choice("DAYS", Text.get("common.days")));
+    }
+
     /** Who a custom message can go to, for the dialog's menu. */
     public List<ReminderViews.Choice> audienceChoices() {
         final List<ReminderViews.Choice> out = new ArrayList<>();
