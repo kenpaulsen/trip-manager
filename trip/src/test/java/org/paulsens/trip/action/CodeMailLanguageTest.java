@@ -150,7 +150,7 @@ public class CodeMailLanguageTest {
         final String body = AccountDeletionCommands.noticeBody(notice, ES);
         for (final String expected : List.of("eliminó su cuenta el", "<h3>Viajes</h3>", "<th>Fechas</th>",
                 "<td>Confirmada</td>", "<b>Próximo / en curso</b>", "<td>En el viaje</td>",
-                "<h3>Transacciones</h3>", "IMPORTE QUE SE DEBE AL VIAJERO: $50.00", "(\"Cuenta eliminada\")")) {
+                "<h3>Transacciones</h3>", "IMPORTE QUE SE DEBE AL VIAJERO: $50.00", "(\"Deleted Account\")")) {
             Assert.assertTrue(body.contains(expected), "missing '" + expected + "' in " + body);
         }
         Assert.assertFalse(body.contains("Trips"), body);

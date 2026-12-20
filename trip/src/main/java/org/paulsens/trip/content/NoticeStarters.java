@@ -178,14 +178,14 @@ public final class NoticeStarters {
                 es(ACCOUNT_DELETED_NOTICE_ID, "Cuenta eliminada: {{personName}} ({{personEmail}})",
                         "<p><b>{{personName}}</b> ({{personEmail}}, id {{personId}}) eliminó su cuenta el "
                                 + "{{deletedOn}} desde la app UniteTrip. {{coversOrgNote}}</p>{{dependentsNote}}"
-                                + "{{historyBlock}}<p>Su perfil ahora está anonimizado (\"Cuenta eliminada\"); las "
+                                + "{{historyBlock}}<p>Su perfil ahora está anonimizado (\"Deleted Account\"); las "
                                 + "transacciones de arriba permanecen en el sistema con el mismo id para la "
                                 + "contabilidad de la organización. Sus inscripciones, acceso, mensajes, fotos y "
                                 + "comentarios se eliminaron y no se pueden restaurar.</p>"),
                 hr(ACCOUNT_DELETED_NOTICE_ID, "Račun izbrisan: {{personName}} ({{personEmail}})",
                         "<p><b>{{personName}}</b> ({{personEmail}}, id {{personId}}): račun izbrisan {{deletedOn}} "
                                 + "iz aplikacije UniteTrip. {{coversOrgNote}}</p>{{dependentsNote}}{{historyBlock}}"
-                                + "<p>Profil je sada anonimiziran (\"Izbrisani račun\"); gornje transakcije ostaju u "
+                                + "<p>Profil je sada anonimiziran (\"Deleted Account\"); gornje transakcije ostaju u "
                                 + "sustavu pod istim id-om radi računovodstva organizacije. Prijave, pristup, "
                                 + "poruke, fotografije i komentari su izbrisani i ne mogu se vratiti.</p>"));
     }
