@@ -250,7 +250,9 @@ page binds inputs to the draft's own maps, so any postback persists them; the ad
 Per-member options stay COLLAPSED until that traveler's checkbox is checked (`p:ajax process="@form"
 update=":form:famReg"` -- processing first so a reveal never drops another member's typing). The
 daily-digest toggle defaults **ON** for an unanswered registration (`digestChoiceOrDefault`;
-`digestChoice` stays strict for the approval path).
+`digestChoice` stays strict for the approval path). The toggle is shown, and the draft holds an answer, only
+for a member with an address of their own: one with none holds NO answer, never a default nobody saw, or
+approval would store it as a choice and summarize them to their managers (`ChatNotifyPref.digestChosen`).
 
 **The login deep link.** An anonymous Register click stashes `afterLoginURL` in session AND carries
 it as `?to=` on the login URL, and the stateless login pages (`login`, `login-pass`, `login-code`)
