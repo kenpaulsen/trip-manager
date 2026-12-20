@@ -131,8 +131,11 @@ public class ReminderSender {
         return mail().send(from, to, null, replyTo, subject, body, who) != null;
     }
 
-    /** One mail bean for every send (each {@code MailCommands} builds its own SES client), made on first use. */
-    private static synchronized MailCommands mail() {
+    /**
+     * One mail bean for every send (each {@code MailCommands} builds its own SES client), made on first use; the
+     * organizations' outreach email ({@link OrgOutreachSender}) sends through this one too.
+     */
+    static synchronized MailCommands mail() {
         if (liveMail == null) {
             liveMail = new MailCommands();
         }

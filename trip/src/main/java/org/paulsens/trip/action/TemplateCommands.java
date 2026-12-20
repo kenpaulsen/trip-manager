@@ -19,7 +19,6 @@ import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.audit.Audit;
 import org.paulsens.trip.audit.AuditEventBuilder;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.content.ContentRenderer;
 import org.paulsens.trip.content.HtmlCheck;
@@ -475,14 +474,23 @@ public class TemplateCommands {
         if (stored == null || !stored.isOrgOwned()) {
             return null;
         }
-        final Organization org = findOrg(stored.getOrgId());
-        final String suffix = (org == null) ? null : "-" + copySuffix(org);
-        if (suffix == null || !stored.getId().endsWith(suffix) || stored.getId().length() <= suffix.length()) {
+        final String sharedId = sharedIdOf(stored.getId(), stored.getOrgId());
+        if (sharedId == null) {
             return null;
         }
-        final ContentTemplate shared =
-                storedTemplate(stored.getId().substring(0, stored.getId().length() - suffix.length()));
+        final ContentTemplate shared = storedTemplate(sharedId);
         return (shared != null && !shared.isOrgOwned()) ? shared : null;
+    }
+
+    /**
+     * {@code id} less the organization's copy suffix ({@code -acme}); null when the organization is unknown or the
+     * id does not end in its suffix. The one reading of the copy convention ({@link #orgCopyId}).
+     */
+    private static String sharedIdOf(final String id, final String orgId) {
+        final Organization org = findOrg(orgId);
+        final String suffix = (org == null) ? null : "-" + copySuffix(org);
+        return (suffix != null && id.endsWith(suffix) && id.length() > suffix.length())
+                ? id.substring(0, id.length() - suffix.length()) : null;
     }
 
     /** Whether a row is an organization's customization of a shared use case -- the "Customized" badge. */
@@ -1421,10 +1429,8 @@ public class TemplateCommands {
             return null;
         }
         final String base = PageVersions.baseOf(template.getId());
-        final Organization org = template.isOrgOwned() ? findOrg(template.getOrgId()) : null;
-        final String suffix = (org == null) ? null : "-" + copySuffix(org);
-        return (suffix != null && base.endsWith(suffix) && base.length() > suffix.length())
-                ? base.substring(0, base.length() - suffix.length()) : base;
+        final String shared = template.isOrgOwned() ? sharedIdOf(base, template.getOrgId()) : null;
+        return (shared == null) ? base : shared;
     }
 
     /** The "Insert field" menu of the email being edited: empty for an email that declares no fields. */
@@ -1448,27 +1454,22 @@ public class TemplateCommands {
      * full sample.
      */
     public String previewSubject(final ContentTemplate template, final String sample) {
-        return template == null ? "" : inVersionLanguage(template, () -> MailPreview.subject(mailFieldsId(template),
-                MailFields.Sample.of(sample), template.getSubject(), template.getName()));
+        return template == null ? "" : MailPreview.subject(mailFieldsId(template), MailFields.Sample.of(sample),
+                versionLocale(template), template.getSubject(), template.getName());
     }
 
     /** The preview's body of the UNSAVED text, cleaned: the one value the page writes unescaped. */
     public String previewBody(final ContentTemplate template, final String sample) {
-        return template == null ? "" : inVersionLanguage(template,
-                () -> MailPreview.body(mailFieldsId(template), MailFields.Sample.of(sample), template.getBody()));
+        return template == null ? "" : MailPreview.body(mailFieldsId(template), MailFields.Sample.of(sample),
+                versionLocale(template), template.getBody());
     }
 
     /**
-     * Runs {@code preview} as a reader of the version being edited: a send fills the fields in the recipient's
-     * language, so the Spanish version's sample notes and dates read in Spanish whatever the editor's own language.
+     * The language of the version being edited: a send fills the fields in the recipient's language, so the
+     * Spanish version's sample notes and dates read in Spanish whatever the editor's own language.
      */
-    private static String inVersionLanguage(final ContentTemplate template,
-            final ScopedValue.CallableOp<String, RuntimeException> preview) {
-        final Language language = PageVersions.languageOf(template.getId()).orElse(Language.English);
-        final RequestContext reader = RequestContext.SCOPE.isBound()
-                ? RequestContext.SCOPE.get().withLocale(language.getLocale())
-                : RequestContext.system().withLocale(language.getLocale());
-        return ScopedValue.where(RequestContext.SCOPE, reader).call(preview);
+    private static Locale versionLocale(final ContentTemplate template) {
+        return PageVersions.languageOf(template.getId()).orElse(Language.English).getLocale();
     }
 
     /** The preview's note on the fields the chosen reader gets blank; empty when they get every one. */

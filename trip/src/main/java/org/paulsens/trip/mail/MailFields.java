@@ -116,6 +116,11 @@ public final class MailFields {
         public String getSample() {
             return sample.startsWith(SAMPLE_KEY) || Text.has(sample) ? Text.get(sample) : sample;
         }
+
+        /** {@link #getSample()} for a reader of {@code locale}: the preview of a language version reads in its own. */
+        public String getSample(final Locale locale) {
+            return sample.startsWith(SAMPLE_KEY) || Text.has(sample) ? Text.forLocale(locale, sample) : sample;
+        }
     }
 
     /** One heading of the "Insert field" menu and its fields, in the declared order. */
@@ -339,11 +344,12 @@ public final class MailFields {
 
     /**
      * The preview's values, in the {@code MailTemplates} contract the real send uses: plain text as a String
-     * (escaped when written into the body), a sender-built block as {@link MailTemplates.Raw}.
+     * (escaped when written into the body), a sender-built block as {@link MailTemplates.Raw}. Sentences and dates
+     * read in {@code locale}, the language of the version previewed, as a send fills them in the recipient's.
      */
-    public static Map<String, Object> sampleValues(final String emailId, final Sample sample) {
+    public static Map<String, Object> sampleValues(final String emailId, final Sample sample, final Locale locale) {
         final Map<String, Object> values = new LinkedHashMap<>();
-        of(emailId).forEach(f -> values.put(f.getName(), valueOf(f, sample)));
+        of(emailId).forEach(f -> values.put(f.getName(), valueOf(f, sample, locale)));
         return values;
     }
 
@@ -352,18 +358,18 @@ public final class MailFields {
         return sample == Sample.SPARSE ? of(emailId).stream().filter(Field::isOptional).toList() : List.of();
     }
 
-    private static Object valueOf(final Field field, final Sample sample) {
-        final String text = textOf(field, sample);
+    private static Object valueOf(final Field field, final Sample sample, final Locale locale) {
+        final String text = textOf(field, sample, locale);
         return field.isHtml() ? new MailTemplates.Raw(text) : text;
     }
 
-    private static String textOf(final Field field, final Sample sample) {
+    private static String textOf(final Field field, final Sample sample, final Locale locale) {
         if (sample == Sample.SPARSE && field.isOptional()) {
             return "";
         }
         if (FULL_NAMES.contains(field.getName())) {
             return sample.fullName;
         }
-        return FIRST.equals(field.getName()) ? sample.firstName : field.getSample();
+        return FIRST.equals(field.getName()) ? sample.firstName : field.getSample(locale);
     }
 }

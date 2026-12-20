@@ -122,7 +122,7 @@ public class OrgMessageCommands {
         if (!canManage(orgId)) {
             return Text.get("feedback.shared.notAllowed");
         }
-        final String problem = outreachProblem(days, subject, body);
+        final String problem = outreachProblem(days, subject);
         if (problem != null) {
             return problem;
         }
@@ -147,7 +147,7 @@ public class OrgMessageCommands {
         return saved;
     }
 
-    private static String outreachProblem(final int days, final String subject, final String body) {
+    private static String outreachProblem(final int days, final String subject) {
         if (days < OrgOutreach.MIN_DAYS || days > OrgOutreach.MAX_DAYS) {
             return Text.get("feedback.orgOutreach.daysRange", OrgOutreach.MIN_DAYS, OrgOutreach.MAX_DAYS);
         }

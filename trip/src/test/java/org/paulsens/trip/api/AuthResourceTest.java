@@ -58,6 +58,8 @@ public class AuthResourceTest extends ResourceTestSupport {
     public void bindBeans() {
         passes = bindMock(PassCommands.class);
         bindMock(PersonCommands.class);
+        // Real: the new-account notice's send is what registerCreatesThePersonTheCredentialsAndAGrant checks.
+        bind(org.paulsens.trip.action.AccountNotices.class, new org.paulsens.trip.action.AccountNotices());
         freshAttributes = new HashMap<>();
         freshSession = Mockito.mock(HttpSession.class);
         Mockito.doAnswer(call -> freshAttributes.put(call.getArgument(0), call.getArgument(1)))

@@ -52,9 +52,6 @@ import org.paulsens.trip.util.Html;
  */
 @Slf4j
 public class OrgOutreachSender {
-    /** The shared mail bean, made on first use: {@link #mail()}. */
-    private static MailCommands liveMail;
-
     /**
      * How long after a person's day the email may still go: a sweep that did not run (the ticker was down, a
      * deploy) is caught up, and an older day is never mailed late.
@@ -114,15 +111,7 @@ public class OrgOutreachSender {
     private static boolean sesSend(final String from, final String to, final String replyTo, final String subject,
             final String body, final AuditActor who) {
         // send() maps every failure to null and sends nothing in local mode (it answers an empty response).
-        return !MailCommands.notSent(mail().send(from, to, null, replyTo, subject, body, who));
-    }
-
-    /** One mail bean for every send (each {@code MailCommands} builds its own SES client), made on first use. */
-    private static synchronized MailCommands mail() {
-        if (liveMail == null) {
-            liveMail = new MailCommands();
-        }
-        return liveMail;
+        return !MailCommands.notSent(ReminderSender.mail().send(from, to, null, replyTo, subject, body, who));
     }
 
     private static String siteOf(final Organization org) {

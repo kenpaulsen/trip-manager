@@ -399,7 +399,9 @@ is copied as written.
 id is a UUID, so the two never meet): `PLAN` (the suggested list), `OUTREACH` (the email, a versioned put
 answering false on a lost race), `SEND#outreach#each#<personId>` (the ledger) and `STOP#<personId>`. The sweep
 never reads it as a trip: trips are listed through the trip index, never by scanning this table. An account
-deletion scrubs the person's ledger rows in each of their organizations' partitions and deletes their stop rows.
+deletion (`PersonCascade.leaveOutreach`) scrubs the person's ledger rows in EVERY organization's partition and
+deletes their stop rows there: not only the organizations they still belong to, since one they were removed from
+still holds the row it mailed them.
 
 ## Deploying
 

@@ -20,7 +20,6 @@ import org.paulsens.trip.action.AccountNotices;
 import org.paulsens.trip.action.AuditCommands;
 import org.paulsens.trip.action.LoginCodeCommands;
 import org.paulsens.trip.action.MailAddressCommands;
-import org.paulsens.trip.action.MailCommands;
 import org.paulsens.trip.action.OrgCommands;
 import org.paulsens.trip.action.PassCommands;
 import org.paulsens.trip.action.PersonCommands;
@@ -32,7 +31,6 @@ import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.ReaderLanguage;
 import org.paulsens.trip.i18n.Text;
-import org.paulsens.trip.mail.EditableMail;
 import org.paulsens.trip.model.AuthToken;
 import org.paulsens.trip.model.Creds;
 import org.paulsens.trip.model.Organization;
@@ -332,15 +330,14 @@ public class AuthResource extends BaseResource {
             if (to == null || to.isBlank()) {
                 return;
             }
-            // The office reads it: its own language when the address is one person's, else English.
+            // The office reads it: its own language when the address is one person's, else English. The built-in
+            // words are worded here, in that language; the editable email, the send and its catch are the page's.
             final Locale locale = ReaderLanguage.ofStaffAddress(to, (Organization) null);
             final String name = person.getFirst() + " " + person.getLast();
-            final EditableMail.Words words = AccountNotices.createdWords(name, person.getEmail(),
-                    Text.forLocale(locale, "mail.account.whereApp"), locale,
+            Beans.get(AccountNotices.class).sendCreated(addresses.fromFor("account.notify.from"), to, name,
+                    person.getEmail(), Text.forLocale(locale, "mail.account.whereApp"),
                     Text.forLocale(locale, "mail.account.createdSubject"),
-                    Text.forLocale(locale, "mail.account.createdInApp", name, person.getEmail()));
-            Beans.get(MailCommands.class).sendLater(addresses.fromFor("account.notify.from"), to, null, null,
-                    words.subject(), words.body(), actor);
+                    Text.forLocale(locale, "mail.account.createdInApp", name, person.getEmail()), actor);
         } catch (final RuntimeException ex) {
             log.warn("New-account notice not sent for {}", person.getEmail(), ex);
         }

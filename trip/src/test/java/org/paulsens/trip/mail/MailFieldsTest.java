@@ -1,6 +1,7 @@
 package org.paulsens.trip.mail;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 import org.paulsens.trip.chat.MailTemplates;
@@ -85,18 +86,18 @@ public class MailFieldsTest {
 
     @Test
     public void samplesFollowTheSendersValueContract() {
-        final Map<String, Object> values =
-                MailFields.sampleValues(StarterTemplates.REGISTRATION_RECEIVED_ID, MailFields.Sample.FULL);
+        final Map<String, Object> values = MailFields.sampleValues(StarterTemplates.REGISTRATION_RECEIVED_ID,
+                MailFields.Sample.FULL, Locale.ENGLISH);
         Assert.assertTrue(values.get("travelersBlock") instanceof MailTemplates.Raw, "a block is markup");
         Assert.assertTrue(values.get("tripTitle") instanceof String, "plain text is escaped by the send");
-        Assert.assertTrue(MailFields.sampleValues("no-such-email", MailFields.Sample.SPARSE).isEmpty());
+        Assert.assertTrue(MailFields.sampleValues("no-such-email", MailFields.Sample.SPARSE, Locale.ENGLISH).isEmpty());
     }
 
     @Test
     public void theSampleReadersDifferOnlyInNamesAndOptionalFields() {
         final String id = StarterTemplates.CHECKOUT_CONFIRMATION_ID;
-        final Map<String, Object> full = MailFields.sampleValues(id, MailFields.Sample.FULL);
-        final Map<String, Object> sparse = MailFields.sampleValues(id, MailFields.Sample.SPARSE);
+        final Map<String, Object> full = MailFields.sampleValues(id, MailFields.Sample.FULL, Locale.ENGLISH);
+        final Map<String, Object> sparse = MailFields.sampleValues(id, MailFields.Sample.SPARSE, Locale.ENGLISH);
         Assert.assertEquals(full.get("payerName"), "Ann Lee");
         Assert.assertEquals(sparse.get("payerName"), "Ben Ortiz");
         Assert.assertEquals(sparse.get("statusNote"), "");
