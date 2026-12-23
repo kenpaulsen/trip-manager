@@ -34,13 +34,14 @@ import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.TripWindow;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.Accommodation;
-import org.paulsens.trip.model.BudgetCategory;
 import org.paulsens.trip.model.BudgetLine;
 import org.paulsens.trip.model.BudgetLineKind;
 import org.paulsens.trip.model.BudgetLodgingLine;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.RatePlan;
 import org.paulsens.trip.model.ReservationOffer;
+import org.paulsens.trip.model.SpendCategories;
+import org.paulsens.trip.model.SpendCategory;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripBudget;
 import org.paulsens.trip.pay.BudgetMath;
@@ -53,7 +54,6 @@ import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedExce
 import static org.paulsens.trip.action.MoneyForms.bps;
 import static org.paulsens.trip.action.MoneyForms.cents;
 import static org.paulsens.trip.action.MoneyForms.choice;
-import static org.paulsens.trip.action.MoneyForms.choicesOf;
 import static org.paulsens.trip.action.MoneyForms.dollars;
 import static org.paulsens.trip.action.MoneyForms.dollarsProblem;
 import static org.paulsens.trip.action.MoneyForms.money;
@@ -177,10 +177,11 @@ public class BudgetCommands {
         page.setTripNightsFromDates(nightsOf(trip));
         page.setPeopleDiffers(page.getTripPeople() != budget.getPeople());
         page.setNightsDiffers(page.getTripNightsFromDates() != budget.getTripNights());
-        page.setSharedRows(rowsOf(budget, budget.sharedLines()));
+        final SpendCategories categories = SpendCategoryCommands.of(trip);
+        page.setSharedRows(rowsOf(budget, categories, budget.sharedLines()));
         page.setUnsplitLines(page.getSharedRows().stream().anyMatch(LineRow::isUnsplit));
         page.setSharedTotal(money(BudgetMath.sharedTotal(budget)));
-        page.setIndividualRows(rowsOf(budget, budget.individualLines()));
+        page.setIndividualRows(rowsOf(budget, categories, budget.individualLines()));
         page.setIndividualExtras(money(BudgetMath.individualExtras(budget)));
         final long estimate = BudgetMath.estimatedPerPerson(budget);
         page.setEstimatedPerPerson(money(estimate));
@@ -196,11 +197,11 @@ public class BudgetCommands {
                 line -> BudgetMath.lodging(line, offers.get(line.getOfferId()));
         final Function<BudgetLodgingLine, String> hotel = line -> hotelName(offers.get(line.getOfferId()));
         fillToBill(page, budget, figures);
-        final List<PayeeTotal> payees = BudgetMath.payeeTotals(budget, figures, hotel);
+        final List<PayeeTotal> payees = BudgetMath.payeeTotals(budget, categories, figures, hotel);
         for (final PayeeTotal payee : payees) {
             page.getPayees().add(payeeRow(payee));
         }
-        final List<OtherItem> others = BudgetMath.otherItems(budget, figures,
+        final List<OtherItem> others = BudgetMath.otherItems(budget, categories, figures,
                 line -> lodgingLabel(line, offers.get(line.getOfferId())), hotel);
         for (final OtherItem item : others) {
             page.getOtherRows().add(otherRow(item));
@@ -360,7 +361,8 @@ public class BudgetCommands {
         return sb.toString();
     }
 
-    private static List<LineRow> rowsOf(final TripBudget budget, final List<BudgetLine> lines) {
+    private static List<LineRow> rowsOf(final TripBudget budget, final SpendCategories categories,
+            final List<BudgetLine> lines) {
         final int tripNights = budget.getTripNights();
         final List<LineRow> rows = new ArrayList<>();
         for (int i = 0; i < lines.size(); i++) {
@@ -368,7 +370,7 @@ public class BudgetCommands {
             final LineRow row = new LineRow();
             row.setId(line.getId());
             row.setName(line.getName());
-            row.setCategory(line.isShared() ? line.getCategory().getLabel() : "");
+            row.setCategory(line.isShared() ? categories.label(line.getCategory()) : "");
             row.setNote(line.getNote());
             row.setPayee(line.getPayee());
             row.setAmount(money(line.getAmountCents()));
@@ -379,7 +381,7 @@ public class BudgetCommands {
                 row.setSharedTripLabel(Text.get("feedback.budgetCommands.sharedTripCosts",
                         money(line.getSharedTripCents())));
             }
-            row.setUnsplit(couldBeSplit(line));
+            row.setUnsplit(couldBeSplit(line, categories));
             row.setOnSite(line.isOnSite());
             row.setPerNight(line.isPerNight());
             row.setTotal(line.isPerNight()
@@ -394,8 +396,9 @@ public class BudgetCommands {
     }
 
     /** Whether a line could be entered as two parts and is not: it counts in full, and the pages say so. */
-    static boolean couldBeSplit(final BudgetLine line) {
-        return !line.isSplit() && BudgetLine.canSplit(line.getKind(), line.getCategory(), line.isPercent());
+    static boolean couldBeSplit(final BudgetLine line, final SpendCategories categories) {
+        return !line.isSplit() && BudgetLine.canSplit(line.getKind(), line.isPercent())
+                && categories.twoPart(line.getCategory());
     }
 
     /** "10% of Guide" for a percent line; null for a typed amount. */
@@ -433,7 +436,7 @@ public class BudgetCommands {
     public LineForm newLineForm(final String kind, final String category) {
         final LineForm form = new LineForm();
         form.setKind((kind == null || kind.isBlank()) ? BudgetLineKind.SHARED.name() : kind);
-        form.setCategory((category == null || category.isBlank()) ? BudgetCategory.GENERAL.name() : category);
+        form.setCategory((category == null || category.isBlank()) ? SpendCategories.GENERAL : category);
         return form;
     }
 
@@ -442,14 +445,15 @@ public class BudgetCommands {
         final Trip trip = gate.viewableTrip(tripId);
         final BudgetLine line = (trip == null) ? null
                 : budgetOrDefault(trip, Cached.YES).line(lineId);
-        return (line == null) ? newLineForm(null, null) : formOf(line);
+        return (line == null) ? newLineForm(null, null) : formOf(line, SpendCategoryCommands.of(trip));
     }
 
-    private static LineForm formOf(final BudgetLine line) {
+    /** The line as a form; a category its organization's list does not know opens as the catch-all. */
+    private static LineForm formOf(final BudgetLine line, final SpendCategories categories) {
         final LineForm form = new LineForm();
         form.setId(line.getId());
         form.setKind(line.getKind().name());
-        form.setCategory(line.isShared() ? line.getCategory().name() : BudgetCategory.GENERAL.name());
+        form.setCategory(line.isShared() ? categories.known(line.getCategory()) : SpendCategories.GENERAL);
         form.setName(line.getName());
         form.setAmount(dollars(line.getAmountCents()));
         form.setPerNight(line.isPerNight());
@@ -468,18 +472,32 @@ public class BudgetCommands {
         return form;
     }
 
-    /** Whether the dialog offers "two parts" for this form ({@link BudgetLine#canSplit}). */
-    public boolean splittable(final LineForm form) {
-        return form != null && BudgetLine.canSplit(parse(BudgetLineKind.class, form.getKind()),
-                parse(BudgetCategory.class, form.getCategory()), form.isPercentMode());
+    /**
+     * Whether the dialog offers "two parts" for this form: a line that may have them ({@link BudgetLine#canSplit})
+     * of a category the trip's organization marks two-part, or a line already saved in two parts under the same
+     * category, which keeps them after its category is made one-part (an edit never quietly merges them).
+     */
+    public boolean splittable(final String tripId, final LineForm form) {
+        if (form == null || !BudgetLine.canSplit(parse(BudgetLineKind.class, form.getKind()), form.isPercentMode())) {
+            return false;
+        }
+        final SpendCategories categories = SpendCategoryCommands.forTripId(tripId);
+        final String category = categories.idOf(form.getCategory());
+        return categories.twoPart(category) || keepsItsParts(tripId, form, category);
+    }
+
+    private boolean keepsItsParts(final String tripId, final LineForm form, final String category) {
+        final Trip trip = (form.getId() == null || category == null) ? null : knownTrip(tripId);
+        final BudgetLine stored = (trip == null) ? null : budgetOrDefault(trip, Cached.YES).line(form.getId());
+        return stored != null && stored.isSplit() && category.equals(stored.getCategory());
     }
 
     /**
      * Whether the form is saved as two parts: ticked AND still allowed. A form left ticked by an earlier
      * category (or a body naming parts on a line that cannot have them) is one amount.
      */
-    private boolean savesAsParts(final LineForm form) {
-        return form.isSplit() && splittable(form);
+    private boolean savesAsParts(final String tripId, final LineForm form) {
+        return form.isSplit() && splittable(tripId, form);
     }
 
     /** The two typed parts added up, for the dialog's Amount row ("$1,850.00"). */
@@ -494,15 +512,29 @@ public class BudgetCommands {
         if (trip == null) {
             return forms;
         }
+        final SpendCategories categories = SpendCategoryCommands.of(trip);
         for (final BudgetLine line : budgetOrDefault(trip, Cached.YES).getLines()) {
-            forms.add(formOf(line));
+            forms.add(formOf(line, categories));
         }
         return forms;
     }
 
-    /** The line dialog's Category menu: every category, in menu order, value = the enum name. */
-    public List<Choice> categories() {
-        return choicesOf(BudgetCategory.values(), BudgetCategory::getLabel);
+    /**
+     * The line dialog's Category menu: the trip's organization's categories in menu order, value = the id. A hidden
+     * one is offered only when it is the form's own, since a menu without its value posts its first option.
+     */
+    public List<Choice> categoryChoices(final String tripId, final String current) {
+        final SpendCategories categories = SpendCategoryCommands.forTripId(tripId);
+        final List<Choice> choices = new ArrayList<>();
+        for (final SpendCategory category : categories.all()) {
+            if (!category.hidden() || category.id().equals(current)) {
+                choices.add(choice(category.id(), categories.label(category.id())));
+            }
+        }
+        if (current != null && categories.get(current) == null) {
+            choices.add(choice(current, categories.label(current)));
+        }
+        return choices;
     }
 
     /**
@@ -802,8 +834,8 @@ public class BudgetCommands {
             return false;
         }
         final BudgetLineKind kind = parse(BudgetLineKind.class, form.getKind());
-        final BudgetCategory category = parse(BudgetCategory.class, form.getCategory());
-        final String problem = lineProblem(form, kind, category);
+        final String category = SpendCategoryCommands.of(trip).idOf(form.getCategory());
+        final String problem = lineProblem(tripId, form, kind, category);
         if (problem != null) {
             return refuseInto(refusal, problem);
         }
@@ -816,7 +848,7 @@ public class BudgetCommands {
         if (adding && budget.getLines().size() >= MAX_LINES) {
             return refuseInto(refusal, Text.get("feedback.budgetCommands.tooManyLines", MAX_LINES));
         }
-        final boolean split = savesAsParts(form);
+        final boolean split = savesAsParts(tripId, form);
         final BudgetLine line = BudgetLine.builder().id(adding ? null : existing.getId()).kind(kind)
                 .category(category).name(form.getName())
                 .amountCents(amountCentsOf(form, split))
@@ -843,7 +875,8 @@ public class BudgetCommands {
         return true;
     }
 
-    private String lineProblem(final LineForm form, final BudgetLineKind kind, final BudgetCategory category) {
+    private String lineProblem(final String tripId, final LineForm form, final BudgetLineKind kind,
+            final String category) {
         if (kind == null) {
             return Text.get("feedback.budgetCommands.chooseKind");
         }
@@ -856,7 +889,7 @@ public class BudgetCommands {
         if (form.getName().trim().length() > MAX_NAME) {
             return Text.get("feedback.budgetCommands.nameTooLong", MAX_NAME);
         }
-        final String amount = amountProblem(form);
+        final String amount = amountProblem(tripId, form);
         return (amount != null) ? amount : textProblem(form.getNote(), form.getPayee());
     }
 
@@ -869,11 +902,11 @@ public class BudgetCommands {
     }
 
     /** Why the form's amount cannot be saved, or null, by the way it is entered. */
-    private String amountProblem(final LineForm form) {
+    private String amountProblem(final String tripId, final LineForm form) {
         if (form.isPercentMode()) {
             return percentProblem(form);
         }
-        return savesAsParts(form) ? partsProblem(form)
+        return savesAsParts(tripId, form) ? partsProblem(form)
                 : dollarsProblem("feedback.moneyForms.amountRange", form.getAmount());
     }
 

@@ -54,6 +54,10 @@ final class OrgEditAudit {
                     : "; Shared sites turned off (its public trips leave the shared sites and Discover)");
         }
         defaultChange(out, stored, saved);
+        if (!Objects.equals(stored.getSpendCategories(), saved.getSpendCategories())) {
+            out.append("; spending categories changed (").append(saved.getSpendCategories() == null ? 0
+                    : saved.getSpendCategories().size()).append(" categories)");
+        }
         partnerChanges(out, saved.tripPartners(), stored.tripPartners(), "; trips shared with ", orgs);
         partnerChanges(out, stored.tripPartners(), saved.tripPartners(), "; stopped sharing trips with ", orgs);
         return out.toString();

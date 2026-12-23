@@ -44,6 +44,7 @@ import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Privilege;
 import org.paulsens.trip.model.ProcessorType;
 import org.paulsens.trip.model.SharedSiteRegisterTarget;
+import org.paulsens.trip.model.SpendCategories;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripPaymentConfig;
 import org.paulsens.trip.pay.KeySet;
@@ -276,6 +277,8 @@ public class OrgCommands {
                 .createdBy(current.personId())
                 .created(LocalDateTime.now())
                 .build();
+        // A new organization starts with its own short list; one created before the list existed reads the old one.
+        org.setSpendCategories(SpendCategories.newOrganization());
         if (!saveOrgOrWarn(org)) {
             return null;
         }

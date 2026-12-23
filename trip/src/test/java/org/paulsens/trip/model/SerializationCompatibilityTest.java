@@ -32,6 +32,7 @@ import org.paulsens.trip.action.PrivacyView;
 import org.paulsens.trip.action.ProfilePhotos;
 import org.paulsens.trip.action.RegistrationCommands;
 import org.paulsens.trip.action.ReminderViews;
+import org.paulsens.trip.action.SpendCategoryCommands;
 import org.paulsens.trip.action.SupportChatCommands;
 import org.paulsens.trip.action.TripEventForm;
 import org.paulsens.trip.model.chat.ChatChannel;
@@ -196,6 +197,9 @@ public class SerializationCompatibilityTest {
             of(ExpenseViews.CurrencyForm.class, SerializationCompatibilityTest::currencyForm,
                     ExpenseViews.CurrencyForm::getCode),
             of(ExpensePayment.class, SerializationCompatibilityTest::expensePayment, ExpensePayment::getMethod),
+            // The category editor of the budget and expense pages, frozen in their view (2026-12-23).
+            of(SpendCategoryCommands.ListForm.class, SerializationCompatibilityTest::categoryListForm,
+                    form -> form.getRows().get(0).getCode()),
             of(ExpenseViews.PaymentForm.class, SerializationCompatibilityTest::paymentForm,
                     ExpenseViews.PaymentForm::getMethod),
             of(Payment.class, SerializationCompatibilityTest::payment, Payment::getOrderRef),
@@ -304,9 +308,14 @@ public class SerializationCompatibilityTest {
     }
 
     private static Organization organization() {
-        return Organization.builder().id(Organization.Id.from("org-acme")).name("Acme Inc").abbreviation("Acme")
-                .contactEmail("info@acme.example").adminIds(List.of(ADA)).createdBy(ADA).created(AT).version(3L)
-                .build();
+        final Organization org = Organization.builder().id(Organization.Id.from("org-acme")).name("Acme Inc")
+                .abbreviation("Acme").contactEmail("info@acme.example").adminIds(List.of(ADA)).createdBy(ADA)
+                .created(AT).version(3L).build();
+        org.setSpendCategories(List.of(SpendCategory.of(SpendCategories.AIRFARE, "Airfare"),
+                new SpendCategory(SpendCategories.LEADER, "Leader", "LDR-1", true, SpendCategories.LODGING,
+                        SpendCategories.AIRFARE, false),
+                new SpendCategory(SpendCategories.GENERAL, "Misc", null, false, null, null, true)));
+        return org;
     }
 
     private static Accommodation accommodation() {
@@ -349,7 +358,7 @@ public class SerializationCompatibilityTest {
     }
 
     private static BudgetLine budgetLine() {
-        return BudgetLine.builder().id("line-guide").kind(BudgetLineKind.SHARED).category(BudgetCategory.GENERAL)
+        return BudgetLine.builder().id("line-guide").kind(BudgetLineKind.SHARED).category(SpendCategories.GENERAL)
                 .name("Guide").amountCents(144_000).note("includes tip").payee("Guide").build();
     }
 
@@ -393,10 +402,26 @@ public class SerializationCompatibilityTest {
     }
 
     private static ExpenseLine expenseLine() {
-        return ExpenseLine.builder().id("expense-candles").date(AT.toLocalDate()).category(ExpenseCategory.SUPPLIES)
+        return ExpenseLine.builder().id("expense-candles").date(AT.toLocalDate()).category(SpendCategories.LEADER)
+                .categoryPart(SpendCategories.AIRFARE)
                 .description("Candles").currency("EUR").amountMinor(2_300L).budgetLineId("line-guide")
                 .note("for the consecration").receiptIds(List.of("receipt-1")).paidStatus(ExpensePaidStatus.REIMBURSED)
                 .build();
+    }
+
+    private static SpendCategoryCommands.ListForm categoryListForm() {
+        final SpendCategoryCommands.Row row = new SpendCategoryCommands.Row();
+        row.setId(SpendCategories.LEADER);
+        row.setName("Leader");
+        row.setCode("LDR-1");
+        row.setTwoPart(true);
+        row.setSharedPartId(SpendCategories.LODGING);
+        row.setOwnPartId(SpendCategories.AIRFARE);
+        final SpendCategoryCommands.ListForm form = new SpendCategoryCommands.ListForm();
+        form.setVersion(4L);
+        form.setRows(new ArrayList<>(List.of(row)));
+        form.setProblem("Name required");
+        return form;
     }
 
     private static ExpensePayment expensePayment() {

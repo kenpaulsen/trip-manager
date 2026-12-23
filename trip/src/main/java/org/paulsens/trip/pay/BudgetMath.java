@@ -9,12 +9,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 import org.paulsens.trip.i18n.Text;
-import org.paulsens.trip.model.BudgetCategory;
 import org.paulsens.trip.model.BudgetLine;
 import org.paulsens.trip.model.BudgetLodgingLine;
 import org.paulsens.trip.model.CostExtra;
 import org.paulsens.trip.model.RateSchedule;
 import org.paulsens.trip.model.ReservationOffer;
+import org.paulsens.trip.model.SpendCategories;
 import org.paulsens.trip.model.TripBudget;
 
 /**
@@ -196,7 +196,7 @@ public final class BudgetMath {
     // ================================================================== the whole budget
 
     /** The SHARED lines of one category, summed. */
-    public static long sharedTotal(final TripBudget budget, final BudgetCategory category) {
+    public static long sharedTotal(final TripBudget budget, final String category) {
         long sum = 0L;
         for (final BudgetLine line : budget.sharedLines(category)) {
             sum += line.getAmountCents();
@@ -260,7 +260,7 @@ public final class BudgetMath {
      * listed under its own name in brackets ("[Badges]"), so nothing paid during the trip goes missing from the
      * list. Grouped case-insensitively on the trimmed payee, in first-seen order (lodging first, then the lines).
      */
-    public static List<PayeeTotal> payeeTotals(final TripBudget budget,
+    public static List<PayeeTotal> payeeTotals(final TripBudget budget, final SpendCategories categories,
             final Function<BudgetLodgingLine, LodgingFigures> figures,
             final Function<BudgetLodgingLine, String> defaultPayee) {
         final Map<String, PayeeTotal> totals = new LinkedHashMap<>();
@@ -273,7 +273,7 @@ public final class BudgetMath {
         for (final BudgetLine line : budget.getLines()) {
             if (line.isOnSite()) {
                 add(totals, (line.getPayee() != null) ? line.getPayee() : bracketed(line.getName()),
-                        payableCents(budget, line), tripCents(budget, line), categoryOf(line));
+                        payableCents(budget, line), tripCents(budget, line), categoryOf(line, categories));
             }
         }
         return new ArrayList<>(totals.values());
@@ -283,7 +283,7 @@ public final class BudgetMath {
      * Every line paid BEFORE the trip (the Other Payments), in budget order (lodging first), each with what it
      * costs the trip: the other half of the estimated trip total.
      */
-    public static List<OtherItem> otherItems(final TripBudget budget,
+    public static List<OtherItem> otherItems(final TripBudget budget, final SpendCategories categories,
             final Function<BudgetLodgingLine, LodgingFigures> figures,
             final Function<BudgetLodgingLine, String> labeler,
             final Function<BudgetLodgingLine, String> defaultPayee) {
@@ -297,21 +297,19 @@ public final class BudgetMath {
         }
         for (final BudgetLine line : budget.getLines()) {
             if (!line.isOnSite()) {
-                items.add(new OtherItem(line.getName(), categoryOf(line), line.getPayee(),
+                items.add(new OtherItem(line.getName(), categoryOf(line, categories), line.getPayee(),
                         payableCents(budget, line), tripCents(budget, line)));
             }
         }
         return items;
     }
 
-    /** The Category a typed line shows: its category's label, or {@link #PER_PERSON_CATEGORY} for a per-person line. */
-    public static String categoryOf(final BudgetLine line) {
-        return line.isShared() ? line.getCategory().getLabel() : PER_PERSON_CATEGORY;
-    }
-
-    /** {@link #categoryOf(BudgetLine)} with the category's label in an explicit language (a mailed report). */
-    public static String categoryOf(final BudgetLine line, final Locale locale) {
-        return line.isShared() ? line.getCategory().getLabel(locale) : PER_PERSON_CATEGORY;
+    /**
+     * The Category a typed line shows: its organization's name for the category (the same in every language: an
+     * admin types it), or {@link #PER_PERSON_CATEGORY} for a per-person line.
+     */
+    public static String categoryOf(final BudgetLine line, final SpendCategories categories) {
+        return line.isShared() ? categories.label(line.getCategory()) : PER_PERSON_CATEGORY;
     }
 
     /**

@@ -28,6 +28,7 @@ import org.paulsens.trip.model.PricingModel;
 import org.paulsens.trip.model.RatePlan;
 import org.paulsens.trip.model.RateSchedule;
 import org.paulsens.trip.model.ReservationOffer;
+import org.paulsens.trip.model.SpendCategories;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripBudget;
 import org.paulsens.trip.util.RandomData;
@@ -62,6 +63,8 @@ public class BudgetCommandsTest {
         final Organization org = new OrgCommands(TestCallers::siteAdmin)
                 .createOrganization("Budget " + RandomData.genAlpha(8), "BDG", null);
         orgId = org.getId().getValue();
+        // The suite was written against the old fixed list: an org that never saved its own reads it.
+        TenancyFixtures.legacyCategories(orgId);
         pansion = Accommodation.builder().name("Pansion " + RandomData.genAlpha(5)).build();
         assertTrue(DAO.getInstance().saveAccommodation(pansion));
         plan = RatePlan.builder().accommodationId(pansion.getId()).name("Hotel rate 2027")
@@ -708,9 +711,11 @@ public class BudgetCommandsTest {
         assertTrue(admin.percentChoices(id, "INDIVIDUAL", snacksId).isEmpty(), "never itself");
         assertTrue(admin.percentChoices(id, "BOGUS", null).isEmpty());
         assertTrue(as(Person.Id.newInstance()).percentChoices(id, "SHARED", null).isEmpty());
-        assertEquals(admin.categories().size(), 7);
-        assertEquals(admin.categories().get(0).getLabel(), "Transportation");
-        assertEquals(admin.categories().get(6).getId(), "GENERAL");
+        final List<BudgetViews.Choice> categories = admin.categoryChoices(id, null);
+        assertEquals(categories.size(), SpendCategories.legacy().all().size(),
+                "an org that never saved a list: the old one");
+        assertEquals(categories.get(0).getLabel(), "Transportation");
+        assertEquals(categories.get(categories.size() - 1).getId(), SpendCategories.GENERAL);
         assertEquals(BudgetCommands.percentText(1250), "12.5%");
     }
 
@@ -759,10 +764,11 @@ public class BudgetCommandsTest {
         assertTrue(admin.saveLine(id, line("SHARED", "GUIDE", "Guide", 500.0, null)));
 
         final LineForm ana = line("SHARED", "SCHOLARSHIP", "Scholarship: Ana", 99.0, null);
-        assertTrue(admin.splittable(ana));
-        assertFalse(admin.splittable(null));
-        assertFalse(admin.splittable(line("SHARED", "GUIDE", "Guide", 1.0, null)), "not every shared line");
-        assertFalse(admin.splittable(line("INDIVIDUAL", "SCHOLARSHIP", "Badge", 1.0, null)), "never per person");
+        assertTrue(admin.splittable(id, ana));
+        assertFalse(admin.splittable(id, null));
+        assertFalse(admin.splittable(id, line("SHARED", "GUIDE", "Guide", 1.0, null)), "not every shared line");
+        assertFalse(admin.splittable(id, line("INDIVIDUAL", "SCHOLARSHIP", "Badge", 1.0, null)),
+                "never per person");
         assertEquals(admin.budgetPage(id).getToBillDollars(), 1000.0,
                 "the basic ground budget, which the dialog offers for the shared trip costs");
         assertFalse(admin.budgetPage(id).isUnsplitLines(), "nothing to split yet");
@@ -859,7 +865,8 @@ public class BudgetCommandsTest {
                 .endDate(START.plusDays(10)).build();
         foreign.setOrgId(other.getId().getValue());
         assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(foreign)));
-        assertTrue(admin.saveLine(foreign.getId(), line("SHARED", "GUIDE", "Foreign guide", 1.0, null)));
+        assertTrue(admin.saveLine(foreign.getId(), line("SHARED", "GENERAL", "Foreign guide", 1.0, null)),
+                "a new org has no Guide category: its catch-all");
 
         final Trip target = newTrip(7);
         final String id = target.getId();

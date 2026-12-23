@@ -17,6 +17,7 @@ import org.paulsens.trip.model.PaymentProcessorConfig;
 import org.paulsens.trip.model.PaymentProcessorConfig.MethodSetting;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.SettingDef;
+import org.paulsens.trip.model.SpendCategories;
 import org.paulsens.trip.pay.KeySet;
 import org.paulsens.trip.site.DomainProbe;
 import org.paulsens.trip.site.SiteContext;
@@ -58,6 +59,9 @@ public class OrgCommandsTest {
         assertTrue(org.getVersion() > 0, "Created means persisted");
         assertNotNull(org.getCreated());
         assertNotNull(org.getCreatedBy());
+        final Organization stored = DAO.getInstance().getOrganization(org.getId(), Cached.NO).orElseThrow();
+        assertEquals(stored.getSpendCategories(), SpendCategories.newOrganization(),
+                "a new organization stores its own short list: Airfare, Lodging, Leader in two parts, Misc");
     }
 
     @Test

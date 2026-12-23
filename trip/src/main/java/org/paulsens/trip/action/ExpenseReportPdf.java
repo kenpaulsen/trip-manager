@@ -107,7 +107,7 @@ public final class ExpenseReportPdf {
             }
             // Expenses before the budget they are measured against, as the page shows them (owner, 2026-12-20).
             out.section(Text.forLocale(locale, "common.expenses"));
-            out.table(expensesTable(locale), expenses(page.getLineRows(), receiptLabels), new String[] {
+            out.table(expensesTable(locale), expenses(page.getLineRows(), receiptLabels, locale), new String[] {
                 Text.forLocale(locale, "pdf.expenseReport.tripCost"), "", "", "", page.getTotal(), "", "", ""});
             if (page.getLinesWithoutReceipt() > 0) {
                 out.paragraph(Text.forLocale(locale, "pdf.expenseReport.withoutReceipt",
@@ -240,10 +240,14 @@ public final class ExpenseReportPdf {
         return out;
     }
 
-    private static List<String[]> expenses(final List<ExpenseRow> rows, final Map<String, String> labels) {
+    private static List<String[]> expenses(final List<ExpenseRow> rows, final Map<String, String> labels,
+            final Locale locale) {
         final List<String[]> out = new ArrayList<>();
         for (final ExpenseRow r : rows) {
-            out.add(new String[] {r.getDateText(), r.getCategory(), nonNull(r.getDescription()), r.getAmountText(),
+            // The accounting code rides in the Category cell, as on the page: a table cell wraps on spaces only.
+            final String category = (r.getCategoryCode() == null) ? r.getCategory() : r.getCategory() + " ("
+                    + Text.forLocale(locale, "pdf.expenseReport.categoryCode", r.getCategoryCode()) + ")";
+            out.add(new String[] {r.getDateText(), category, nonNull(r.getDescription()), r.getAmountText(),
                 r.getUsd(), nonNull(r.getBudgetLabel()), nonNull(r.getPaidChip()), nonNull(labels.get(r.getId()))});
         }
         return out;

@@ -21,7 +21,7 @@ public class ExpenseLineTest {
         assertNotNull(built.getId(), "An id is minted");
         plain.setId(built.getId());
         assertEquals(built, plain);
-        assertEquals(built.getCategory(), ExpenseCategory.GENERAL);
+        assertEquals(built.getCategory(), SpendCategories.GENERAL);
         assertEquals(built.getCurrency(), ExpenseLine.USD);
         assertTrue(built.isUsd());
         assertTrue(built.getReceiptIds().isEmpty());
@@ -33,7 +33,7 @@ public class ExpenseLineTest {
     @Test
     public void theConstructorNormalizes() {
         final ExpenseLine line = ExpenseLine.builder().id(" ").currency(" eur").amountMinor(-1L)
-                .description("  Candles ").budgetLineId(" ").note("").category(ExpenseCategory.SUPPLIES)
+                .description("  Candles ").budgetLineId(" ").note("").category("SUPPLIES")
                 .date(LocalDate.of(2026, 9, 25)).receiptIds(List.of("m1")).build();
         assertNotNull(line.getId());
         assertFalse(line.getId().isBlank());
@@ -52,7 +52,7 @@ public class ExpenseLineTest {
     public void jsonRoundTrip() throws Exception {
         final ObjectMapper mapper = DAO.getInstance().getMapper();
         final ExpenseLine line = ExpenseLine.builder().id("x1").date(LocalDate.of(2026, 10, 4))
-                .category(ExpenseCategory.TRANSPORTATION).description("Rental van").currency("BAM")
+                .category("TRANSPORTATION").categoryPart("AIRFARE").description("Rental van").currency("BAM")
                 .amountMinor(80_000L).budgetLineId("b1").note("Dragan").receiptIds(List.of("r1", "r2"))
                 .paidStatus(ExpensePaidStatus.REIMBURSED).build();
         assertFalse(line.isOutOfPocket());
@@ -63,13 +63,14 @@ public class ExpenseLineTest {
     }
 
     @Test
-    public void categoriesMapFromTheBudgetByName() {
-        for (final BudgetCategory category : BudgetCategory.values()) {
-            assertEquals(ExpenseCategory.ofBudget(category).name(), category.name());
-            assertEquals(ExpenseCategory.ofBudget(category).getLabel(), category.getLabel());
-        }
-        assertEquals(ExpenseCategory.ofBudget(null), ExpenseCategory.GENERAL);
-        assertEquals(ExpenseCategory.POSTAGE.getLabel(), "Postage");
+    public void aCategoryIsAnIdAndItsPartIsKeptAsChosen() {
+        final ExpenseLine line = ExpenseLine.builder().category(" LEADER ").categoryPart(" AIRFARE ").build();
+        assertEquals(line.getCategory(), SpendCategories.LEADER);
+        assertEquals(line.getCategoryPart(), SpendCategories.AIRFARE);
+        assertEquals(ExpenseLine.builder().category(" ").categoryPart(" ").build().getCategory(),
+                SpendCategories.GENERAL, "a blank category is the catch-all");
+        assertNull(ExpenseLine.builder().categoryPart(" ").build().getCategoryPart(), "a blank part is none");
+        assertEquals(SpendCategories.legacy().label("POSTAGE"), "Postage");
         assertEquals(ExpenseStatus.SUBMITTED.getLabel(), "Submitted");
     }
 

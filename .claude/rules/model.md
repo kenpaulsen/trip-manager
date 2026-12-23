@@ -15,7 +15,8 @@ lodging (`Accommodation` with inline `RoomType`/`Room`/`FloorMap`, `RoomBlock`, 
 optional `RatePlan` link; `Reservation` with a `priceConcession` and a `costConcession` (`Concession`, no side field:
 the field IS the side); the hotel-owned `RatePlan` (the hotel's cost side only -- no participant price on a plan);
 `PricingModel`, `OfferType`; the trip's planning budget `TripBudget` with inline `BudgetLine`s (`BudgetLineKind`
-SHARED/INDIVIDUAL, `BudgetCategory`) and `BudgetLodgingLine`s that read one of the trip's options LIVE,
+SHARED/INDIVIDUAL, filed under the organization's `SpendCategory` ids, `docs/budget.md` "Categories") and
+`BudgetLodgingLine`s that read one of the trip's options LIVE,
 `docs/budget.md`; the trip's expense report `TripExpenseReport` with inline `CurrencyRate`s (foreign units per dollar,
 in millionths), `ExpenseLine`s (one currency each, optionally matched to a budget line, with a paid status: Claimed,
 or Paid separately, which is two stored values with one label; dollar figures derived on read, never stored),

@@ -13,6 +13,7 @@ import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.PaymentProcessorConfig;
 import org.paulsens.trip.model.Person;
+import org.paulsens.trip.model.SpendCategories;
 import org.paulsens.trip.util.RandomData;
 import org.testng.Assert;
 import org.testng.annotations.Test;
@@ -38,6 +39,21 @@ public class OrgEditAuditTest {
                 "Organization 'Holy Redeemer Parish' edited", "never set and explicitly on are the same answer");
         Assert.assertEquals(OrgEditAudit.message(null, org(Boolean.FALSE)),
                 "Organization 'Holy Redeemer Parish' edited", "nothing to compare with names no change");
+    }
+
+    /** A save of the spending-category list says so and how long the list now is; an unchanged list says nothing. */
+    @Test
+    public void aSpendingCategoryChangeIsNamed() {
+        final Organization before = org(null);
+        final Organization after = org(null);
+        after.setSpendCategories(SpendCategories.newOrganization());
+        Assert.assertEquals(OrgEditAudit.message(before, after),
+                "Organization 'Holy Redeemer Parish' edited; spending categories changed (4 categories)");
+        Assert.assertEquals(OrgEditAudit.message(after, before),
+                "Organization 'Holy Redeemer Parish' edited; spending categories changed (0 categories)",
+                "a cleared list reads the old one again");
+        before.setSpendCategories(SpendCategories.newOrganization());
+        Assert.assertEquals(OrgEditAudit.message(before, after), "Organization 'Holy Redeemer Parish' edited");
     }
 
     /** The default processor decides which account every inheriting trip's payments reach: its change is named. */

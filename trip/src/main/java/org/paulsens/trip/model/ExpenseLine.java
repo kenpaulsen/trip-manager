@@ -27,13 +27,20 @@ import org.paulsens.trip.util.Util;
 @Data
 public final class ExpenseLine implements Serializable {
     @Serial
-    private static final long serialVersionUID = 1L; // Pinned: SerializationCompatibilityTest says when to bump.
+    // Bumped to 2 (2026-12-23): category went from an enum to a category id, which an old stream cannot fill.
+    private static final long serialVersionUID = 2L; // Pinned: SerializationCompatibilityTest says when to bump.
 
     public static final String USD = "USD";
 
     private String id;
     private LocalDate date;
-    private ExpenseCategory category;
+    /** A {@link SpendCategory} id of the trip's organization; never null. */
+    private String category;
+    /**
+     * The part of a two-part category it is filed under ("Leader : Airfare"), a {@link SpendCategory} id; null for
+     * the category itself. Kept as the part chosen, so a later change to the category's parts never re-files it.
+     */
+    private String categoryPart;
     private String description;
     private String currency;
     private long amountMinor;
@@ -50,7 +57,8 @@ public final class ExpenseLine implements Serializable {
     public ExpenseLine(
             @JsonProperty("id") final String id,
             @JsonProperty("date") final LocalDate date,
-            @JsonProperty("category") final ExpenseCategory category,
+            @JsonProperty("category") final String category,
+            @JsonProperty("categoryPart") final String categoryPart,
             @JsonProperty("description") final String description,
             @JsonProperty("currency") final String currency,
             @JsonProperty("amountMinor") final long amountMinor,
@@ -60,7 +68,9 @@ public final class ExpenseLine implements Serializable {
             @JsonProperty("paidStatus") final ExpensePaidStatus paidStatus) {
         this.id = (id == null || id.isBlank()) ? UUID.randomUUID().toString() : id;
         this.date = date;
-        this.category = (category == null) ? ExpenseCategory.GENERAL : category;
+        final String categoryId = Util.trimToNull(category);
+        this.category = (categoryId == null) ? SpendCategories.GENERAL : categoryId;
+        this.categoryPart = Util.trimToNull(categoryPart);
         this.description = Util.trimToNull(description);
         final String code = CurrencyRate.normalizeCode(currency);
         this.currency = (code == null) ? USD : code;
@@ -72,7 +82,7 @@ public final class ExpenseLine implements Serializable {
     }
 
     public ExpenseLine() {
-        this(null, null, null, null, null, 0L, null, null, null, null);
+        this(null, null, null, null, null, null, 0L, null, null, null, null);
     }
 
     /** Whether the amount is already in dollars and needs no rate. */

@@ -146,6 +146,16 @@ public class ModelSerializationTest {
         }
     }
 
+    /** Both money pages park the spending-category editor's form in viewScope. */
+    @Test
+    public void spendCategoryEditorTypesAreSerializable() throws Exception {
+        for (final Class<?> view : org.paulsens.trip.action.SpendCategoryCommands.class.getDeclaredClasses()) {
+            Assert.assertTrue(Serializable.class.isAssignableFrom(view),
+                    view.getName() + " is a category editor view type, so it must be Serializable");
+            roundTrip(view.getDeclaredConstructor().newInstance());
+        }
+    }
+
     @Test
     public void modelSweepDiscoversChatSubPackage() throws Exception {
         // Guard against silent escape: a non-recursive dir.listFiles would drop model.chat entirely.

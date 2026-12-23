@@ -32,8 +32,6 @@ public class LabelsBundleTest {
         final List<String> missing = new ArrayList<>();
         check(missing, Status.StatusValue.class, Status.StatusValue::getDisplayValue);
         check(missing, Status.Priority.class, Status.Priority::getDisplayValue);
-        check(missing, BudgetCategory.class, BudgetCategory::getLabel);
-        check(missing, ExpenseCategory.class, ExpenseCategory::getLabel);
         check(missing, TripReminder.Kind.class, TripReminder.Kind::getLabel);
         check(missing, TripReminder.Anchor.class, TripReminder.Anchor::getLabel);
         check(missing, TripReminder.Audience.class, TripReminder.Audience::getLabel);
@@ -57,11 +55,23 @@ public class LabelsBundleTest {
         assertEquals(TripEvent.Type.GROUND.getDisplayValue(), "Bus, Van, Car");
         assertEquals(TripReminder.Anchor.BALANCE_DUE_DATE.getLabel(), "the balance due date");
         assertEquals(AdvanceType.PARTICIPANT.getLabel(), "Cash given by participant(s)");
-        assertEquals(ExpenseCategory.SCHOLARSHIP.getLabel(), BudgetCategory.SCHOLARSHIP.getLabel(),
-                "a category the budget also has reads the budget's word");
-        assertEquals(ExpenseCategory.MEALS.getLabel(), "Meals");
+        assertEquals(SpendCategories.legacy().label(SpendCategories.SCHOLARSHIP), "Scholarships",
+                "an organization that never saved a list reads the old English names");
+        assertEquals(SpendCategories.legacy().label("MEALS"), "Meals");
         assertEquals(ExpensePaidStatus.ORG.getChip(), "Paid separately");
         assertNull(ExpensePaidStatus.NOT_PAID.getChip());
+    }
+
+    /** Category names are typed by an admin and never translated (owner, 2026-12-23): the bundle has none. */
+    @Test
+    public void theBundleCarriesNoCategoryNames() {
+        final List<String> stale = new ArrayList<>();
+        for (final String key : bundle().stringPropertyNames()) {
+            if (key.startsWith("labels.enum.BudgetCategory.") || key.startsWith("labels.enum.ExpenseCategory.")) {
+                stale.add(key);
+            }
+        }
+        assertTrue(stale.isEmpty(), "labels.properties still names the old fixed categories: " + stale);
     }
 
     @Test

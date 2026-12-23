@@ -89,10 +89,10 @@ public final class TripBudget implements Serializable {
     }
 
     /** The SHARED lines of one category, in the budget's order. */
-    public List<BudgetLine> sharedLines(final BudgetCategory category) {
+    public List<BudgetLine> sharedLines(final String category) {
         final List<BudgetLine> out = new ArrayList<>();
         for (final BudgetLine line : lines) {
-            if (line.isShared() && line.getCategory() == category) {
+            if (line.isShared() && line.getCategory().equals(category)) {
                 out.add(line);
             }
         }

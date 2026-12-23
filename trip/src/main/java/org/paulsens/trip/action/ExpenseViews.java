@@ -226,7 +226,10 @@ public final class ExpenseViews {
         private String id;
         /** "Sep 20, 2026", or "Various" for a line without a date. */
         private String dateText;
+        /** "Transportation", or "Leader : Airfare" for an expense filed under one part of a two-part category. */
         private String category;
+        /** The category's accounting code, shown under it; null when it has none. */
+        private String categoryCode;
         private String description;
         /** "23.00 EUR", or "$255.83" for a dollar line. */
         private String amountText;

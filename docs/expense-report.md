@@ -62,10 +62,10 @@ budget it was spending against, or keep the receipts.
 | `model/AdvanceEntry` | One worksheet line: `id`, `type` (`AdvanceType`), `date` (optional), `currency` (USD by default), `amountMinor` (a MAGNITUDE in hundredths of its currency; the type carries the sign), `note` (up to 2000), `fields` (name-value map of the type's own answers: `from` for CASH, `source` for CREDIT, `to` for RETURNED; extensible), `personIds` (PARTICIPANT), `transaction` (`RecordedTransaction`: `txId`, `personId`, `amountCents`, `recordedOn`; null until a payment was recorded) |
 | `AdvanceType` | CASH "Cash advance", CREDIT "Credit applied", PARTICIPANT "Cash given by participant(s)", RETURNED "Money returned / transferred" (the one reverse kind, sign -1), OTHER |
 | `model/CurrencyRate` | `code` (three letters, upper-cased), `perUsdMicros` (foreign units per ONE dollar, in millionths: 0.83 EUR is 830,000), `note`. USD never has a row |
-| `model/ExpenseLine` | `id`, `date` (null reads "Various"), `category` (`ExpenseCategory`), `description`, `currency` (USD by default), `amountMinor` (hundredths of the line's own currency), `budgetLineId` (a `BudgetLine` or `BudgetLodgingLine` id, or null), `note`, `receiptIds`, `paidStatus` (`ExpensePaidStatus`, NOT_PAID by default) |
+| `model/ExpenseLine` | `id`, `date` (null reads "Various"), `category` (a `SpendCategory` id of the trip's organization) and `categoryPart` (the part of a two-part category it is filed under, or null), `description`, `currency` (USD by default), `amountMinor` (hundredths of the line's own currency), `budgetLineId` (a `BudgetLine` or `BudgetLodgingLine` id, or null), `note`, `receiptIds`, `paidStatus` (`ExpensePaidStatus`, NOT_PAID by default) |
 | `model/ExpensePayment` | `id`, `date`, `amountCents` (SIGNED: positive paid to the submitter, negative paid back to the organization), `method`, `note`, `lineIds` (the expenses it settles; may be empty, a pure settlement of the balance), `recordedById`, `recordedBy`, `recordedOn` |
 | `ExpensePaidStatus` | NOT_PAID ("Claimed", no chip), ORG and REIMBURSED (both "Paid separately", label and chip). The page's menu offers NOT_PAID and ORG; a line stored REIMBURSED opens as ORG and `saveLine` keeps its stored value while it stays paid separately |
-| `ExpenseCategory` | The menu above; `ofBudget(BudgetCategory)` maps by name |
+| `SpendCategories` | The organization's categories, shared with the budget: `docs/budget.md`, "Categories". A budget line implies its own category, a lodging line Lodging, a per-person line the catch-all |
 | `ExpenseStatus` | DRAFT, SUBMITTED, PARTLY_PAID, OVERPAID, PAID (labeled "Settled"), from `ExpenseMath.status`: Settled when nothing is due either way on a report that is submitted or has a payment, and no rate is missing; else, with payments, Overpaid (they went past what the submitter was owed) or Partly paid; else Submitted once stamped, else Draft |
 
 The rate runs the way the sheet wrote it ("USD / EUR 0.83"), with the inverse ("1 EUR = $1.2048") shown
@@ -90,7 +90,7 @@ expenses, 20 currencies, 40 receipts per expense, 60 at report level, 100 paymen
 | payments / still due | Σ signed payment amounts / due + payments: the BALANCE the page shows, unsigned beside who it is due to | −9,410.41 + 9,000.00 → "Still due to Ken Paulsen" 410.41 |
 | settled | still due = 0, AND submitted or paid against, AND no missing rate (a fresh draft balances at zero too) | |
 | coverage (the bar) | paid separately; by the advance = clamp(advanced, 0, claimed); by payments = clamp(payments, 0, claimed − by the advance); still owed = the rest of claimed. These four are never negative and add up to the total. Due back = max(0, still due): an unspent advance or an overpayment, drawn apart | |
-| budgeted(line) | a typed line: `BudgetMath.payableCents` (a split Scholarships or Leader expenses line counts only its individual costs: its shared trip costs are spent through the lines that list them; a per-person line × people); a lodging line: its hotel COST | |
+| budgeted(line) | a typed line: `BudgetMath.payableCents` (a split line of a two-part category counts only its individual costs: its shared trip costs are spent through the lines that list them; a per-person line × people); a lodging line: its hotel COST | |
 | spent(line) / remaining | Σ usd of the expenses matched to it / budgeted − spent (red when negative) | |
 | Not in budget | Σ usd of unmatched expenses AND of expenses whose budget line was deleted, so the Spent column always adds up to the total | |
 | per currency | lines, foreign total, USD total (line by line) | 283.00 EUR = $340.96 |
@@ -209,7 +209,7 @@ to that kind; Edit / Delete by `advanceId`); Currencies; Expenses (Edit / Up / D
 `WEB-INF/expenseLineActions.xhtml`, a Receipts button per expense, and a Payment column with the row's chip: "Paid
 separately", or the payment that settles it, "P1"); Budget (budget vs actual, with Not in budget and totals; below
 the expenses since 2026-12-19, at the owner's request; a split budget line is budgeted at its individual costs
-and says "plus $1,000.00 in shared trip costs" under its name, and a Scholarships or Leader expenses line nobody
+and says "plus $1,000.00 in shared trip costs" under its name, and a line of a two-part category nobody
 has split wears "Not split: counted in full", `docs/budget.md`, "Split lines"); Payments (the table, numbered
 P1, P2 in the order recorded, Record payment / Edit / Delete for a finance admin); Report receipts; the totals
 card.
@@ -244,8 +244,10 @@ with a second put, so it is never recorded twice. Editing or deleting a stamped 
 recorded for Y on Z. If the amount, date or person changed, adjust their transactions by hand."
 
 The payment dialog (`paymentDlg`) lists every expense still to be paid as a checklist (plus the payment's own
-when editing); ticking one refills the amount with the ticked expenses' dollars (`prefillAmount`), which stays
-editable and may be negative. A ticked expense must be Claimed and in no other payment.
+when editing). The ticked expenses' dollars show above Amount as "Ticked expenses" (`selectedTotal`), for
+reference only: Amount is always typed and may be negative (owner, 2026-12-23: ticking used to refill Amount,
+which overwrote a figure already typed, and a payment often differs from its expenses because of the cash
+advance or a partial payment). A ticked expense must be Claimed and in no other payment.
 
 **An expense in a payment is LOCKED** (owner, 2026-12-19: "Changes after it has been reconciled break the trust we
 have with the person responsible for tracking payments"). Until then only its delete and a switch to Paid

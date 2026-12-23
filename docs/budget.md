@@ -17,10 +17,10 @@ budget's lodging comes from the trip's lodging options instead of a typed nightl
 | Type | What it is |
 |------|------------|
 | `model/TripBudget` | ONE row per trip: `people`, `tripNights`, `perPersonBudgetCents`, `toBillCents` (the four typed inputs), `lines`, `lodging`, `orgId`, `createdBy`, `created`, `version` |
-| `model/BudgetLine` | A typed line: `kind` (`BudgetLineKind`), `category` (`BudgetCategory`, SHARED only), `name`, `amountCents`, `perNight` (INDIVIDUAL only), `note`, `payee`, `percentOf` + `percentBps` (a percentage of another line), `offSite`, `sharedTripCents` (a split line's shared trip costs; null = not split) |
+| `model/BudgetLine` | A typed line: `kind` (`BudgetLineKind`), `category` (a `SpendCategory` id of the trip's organization, SHARED only; see "Categories" below), `name`, `amountCents`, `perNight` (INDIVIDUAL only), `note`, `payee`, `percentOf` + `percentBps` (a percentage of another line), `offSite`, `sharedTripCents` (a split line's shared trip costs; null = not split) |
 | `model/BudgetLodgingLine` | A lodging line: `offerId` (one of the trip's `ReservationOffer`s), `label` (hotel and option name captured at save), `nights`, `people`, `rooms`, `singles`, `payee`, `note`, `offSite` |
 | `BudgetLineKind` | `SHARED` (a whole-group cost, divided across everyone) or `INDIVIDUAL` (each participant pays it) |
-| `BudgetCategory` | In menu order: `TRANSPORTATION`, `GUIDE`, `SUPPLIES`, `TIPS`, `SCHOLARSHIP` ("Scholarships"), `LEADER` ("Leader expenses"), `GENERAL` ("Other", the catch-all; the stored name predates the named categories, so older lines still read). Shown in the Shared Expenses table's Category column; no per-category subtotal |
+| `model/SpendCategory`, `SpendCategories` | The organization's categories, shared with the expense report: "Categories" below. Shown in the Shared Expenses table's Category column; no per-category subtotal |
 
 Money is `long` cents in the model and `Double` dollars in forms (USD only). The constructors normalize, so
 Jackson, the builders and the no-arg constructors all produce valid rows: a SHARED line always has a category
@@ -39,9 +39,13 @@ kind until they change.
 expenses is not one direct cost: part of it pays for that person's share of costs the budget ALREADY lists (the
 coach, the guide, the lodging) and part for costs bought only for them (airfare). Counted whole, the first part
 is counted twice wherever real payments are listed: once in the lodging and coach lines, again in the
-scholarship. So a typed SHARED line of a splittable category (`BudgetCategory.isSplittable`: `SCHOLARSHIP` and
-`LEADER` only) may be entered as two parts. `amountCents` stays the WHOLE amount and `sharedTripCents` records
-the part already in the other lines; `BudgetLine.payableCents` is the rest, the individual costs.
+scholarship. So a typed SHARED line of a two-part category (`SpendCategory.twoPart`, which the organization sets; the
+old list has it on Scholarships and Leader expenses) may be entered as two parts. `BudgetLine.canSplit` is only
+the line's half (SHARED, not a percent); the category's half needs the organization's list, so
+`BudgetCommands.splittable(tripId, form)` and `couldBeSplit(line, categories)` ask it. A line already saved in two
+parts keeps them when its category is later made one-part: an edit never merges them quietly. `amountCents`
+stays the WHOLE amount and `sharedTripCents` records the part already in the other lines;
+`BudgetLine.payableCents` is the rest, the individual costs.
 
 - **The per-person figures keep the whole amount** (`sharedTotal`, `estimatedPerPerson`, `budgetLeftOver`,
   `overall`): the group still has to raise all of it, because that person pays nothing.
@@ -200,18 +204,50 @@ shared and individual tables), `editLodging` / `deleteLodging`, plus `addLine` (
 `addIndividual` and `addLodging`. Moves stay within the line's own group. The line dialog has NO Shared / Per
 person choice (owner, 2026-12-19): each opener fixes the kind (the Add of a table opens a line of that table's
 kind, Edit keeps the kind the line has) and the title says which, "Shared expense" or "Per-person extra". A
-Scholarships or Leader expenses line that is a dollar amount offers **Two parts**: Shared trip costs and
+line of a two-part category that is a dollar amount offers **Two parts**: Shared trip costs and
 Individual costs, with their sum shown as the Amount. In the Shared Expenses table such a line shows both parts
 under its amount, and one that could be split and is not wears a "Not split" chip. The two dialogs show a refused save
 INSIDE the dialog (`lineProblem`, `lodgingProblem`, the 2026-10-26 rule) and stay open through the lodging
 pages' `keepOpen` idiom; Cancel clears the form.
+
+## Categories (owner, 2026-12-23)
+
+The categories a budget line and an expense line are filed under are the ORGANIZATION's, one list for both pages
+and every trip of the organization (`Organization.spendCategories`, a list of `model/SpendCategory`: `id`, `name`,
+an optional accounting `code`, `twoPart` with an optional `sharedPartId` and `ownPartId`, and `hidden`). Every read
+goes through `model/SpendCategories`, a snapshot built once per page, PDF or API call
+(`SpendCategoryCommands.of(trip)`); nothing caches it above the organization row.
+
+- **Lines store the id**, never the name, so a rename renames every line. The ids of the categories that were fixed
+  before organizations had their own are the old enum names (`TRANSPORTATION`, `GENERAL`, ...): no stored line was
+  rewritten. An organization that never saved a list reads `SpendCategories.legacy()`: the old list, plus Airfare,
+  with Scholarships and Leader expenses two-part as Lodging and Airfare; nothing is written until an admin saves.
+  A new organization is created with `SpendCategories.newOrganization()` stored: Airfare, Lodging, Leader (two-part,
+  Lodging and Airfare) and Misc.
+- **`GENERAL` is the catch-all** ("Other", "Misc"): a line with no category, or one whose id the list does not know
+  (a trip moved between organizations), reads as it. It can be renamed but never hidden or made two-part.
+- **Names are shown exactly as typed, in every language** (owner, 2026-12-23): the old translated labels are gone,
+  so a Spanish or Croatian reader now sees the English names of the old list until an admin renames them.
+- **Never deleted, only hidden**: a hidden category leaves the menus, and the lines filed under it keep its name and
+  code. A menu still offers it as the form's own value (a menu without its value posts its first option).
+- **The expense report offers each part**: a two-part category is followed by "Leader : Airfare" and "Leader :
+  Lodging" (menu value `LEADER:AIRFARE`), stored as `ExpenseLine.categoryPart`. The part chosen is kept, so a later
+  change to the category's parts never re-files an expense. The row shows the accounting code under the category:
+  the part's code, else the category's (owner, 2026-12-23), and the PDF prints it in the Category cell.
+- **Editing** (`WEB-INF/categoryEditor.xhtml`, `#{spendCategories}`): "Edit categories" under the Category menu of
+  the budget line dialog and of the expense dialog opens the list in place. Who may edit is who may record payments
+  on the trip whose page it is (site admin, the trip's finance admins) or an admin of the trip's organization
+  (owner, 2026-12-23); the organization is always the trip's own. Save reads the row uncached, refuses a list opened
+  before someone else's save, sets the list alone, and saves through `OrgCommands.saveAuthorized` (audited:
+  "spending categories changed").
+- The REST APIs take `category` by id or by name, and the expense API also `category:part`.
 
 ## PDF
 
 "Download PDF" on the page (`GET /reports/budget?trip=`, `web/TripMoneyPdfServlet`, the budget's view gate) and
 `GET /api/budget/trips/{id}/pdf`: `action/BudgetPdf` draws the page's own `BudgetPage` in the page's order, with
 long cells wrapped and table headings repeated on a new page (`action/PdfSheet`, shared with the expense report).
-A split line prints its two parts after its amount, and an unsplit Scholarships or Leader expenses line prints
+A split line prints its two parts after its amount, and an unsplit line of a two-part category prints
 "(not split)" after its name, as the page's chip says (the expense report's PDF prints "(not split: counted in
 full)" on its budget row).
 

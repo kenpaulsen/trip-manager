@@ -260,6 +260,7 @@ public class ExpenseReportPdfTest {
         guide.setId("guide");
         guide.setDateText("Sep 29, 2026");
         guide.setCategory("Guide");
+        guide.setCategoryCode("GD-1");
         guide.setDescription("Vodič Željko Čačić");
         guide.setAmountText("$1,440.00");
         guide.setUsd("$1,440.00");
@@ -306,7 +307,7 @@ public class ExpenseReportPdfTest {
                 Map.of("guide", "R1, R2"), twoReceipts(), LocalDate.of(2026, 10, 26), Locale.forLanguageTag("hr"))));
         for (final String expected : List.of("Šibenik 2027: Izvještaj o troškovima", "Status: Draft",
                 "Napomena: EUR has no rate.", "Šibenik Đurđević", "Predujam u gotovini", "Predujam ukupno", "Valute",
-                "Tečaj", "Proračun", "Troškovi", "Vodič Željko Čačić", "Trošak",
+                "šifra:", "Tečaj", "Proračun", "Troškovi", "Vodič Željko Čačić", "Trošak",
                 "2 troška nemaju račun.", "Uplate", "Zabilježene", "Zbrojevi", "Zatraženo",
                 "Still due to Šibenik Đurđević",
                 "Potpis: ", "Datum: ", "Računi", "račun.pdf", "PDF, 2 stranice", "nedostaje",
@@ -323,7 +324,7 @@ public class ExpenseReportPdfTest {
         final String text = String.join("\n", PdfText.pages(ExpenseReportPdf.render(fullPage(),
                 Map.of("guide", "R1, R2"), twoReceipts(), LocalDate.of(2026, 10, 26), Locale.forLanguageTag("es"))));
         for (final String expected : List.of("Šibenik 2027: Informe de gastos", "Estado: Draft", "Presentado por",
-                "Efectivo anticipado", "Monedas", "Presupuesto", "Gastos", "Costo del",
+                "Efectivo anticipado", "código:", "Monedas", "Presupuesto", "Gastos", "Costo del",
                 "2 gastos no tienen recibo.", "registrados", "Totales", "Firma: ", "Recibos",
                 "PDF, 2 páginas", "falta", "impreso el 26 oct 2026", "Página 1 de 4")) {
             assertTrue(text.contains(expected), "missing '" + expected + "' in:\n" + text);
@@ -339,6 +340,8 @@ public class ExpenseReportPdfTest {
         assertTrue(text.contains("Šibenik 2027: Expense Report") && text.contains("2 expenses have no receipt."),
                 text);
         assertTrue(text.contains("(plus $1,000.00"), "a split budget line says where the rest of it is:\n" + text);
+        assertTrue(text.contains("(code:") && text.contains("GD-1)"),
+                "an expense's accounting code rides in its Category cell:\n" + text);
         assertTrue(text.contains("Fund (not split"), "an unsplit one says it counts in full:\n" + text);
     }
 

@@ -20,14 +20,14 @@ public class BudgetLineTest {
         plain.setId(built.getId());
         assertEquals(built, plain);
         assertEquals(built.getKind(), BudgetLineKind.SHARED);
-        assertEquals(built.getCategory(), BudgetCategory.GENERAL);
+        assertEquals(built.getCategory(), SpendCategories.GENERAL);
     }
 
     @Test
     public void sharedLinesHaveACategoryAndAreNeverPerNight() {
         final BudgetLine line = BudgetLine.builder().kind(BudgetLineKind.SHARED).perNight(true).amountCents(-5)
                 .name("  Guide  ").note(" ").payee("  ").build();
-        assertEquals(line.getCategory(), BudgetCategory.GENERAL);
+        assertEquals(line.getCategory(), SpendCategories.GENERAL);
         assertFalse(line.isPerNight());
         assertEquals(line.getAmountCents(), 0L, "Never negative");
         assertEquals(line.getName(), "Guide");
@@ -50,7 +50,7 @@ public class BudgetLineTest {
     @Test
     public void individualLinesDropTheCategoryAndMayBePerNight() {
         final BudgetLine line = BudgetLine.builder().id("l1").kind(BudgetLineKind.INDIVIDUAL)
-                .category(BudgetCategory.LEADER).perNight(true).amountCents(1000).build();
+                .category(SpendCategories.LEADER).perNight(true).amountCents(1000).build();
         assertNull(line.getCategory());
         assertFalse(line.isShared());
         assertEquals(line.totalCents(10), 10_000L);
@@ -80,15 +80,15 @@ public class BudgetLineTest {
                 BudgetLine.class);
         assertTrue(old.isOnSite());
         assertFalse(old.isPercent());
-        assertEquals(old.getCategory(), BudgetCategory.GENERAL);
-        assertEquals(old.getCategory().getLabel(), "Other");
+        assertEquals(old.getCategory(), SpendCategories.GENERAL);
+        assertEquals(SpendCategories.legacy().label(old.getCategory()), "Other");
     }
 
     @Test
     public void jsonRoundTrip() throws Exception {
         final ObjectMapper mapper = DAO.getInstance().getMapper();
         final BudgetLine line = BudgetLine.builder().id("l1").kind(BudgetLineKind.SHARED)
-                .category(BudgetCategory.SCHOLARSHIP).name("Sr. Dorothy").amountCents(184_853).note("air")
+                .category(SpendCategories.SCHOLARSHIP).name("Sr. Dorothy").amountCents(184_853).note("air")
                 .payee("Airline").percentOf("base").percentBps(1_250).offSite(true).build();
         final BudgetLine back = mapper.readValue(mapper.writeValueAsString(line), BudgetLine.class);
         assertEquals(back, line);
@@ -97,35 +97,39 @@ public class BudgetLineTest {
 
     @Test
     public void aLineSplitsOnlyWhereItsTwoPartsMeanSomething() {
-        final BudgetLine plain = BudgetLine.builder().category(BudgetCategory.SCHOLARSHIP).amountCents(1_850_00)
+        final BudgetLine plain = BudgetLine.builder().category(SpendCategories.SCHOLARSHIP).amountCents(1_850_00)
                 .build();
         assertFalse(plain.isSplit(), "a line written before the field existed is not split");
         assertNull(plain.getSharedTripCents());
         assertEquals(plain.payableCents(), 1_850_00L, "and counts in full");
 
-        final BudgetLine split = BudgetLine.builder().category(BudgetCategory.SCHOLARSHIP).amountCents(1_850_00)
+        final BudgetLine split = BudgetLine.builder().category(SpendCategories.SCHOLARSHIP).amountCents(1_850_00)
                 .sharedTripCents(1_000_00L).build();
         assertTrue(split.isSplit());
         assertEquals(split.payableCents(), 850_00L);
         assertEquals(split.getAmountCents(), 1_850_00L, "the amount stays whole");
 
-        final BudgetLine tripOnly = BudgetLine.builder().category(BudgetCategory.LEADER).amountCents(500_00)
+        final BudgetLine tripOnly = BudgetLine.builder().category(SpendCategories.LEADER).amountCents(500_00)
                 .sharedTripCents(900_00L).build();
         assertEquals(tripOnly.getSharedTripCents(), Long.valueOf(500_00L), "never more than the amount");
         assertEquals(tripOnly.payableCents(), 0L);
-        assertEquals(BudgetLine.builder().category(BudgetCategory.LEADER).amountCents(500_00).sharedTripCents(-1L)
+        assertEquals(BudgetLine.builder().category(SpendCategories.LEADER).amountCents(500_00).sharedTripCents(-1L)
                 .build().getSharedTripCents(), Long.valueOf(0L), "never negative");
-        assertTrue(BudgetLine.builder().category(BudgetCategory.LEADER).sharedTripCents(0L).build().isSplit(),
+        assertTrue(BudgetLine.builder().category(SpendCategories.LEADER).sharedTripCents(0L).build().isSplit(),
                 "split with nothing shared is still split: it was entered as two parts");
 
-        assertFalse(BudgetLine.builder().category(BudgetCategory.GUIDE).amountCents(500_00).sharedTripCents(100_00L)
-                .build().isSplit(), "only Scholarships and Leader expenses");
+        assertTrue(BudgetLine.builder().category("GUIDE").amountCents(500_00).sharedTripCents(100_00L)
+                .build().isSplit(), "the line keeps its parts: whether its category offers them is the org's call");
         assertFalse(BudgetLine.builder().kind(BudgetLineKind.INDIVIDUAL).amountCents(500_00)
                 .sharedTripCents(100_00L).build().isSplit(), "never a per-person line");
-        assertFalse(BudgetLine.builder().category(BudgetCategory.SCHOLARSHIP).percentOf("guide").percentBps(1000)
+        assertFalse(BudgetLine.builder().category(SpendCategories.SCHOLARSHIP).percentOf("guide").percentBps(1000)
                 .sharedTripCents(100_00L).build().isSplit(), "never a percent line: its amount is derived");
-        assertTrue(BudgetCategory.SCHOLARSHIP.isSplittable() && BudgetCategory.LEADER.isSplittable());
-        assertFalse(BudgetLine.canSplit(BudgetLineKind.SHARED, null, false), "a form with no category yet");
-        assertFalse(BudgetCategory.GENERAL.isSplittable());
+        assertTrue(BudgetLine.canSplit(BudgetLineKind.SHARED, false));
+        assertFalse(BudgetLine.canSplit(BudgetLineKind.SHARED, true), "never a percent line");
+        assertFalse(BudgetLine.canSplit(BudgetLineKind.INDIVIDUAL, false), "never a per-person line");
+        assertFalse(BudgetLine.canSplit(null, false), "a form with no kind yet");
+        assertTrue(SpendCategories.legacy().twoPart(SpendCategories.SCHOLARSHIP)
+                && SpendCategories.legacy().twoPart(SpendCategories.LEADER));
+        assertFalse(SpendCategories.legacy().twoPart(SpendCategories.GENERAL));
     }
 }

@@ -31,11 +31,9 @@ import org.paulsens.trip.dynamo.FakeData;
 import org.paulsens.trip.model.Accommodation;
 import org.paulsens.trip.model.AdvanceEntry;
 import org.paulsens.trip.model.BindingType;
-import org.paulsens.trip.model.BudgetCategory;
 import org.paulsens.trip.model.BudgetLine;
 import org.paulsens.trip.model.BudgetLineKind;
 import org.paulsens.trip.model.BudgetLodgingLine;
-import org.paulsens.trip.model.ExpenseCategory;
 import org.paulsens.trip.model.ExpenseLine;
 import org.paulsens.trip.model.ExpensePaidStatus;
 import org.paulsens.trip.model.ExpensePayment;
@@ -45,6 +43,7 @@ import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.PricingModel;
 import org.paulsens.trip.model.RateSchedule;
 import org.paulsens.trip.model.ReservationOffer;
+import org.paulsens.trip.model.SpendCategories;
 import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripBudget;
@@ -74,12 +73,14 @@ public class ExpenseCommandsTest {
     private String orgName;
 
     @BeforeClass
-    public void seed() {
+    public void seed() throws IOException {
         FakeData.initFakeData();
         FakeData.addFakeData();
         orgName = "Expenses " + RandomData.genAlpha(8);
         final Organization org = new OrgCommands(TestCallers::siteAdmin).createOrganization(orgName, "EXP", null);
         orgId = org.getId().getValue();
+        // The suite was written against the old fixed list: an org that never saved its own reads it.
+        TenancyFixtures.legacyCategories(orgId);
     }
 
     // ------------------------------------------------------------------ fixtures
@@ -135,7 +136,7 @@ public class ExpenseCommandsTest {
         assertTrue(admin.saveCurrency(tripId, currency("EUR", 0.83)));
         assertTrue(admin.saveCurrency(tripId, currency("bam", 1.66)));
         for (final ExpenseLine sheet : ExpenseOracle.report().getLines()) {
-            final ExpenseForm form = line(sheet.getDate(), sheet.getCategory().name(), sheet.getDescription(),
+            final ExpenseForm form = line(sheet.getDate(), sheet.getCategory(), sheet.getDescription(),
                     sheet.getCurrency(), sheet.getAmountMinor() / 100.0);
             assertTrue(admin.saveLine(tripId, form), "Saved " + sheet.getDescription() + ": " + form.getProblem());
         }
@@ -376,8 +377,8 @@ public class ExpenseCommandsTest {
         final PaymentForm first = admin.newPaymentForm();
         assertEquals(first.getDate(), LocalDate.now());
         first.setLineIds(new ArrayList<>(List.of(guide, tolls)));
-        admin.prefillAmount(id, first);
-        assertEquals(first.getAmount(), 1_470.0, "The ticked lines' dollars");
+        assertEquals(admin.selectedTotal(id, first), "$1,470.00", "The ticked lines' dollars");
+        assertNull(first.getAmount(), "Ticking never fills in the amount");
         first.setAmount(1_000.0);
         first.setDate(LocalDate.of(2026, 10, 20));
         first.setMethod(" Zelle ");
@@ -549,10 +550,9 @@ public class ExpenseCommandsTest {
         final PaymentForm tooMany = payment(LocalDate.of(2026, 10, 20), 1.0, "Zelle");
         assertFalse(admin.recordPayment(id, tooMany));
         assertEquals(tooMany.getProblem(), "A report holds at most 100 payments.");
-        admin.prefillAmount(id, null);
+        assertNull(admin.selectedTotal(id, null));
         final PaymentForm stranger = payment(null, null, null, "x");
-        as(Person.Id.newInstance()).prefillAmount(id, stranger);
-        assertNull(stranger.getAmount(), "A stranger gets no figure");
+        assertNull(as(Person.Id.newInstance()).selectedTotal(id, stranger), "A stranger gets no figure");
     }
 
     // ------------------------------------------------------------------ the sheet
@@ -851,10 +851,10 @@ public class ExpenseCommandsTest {
     public void aSplitBudgetLineBudgetsOnlyItsIndividualCosts() throws IOException {
         final String id = newTrip().getId();
         final BudgetLine scholarship = BudgetLine.builder().name("Scholarship: Ana")
-                .category(BudgetCategory.SCHOLARSHIP).amountCents(185_000L).sharedTripCents(100_000L).build();
-        final BudgetLine tripOnly = BudgetLine.builder().name("Leader: Luka").category(BudgetCategory.LEADER)
+                .category(SpendCategories.SCHOLARSHIP).amountCents(185_000L).sharedTripCents(100_000L).build();
+        final BudgetLine tripOnly = BudgetLine.builder().name("Leader: Luka").category(SpendCategories.LEADER)
                 .amountCents(120_000L).sharedTripCents(0L).build();
-        final BudgetLine fund = BudgetLine.builder().name("Scholarship fund").category(BudgetCategory.SCHOLARSHIP)
+        final BudgetLine fund = BudgetLine.builder().name("Scholarship fund").category(SpendCategories.SCHOLARSHIP)
                 .amountCents(300_000L).build();
         assertTrue(DAO.getInstance().saveTripBudget(TripBudget.builder().tripId(id).orgId(orgId).people(10)
                 .tripNights(10).lines(List.of(scholarship, tripOnly, fund)).build()));
@@ -892,7 +892,7 @@ public class ExpenseCommandsTest {
         final ReservationOffer offer = ReservationOffer.builder().tripId(id).name("Double")
                 .accommodationId(hotel.getId()).price(perRoom).cost(perRoom).build();
         assertTrue(DAO.getInstance().saveReservationOffer(offer));
-        final BudgetLine guide = BudgetLine.builder().name("Guide").category(BudgetCategory.GUIDE)
+        final BudgetLine guide = BudgetLine.builder().name("Guide").category("GUIDE")
                 .amountCents(144_000L).build();
         final BudgetLine badge = BudgetLine.builder().name("Badge").kind(BudgetLineKind.INDIVIDUAL)
                 .amountCents(1_000L).build();
@@ -965,8 +965,8 @@ public class ExpenseCommandsTest {
         final ExpensePage after = admin.reportPage(id);
         assertEquals(row(after, "Marija").getBudgetLabel(), ExpenseCommands.DELETED_LINE);
         assertEquals(after.getBudgetRows().get(after.getBudgetRows().size() - 1).getSpent(), "$1,550.00");
-        assertEquals(ExpenseCommands.categoryOf(budget, null), null);
-        assertEquals(ExpenseCommands.categoryOf(null, "x"), null);
+        assertEquals(ExpenseCommands.categoryOf(budget, SpendCategories.legacy(), null), null);
+        assertEquals(ExpenseCommands.categoryOf(null, SpendCategories.legacy(), "x"), null);
     }
 
     // ------------------------------------------------------------------ receipts (links only)
@@ -1452,7 +1452,9 @@ public class ExpenseCommandsTest {
         assertEquals(ExpenseCommands.micros(null), 0L);
         assertEquals(ExpenseCommands.micros(Double.POSITIVE_INFINITY), 0L);
         assertEquals(ExpenseCommands.micros(0.83), 830_000L);
-        assertEquals(admin.categories().size(), ExpenseCategory.values().length);
-        assertEquals(admin.categories().get(7).getLabel(), "Postage");
+        final List<Choice> categories = admin.categoryChoices(null, null);
+        assertEquals(categories.size(), SpendCategories.legacy().all().size() + 4,
+                "no trip: the old list, Scholarships and Leader expenses each followed by their two parts");
+        assertEquals(categories.get(12).getLabel(), "Postage");
     }
 }

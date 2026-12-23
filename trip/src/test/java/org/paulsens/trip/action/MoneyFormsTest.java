@@ -2,7 +2,7 @@ package org.paulsens.trip.action;
 
 import java.util.ArrayList;
 import java.util.List;
-import org.paulsens.trip.model.ExpenseCategory;
+import org.paulsens.trip.model.AdvanceType;
 import org.testng.annotations.Test;
 
 import static org.testng.Assert.assertEquals;
@@ -21,11 +21,11 @@ public class MoneyFormsTest {
 
     @Test
     public void anEnumsMenuListsEveryConstantByNameInOrder() {
-        final List<BudgetViews.Choice> menu = MoneyForms.choicesOf(ExpenseCategory.values(),
-                ExpenseCategory::getLabel);
-        assertEquals(menu.size(), ExpenseCategory.values().length);
-        assertEquals(menu.get(0).getId(), ExpenseCategory.values()[0].name());
-        assertEquals(menu.get(0).getLabel(), ExpenseCategory.values()[0].getLabel());
+        final List<BudgetViews.Choice> menu = MoneyForms.choicesOf(AdvanceType.values(),
+                AdvanceType::getLabel);
+        assertEquals(menu.size(), AdvanceType.values().length);
+        assertEquals(menu.get(0).getId(), AdvanceType.values()[0].name());
+        assertEquals(menu.get(0).getLabel(), AdvanceType.values()[0].getLabel());
         menu.add(MoneyForms.choice("x", "Extra"));      // the caller's own list
         assertEquals(menu.get(menu.size() - 1).getLabel(), "Extra");
     }
@@ -82,9 +82,9 @@ public class MoneyFormsTest {
 
     @Test
     public void enumsParseLeniently() {
-        assertEquals(MoneyForms.parse(ExpenseCategory.class, " MEALS "), ExpenseCategory.MEALS);
-        assertNull(MoneyForms.parse(ExpenseCategory.class, "nope"));
-        assertNull(MoneyForms.parse(ExpenseCategory.class, " "));
-        assertNull(MoneyForms.parse(ExpenseCategory.class, null));
+        assertEquals(MoneyForms.parse(AdvanceType.class, " CREDIT "), AdvanceType.CREDIT);
+        assertNull(MoneyForms.parse(AdvanceType.class, "nope"));
+        assertNull(MoneyForms.parse(AdvanceType.class, " "));
+        assertNull(MoneyForms.parse(AdvanceType.class, null));
     }
 }

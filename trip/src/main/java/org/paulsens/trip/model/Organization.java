@@ -149,6 +149,15 @@ public final class Organization implements Serializable {
     private List<BrandColor> brandColors;
 
     /**
+     * The categories its trips' budget and expense lines are filed under (see {@link SpendCategory}), in menu
+     * order. Null or empty = never saved, which reads as {@link SpendCategories#legacy()}; read it only through
+     * {@link SpendCategories#of(Organization)}. Written by {@code SpendCategoryCommands}, and set to
+     * {@link SpendCategories#newOrganization()} when an organization is created. Setter-populated, outside the
+     * 8-arg creator like {@link #sitePages}; the getter never lazy-inits, so an untouched row stays untouched.
+     */
+    private List<SpendCategory> spendCategories;
+
+    /**
      * The subdomain label of the PLATFORM's own organization -- the one whose site is
      * {@code www.{base}} and the base domain's apex (the product's marketing site). Exactly one org may
      * hold it (slugs are unique), a site admin assigns it, and {@code SiteContext.isMarketing()} is true

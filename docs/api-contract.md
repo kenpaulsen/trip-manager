@@ -1146,7 +1146,7 @@ versioned put, so two simultaneous writes can refuse one as "Saved by someone el
   its operator), tone}] (the trip cost worked down to the balance), barParts:[{key (`sep|adv|pay|due|back`), cents}],
   canRecordPayments, unpaidCount, linesWithoutReceipt, currencyRows:[{code, rateText, inverseText, note, lines,
   foreignTotal, usdTotal, rateMissing}], budgetRows:[{id, section, label, category, budget, spent, remaining,
-  remainingNegative, notInBudget, note, unsplit}] (`budget` of a split Scholarships or Leader expenses line is its
+  remainingNegative, notInBudget, note, unsplit}] (`budget` of a split line of a two-part category is its
   individual costs only, and its `note` reads "plus $1,000.00 in shared trip costs", null otherwise; `unsplit`
   marks a line that could be split and is not, which counts in full), budgetTotal, spentTotal, remainingTotal,
   lineRows:[{id, dateText, category,

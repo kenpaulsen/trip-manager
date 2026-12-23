@@ -161,6 +161,17 @@ public final class TenancyFixtures {
         assertTrue(DAO.getInstance().saveOrganization(org));
     }
 
+    /**
+     * Clears the organization's stored spending categories, written straight to the row: it then reads the old
+     * fixed list ({@code SpendCategories.legacy()}), as an organization created before orgs had their own does.
+     */
+    public static void legacyCategories(final String orgId) throws IOException {
+        final Organization org = DAO.getInstance().getOrganization(Organization.Id.from(orgId), Cached.NO)
+                .orElseThrow();
+        org.setSpendCategories(null);
+        assertTrue(DAO.getInstance().saveOrganization(org));
+    }
+
     public static void addMember(final Organization org, final Person person) {
         assertTrue(asSiteAdmin().addMember(org.getId().getValue(), person.getId()));
     }

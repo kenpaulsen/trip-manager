@@ -50,7 +50,6 @@ import org.paulsens.trip.model.BindingType;
 import org.paulsens.trip.model.BudgetLine;
 import org.paulsens.trip.model.BudgetLodgingLine;
 import org.paulsens.trip.model.CurrencyRate;
-import org.paulsens.trip.model.ExpenseCategory;
 import org.paulsens.trip.model.ExpenseLine;
 import org.paulsens.trip.model.ExpensePaidStatus;
 import org.paulsens.trip.model.ExpensePayment;
@@ -58,6 +57,8 @@ import org.paulsens.trip.model.MediaItem;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.ReservationOffer;
+import org.paulsens.trip.model.SpendCategories;
+import org.paulsens.trip.model.SpendCategory;
 import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripBudget;
@@ -231,8 +232,9 @@ public class ExpenseCommands {
             page.getCurrencyRows().add(currencyRow(report, rate, locale));
         }
         final TripBudget budget = budgetOf(tripId);
-        fillBudget(page, report, budget, BudgetCommands.offersById(tripId), locale);
-        fillLines(page, report, budget, locale);
+        final SpendCategories categories = SpendCategoryCommands.of(trip);
+        fillBudget(page, report, budget, categories, BudgetCommands.offersById(tripId), locale);
+        fillLines(page, report, budget, categories, locale);
         page.setReportReceipts(withHolders(receiptRows(report.getReceiptIds(), locale), report, Holder.REPORT, locale));
         fillPayments(page, report, locale);
         ExpenseTotals.fill(page, report, locale);
@@ -381,7 +383,7 @@ public class ExpenseCommands {
      * budget" row, so the Spent column always adds up to the report's total.
      */
     private static void fillBudget(final ExpensePage page, final TripExpenseReport report, final TripBudget budget,
-            final Map<String, ReservationOffer> offers, final Locale locale) {
+            final SpendCategories categories, final Map<String, ReservationOffer> offers, final Locale locale) {
         final Set<String> ids = new HashSet<>();
         long planned = 0L;
         long spent = 0L;
@@ -392,11 +394,11 @@ public class ExpenseCommands {
                 final BudgetRow row = budgetRow(report, line.getId(), line.isShared()
                         ? Text.forLocale(locale, "feedback.expenseCommands.sectionShared")
                         : Text.forLocale(locale, "common.perPerson"),
-                        line.getName(), BudgetMath.categoryOf(line, locale), amount);
+                        line.getName(), BudgetMath.categoryOf(line, categories), amount);
                 // Said on the row, so a $1,850 scholarship budgeted at $850 does not read as a mistake.
                 row.setNote((line.isSplit() && line.getSharedTripCents() > 0) ? Text.forLocale(locale,
                         "feedback.expenseCommands.plusSharedTripCosts", money(line.getSharedTripCents())) : null);
-                row.setUnsplit(BudgetCommands.couldBeSplit(line));
+                row.setUnsplit(BudgetCommands.couldBeSplit(line, categories));
                 page.getBudgetRows().add(row);
                 ids.add(line.getId());
                 planned += amount;
@@ -441,14 +443,15 @@ public class ExpenseCommands {
     }
 
     private void fillLines(final ExpensePage page, final TripExpenseReport report, final TripBudget budget,
-            final Locale locale) {
+            final SpendCategories categories, final Locale locale) {
         final List<ExpenseLine> lines = report.getLines();
         for (int i = 0; i < lines.size(); i++) {
             final ExpenseLine line = lines.get(i);
             final ExpenseRow row = new ExpenseRow();
             row.setId(line.getId());
             row.setDateText((line.getDate() == null) ? various(locale) : Formats.date(line.getDate(), locale));
-            row.setCategory(line.getCategory().getLabel(locale));
+            row.setCategory(categories.label(line.getCategory(), line.getCategoryPart()));
+            row.setCategoryCode(categories.code(line.getCategory(), line.getCategoryPart()));
             row.setDescription(line.getDescription());
             row.setForeign(!line.isUsd());
             row.setAmountText(line.isUsd() ? money(line.getAmountMinor())
@@ -667,7 +670,7 @@ public class ExpenseCommands {
         final Trip trip = gate.viewableTrip(tripId);
         final ExpenseLine line = (trip == null) ? null
                 : reportOrDefault(trip, Cached.YES).line(lineId);
-        return (line == null) ? newLineForm() : formOf(line);
+        return (line == null) ? newLineForm() : formOf(line, SpendCategoryCommands.of(trip));
     }
 
     /**
@@ -693,11 +696,13 @@ public class ExpenseCommands {
         return trip != null && reportOrDefault(trip, Cached.YES).line(lineId) != null;
     }
 
-    private static ExpenseForm formOf(final ExpenseLine line) {
+    /** The line as a form; a category its organization's list does not know opens as the catch-all. */
+    private static ExpenseForm formOf(final ExpenseLine line, final SpendCategories categories) {
         final ExpenseForm form = new ExpenseForm();
         form.setId(line.getId());
         form.setDate(line.getDate());
-        form.setCategory(line.getCategory().name());
+        final boolean known = categories.get(line.getCategory()) != null;
+        form.setCategory(known ? menuValue(line.getCategory(), line.getCategoryPart()) : SpendCategories.GENERAL);
         form.setDescription(line.getDescription());
         form.setCurrency(line.getCurrency());
         form.setAmount(dollars(line.getAmountMinor()));
@@ -714,8 +719,9 @@ public class ExpenseCommands {
         if (trip == null) {
             return forms;
         }
+        final SpendCategories categories = SpendCategoryCommands.of(trip);
         for (final ExpenseLine line : reportOrDefault(trip, Cached.YES).getLines()) {
-            forms.add(formOf(line));
+            forms.add(formOf(line, categories));
         }
         return forms;
     }
@@ -816,9 +822,64 @@ public class ExpenseCommands {
         return choices;
     }
 
-    /** The Category menu: every category, in menu order, value = the enum name. */
-    public List<Choice> categories() {
-        return choicesOf(ExpenseCategory.values(), ExpenseCategory::getLabel);
+    /**
+     * The Category menu: the trip's organization's categories in menu order, each two-part one followed by its
+     * parts ("Leader", "Leader : Airfare", "Leader : Lodging"; owner, 2026-12-23); value = the id, or
+     * {@code id:partId} for a part. A hidden category, or a part no longer linked, is offered only as the form's
+     * own value, since a menu without its value posts its first option.
+     */
+    public List<Choice> categoryChoices(final String tripId, final String current) {
+        final SpendCategories categories = SpendCategoryCommands.forTripId(tripId);
+        final List<Choice> choices = new ArrayList<>();
+        boolean currentOffered = current == null || current.isBlank();
+        for (final SpendCategory category : categories.all()) {
+            if (category.hidden() && !category.id().equals(current)) {
+                continue;
+            }
+            choices.add(choice(category.id(), categories.label(category.id())));
+            currentOffered |= category.id().equals(current);
+            if (category.hidden()) {
+                continue;
+            }
+            for (final SpendCategory part : categories.partsOf(category.id())) {
+                final String value = menuValue(category.id(), part.id());
+                choices.add(choice(value, categories.label(category.id(), part.id())));
+                currentOffered |= value.equals(current);
+            }
+        }
+        if (!currentOffered) {
+            final Filed filed = filedAs(categories, current);
+            choices.add(choice(current, (filed == null) ? current : categories.label(filed.category(), filed.part())));
+        }
+        return choices;
+    }
+
+    /** What a category menu stores: the id, or {@code id:partId} for one part of a two-part category. */
+    static String menuValue(final String category, final String part) {
+        return (part == null) ? category : category + SpendCategories.PART_SEPARATOR + part;
+    }
+
+    /** A category and the part of it an expense is filed under (null for the category itself). */
+    record Filed(String category, String part) {
+    }
+
+    /**
+     * What a menu value or a typed REST value names: an id or a name ("LEADER", "Leader expenses"), or one of each
+     * joined by a colon for a part ("LEADER:AIRFARE", "Leader : Airfare"). Null when either half names nothing.
+     */
+    static Filed filedAs(final SpendCategories categories, final String value) {
+        final String text = Util.trimToNull(value);
+        if (text == null) {
+            return null;
+        }
+        final String whole = categories.idOf(text);
+        final int at = text.indexOf(SpendCategories.PART_SEPARATOR);
+        if (whole != null || at < 0) {
+            return (whole == null) ? null : new Filed(whole, null);
+        }
+        final String category = categories.idOf(text.substring(0, at));
+        final String part = categories.idOf(text.substring(at + 1));
+        return (category == null || part == null) ? null : new Filed(category, part);
     }
 
     /**
@@ -832,22 +893,26 @@ public class ExpenseCommands {
 
     /** The budget line just chosen in the dialog sets the category to match it (still editable after). */
     public void pickBudgetLine(final String tripId, final ExpenseForm form) {
-        final ExpenseCategory category = (form == null) ? null : categoryOf(budgetOf(tripId), form.getBudgetLineId());
+        final String category = (form == null) ? null
+                : categoryOf(budgetOf(tripId), SpendCategoryCommands.forTripId(tripId), form.getBudgetLineId());
         if (category != null) {
-            form.setCategory(category.name());
+            form.setCategory(category);
         }
     }
 
-    /** The category a budget line implies: its own (same name), Lodging, or Other for a per-person line. */
-    static ExpenseCategory categoryOf(final TripBudget budget, final String budgetLineId) {
+    /**
+     * The category a budget line implies: its own, Lodging for a lodging line, or the catch-all for a per-person
+     * line; null for no line or one that is gone. Always an id the organization's list knows.
+     */
+    static String categoryOf(final TripBudget budget, final SpendCategories categories, final String budgetLineId) {
         if (budget == null || budgetLineId == null) {
             return null;
         }
         final BudgetLine line = budget.line(budgetLineId);
         if (line != null) {
-            return line.isShared() ? ExpenseCategory.ofBudget(line.getCategory()) : ExpenseCategory.GENERAL;
+            return line.isShared() ? categories.known(line.getCategory()) : SpendCategories.GENERAL;
         }
-        return (budget.lodgingLine(budgetLineId) == null) ? null : ExpenseCategory.LODGING;
+        return (budget.lodgingLine(budgetLineId) == null) ? null : categories.known(SpendCategories.LODGING);
     }
 
     /** The Reports dashboard card's number: what has been spent, or "No expenses yet". */
@@ -1050,17 +1115,21 @@ public class ExpenseCommands {
         }
         final TripBudget budget = budgetOf(tripId);
         final String budgetLineId = Util.trimToNull(form.getBudgetLineId());
-        final ExpenseCategory matched = categoryOf(budget, budgetLineId);
+        final SpendCategories categories = SpendCategoryCommands.of(trip);
+        final String matched = categoryOf(budget, categories, budgetLineId);
         if (budgetLineId != null && matched == null) {
             return refuseInto(refusal, Text.get("feedback.expenseCommands.budgetLineGone"));
         }
-        final ExpenseCategory category = (Util.trimToNull(form.getCategory()) == null)
-                ? ((matched == null) ? ExpenseCategory.GENERAL : matched)
-                : parse(ExpenseCategory.class, form.getCategory());
         final boolean adding = form.getId() == null || form.getId().isBlank();
         final ExpenseLine existing = adding ? null : report.line(form.getId());
         if (!adding && existing == null) {
             return refuseInto(refusal, Text.get("feedback.expenseCommands.expenseGone"));
+        }
+        final Filed filed = (Util.trimToNull(form.getCategory()) == null)
+                ? new Filed((matched == null) ? SpendCategories.GENERAL : matched, null)
+                : filedAs(categories, form.getCategory());
+        if (filed == null || !partAllowed(categories, filed, existing)) {
+            return refuseInto(refusal, Text.get("feedback.expenseCommands.chooseCategory"));
         }
         // Nothing of an expense changes once a payment settles it (owner, 2026-12-19): whoever tracks the payments
         // reconciled against what it said then. A finance admin takes it off the payment first.
@@ -1072,7 +1141,8 @@ public class ExpenseCommands {
         }
         final ExpensePaidStatus paidStatus = keptPaidStatus(existing, paidStatusOf(form));
         final ExpenseLine line = ExpenseLine.builder().id(adding ? null : existing.getId()).date(form.getDate())
-                .category(category).description(form.getDescription()).currency(currency)
+                .category(filed.category()).categoryPart(filed.part()).description(form.getDescription())
+                .currency(currency)
                 .amountMinor(cents(form.getAmount())).budgetLineId(budgetLineId).note(form.getNote())
                 .receiptIds(adding ? null : existing.getReceiptIds()).paidStatus(paidStatus).build();
         putAt(report.getLines(), existing, line);
@@ -1082,7 +1152,7 @@ public class ExpenseCommands {
         }
         form.setId(line.getId());
         form.setCurrency(currency);
-        form.setCategory(category.name());
+        form.setCategory(menuValue(filed.category(), filed.part()));
         form.setPaidStatus(paidStatus.name());
         form.setNewCode(null);
         form.setNewRate(null);
@@ -1105,10 +1175,21 @@ public class ExpenseCommands {
         return (status == null) ? ExpensePaidStatus.NOT_PAID : status;
     }
 
-    private static String lineProblem(final ExpenseForm form) {
-        if (Util.trimToNull(form.getCategory()) != null && parse(ExpenseCategory.class, form.getCategory()) == null) {
-            return Text.get("feedback.expenseCommands.chooseCategory");
+    /**
+     * A part may be chosen when it is one of its category's parts now, or the part the expense is already filed
+     * under (its category's parts were changed since, and an edit must not re-file it).
+     */
+    private static boolean partAllowed(final SpendCategories categories, final Filed filed,
+            final ExpenseLine existing) {
+        if (filed.part() == null) {
+            return true;
         }
+        final boolean kept = existing != null && filed.category().equals(existing.getCategory())
+                && filed.part().equals(existing.getCategoryPart());
+        return kept || categories.partsOf(filed.category()).contains(categories.get(filed.part()));
+    }
+
+    private static String lineProblem(final ExpenseForm form) {
         if (Util.trimToNull(form.getPaidStatus()) != null
                 && parse(ExpensePaidStatus.class, form.getPaidStatus()) == null) {
             return Text.get("feedback.expenseCommands.choosePaidStatus");
@@ -1291,12 +1372,16 @@ public class ExpenseCommands {
         return choices;
     }
 
-    /** The checklist just changed: the amount becomes what the ticked expenses add up to (still editable). */
-    public void prefillAmount(final String tripId, final PaymentForm form) {
+    /**
+     * What the ticked expenses add up to, shown beside the payment's Amount for reference only. Ticking once
+     * overwrote Amount, which lost a figure the treasurer had already typed: a payment often differs from its
+     * expenses (the cash advance, a partial payment), so Amount is never derived. Null for a caller who may not
+     * view the report.
+     */
+    public String selectedTotal(final String tripId, final PaymentForm form) {
         final Trip trip = (form == null) ? null : gate.viewableTrip(tripId);
-        if (trip != null) {
-            form.setAmount(dollars(ExpenseMath.linesUsd(reportOrDefault(trip, Cached.YES), form.getLineIds())));
-        }
+        return (trip == null) ? null
+                : money(ExpenseMath.linesUsd(reportOrDefault(trip, Cached.YES), form.getLineIds()));
     }
 
     /**

@@ -11,7 +11,8 @@ import lombok.Data;
 import org.paulsens.trip.util.Util;
 
 /**
- * One typed line of a {@link TripBudget}: a SHARED whole-group cost under a {@link BudgetCategory}, or an
+ * One typed line of a {@link TripBudget}: a SHARED whole-group cost filed under one of its organization's
+ * {@link SpendCategory} ids, or an
  * INDIVIDUAL per-person amount (optionally per night of the trip). Money is long cents. The constructor
  * normalizes, so the builder, Jackson and {@code new BudgetLine()} all produce a line that obeys the rules:
  * a SHARED line always has a category and is never per night, an INDIVIDUAL line has no category, the amount
@@ -26,7 +27,8 @@ import org.paulsens.trip.util.Util;
  * row written before the flag existed, a builder that never mentions it, and a session-revived object all read
  * as a payment during the trip.
  *
- * <p><b>A split line</b> ({@code sharedTripCents} not null; only a typed Scholarships or Leader expenses line)
+ * <p><b>A split line</b> ({@code sharedTripCents} not null; a typed SHARED line, whose category the organization
+ * marks two-part when it is saved)
  * says how much of {@code amountCents} pays for that person's share of costs the budget ALREADY lists in its
  * other lines (the coach, the guide, the lodging). That part is nobody's to pay a second time, so
  * {@link #payableCents} leaves it out, while {@code amountCents} stays the whole amount: the group still has to
@@ -36,14 +38,16 @@ import org.paulsens.trip.util.Util;
 @Data
 public final class BudgetLine implements Serializable {
     @Serial
-    private static final long serialVersionUID = 1L; // Pinned: SerializationCompatibilityTest says when to bump.
+    // Bumped to 2 (2026-12-23): category went from an enum to a category id, which an old stream cannot fill.
+    private static final long serialVersionUID = 2L; // Pinned: SerializationCompatibilityTest says when to bump.
 
     /** 1,000% in basis points: a sanity cap on a percent line, not a business rule. */
     public static final int MAX_PERCENT_BPS = 100_000;
 
     private String id;
     private BudgetLineKind kind;
-    private BudgetCategory category;
+    /** A {@link SpendCategory} id of the trip's organization; null exactly when the line is INDIVIDUAL. */
+    private String category;
     private String name;
     private long amountCents;
     private boolean perNight;
@@ -63,7 +67,7 @@ public final class BudgetLine implements Serializable {
     public BudgetLine(
             @JsonProperty("id") final String id,
             @JsonProperty("kind") final BudgetLineKind kind,
-            @JsonProperty("category") final BudgetCategory category,
+            @JsonProperty("category") final String category,
             @JsonProperty("name") final String name,
             @JsonProperty("amountCents") final long amountCents,
             @JsonProperty("perNight") final boolean perNight,
@@ -76,7 +80,8 @@ public final class BudgetLine implements Serializable {
         this.id = (id == null || id.isBlank()) ? UUID.randomUUID().toString() : id;
         this.kind = (kind == null) ? BudgetLineKind.SHARED : kind;
         if (this.kind == BudgetLineKind.SHARED) {
-            this.category = (category == null) ? BudgetCategory.GENERAL : category;
+            final String categoryId = Util.trimToNull(category);
+            this.category = (categoryId == null) ? SpendCategories.GENERAL : categoryId;
             this.perNight = false;
         } else {
             this.category = null;
@@ -89,18 +94,19 @@ public final class BudgetLine implements Serializable {
         this.percentOf = Util.trimToNull(percentOf);
         this.percentBps = (this.percentOf == null) ? 0 : Math.min(MAX_PERCENT_BPS, Math.max(0, percentBps));
         this.offSite = offSite;
-        this.sharedTripCents = (sharedTripCents != null && canSplit(this.kind, this.category, isPercent()))
+        this.sharedTripCents = (sharedTripCents != null && canSplit(this.kind, isPercent()))
                 ? Long.valueOf(Math.min(this.amountCents, Math.max(0L, sharedTripCents))) : null;
     }
 
     /**
-     * THE rule for which lines may be entered as two parts: a SHARED line of a splittable category whose amount
-     * is typed. Not a percent line: its amount is derived on every save, so a part of it typed once would go
-     * stale. The constructor, the dialog and the "Not split" hint all ask here.
+     * The line's half of the rule for which lines may be entered as two parts: a SHARED line whose amount is typed.
+     * Not a percent line: its amount is derived on every save, so a part of it typed once would go stale. The
+     * other half, a category its organization marks two-part, needs the organization's list, so the budget's
+     * dialog and its "Not split" hint ask it there ({@code BudgetCommands}); a line already split keeps its two
+     * parts when its category is later made one-part, so unticking a category never rewrites a saved line.
      */
-    public static boolean canSplit(final BudgetLineKind kind, final BudgetCategory category,
-            final boolean percent) {
-        return kind == BudgetLineKind.SHARED && category != null && category.isSplittable() && !percent;
+    public static boolean canSplit(final BudgetLineKind kind, final boolean percent) {
+        return kind == BudgetLineKind.SHARED && !percent;
     }
 
     public BudgetLine() {

@@ -39,7 +39,7 @@ public class TripBudgetTest {
     @Test
     public void lookupsAndGroupsKeepTheBudgetsOrder() {
         final BudgetLine guide = BudgetLine.builder().id("guide").name("Guide").build();
-        final BudgetLine sister = BudgetLine.builder().id("sr").category(BudgetCategory.SCHOLARSHIP).build();
+        final BudgetLine sister = BudgetLine.builder().id("sr").category(SpendCategories.SCHOLARSHIP).build();
         final BudgetLine tips = BudgetLine.builder().id("tips").name("Tips").build();
         final BudgetLine snacks = BudgetLine.builder().id("snacks").kind(BudgetLineKind.INDIVIDUAL).build();
         final BudgetLodgingLine room = BudgetLodgingLine.builder().id("room").build();
@@ -49,9 +49,9 @@ public class TripBudgetTest {
         assertNull(budget.line("nope"));
         assertSame(budget.lodgingLine("room"), room);
         assertNull(budget.lodgingLine("nope"));
-        assertEquals(budget.sharedLines(BudgetCategory.GENERAL), List.of(guide, tips));
-        assertEquals(budget.sharedLines(BudgetCategory.SCHOLARSHIP), List.of(sister));
-        assertTrue(budget.sharedLines(BudgetCategory.LEADER).isEmpty());
+        assertEquals(budget.sharedLines(SpendCategories.GENERAL), List.of(guide, tips));
+        assertEquals(budget.sharedLines(SpendCategories.SCHOLARSHIP), List.of(sister));
+        assertTrue(budget.sharedLines(SpendCategories.LEADER).isEmpty());
         assertEquals(budget.individualLines(), List.of(snacks));
         assertEquals(budget.sharedLines(), List.of(guide, sister, tips));
         final BudgetLine follower = BudgetLine.builder().id("f").percentOf("guide").percentBps(100).build();
