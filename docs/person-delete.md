@@ -113,11 +113,11 @@ the duplicate and any decision in an organization out of the caller's reach (nex
 different families (unlink one first) and a shared or batch charge both people are in (re-filing would give the keeper
 two shares; staff take one off the charge). Two lodging rows of one stay are not a refusal when the keeper sleeps in it:
 the duplicate's bill is that bed billed twice, so the merge closes it (soft-deleted, noted) instead of re-filing it, and
-Review says so; the room's split follows on its next lodging recompute, and the bill is closed whatever is chosen for
+its line says so; the room's split follows on its next lodging recompute, and the bill is closed whatever is chosen for
 the rest of the ledger. The bill for a bed the merge frees is closed the same way, so the keeper owes for exactly the
 beds they sleep in. That is decided for each STAY, never for the trip, since a person may have several on one
 (`keeperSleepsElsewhere`): a stay that shares a night with one of the keeper's is always freed, and its bill has a
-Review line of its own (`BED_FREED`); any other stay goes by the room's choice on an upcoming trip
+line of its own (`BED_FREED`); any other stay goes by the room's choice on an upcoming trip
 (`PersonInventory.closesBill`), and moves with its bill on an ended one. `theKeeperOwesForExactlyTheBedsTheySleepIn`
 checks the rule over every combination. A bill for a stay the keeper is billed for but not in refuses with the lodging
 page (put the keeper in it; the bill then closes the same way); a cancellation credit or a canceled stay, with Payments.
@@ -126,14 +126,33 @@ duplicate's organizations before any trip moves, since a roster takes members on
 passes to the keeper (one with a working address, below), whether the keeper joins the family or was in it already;
 managers' `managedUsers` follow the family row, as `FamilyCommands` keeps them (Make manager does the same).
 
+The person who stays comes first in the two cards, the Values columns and the tables behind a line. The two buttons that
+name the duplicate (Keep ... instead, Merge and remove ...) use their email: two records of one person often share a
+first name, and no two share an email. One that is blank or not an address falls back to the full name
+(`PersonRemovalPage.identity`).
+
+The sheet masks nothing (owner decision 2026-12-23), whatever either person's privacy settings say: choosing between two
+records means reading both. It opens only for an admin of both people, who could reveal each value anyway.
+
+A line that would change nothing is not drawn (owner, 2026-12-23): an organization both people are in is not listed, and
+neither is the duplicate's profile, whose values the Values step has just shown wherever they differ. The keeper takes
+an admin seat whether or not there is a membership line. An organization out of the caller's reach is counted either
+way.
+
+The sheet has two steps, Values and Activity (owner, 2026-12-23): a third, Review, only listed the Activity choices
+again. What it added is at the foot of Activity: the balances, the typed word and the merge button. Each line says what
+the option picked does, a payments or room choice works the balances out again, and Check again (there while something
+blocks) and a refused merge draw the sheet again with every choice kept.
+
 ### The items behind a count
 
-On the Activity and Review steps a line opens to its items (`PersonInventory.Item`, `PersonMergeItems`): the trips,
-rooms, organizations, chats, payments, privileges and so on, each with what the keeper already has of it ("is on this
-trip too: Confirmed. That registration stays as it is."). The note says what the merge DOES, so a change to
-`PersonMerge` changes it too. The scan records an item as it reads the row, so nothing of the duplicate's is read
-twice, and the page opens a line in the browser: no request redraws the step and loses a choice. A plain removal has
-no items.
+On the Activity step a line opens to its items (`PersonInventory.Item`, `PersonMergeItems`): the trips, rooms,
+organizations, chats, payments, privileges and so on. What both people may have (a trip, a room, a chat, a signature, a
+privilege) is a table with the Values step's columns, the keeper's first: "Confirmed (stays as it is)" beside "Pending".
+What only the duplicate can have is a plain list. An upcoming trip both are on opens by itself, since the admin is
+choosing between the two. A cell says what the merge DOES, so a change to `PersonMerge` changes it too. The scan records
+an item as it reads the row, so nothing of the duplicate's is read twice, and the page opens a line in the browser: no
+request redraws the step and loses a choice. A plain removal has no items.
 
 An item names its trip or organization, so it is shown only to a caller who administers that organization's people
 (`callerReachesOrg`); the rest are one line saying how many. The rest of the inventory follows the same rule: a trip or
@@ -155,7 +174,7 @@ message reaches the log and the audit trail).
 
 Standing moves only with a caller who could give it: a trip's coordinator seats (director, facilitator) pass to the
 keeper only when the caller manages the trip's organization (a site admin does; otherwise the trip's finding says the
-seat stays behind, on the Activity and Review steps), whatever is chosen for the duplicate's registration there, and a
+seat stays behind), whatever is chosen for the duplicate's registration there, and a
 family's manager seat only to a keeper with a working email address, as `FamilyCommands` requires. A keeper without
 one joins as a plain member while another manager with an address stays; with none left the merge refuses ("Family
 manager seat needs an email address"), and making another member a manager clears it. Every write the merge makes is
@@ -170,20 +189,21 @@ Field values: the merge copies the fields the admin picked (names, cell, address
 number, passport, emergency contact, notes). The sign-in email is not one of them: it decides how the keeper
 signs in, so it is changed on the profile, under the sign-in rule.
 
-**Re-filing money** (owner decision 2026-12-19, option b): each live transaction gets a NEW row under the keeper
-with the same id (a per-person id that ends in the duplicate's id, such as a lodging bill or a checkout bill, ends
-in the keeper's instead, so the billers find it as the keeper's own; a keeper already holding that id refuses, except
-the lodging bill of a stay the keeper sleeps in, which closes as above),
-type, date, amount, organization and store order; its trip and event bindings move to the new key; a shared row's
-other members (each holds a row of its own, tied by the group id) have the duplicate replaced by the keeper in their
-row's member list; then the old row is soft-deleted with a note naming where it went. Nothing is destroyed, but this
-is the one place a money row changes owner. Processor `payments` rows keep their payer id (they are the processor's
-record). The Review step shows the keeper's balance per organization before and after; a credit (both paid for the
-same trip) is refunded or applied by staff on the Payments page afterwards.
+**Re-filing money** (owner decision 2026-12-19, option b): each live transaction gets a NEW row under the keeper with
+the same id (a per-person id that ends in the duplicate's id, such as a lodging bill or a checkout bill, ends in the
+keeper's instead, so the billers find it as the keeper's own; a keeper already holding that id refuses, except the
+lodging bill of a stay the keeper sleeps in, which closes as above), type, date, amount, organization and store order;
+its trip and event bindings move to the new key; a shared row's other members (each holds a row of its own, tied by the
+group id) have the duplicate replaced by the keeper in their row's member list; then the old row is soft-deleted with a
+note naming where it went. Nothing is destroyed, but this is the one place a money row changes owner. Processor
+`payments` rows keep their payer id (they are the processor's record). The foot of the Activity step shows the keeper's
+balance per organization after the merge; a credit (both paid for the same trip) is refunded or applied by staff on the
+Payments page afterwards.
 
 The merge refuses when the challenge word is wrong, when either person is gone, when anything still refuses, or
 when the posted choices are not exactly the inventory's (a finding gone, or one with choices the admin never saw,
-such as a payment recorded since the sheet opened): the admin reviews again. It applies the choices
+such as a payment recorded since the sheet opened): the sheet is drawn again with
+the choices kept and the new line in it. It applies the choices
 (`PersonMerge`, which only adds to the keeper or re-points rows at them), saves the keeper, then removes the
 duplicate with the admin cascade.
 
@@ -212,6 +232,6 @@ fix, file an issue, or ignore.
 `PersonMergeRulesTest` (the choices besides the defaults, beds and bills both hold, the manager seat, a failed write,
 a re-run, album comments, your own record),
 `PersonMergeItemsTest` (the items behind each count, and what an admin of limited reach is not shown),
-`PersonRemovalPageTest` (the merge sheet's per-field privacy verdict),
+`PersonRemovalPageTest` (the fields a merge offers, and what its buttons call a person),
 `PersonDataRegistryTest` (the ratchet), `AccountDeletionCommandsTest` (self-service, unchanged, plus the stores the
 trip walk missed), and the pages repo's `PersonRemovePwIT` and `PersonMergePwIT`.

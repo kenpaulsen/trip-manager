@@ -118,7 +118,7 @@ final class PersonMerge {
         // Organizations before trips: a trip's roster refuses anyone who is not a member of its organization.
         organizations();
         trips();
-        // Before the ledger's own choice, and whatever it is: the Review step says these bills are closed.
+        // Before the ledger's own choice, and whatever it is: the Activity step says these bills are closed.
         closeBills();
         if (moves("TRANSACTIONS")) {
             refileTransactions();
@@ -190,7 +190,7 @@ final class PersonMerge {
     /**
      * The duplicate's director and facilitator seats, given to the keeper on the trip object (the caller saves it).
      * A seat carries standing (a facilitator manages the trip's reminders), so it passes only for a caller who
-     * manages the trip's organization; otherwise it goes with the duplicate and the Review step says so. Whether it
+     * manages the trip's organization; otherwise it goes with the duplicate and the Activity step says so. Whether it
      * moved; whatever the trip's registration choice, so dropping the duplicate's registration on a trip both are on
      * does not leave the trip without its director.
      */
@@ -483,11 +483,12 @@ final class PersonMerge {
 
     /** Memberships the keeper lacks, and the duplicate's admin seats. */
     private void organizations() throws IOException {
-        if (!moves("ORG_MEMBERSHIPS")) {
-            return;
-        }
+        // The seats do not wait on the memberships' line, which is there only when the keeper has one to join.
+        final boolean joins = moves("ORG_MEMBERSHIPS");
         for (final Organization.Id orgId : duplicate.getOrgIds()) {
-            joinOrganization(orgId);
+            if (joins) {
+                joinOrganization(orgId);
+            }
             if (moves("ORG_ADMIN:" + orgId.getValue())) {
                 final Organization org = dao().getOrganization(orgId, Cached.NO).orElse(null);
                 if (org != null && !org.getAdminIds().contains(keep)) {

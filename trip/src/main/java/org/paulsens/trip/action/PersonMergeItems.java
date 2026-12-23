@@ -94,7 +94,7 @@ final class PersonMergeItems {
         final List<Item> out = new ArrayList<>(items.getOrDefault(finding.getKey(), List.of()));
         final int hidden = withheld.getOrDefault(finding.getKey(), 0);
         if (hidden > 0) {
-            out.add(new Item(text("withheld", hidden), null, null, false));
+            out.add(new Item(text("withheld", hidden), null, null, null, false));
         }
         final Finding full = finding.withItems(List.copyOf(out));
         return finding.isHasChoices() && outOfReach.contains(finding.getKey())
@@ -152,31 +152,35 @@ final class PersonMergeItems {
     }
 
     private Item placeItem(final Trip trip, final Optional<Registration> registration, final boolean ended) {
-        final Person.Id me = duplicate.getId();
+        final Optional<Registration> theirs = removal.liveRegistration(trip.getId(), keeper.getId());
+        final boolean both = theirs.isPresent() || PersonRemovalCommands.seated(trip, keeper.getId());
+        // On an ended trip the keeper's own registration stays whatever is chosen; on an upcoming one the choice says.
+        return compared(titleOf(trip), Formats.dateSpan(trip.getStartDate(), trip.getEndDate(), locale),
+                both ? standing(trip, keeper.getId(), theirs, ended) : text("tripNot"),
+                standing(trip, duplicate.getId(), registration, false), both);
+    }
+
+    /** A person's place on a trip in one line: registration, roster and staff seats, event sign-ups. */
+    private String standing(final Trip trip, final Person.Id who, final Optional<Registration> registration,
+            final boolean stays) {
         final List<String> parts = new ArrayList<>();
-        parts.add(Formats.dateSpan(trip.getStartDate(), trip.getEndDate(), locale));
-        registration.ifPresent(reg -> parts.add(reg.getStatus().getLabel()));
-        if (names(trip.getPeople(), me)) {
+        registration.map(reg -> reg.getStatus().getLabel())
+                .ifPresent(status -> parts.add(stays ? text("registrationStays", status) : status));
+        if (names(trip.getPeople(), who)) {
             parts.add(Text.get("feedback.personRemoval.onRoster"));
         }
-        if (names(trip.getDirectorIds(), me)) {
+        if (names(trip.getDirectorIds(), who)) {
             parts.add(Text.get("common.spiritualDirector"));
         }
-        if (names(trip.getFacilitatorIds(), me)) {
+        if (names(trip.getFacilitatorIds(), who)) {
             parts.add(text("coordinator"));
         }
         final int events = (int) trip.getTripEvents().stream().map(TripEvent::getParticipants)
-                .filter(people -> names(people, me)).count();
+                .filter(people -> names(people, who)).count();
         if (events > 0) {
             parts.add(text("events", events));
         }
-        final Optional<Registration> theirs = removal.liveRegistration(trip.getId(), keeper.getId());
-        if (theirs.isEmpty() && !PersonRemovalCommands.seated(trip, keeper.getId())) {
-            return item(titleOf(trip), parts, text("tripNot", keeperName()), false);
-        }
-        // On an ended trip the keeper's own registration stays whatever is chosen; on an upcoming one the choice says.
-        return item(titleOf(trip), parts, text(ended && theirs.isPresent() ? "tripTooStays" : "tripToo",
-                keeperName(), PersonRemovalCommands.statusOf(theirs)), true);
+        return joined(parts);
     }
 
     /** The duplicate's bed in one stay, given every reservation of the trip. */
@@ -185,14 +189,14 @@ final class PersonMergeItems {
     }
 
     private Item bedItem(final Trip trip, final Reservation stay, final List<Reservation> stays) {
-        final List<String> parts = new ArrayList<>();
-        parts.add(Util.orDefault(lodgingName(stay), ""));
-        parts.add(Formats.dateSpan(stay.getStart(), stay.getEnd(), locale));
+        final String where = joined(List.of(Util.orDefault(lodgingName(stay), ""),
+                Formats.dateSpan(stay.getStart(), stay.getEnd(), locale)));
         if (stay.occupies(keeper.getId())) {
-            return item(titleOf(trip), parts, text("roomToo", keeperName()), true);
+            return compared(titleOf(trip), where, text("roomIn"), text("roomIn"), true);
         }
         final boolean elsewhere = PersonRemovalCommands.keeperSleepsElsewhere(stay, stays, keeper.getId());
-        return item(titleOf(trip), parts, text(elsewhere ? "roomElsewhere" : "roomNot", keeperName()), elsewhere);
+        return compared(titleOf(trip), where, text(elsewhere ? "roomElsewhere" : "roomNot"),
+                text(elsewhere ? "roomFreed" : "roomIn"), elsewhere);
     }
 
     private String lodgingName(final Reservation stay) {
@@ -205,21 +209,26 @@ final class PersonMergeItems {
         if (keeper == null || signed.isEmpty()) {
             return;
         }
-        final List<String> theirs = dao().getWaiverAcceptances(trip.getId(), keeper.getId()).stream()
-                .map(WaiverAcceptance::getWaiverId).toList();
+        final List<WaiverAcceptance> theirs = dao().getWaiverAcceptances(trip.getId(), keeper.getId());
         for (final WaiverAcceptance each : signed) {
-            final boolean both = theirs.contains(each.getWaiverId());
-            record("WAIVERS", trip.getOrgId(), () -> item(Util.orDefault(each.getTitle(), titleOf(trip)),
-                    List.of(titleOf(trip), day(each.getAcceptedAt())),
-                    text(both ? "waiverToo" : "waiverNot", keeperName()), both));
+            final Optional<WaiverAcceptance> same = theirs.stream()
+                    .filter(other -> other.getWaiverId().equals(each.getWaiverId())).findFirst();
+            record("WAIVERS", trip.getOrgId(), () -> compared(Util.orDefault(each.getTitle(), titleOf(trip)),
+                    titleOf(trip),
+                    same.map(this::signedOn).orElseGet(() -> Text.get("feedback.waiverCommands.notSigned")),
+                    signedOn(each), same.isPresent()));
         }
+    }
+
+    private String signedOn(final WaiverAcceptance signature) {
+        return text("waiverSigned", day(signature.getAcceptedAt())).strip();
     }
 
     /** A scheduled message sent to the duplicate. */
     void reminder(final Trip trip, final ReminderSend send) {
         record("REMINDER_SENDS", trip.getOrgId(), () -> item(
                 Util.orDefault(send.getSubject(), Util.orDefault(send.getReminderName(), titleOf(trip))),
-                List.of(titleOf(trip), day(send.getAt())), null, false));
+                List.of(titleOf(trip), day(send.getAt()))));
     }
 
     // ------------------------------------------------------------------ conversations
@@ -235,15 +244,15 @@ final class PersonMergeItems {
         // A guest's chat is counted by its guest row, which outlives leaving it: the merge adds nobody there.
         final boolean gone = dao().getChatMembership(channel, duplicate.getId(), Cached.NO)
                 .filter(ChatMembership::isJoined).isEmpty();
-        final String which = joined ? "chatToo" : theirs != null ? "chatLeft" : gone ? "chatGone" : "chatNot";
-        return item(nameOf(channel), List.of(), text(which, keeperName()), joined);
+        final String which = joined ? "chatIn" : theirs != null ? "chatLeft" : gone ? "chatNotAdded" : "chatNot";
+        return compared(nameOf(channel), null, text(which), text(gone ? "chatGone" : "chatIn"), joined);
     }
 
     /** How many messages and photo comments the duplicate wrote in one chat. */
     void wrote(final ChatChannel.Id channel, final int count) {
         if (count > 0) {
             recordSiteOrOrg("CHAT", orgOf(channel),
-                    () -> item(nameOf(channel), List.of(text("wrote", count)), null, false));
+                    () -> item(nameOf(channel), List.of(text("wrote", count))));
         }
     }
 
@@ -256,7 +265,7 @@ final class PersonMergeItems {
         for (final Map.Entry<String, Integer> album : byTrip.entrySet()) {
             final ChatChannel.Id channel = ChatChannel.Id.forTrip(album.getKey());
             recordSiteOrOrg("CHAT", orgOf(channel), () -> item(nameOf(channel),
-                    List.of(text("albumPhotos", album.getValue())), null, false));
+                    List.of(text("albumPhotos", album.getValue()))));
         }
     }
 
@@ -294,7 +303,7 @@ final class PersonMergeItems {
         parts.add(category == null ? "" : what);
         parts.add(Formats.date(tx.getTxDate(), locale));
         parts.add(removal.orgName(tx.getOrgId()));
-        return item(category == null ? what : category, parts, null, false);
+        return item(category == null ? what : category, parts);
     }
 
     void storeOrders(final List<StoreOrder> orders) {
@@ -303,8 +312,7 @@ final class PersonMergeItems {
                     Text.get("feedback.paymentCommands.storeOrderLabel",
                             Util.orDefault(order.getOrderNumber(), order.getOrderId())),
                     List.of(PersonRemovalCommands.money(order.getTotalCents()),
-                            Formats.date(order.getCreatedAt(), locale), removal.orgName(order.getOrgId())),
-                    null, false));
+                            Formats.date(order.getCreatedAt(), locale), removal.orgName(order.getOrgId()))));
         }
     }
 
@@ -320,17 +328,15 @@ final class PersonMergeItems {
             if (member != null) {
                 final boolean same = id.equals(keeper.getId());
                 record("FAMILY", same || removal.canKeep(id), () -> item(PersonRemovalCommands.displayName(member),
-                        family.isManager(id) ? List.of(text("familyManager")) : List.of(),
-                        same ? Text.get("feedback.personRemoval.familySameWhy", keeperName()) : null, same));
+                        List.of(family.isManager(id) ? text("familyManager") : "",
+                                same ? text("familySame") : "")));
             }
         }
     }
 
-    /** One of the duplicate's organizations. */
+    /** An organization the keeper joins. */
     void organization(final Organization org) {
-        final boolean both = keeper != null && keeper.getOrgIds().contains(org.getId());
-        record("ORG_MEMBERSHIPS", org.getId().getValue(), () -> item(org.getName(), List.of(),
-                text(both ? "orgToo" : "orgNot", keeperName()), both));
+        record("ORG_MEMBERSHIPS", org.getId().getValue(), () -> item(org.getName(), List.of()));
     }
 
     void privileges(final List<Privilege> rows) {
@@ -346,7 +352,7 @@ final class PersonMergeItems {
                 : trip == null ? OrgPrivNames.orgPrivName(row.getName()) : OrgPrivNames.roleLabel(row.getName());
         final String scope = row.isGlobal() ? text("siteWide")
                 : trip == null ? removal.orgName(row.getScopeId()) : titleOf(trip);
-        return item(name, List.of(scope), text(both ? "privilegeToo" : "privilegeNot", keeperName()), both);
+        return compared(name, scope, text(both ? "privilegeHas" : "privilegeNot"), text("privilegeHas"), both);
     }
 
     // ------------------------------------------------------------------ created, account, saved data
@@ -356,7 +362,7 @@ final class PersonMergeItems {
         for (final MediaItem picture : pictures) {
             recordSiteOrOrg("CREATED", picture.getOrgId(), () -> item(
                     Util.orDefault(Util.trimToNull(picture.getTitle()), text("pictureUntitled")),
-                    List.of(text("pictureAdded", Formats.date(picture.getUploaded(), locale))), null, false));
+                    List.of(text("pictureAdded", Formats.date(picture.getUploaded(), locale)))));
         }
     }
 
@@ -364,14 +370,14 @@ final class PersonMergeItems {
     void reservation(final Trip trip, final Reservation stay) {
         record("CREATED", trip.getOrgId(), () -> item(titleOf(trip), List.of(
                 text("reservation", Formats.dateSpan(stay.getStart(), stay.getEnd(), locale)),
-                Util.orDefault(lodgingName(stay), "")), null, false));
+                Util.orDefault(lodgingName(stay), ""))));
     }
 
     void passkeys(final List<PasskeyCredential> passkeys) {
         for (final PasskeyCredential passkey : passkeys) {
             record("DEVICES", true, () -> item(
                     Util.orDefault(Util.trimToNull(passkey.getLabel()), text("passkeyUnnamed")),
-                    List.of(text("passkeyAdded", day(Instant.ofEpochSecond(passkey.getCreated())))), null, false));
+                    List.of(text("passkeyAdded", day(Instant.ofEpochSecond(passkey.getCreated()))))));
         }
     }
 
@@ -385,10 +391,11 @@ final class PersonMergeItems {
         final List<PersonDataValue> others = new ArrayList<>();
         for (final PersonDataValue row : rows.values()) {
             if (BlockListCommands.BLOCK_LIST_ID.equals(row.getDataId())) {
-                record("PERSON_DATA", true, () -> item(text("blockList"), List.of(), null, false));
+                record("PERSON_DATA", true, () -> compared(text("blockList"), null, null, Text.get("common.saved"),
+                        false));
             } else if (PushDevices.PUSH_DEVICES_ID.equals(row.getDataId())) {
-                record("PERSON_DATA", true, () -> item(text("phones"), List.of(),
-                        text("phonesStay", keeperName()), false));
+                record("PERSON_DATA", true, () -> compared(text("phones"), null, text("phonesStay"),
+                        text("phonesGone"), false));
             } else {
                 (TodoStatus.TODO_PERSON_DATA_VALUE_TYPE.equals(row.getType()) ? todos : others).add(row);
             }
@@ -403,17 +410,25 @@ final class PersonMergeItems {
             return;
         }
         final int both = (int) rows.stream().filter(row -> theirs.containsKey(row.getDataId())).count();
-        record("PERSON_DATA", true, () -> item(text(label, rows.size()), List.of(),
-                both == 0 ? null : text("savedToo", keeperName(), both), both > 0));
+        record("PERSON_DATA", true, () -> compared(text(label), null,
+                both == 0 ? text("savedNone") : text("savedToo", both), text("savedCount", rows.size()), both > 0));
     }
 
     // ------------------------------------------------------------------ words
 
-    /** An item whose note is the parts that say something, in one line. */
-    private static Item item(final String label, final List<String> parts, final String keeperNote,
-            final boolean both) {
-        final String note = String.join(BETWEEN, parts.stream().filter(part -> !part.isBlank()).toList());
-        return new Item(label, note.isEmpty() ? null : note, keeperNote, both);
+    /** An item with nothing to compare: its note is the parts that say something, in one line. */
+    private static Item item(final String label, final List<String> parts) {
+        return compared(label, joined(parts), null, null, false);
+    }
+
+    /** An item the page sets out in two columns, what the keeper has beside what the duplicate has. */
+    private static Item compared(final String label, final String note, final String keeperHas,
+            final String duplicateHas, final boolean both) {
+        return new Item(label, Util.trimToNull(note), keeperHas, duplicateHas, both);
+    }
+
+    private static String joined(final List<String> parts) {
+        return String.join(BETWEEN, parts.stream().filter(part -> !part.isBlank()).toList());
     }
 
     private static boolean names(final List<Person.Id> people, final Person.Id who) {
@@ -427,10 +442,6 @@ final class PersonMergeItems {
     private String day(final Instant when) {
         final TemporalAccessor date = when == null ? null : LocalDateTime.ofInstant(when, ZoneOffset.UTC);
         return Formats.date(date, locale);
-    }
-
-    private String keeperName() {
-        return PersonRemovalCommands.displayName(keeper);
     }
 
     private static String text(final String key, final Object... args) {

@@ -388,7 +388,7 @@ public class PersonRemovalCommands {
             addChoices(key, group, count, label, detail, conflict, choices, null);
         }
 
-        /** A merge choice with a note that holds whichever is picked ({@link #chosen} keeps it on Review). */
+        /** A merge choice with a note that holds whichever is picked. */
         private void addChoices(final String key, final Group group, final int count, final String label,
                 final String detail, final boolean conflict, final List<Choice> choices, final String why) {
             findings.add(new Finding(key, group, count, label, detail, choices.get(0).getFate(), null, why, null,
@@ -587,9 +587,8 @@ public class PersonRemovalCommands {
             final Optional<Registration> theirs = liveRegistration(trip.getId(), keeper.getId());
             final boolean keeperToo = theirs.isPresent() || seated(trip, keeper.getId());
             final String seatNote = coordinatorStays(trip) ? t("feedback.personRemoval.coordinatorStays", k()) : null;
-            addChoices(key, Group.TRIPS, 1, label, keeperToo
-                            ? t("feedback.personRemoval.tripBoth", k(), statusOf(theirs), statusOf(reg)) : null,
-                    keeperToo, tripChoices(keeperToo, theirs.isPresent(), reg.isPresent()), seatNote);
+            addChoices(key, Group.TRIPS, 1, label, null, keeperToo,
+                    tripChoices(keeperToo, theirs.isPresent(), reg.isPresent()), seatNote);
         }
 
         /**
@@ -611,7 +610,7 @@ public class PersonRemovalCommands {
 
         /**
          * Whether the duplicate holds a director or facilitator seat on this trip that the merge will not pass on
-         * ({@link PersonMerge}: only for a caller who manages the trip's organization), so Review says so.
+         * ({@link PersonMerge}: only for a caller who manages the trip's organization), so its line says so.
          */
         private boolean coordinatorStays(final Trip trip) {
             final boolean coordinator = (trip.getDirectorIds() != null && trip.getDirectorIds().contains(me))
@@ -726,7 +725,7 @@ public class PersonRemovalCommands {
 
         /**
          * The bills for beds the keeper does not get, so they must not owe for them. A stay that overlaps one of
-         * theirs is freed whatever is chosen, and Review gets a line for its bill. Any other stay on an upcoming trip
+         * theirs is freed whatever is chosen, and its bill gets a line of its own. Any other stay on an upcoming trip
          * goes by the room's choice, so its bill is tied to that; on an ended one the bed and its bill both move.
          */
         private void freedBeds(final List<Transaction> txs) {
@@ -785,7 +784,7 @@ public class PersonRemovalCommands {
                 final Transaction copy = keepersIds.get(keeperTxId(tx.getTxId(), me, keeper.getId()));
                 if (copy != null && billedForTheKeepersBed(tx)) {
                     // Before the re-run test below: two equal shares of one room can read as a re-filed copy. The
-                    // merge closes the duplicate's bill instead of re-filing it, and Review says so.
+                    // merge closes the duplicate's bill instead of re-filing it, and the Activity step says so.
                     keepersIds.remove(copy.getTxId());
                     addClosed(BILLED_ONCE + tx.getTxId(), t("feedback.personRemoval.billedBoth",
                             Util.orDefault(tx.getCategory(), tx.getTxId())),
@@ -901,8 +900,12 @@ public class PersonRemovalCommands {
                 if (org == null) {
                     continue;
                 }
-                memberships++;
-                items.organization(org);
+                // A merge changes nothing where both are members, so it says nothing (owner, 2026-12-23). One out of
+                // the caller's reach counts whether or not the keeper is in it: which it is, is not theirs to know.
+                if (!merging() || !keeper.getOrgIds().contains(orgId) || !items.reaches(orgId.getValue())) {
+                    memberships++;
+                    items.organization(org);
+                }
                 if (!org.isAdmin(me)) {
                     continue;
                 }
@@ -1012,7 +1015,8 @@ public class PersonRemovalCommands {
             final boolean login = subject.getEmail() != null && !subject.getEmail().isBlank()
                     && dao().getCredsForCodeLogin(subject.getEmail(), Cached.NO) != null;
             if (login) {
-                add("LOGIN", Group.ACCOUNT, 1, t("feedback.personRemoval.login", subject.getEmail()), null,
+                add("LOGIN", Group.ACCOUNT, 1, t(merging() ? "feedback.personRemoval.loginMerge"
+                                : "feedback.personRemoval.login", subject.getEmail()), null,
                         Fate.DELETE, null, merging() ? t("feedback.personRemoval.loginMergeWhy", k()) : null);
             }
             final List<PasskeyCredential> passkeys = dao().getPasskeysForUser(me, Cached.NO);
@@ -1029,8 +1033,11 @@ public class PersonRemovalCommands {
         }
 
         void profile() {
-            add("PROFILE", Group.PROFILE, 1, t("feedback.personRemoval.profile"), null, Fate.SCRUB, null,
-                    merging() ? t("feedback.personRemoval.profileMergeWhy") : t("feedback.personRemoval.profileWhy"));
+            // In a merge the Values step has shown every value that differs, so there is nothing to add.
+            if (!merging()) {
+                add("PROFILE", Group.PROFILE, 1, t("feedback.personRemoval.profile"), null, Fate.SCRUB, null,
+                        t("feedback.personRemoval.profileWhy"));
+            }
             final Map<DataId, PersonDataValue> saved = dao().getPersonDataValues(me, Cached.NO);
             final int data = saved.size();
             items.personData(saved);
@@ -1245,7 +1252,7 @@ public class PersonRemovalCommands {
     }
 
     /**
-     * The keeper's balance per organization before and after a merge's money moves, for the Review step. Only
+     * The keeper's balance per organization before and after a merge's money moves, for the Activity step. Only
      * when the transactions are re-filed does anything move.
      */
     public List<BalanceLine> balancesAfter(final PersonInventory inventory, final MergePlan plan) {
@@ -1273,25 +1280,6 @@ public class PersonRemovalCommands {
         return out;
     }
 
-    /** The findings with the plan's choices applied, for the Review step's list. */
-    public List<Finding> chosen(final PersonInventory inventory, final MergePlan plan) {
-        final List<Finding> out = new ArrayList<>();
-        for (final Finding each : inventory.getFindings()) {
-            if (!each.isHasChoices()) {
-                out.add(each);
-                continue;
-            }
-            final Choice picked = each.choice(plan.choices().get(each.getKey()));
-            // The finding's own note (a coordinator seat that stays) holds whichever choice is picked.
-            final String why = picked.getNote() == null ? each.getWhy()
-                    : each.getWhy() == null ? picked.getNote() : picked.getNote() + " " + each.getWhy();
-            out.add(new Finding(each.getKey(), each.getGroup(), each.getCount(), each.getLabel(), picked.getLabel(),
-                    picked.getFate(), each.getCheck(), why, each.getFixUrl(), each.getFixLabel(),
-                    each.getChoices(), picked.getCode(), each.isConflict(), each.getMembers(), each.getItems()));
-        }
-        return out;
-    }
-
     // ------------------------------------------------------------------ values
 
     /** The fields a merge can take from the duplicate. The sign-in email is not one: it changes how they sign in. */
@@ -1311,8 +1299,6 @@ public class PersonRemovalCommands {
             Map.entry("emergencyName", "feedback.familyCommands.fieldEmergencyContact"),
             Map.entry("emergencyPhone", "feedback.personRemoval.field.emergencyPhone"),
             Map.entry("notes", "common.notes"));
-    private static final Set<String> PRIVATE_FIELDS = Set.of("birthdate", "tsa", "passport", "emergencyName",
-            "emergencyPhone", "notes");
 
     /** The fields whose values differ and where the duplicate has one, in display order. */
     static List<FieldDiff> diffs(final Person keeper, final Person duplicate) {
@@ -1321,8 +1307,7 @@ public class PersonRemovalCommands {
             final String kept = fieldText(keeper, field);
             final String other = fieldText(duplicate, field);
             if (!other.isBlank() && !other.equals(kept)) {
-                out.add(new FieldDiff(field, Text.get(FIELD_LABELS.get(field)), kept, other,
-                        PRIVATE_FIELDS.contains(field)));
+                out.add(new FieldDiff(field, Text.get(FIELD_LABELS.get(field)), kept, other));
             }
         }
         return out;

@@ -235,14 +235,12 @@ public class PersonMergeTest {
         Assert.assertFalse(inventory.isBlocked(), "" + inventory.getBlockers());
         Assert.assertEquals(inventory.finding("PRIVILEGES").getFate(), Fate.DELETE, "no choice to take them");
         Assert.assertFalse(inventory.finding("PRIVILEGES").isHasChoices());
-        // Review says the coordinator seats stay behind, on a past trip and an upcoming one (F7).
+        // Their lines say the coordinator seats stay behind, on a past trip and an upcoming one (F7).
         final String seatsStay = Text.get("feedback.personRemoval.coordinatorStays", admin.getFirst() + " "
                 + admin.getLast());
         Assert.assertEquals(inventory.finding("TRIPS_PAST").getWhy(), seatsStay);
         Assert.assertEquals(inventory.finding("TRIP:" + next.getId()).getWhy(), seatsStay);
         final MergePlan defaults = RemovalFixtures.answered(inventory, Map.of(), null);
-        Assert.assertTrue(scoped.chosen(inventory, defaults).stream().anyMatch(each -> each.getKey()
-                .equals("TRIP:" + next.getId()) && seatsStay.equals(each.getWhy())), "the Review step keeps the note");
         Assert.assertNull(removal.mergeInventory(ann.getId(), admin.getId()).finding("TRIPS_PAST").getWhy(),
                 "a site admin passes the seats on, so nothing to say");
         final Outcome outcome = scoped.merge(ann.getId(), admin.getId(), defaults, "merge", actor(admin));
@@ -343,18 +341,12 @@ public class PersonMergeTest {
         Assert.assertTrue(plan.takeFields().contains("notes"));
         Assert.assertTrue(page.takesDuplicate("notes"));
         Assert.assertEquals(page.chosenCode(inventory.finding("TRIP:" + trip.getId())), PersonRemovalCommands.DROP);
-        Assert.assertEquals(page.takenLabels(d, k).size(), 1);
-        Assert.assertEquals(page.takenText(d, k), page.takenLabels(d, k).get(0), "one label is the phrase itself");
-        Assert.assertEquals(page.takenText(d, d), "");
-        Assert.assertTrue(page.reviewGroups(d, k).stream().anyMatch(group -> group.getFate() == Fate.DELETE));
         Assert.assertNotNull(page.balances(d, k));
         Assert.assertNotNull(page.removalOf(d));
         Assert.assertTrue(page.canRemove(d));
         Assert.assertNull(page.removalOf(" "));
         Assert.assertNull(page.mergeOf(d, null));
-        Assert.assertTrue(page.reviewGroups(d, d).isEmpty());
         Assert.assertTrue(page.balances(d, d).isEmpty());
-        Assert.assertTrue(page.takenLabels(d, d).isEmpty());
         Assert.assertTrue(page.postedPlan(null).choices().isEmpty());
     }
 

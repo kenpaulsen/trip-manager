@@ -89,21 +89,23 @@ public class PersonMergeItemsTest {
 
         final Item shared = item(past, "Both trip");
         Assert.assertTrue(shared.isBoth());
-        Assert.assertTrue(shared.getNote().endsWith("Pending · On the roster"), shared.getNote());
-        Assert.assertEquals(shared.getKeeperNote(),
-                name() + " is on this trip too: Confirmed. That registration stays as it is.");
+        Assert.assertTrue(past.isCompared());
+        Assert.assertEquals(shared.getDuplicateHas(), "Pending · On the roster");
+        Assert.assertEquals(shared.getKeeperHas(), "Confirmed (stays as it is) · On the roster");
+        Assert.assertFalse(shared.getNote().contains("roster"), "the note is the dates: " + shared.getNote());
         final Item theirs = item(past, "Only trip");
         Assert.assertFalse(theirs.isBoth());
-        Assert.assertTrue(theirs.getNote().endsWith(
-                "On the roster · Spiritual Director · Trip coordinator · 1 event sign-up"), theirs.getNote());
-        Assert.assertEquals(theirs.getKeeperNote(), name() + " is not on this trip.");
+        Assert.assertEquals(theirs.getDuplicateHas(),
+                "On the roster · Spiritual Director · Trip coordinator · 1 event sign-up");
+        Assert.assertEquals(theirs.getKeeperHas(), "Not on this trip");
     }
 
     @Test
     public void anUpcomingTripLeavesTheKeepersRegistrationToTheChoice() throws IOException {
         final Trip trip = savedTrip("Coming trip", 30, 40, org, dup, keeper);
         final Item item = item(asSiteAdmin().finding("TRIP:" + trip.getId()), "Coming trip");
-        Assert.assertEquals(item.getKeeperNote(), name() + " is on this trip too: On the roster.");
+        Assert.assertEquals(item.getKeeperHas(), "On the roster");
+        Assert.assertEquals(item.getDuplicateHas(), "On the roster");
     }
 
     @Test
@@ -116,23 +118,74 @@ public class PersonMergeItemsTest {
         final PersonInventory inventory = asSiteAdmin();
         final Finding rooms = inventory.finding("ROOMS_PAST");
         final Finding freed = inventory.finding("ROOMS_PAST_FREED");
-        Assert.assertEquals(freed.getFate(), PersonInventory.Fate.DELETE, "Review does not list it as moving");
+        Assert.assertEquals(freed.getFate(), PersonInventory.Fate.DELETE, "not listed as kept");
         Assert.assertEquals(freed.getWhy(), name() + " already has a bed on those nights.");
         Assert.assertEquals(rooms.getItems().size(), rooms.getCount());
-        Assert.assertEquals(item(rooms, "Shared room").getKeeperNote(), name() + " is in this room too.");
-        Assert.assertEquals(item(rooms, "Free bed").getKeeperNote(), name() + " has no bed on these nights.");
-        Assert.assertTrue(item(freed, "Two rooms").getKeeperNote().endsWith("so this one is freed."));
+        Assert.assertEquals(item(rooms, "Shared room").getKeeperHas(), "Sleeps in this room");
+        Assert.assertEquals(item(rooms, "Free bed").getKeeperHas(), "No bed on these nights");
+        Assert.assertEquals(item(freed, "Two rooms").getKeeperHas(), "Already has another bed on one of these nights");
+        Assert.assertEquals(item(freed, "Two rooms").getDuplicateHas(), "Sleeps in this room; this bed is freed");
     }
 
+    /** Only what changes: an organization both people are in adds nothing, so it is neither counted nor listed. */
     @Test
-    public void anOrganizationSaysWhetherTheKeeperJoins() throws IOException {
+    public void onlyAnOrganizationTheKeeperJoinsIsListed() throws IOException {
+        Assert.assertNull(asSiteAdmin().finding("ORG_MEMBERSHIPS"), "both are in the only one");
         final Organization other = savedOrg("Joined org", null, null);
         join(dup, other);
         final Finding orgs = asSiteAdmin().finding("ORG_MEMBERSHIPS");
-        Assert.assertEquals(orgs.getItems().size(), orgs.getCount());
-        Assert.assertEquals(item(orgs, org.getName()).getKeeperNote(), name() + " is already a member.");
-        Assert.assertTrue(item(orgs, org.getName()).isBoth());
-        Assert.assertEquals(item(orgs, other.getName()).getKeeperNote(), name() + " is not a member yet, and joins.");
+        Assert.assertEquals(orgs.getCount(), 1);
+        Assert.assertEquals(orgs.getItems().stream().map(Item::getLabel).toList(), List.of(other.getName()));
+        Assert.assertEquals(orgs.getWhy(), name() + " is not a member yet, and joins.");
+        Assert.assertFalse(orgs.isCompared(), "a plain list");
+    }
+
+    /** The duplicate's admin seat does not wait on a membership line, which is not there when both are members. */
+    @Test
+    public void anAdminSeatPassesWhereBothAreMembers() throws IOException {
+        final Organization run = savedOrg("Run org", null, dup);
+        join(dup, run);
+        join(keeper, run);
+        final PersonInventory inventory = asSiteAdmin();
+        Assert.assertNull(inventory.finding("ORG_MEMBERSHIPS"));
+        final PersonRemovalCommands.Outcome outcome = commands(TenancyFixtures.asSiteAdmin()).merge(dup.getId(),
+                keeper.getId(), RemovalFixtures.answered(inventory, Map.of(), null), "merge", actor(keeper));
+        Assert.assertTrue(outcome.isOk(), outcome.getMessage());
+        Assert.assertTrue(dao.getOrganization(run.getId(), Cached.NO).orElseThrow().isAdmin(keeper.getId()));
+    }
+
+    /**
+     * Whether the keeper is in an organization the caller does not administer is not told by the line's absence. Only
+     * an admin's own record gets this far: anyone else's in such an organization is refused before anything is listed.
+     */
+    @Test
+    public void anOrganizationOutOfReachIsCountedEitherWay() throws IOException {
+        final Organization theirs = savedOrg("Unseen org", null, null);
+        final Person admin = peopleAdmin();
+        join(admin, theirs);
+        final PersonRemovalCommands scoped = commands(TenancyFixtures.orgsFor(admin));
+        final Finding apart = scoped.mergeInventory(admin.getId(), keeper.getId()).finding("ORG_MEMBERSHIPS");
+        join(keeper, theirs);
+        final Finding together = scoped.mergeInventory(admin.getId(), keeper.getId()).finding("ORG_MEMBERSHIPS");
+        Assert.assertEquals(apart.getCount(), 1);
+        Assert.assertEquals(together, apart);
+    }
+
+    /** The Values step has shown the profile already, and the sign-in line is a sentence with no count before it. */
+    @Test
+    public void aMergeDoesNotRepeatTheProfileAndNamesTheSignInPlainly() throws IOException {
+        final String email = "signin" + RandomData.genAlpha(8).toLowerCase(java.util.Locale.ROOT) + "@example.com";
+        dup.setEmail(email);
+        Assert.assertTrue(dao.savePerson(dup));
+        Assert.assertTrue(dao.createCreds(email).isPresent());
+        final PersonInventory merge = asSiteAdmin();
+        Assert.assertNull(merge.finding("PROFILE"));
+        final PersonInventory removal = commands(TenancyFixtures.asSiteAdmin()).inventory(dup.getId());
+        Assert.assertNotNull(removal.finding("PROFILE"), "a plain removal still says so");
+        final Finding login = merge.finding("LOGIN");
+        Assert.assertEquals(login.getLabel(), "The email / username \"" + email + "\" will be removed.");
+        Assert.assertFalse(merge.counted(login));
+        Assert.assertTrue(removal.counted(removal.finding("LOGIN")));
     }
 
     @Test
@@ -160,7 +213,7 @@ public class PersonMergeItemsTest {
             final Item row = item(rows, kind.getKey());
             Assert.assertTrue(row.getNote().startsWith(kind.getValue() + " of $25.00 · "), row.getNote());
             Assert.assertTrue(row.getNote().endsWith(org.getName()), row.getNote());
-            Assert.assertNull(row.getKeeperNote());
+            Assert.assertNull(row.getKeeperHas());
         }
         Assert.assertNotNull(item(rows, "Payment of $7.00"), "a row with no category is named by its amount");
         Assert.assertTrue(item(inventory.finding("STORE_ORDERS"), "Store order A-17").getNote()
@@ -190,11 +243,12 @@ public class PersonMergeItemsTest {
         Assert.assertEquals(chats.getCount(), 5, "a guest's chat has two rows and is one chat");
         Assert.assertEquals(chats.getItems().size(), chats.getCount());
         Assert.assertTrue(item(chats, "Joined chat").isBoth());
-        Assert.assertTrue(item(chats, "Left chat").getKeeperNote().contains("is not added back"));
-        Assert.assertEquals(item(chats, "Fresh chat").getKeeperNote(), name() + " is not in this chat yet.");
+        Assert.assertTrue(item(chats, "Left chat").getKeeperHas().endsWith("not added back"));
+        Assert.assertEquals(item(chats, "Fresh chat").getKeeperHas(), "Not in this chat yet");
         Assert.assertNotNull(item(chats, "Support"));
-        Assert.assertEquals(item(chats, "(unknown trip)").getKeeperNote(), "This record is no longer in this chat, so "
-                + name() + " is not added.", "a guest row outlives leaving the chat");
+        Assert.assertEquals(item(chats, "(unknown trip)").getDuplicateHas(), "No longer in this chat",
+                "a guest row outlives leaving the chat");
+        Assert.assertEquals(item(chats, "(unknown trip)").getKeeperHas(), "Not in this chat, and not added");
 
         final Finding words = inventory.finding("CHAT");
         Assert.assertEquals(words.getItems().stream().map(Item::getNote).toList(),
@@ -212,8 +266,10 @@ public class PersonMergeItemsTest {
                 .sendDate(LocalDate.now()).personId(dup.getId()).subject("Pack your bags").at(Instant.now()).build()));
         final PersonInventory inventory = asSiteAdmin();
         final Finding waivers = inventory.finding("WAIVERS");
-        Assert.assertEquals(item(waivers, "Release").getKeeperNote(), name() + " has signed this one too.");
-        Assert.assertEquals(item(waivers, "Medical form").getKeeperNote(), name() + " has not signed this one.");
+        Assert.assertTrue(item(waivers, "Release").isBoth());
+        Assert.assertEquals(item(waivers, "Release").getKeeperHas(), item(waivers, "Release").getDuplicateHas());
+        Assert.assertEquals(item(waivers, "Medical form").getKeeperHas(), "Not signed");
+        Assert.assertTrue(item(waivers, "Medical form").getDuplicateHas().startsWith("Signed "));
         Assert.assertTrue(item(inventory.finding("REMINDER_SENDS"), "Pack your bags").getNote()
                 .startsWith("Signed trip · "));
     }
@@ -229,7 +285,7 @@ public class PersonMergeItemsTest {
         final Finding found = asSiteAdmin().finding("FAMILY");
         Assert.assertEquals(found.getItems().size(), 2, "not the duplicate's own name");
         Assert.assertEquals(item(found, PersonRemovalCommands.displayName(manager)).getNote(), "Manages the family");
-        Assert.assertTrue(item(found, name()).isBoth());
+        Assert.assertEquals(item(found, name()).getNote(), "Already in this family");
     }
 
     @Test
@@ -251,8 +307,8 @@ public class PersonMergeItemsTest {
         Assert.assertEquals(held.getItems().size(), held.getCount());
         final Map<String, Item> byScope = new java.util.HashMap<>();
         held.getItems().forEach(each -> byScope.put(each.getNote(), each));
-        Assert.assertEquals(byScope.get("Managed trip").getKeeperNote(), name() + " already has this one.");
-        Assert.assertEquals(byScope.get(org.getName()).getKeeperNote(), name() + " does not have this one.");
+        Assert.assertEquals(byScope.get("Managed trip").getKeeperHas(), "Has this one");
+        Assert.assertEquals(byScope.get(org.getName()).getKeeperHas(), "Does not have this one");
         Assert.assertEquals(item(held, "itemsTestGlobal").getNote(), "Whole site");
         Assert.assertEquals(item(held, "Settings Admin").getNote(), "Whole site", "by name, not configAdmin");
     }
@@ -286,9 +342,9 @@ public class PersonMergeItemsTest {
         Assert.assertNotNull(item(inventory.finding("DEVICES"), "Unnamed passkey"));
 
         final Finding data = inventory.finding("PERSON_DATA");
-        Assert.assertEquals(item(data, "To-do progress: 1").getKeeperNote(),
-                name() + " already has 1 of these, and keeps their own.");
-        Assert.assertNull(item(data, "Private notes and other saved details: 1").getKeeperNote());
+        Assert.assertEquals(item(data, "To-do progress").getDuplicateHas(), "1 saved");
+        Assert.assertEquals(item(data, "To-do progress").getKeeperHas(), "Has 1 of these, and keeps their own");
+        Assert.assertEquals(item(data, "Private notes and other saved details").getKeeperHas(), "Has none of these");
         Assert.assertNotNull(item(data, "App notification phones and choices"));
         Assert.assertNotNull(item(data, "The people this person blocks"));
         Assert.assertFalse(data.toString().contains("secret words"), "the kind, never the content");
@@ -380,7 +436,8 @@ public class PersonMergeItemsTest {
         }
         Assert.assertNull(inventory.finding("ROOMS_PAST"), "no bed there moves either");
         Assert.assertFalse(inventory.toString().contains("Unseen"), "named: " + inventory);
-        Assert.assertFalse(inventory.toString().contains("130"), "an amount: " + inventory);
+        // With its point: the random ids in here can hold "130" too.
+        Assert.assertFalse(inventory.toString().contains("130."), "an amount: " + inventory);
 
         final Person apart = saved("Elsewhere");
         join(apart, org);
@@ -445,18 +502,16 @@ public class PersonMergeItemsTest {
         Assert.assertFalse(commands(failing).callerReachesOrg(""), "no organization is a site admin's only");
     }
 
-    /** A plain removal lists counts only, and Review keeps the items of a merge. */
+    /** A plain removal lists counts only. */
     @Test
-    public void onlyAMergeHasItemsAndReviewKeepsThem() throws IOException {
+    public void onlyAMergeHasItems() throws IOException {
         savedTrip("Kept trip", -40, -30, org, dup);
         final PersonRemovalCommands removal = commands(TenancyFixtures.asSiteAdmin());
         for (final Finding each : removal.inventory(dup.getId()).getFindings()) {
             Assert.assertEquals(each.getItems(), List.of(), each.getKey());
         }
-        final PersonInventory merge = removal.mergeInventory(dup.getId(), keeper.getId());
-        final Optional<Finding> review = removal.chosen(merge, RemovalFixtures.answered(merge, Map.of(), null))
-                .stream().filter(each -> "TRIPS_PAST".equals(each.getKey())).findFirst();
-        Assert.assertEquals(review.orElseThrow().getItems(), merge.finding("TRIPS_PAST").getItems());
+        Assert.assertFalse(removal.mergeInventory(dup.getId(), keeper.getId()).finding("TRIPS_PAST").getItems()
+                .isEmpty());
     }
 
     // ------------------------------------------------------------------ helpers

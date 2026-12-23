@@ -5,22 +5,20 @@ import jakarta.faces.context.FacesContext;
 import jakarta.inject.Named;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.text.ListFormat;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
-import org.paulsens.trip.action.PersonInventory.FateGroup;
 import org.paulsens.trip.action.PersonInventory.FieldDiff;
 import org.paulsens.trip.action.PersonInventory.Finding;
 import org.paulsens.trip.action.PersonRemovalCommands.BalanceLine;
 import org.paulsens.trip.action.PersonRemovalCommands.MergePlan;
 import org.paulsens.trip.action.PersonRemovalCommands.Outcome;
 import org.paulsens.trip.audit.AuditActor;
-import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.model.Person;
+import org.paulsens.trip.util.EmailAddresses;
 import org.paulsens.trip.util.Util;
 
 /**
@@ -123,54 +121,17 @@ public class PersonRemovalPage {
     }
 
     /**
-     * How the Values step shows one differing field of one of the two people ({@code view} is that person's):
-     * cell, address and notes follow the person's own knobs, the other private fields the fixed verdict, and
-     * names are never withheld. Both columns ask here, so the keeper's and the duplicate's masks cannot drift
-     * apart; the private flag comes from the diff, which is where the merge decides which fields are private.
+     * What a merge button calls a person: their email, which no two people share (duplicates often share a first
+     * name), or {@code fullName} when it is blank or a placeholder that is not an address ("joe.smith").
      */
-    public PrivacyView.State verdict(final PrivacyView view, final FieldDiff diff) {
-        return switch (diff.getField()) {
-            case "notes" -> view.getNotes();
-            case "cell" -> view.getCell();
-            case "address" -> view.getStreet();
-            default -> diff.isPrivateField() ? view.getFixed() : PrivacyView.State.SHOW;
-        };
-    }
-
-    /** The Review step's list: the merge's findings with the posted choices applied, grouped by fate. */
-    public List<FateGroup> reviewGroups(final String duplicateId, final String keeperId) {
-        final PersonInventory inventory = mergeOf(duplicateId, keeperId);
-        if (inventory == null) {
-            return List.of();
-        }
-        return inventory.fateGroups(removal().chosen(inventory, postedPlan(inventory)));
+    public String identity(final Person person, final String fullName) {
+        return person != null && EmailAddresses.isValid(person.getEmail()) ? person.getEmail() : fullName;
     }
 
     /** The keeper's balance per organization after the posted money choice. */
     public List<BalanceLine> balances(final String duplicateId, final String keeperId) {
         final PersonInventory inventory = mergeOf(duplicateId, keeperId);
         return inventory == null ? List.of() : removal().balancesAfter(inventory, postedPlan(inventory));
-    }
-
-    /** The field labels the posted values take from the duplicate, for the Review summary. */
-    public List<String> takenLabels(final String duplicateId, final String keeperId) {
-        final PersonInventory inventory = mergeOf(duplicateId, keeperId);
-        if (inventory == null) {
-            return List.of();
-        }
-        final Set<String> take = postedPlan(inventory).takeFields();
-        return inventory.getDiffs().stream().filter(diff -> take.contains(diff.getField()))
-                .map(FieldDiff::getLabel).toList();
-    }
-
-    /**
-     * The same labels as one phrase in the reader's language ("cell phone and notes"), for the Review summary's
-     * one message; blank when nothing is taken. A page cannot join a list in the reader's language itself.
-     */
-    public String takenText(final String duplicateId, final String keeperId) {
-        final List<String> labels = takenLabels(duplicateId, keeperId);
-        return labels.isEmpty() ? "" : ListFormat.getInstance(RequestContext.currentLocale(), ListFormat.Type.STANDARD,
-                ListFormat.Style.FULL).format(labels);
     }
 
     // ------------------------------------------------------------------ commands
@@ -198,6 +159,8 @@ public class PersonRemovalPage {
         }
         final Outcome outcome = removal().merge(id(duplicateId), id(keeperId), postedPlan(inventory),
                 param("mergeChallenge"), actor());
+        // A refusal draws the sheet again in this same request: a merge that stopped part way has moved rows.
+        memo.clear();
         return finish(outcome, "/admin/adminManagePerson.jsf?id="
                 + URLEncoder.encode(keeperId, StandardCharsets.UTF_8) + "&faces-redirect=true");
     }

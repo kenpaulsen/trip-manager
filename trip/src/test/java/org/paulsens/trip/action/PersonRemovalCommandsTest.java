@@ -312,9 +312,8 @@ public class PersonRemovalCommandsTest {
         Assert.assertEquals(line.getAfterCents(), -190000L);
         Assert.assertEquals(line.getState(), "owed");
         Assert.assertEquals(balances.size(), 1, "only the duplicate's organizations: " + balances);
-        Assert.assertEquals(removal.chosen(inventory, plan).stream()
-                .filter(each -> each.getKey().equals("TRIP:" + both.getId())).findFirst().orElseThrow().getFate(),
-                Fate.DELETE);
+        final PersonInventory.Finding onBoth = finding(inventory, "TRIP:" + both.getId());
+        Assert.assertEquals(onBoth.choice(onBoth.getDefaultChoice()).getFate(), Fate.DELETE);
 
         Assert.assertFalse(removal.merge(dup.getId(), keeper.getId(), plan, "delete", actor(keeper)).isOk());
         Assert.assertFalse(removal.merge(dup.getId(), keeper.getId(), new MergePlan(Map.of("NOPE", "move"), null),

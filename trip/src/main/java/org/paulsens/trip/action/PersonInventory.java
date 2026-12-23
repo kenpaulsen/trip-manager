@@ -92,10 +92,12 @@ public class PersonInventory {
     public static class Item {
         /** What it is: the trip's title, the organization's name. */
         String label;
-        /** Its dates, amount or role, or null. */
+        /** Its dates, amount or place, or null. */
         String note;
-        /** What the person who stays has of it, or null when that says nothing. */
-        String keeperNote;
+        /** What the person who stays has of it, or null when there is nothing to compare. */
+        String keeperHas;
+        /** What the person going away has of it, or null. */
+        String duplicateHas;
         /** Both people have it: the page marks it. */
         boolean both;
     }
@@ -167,6 +169,11 @@ public class PersonInventory {
             return fate == Fate.BLOCK;
         }
 
+        /** Whether the items say what each of the two people has, so the page sets them side by side. */
+        public boolean isCompared() {
+            return items.stream().anyMatch(each -> each.getKeeperHas() != null);
+        }
+
         public boolean isHasChoices() {
             return !choices.isEmpty();
         }
@@ -190,8 +197,6 @@ public class PersonInventory {
         String label;
         String keeperValue;
         String duplicateValue;
-        /** A private field: the page masks both values until clicked. */
-        boolean privateField;
     }
 
     /** The person going away (or being removed). */
@@ -226,6 +231,11 @@ public class PersonInventory {
 
     public boolean isMerge() {
         return keeperId != null;
+    }
+
+    /** Whether the page shows this line's count: not before a whole sentence, which a merge's sign-in line is. */
+    public boolean counted(final Finding finding) {
+        return !isMerge() || !"LOGIN".equals(finding.getKey());
     }
 
     public boolean isBlocked() {
@@ -264,23 +274,15 @@ public class PersonInventory {
 
     /** The removal drawer's list: findings grouped by fate, blockers first. */
     public List<FateGroup> getFateGroups() {
-        return fateGroups(findings);
-    }
-
-    /** Groups findings by fate in display order, labelling a merge's MOVE group with the keeper's name. */
-    public List<FateGroup> fateGroups(final List<Finding> list) {
         final List<FateGroup> out = new ArrayList<>();
         for (final Fate fate : Fate.values()) {
-            final List<Finding> matching = list.stream().filter(each -> each.getFate() == fate).toList();
+            final List<Finding> matching = findings.stream().filter(each -> each.getFate() == fate).toList();
             if (matching.isEmpty()) {
                 continue;
             }
             final int total = matching.stream().mapToInt(Finding::getCount).sum();
             final String fateKey = "feedback.personRemoval.fate." + fate.getKey();
-            final String label = fate == Fate.MOVE && keeperName != null
-                    ? Text.get("feedback.personRemoval.fate.moveTo", keeperName)
-                    : Text.get(fateKey);
-            out.add(new FateGroup(fate, label, matching, matching.size(), total));
+            out.add(new FateGroup(fate, Text.get(fateKey), matching, matching.size(), total));
         }
         return out;
     }

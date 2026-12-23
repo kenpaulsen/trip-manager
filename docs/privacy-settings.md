@@ -69,7 +69,9 @@ the person. The roster and the REST `roster` endpoint stay member-only.
 - **Everyone else signed-in** (peers, `tripView` holders): exactly what the knobs share. `tripView` is
   roster access and does NOT override a privacy choice.
 - **Admin reports and exports** (`admin/reports/*`, the emergency list, the emails page, TSV/XLSX):
-  exempt: real data, no masking, no audit. Operational admin tools (rooms, registrations) likewise.
+  exempt: real data, no masking, no audit. Operational admin tools (rooms, registrations) likewise, and Manage People's
+  merge sheet (owner decision 2026-12-23), which opens only for an admin of both people. The compare grid beside it
+  still masks.
 
 ## Where it is enforced
 
