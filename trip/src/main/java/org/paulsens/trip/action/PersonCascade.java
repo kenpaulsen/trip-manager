@@ -5,9 +5,13 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.StructuredTaskScope;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.audit.Audit;
@@ -21,6 +25,7 @@ import org.paulsens.trip.model.AuditOutcome;
 import org.paulsens.trip.model.Creds;
 import org.paulsens.trip.model.DataId;
 import org.paulsens.trip.model.Family;
+import org.paulsens.trip.model.MediaItem;
 import org.paulsens.trip.model.OrgMember;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.PasskeyCredential;
@@ -68,6 +73,8 @@ final class PersonCascade {
     /** A page of chat rows, and how many pages one channel walk reads at most (100,000 rows). */
     private static final int PAGE = 200;
     private static final int MAX_PAGES = 500;
+    /** How many photo threads are read at once: the reads share the DynamoDB connection pool with every request. */
+    private static final int THREADS_AT_ONCE = 8;
 
     private final Supplier<ChatCommands> chatSource;
     private final Supplier<PhotoChatCommands> photoChatSource;
@@ -187,19 +194,16 @@ final class PersonCascade {
             final PhotoChatCommands photoChat, final AuditActor who) {
         // Read as stored, not as the person would see it: a message the channel's retention or join date now
         // hides is still a row, and would come back into view if an admin later lengthened the retention.
-        final Set<String> photoKeys = new LinkedHashSet<>();
+        final List<ChatMessage> stored = rawMessages(channel.getId());
+        // Before anything goes: a tombstone clears its message's attachments, and the album rows are deleted below.
+        final Set<String> photoKeys = photoKeys(trip.getId(), stored);
         int messages = 0;
-        for (final ChatMessage message : rawMessages(channel.getId())) {
-            for (final ChatAttachment attachment : message.getAttachments()) {
-                if (attachment.getS3Key() != null) {
-                    photoKeys.add(attachment.getS3Key());
-                }
-            }
+        for (final ChatMessage message : stored) {
             if (me.equals(message.getAuthorId()) && !message.isDeleted() && erase(channel.getId(), message, me)) {
                 messages++;
             }
         }
-        photoKeys.addAll(ChatPhotos.getChatPhotos().deleteAlbumPhotosBy(trip.getId(), me));
+        ChatPhotos.getChatPhotos().deleteAlbumPhotosBy(trip.getId(), me);
         int comments = 0;
         for (final String key : photoKeys) {
             comments += eraseComments(photoChat, key, me);
@@ -225,6 +229,58 @@ final class PersonCascade {
             before = batch.getLast().getId();
         }
         return out;
+    }
+
+    /**
+     * Every photo whose comment thread belongs to a trip's chat: each one these messages of it carry, and each row of
+     * its album, since an album photo outlives its message (chat retention). The inventory counts, the merge moves and
+     * self-service erases the comments of this one list, so none of them can miss a thread another one finds.
+     */
+    Set<String> photoKeys(final String tripId, final List<ChatMessage> messages) {
+        final Set<String> keys = new LinkedHashSet<>();
+        for (final ChatMessage message : messages) {
+            for (final ChatAttachment attachment : message.getAttachments()) {
+                keys.add(attachment.getS3Key());
+            }
+        }
+        for (final MediaItem row : dao().getMediaInSlot(ChatPhotos.slotFor(tripId), Cached.NO)) {
+            keys.add(row.getS3Key());
+        }
+        keys.remove(null);
+        return keys;
+    }
+
+    /**
+     * Each photo's comment thread as stored, read {@link #THREADS_AT_ONCE} at a time: an album holds hundreds of
+     * photos, and one after another they held up the page. A photo's channel row says nothing about comments (sending
+     * the photo makes it), so every thread is read.
+     */
+    Map<ChatChannel.Id, List<ChatMessage>> photoThreads(final Set<String> photoKeys) {
+        final Semaphore permits = new Semaphore(THREADS_AT_ONCE);
+        final Map<ChatChannel.Id, StructuredTaskScope.Subtask<List<ChatMessage>>> reads = new LinkedHashMap<>();
+        try (var scope = StructuredTaskScope.open()) {
+            for (final String key : photoKeys) {
+                final ChatChannel.Id thread = ChatChannel.Id.forPhoto(key);
+                reads.put(thread, scope.fork(() -> readThread(thread, permits)));
+            }
+            scope.join();
+        } catch (final InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while reading photo comments", ex);
+        }
+        final Map<ChatChannel.Id, List<ChatMessage>> out = new LinkedHashMap<>();
+        reads.forEach((thread, read) -> out.put(thread, read.get()));
+        return out;
+    }
+
+    private List<ChatMessage> readThread(final ChatChannel.Id thread, final Semaphore permits)
+            throws InterruptedException {
+        permits.acquire();
+        try {
+            return rawMessages(thread);
+        } finally {
+            permits.release();
+        }
     }
 
     /**

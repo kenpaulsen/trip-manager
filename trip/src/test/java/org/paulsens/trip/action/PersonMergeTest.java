@@ -341,7 +341,8 @@ public class PersonMergeTest {
         Assert.assertTrue(plan.takeFields().contains("notes"));
         Assert.assertTrue(page.takesDuplicate("notes"));
         Assert.assertEquals(page.chosenCode(inventory.finding("TRIP:" + trip.getId())), PersonRemovalCommands.DROP);
-        Assert.assertNotNull(page.balances(d, k));
+        final List<PersonRemovalCommands.BalanceLine> balances = page.balances(d, k);
+        Assert.assertSame(page.balances(d, k), balances, "both ledgers are read once per request");
         Assert.assertNotNull(page.removalOf(d));
         Assert.assertTrue(page.canRemove(d));
         Assert.assertNull(page.removalOf(" "));

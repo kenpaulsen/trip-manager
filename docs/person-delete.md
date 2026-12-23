@@ -5,8 +5,8 @@ An admin removes a person, or merges a duplicate into the person who stays, on t
 kind of data that names the person, so the admin sees what will happen before anything changes. Owner decisions
 2026-12-19; the self-service account deletion (`docs/moderation.md`, "Account deletion") runs the same cascade.
 
-Read this before touching `action/PersonRemovalCommands`, `PersonMerge`, `PersonCascade`, `PersonInventory`,
-`PersonRemovalPage`, `PersonDataStore`, or adding a table or a person-id field anywhere.
+Read this before touching `action/PersonRemovalCommands`, `PersonScan`, `PersonMerge`, `PersonCascade`,
+`PersonInventory`, `PersonRemovalPage`, `PersonDataStore`, or adding a table or a person-id field anywhere.
 
 ## Why it exists
 
@@ -21,7 +21,8 @@ tables added since had been handled by neither path.
 | Piece | Role |
 |---|---|
 | `PersonCascade` | The removal steps, shared with self-service deletion. Each step is idempotent. |
-| `PersonRemovalCommands` (`#{personRemoval}`) | Inventory, checks, `remove`, `merge`, `makeManager`, reach. |
+| `PersonRemovalCommands` (`#{personRemoval}`) | Reach, `remove`, `merge`, `makeManager`, balances, field values. |
+| `PersonScan` | Builds one inventory: walks every store, and raises the findings and the checks. |
 | `PersonMerge` | Applies a merge's choices to the keeper; the duplicate is then removed by the cascade. |
 | `PersonMergeItems` | What each count in a merge's inventory is made of, and what the keeper has of it. |
 | `PersonInventory` | What the inventory answers: findings, fates, checks, choices, field differences. |
@@ -80,10 +81,11 @@ reports, chat channels and invite links.
 When the person has chat messages, photos or comments, the removal drawer suggests a merge instead. The count reads a
 trip's chat, and the comment threads of every photo in it or in its album, only where the person could have written: a
 chat membership row in any state, a roster or staff place or event sign-up, a registration, or a read cursor. Walking
-every trip's whole chat on each render was thousands of reads in a large organization. One who wrote with none of
-these (a family member or a `tripView` holder who never opened the chat, or a signed-in stranger commenting on a
-visible album photo) is not counted, but their words still move: the merge walks every trip's chat unless the plan
-keeps the chat as a record.
+every trip's whole chat on each render was thousands of reads in a large organization. The threads are read eight at a
+time (`PersonCascade.photoThreads`), and which photos count is one list (`PersonCascade.photoKeys`) for the count, the
+merge and the self-service erase. One who wrote with none of these (a family member or a `tripView` holder who never
+opened the chat, or a signed-in stranger commenting on a visible album photo) is not counted, but their words still
+move: the merge walks every trip's chat unless the plan keeps the chat as a record.
 
 ## Merge
 

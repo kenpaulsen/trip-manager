@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.action.PersonInventory.Fate;
@@ -29,7 +30,6 @@ import org.paulsens.trip.model.Reservation;
 import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripEvent;
-import org.paulsens.trip.model.chat.ChatAttachment;
 import org.paulsens.trip.model.chat.ChatChannel;
 import org.paulsens.trip.model.chat.ChatMembership;
 import org.paulsens.trip.model.chat.ChatMessage;
@@ -302,11 +302,27 @@ final class PersonMerge {
     // ------------------------------------------------------------------ money
 
     /**
+     * The id a duplicate's ledger row takes under the keeper. A per-person row's id ends in its person's id (a
+     * lodging bill or credit, a checkout bill, a shared charge's share): the billers find a person's row by that
+     * id, so under the keeper it must end in the keeper's, or the next recompute bills them again.
+     */
+    static String keeperTxId(final String txId, final Person.Id duplicate, final Person.Id keeper) {
+        final String dup = duplicate.getValue();
+        return txId.endsWith(dup) && txId.length() > dup.length()
+                ? txId.substring(0, txId.length() - dup.length()) + keeper.getValue() : txId;
+    }
+
+    /** Whether two ledger rows say the same thing: what a re-filed copy says of the row it came from. */
+    static boolean sameRow(final Transaction a, final Transaction b) {
+        return Objects.equals(a.getTxDate(), b.getTxDate()) && Float.compare(a.getAmount(), b.getAmount()) == 0
+                && a.getTxType() == b.getTxType() && Objects.equals(a.getGroupId(), b.getGroupId());
+    }
+
+    /**
      * Re-files every live transaction under the keeper (owner decision 2026-12-19, option b): a NEW row with the
-     * same id (a per-person id re-pointed at the keeper, {@link PersonRemovalCommands#keeperTxId}), amount, date and
-     * organization under the keeper, then the old row soft-deleted. Nothing is
-     * destroyed; the old row stays, hidden, and its note names where it went. A shared row's other members have
-     * their copy's group re-pointed too, so its split is unchanged.
+     * same id (a per-person id re-pointed at the keeper, {@link #keeperTxId}), amount, date and organization under the
+     * keeper, then the old row soft-deleted. Nothing is destroyed; the old row stays, hidden, and its note names where
+     * it went. A shared row's other members have their copy's group re-pointed too, so its split is unchanged.
      */
     private void refileTransactions() throws IOException {
         final LocalDateTime now = LocalDateTime.now();
@@ -315,7 +331,7 @@ final class PersonMerge {
                 // Closed just above. A read right after that write can still answer the live row.
                 continue;
             }
-            final String keepersId = PersonRemovalCommands.keeperTxId(tx.getTxId(), dup, keep);
+            final String keepersId = keeperTxId(tx.getTxId(), dup, keep);
             final List<Person.Id> group = repoint(tx.getGroupPeople());
             // The inventory refused any keeper row with this id that is not this row's own re-filed copy.
             if (dao().getTransaction(keep, keepersId, Cached.NO).isEmpty()) {
@@ -349,7 +365,7 @@ final class PersonMerge {
         final LocalDateTime now = LocalDateTime.now();
         for (final Transaction tx : removal.transactionsOf(dup)) {
             if (inventory.finding(PersonRemovalCommands.BILLED_ONCE + tx.getTxId()) != null) {
-                moveBindings(tx.getTxId(), PersonRemovalCommands.keeperTxId(tx.getTxId(), dup, keep));
+                moveBindings(tx.getTxId(), keeperTxId(tx.getTxId(), dup, keep));
                 close(tx, now, "[closed by merge: " + keep.getValue() + " is billed for this stay]");
             } else if (inventory.closesBill(tx.getTxId(), plan)) {
                 close(tx, now, "[closed by merge: the bed was freed]");
@@ -507,16 +523,16 @@ final class PersonMerge {
      * message, so a thread is found from the row as well), and the support channel.
      */
     private void moveChat() throws IOException {
+        final PersonCascade cascade = removal.cascade();
         final Set<String> photoKeys = new LinkedHashSet<>();
-        for (final Trip trip : removal.cascade().everyTrip()) {
-            reassign(ChatChannel.Id.forTrip(trip.getId()), photoKeys);
-            for (final MediaItem row : dao().getMediaInSlot(ChatPhotos.slotFor(trip.getId()), Cached.NO)) {
-                if (row.getS3Key() != null) {
-                    photoKeys.add(row.getS3Key());
-                }
-            }
+        for (final Trip trip : cascade.everyTrip()) {
+            final ChatChannel.Id channel = ChatChannel.Id.forTrip(trip.getId());
+            final List<ChatMessage> messages = cascade.rawMessages(channel);
+            photoKeys.addAll(cascade.photoKeys(trip.getId(), messages));
+            reassign(channel, messages);
         }
-        reassign(ChatChannel.Id.forSupport(), null);
+        final ChatChannel.Id support = ChatChannel.Id.forSupport();
+        reassign(support, cascade.rawMessages(support));
         for (final MediaItem item : removal.uploadsOf(duplicate)) {
             if (ChatPhotos.isChatSlot(item.getSlot())) {
                 require(dao().saveMedia(item.withUploadedBy(keep.getValue())), "picture " + item.getId());
@@ -525,21 +541,15 @@ final class PersonMerge {
                 }
             }
         }
-        for (final String key : photoKeys) {
-            reassign(ChatChannel.Id.forPhoto(key), null);
+        for (final Map.Entry<ChatChannel.Id, List<ChatMessage>> thread
+                : cascade.photoThreads(photoKeys).entrySet()) {
+            reassign(thread.getKey(), thread.getValue());
         }
     }
 
-    /** Re-points the duplicate's live messages in one channel; collects every photo key seen there. */
-    private void reassign(final ChatChannel.Id channel, final Set<String> photoKeys) throws IOException {
-        for (final ChatMessage message : removal.cascade().rawMessages(channel)) {
-            if (photoKeys != null) {
-                for (final ChatAttachment attachment : message.getAttachments()) {
-                    if (attachment.getS3Key() != null) {
-                        photoKeys.add(attachment.getS3Key());
-                    }
-                }
-            }
+    /** Re-points the duplicate's live messages among these of one channel. */
+    private void reassign(final ChatChannel.Id channel, final List<ChatMessage> messages) throws IOException {
+        for (final ChatMessage message : messages) {
             // Empty when the message is gone (expired or removed since the page: nothing to move) and also when
             // the write failed; a fresh read tells the two apart.
             if (dup.equals(message.getAuthorId()) && !message.isDeleted()

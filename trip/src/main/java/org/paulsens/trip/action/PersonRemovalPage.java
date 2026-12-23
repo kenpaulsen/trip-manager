@@ -39,6 +39,8 @@ public class PersonRemovalPage {
     private final Supplier<PersonRemovalCommands> removalSource;
     private final Supplier<Map<String, String>> paramSource;
     private final Map<String, PersonInventory> memo = new HashMap<>();
+    /** The page names the balances several times per draw, and each answer reads both ledgers uncached. */
+    private final Map<String, List<BalanceLine>> balanceMemo = new HashMap<>();
 
     public PersonRemovalPage() {
         this(() -> org.paulsens.trip.api.Beans.get(PersonRemovalCommands.class),
@@ -131,7 +133,14 @@ public class PersonRemovalPage {
     /** The keeper's balance per organization after the posted money choice. */
     public List<BalanceLine> balances(final String duplicateId, final String keeperId) {
         final PersonInventory inventory = mergeOf(duplicateId, keeperId);
-        return inventory == null ? List.of() : removal().balancesAfter(inventory, postedPlan(inventory));
+        return inventory == null ? List.of() : balanceMemo.computeIfAbsent(duplicateId + ":" + keeperId,
+                key -> removal().balancesAfter(inventory, postedPlan(inventory)));
+    }
+
+    /** What was read before a command changed something: the same request draws the page again after it. */
+    private void forgetReads() {
+        memo.clear();
+        balanceMemo.clear();
     }
 
     // ------------------------------------------------------------------ commands
@@ -160,7 +169,7 @@ public class PersonRemovalPage {
         final Outcome outcome = removal().merge(id(duplicateId), id(keeperId), postedPlan(inventory),
                 param("mergeChallenge"), actor());
         // A refusal draws the sheet again in this same request: a merge that stopped part way has moved rows.
-        memo.clear();
+        forgetReads();
         return finish(outcome, "/admin/adminManagePerson.jsf?id="
                 + URLEncoder.encode(keeperId, StandardCharsets.UTF_8) + "&faces-redirect=true");
     }
@@ -170,7 +179,7 @@ public class PersonRemovalPage {
         final Outcome outcome = removal().makeManager(id(param("removeId")), id(param("newManagerId")), actor());
         // The drawer is drawn again in this same request: an inventory read before the command (its rows decode
         // first) still has the check this just resolved.
-        memo.clear();
+        forgetReads();
         if (outcome.isOk()) {
             PageFeedback.info(outcome.getMessage());
         } else {

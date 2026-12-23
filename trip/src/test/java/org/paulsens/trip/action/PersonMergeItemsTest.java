@@ -136,7 +136,7 @@ public class PersonMergeItemsTest {
         final Finding orgs = asSiteAdmin().finding("ORG_MEMBERSHIPS");
         Assert.assertEquals(orgs.getCount(), 1);
         Assert.assertEquals(orgs.getItems().stream().map(Item::getLabel).toList(), List.of(other.getName()));
-        Assert.assertEquals(orgs.getWhy(), name() + " is not a member yet, and joins.");
+        Assert.assertEquals(orgs.getWhy(), name() + " joins any of these they are not already in.");
         Assert.assertFalse(orgs.isCompared(), "a plain list");
     }
 
@@ -346,7 +346,9 @@ public class PersonMergeItemsTest {
         Assert.assertEquals(item(data, "To-do progress").getKeeperHas(), "Has 1 of these, and keeps their own");
         Assert.assertEquals(item(data, "Private notes and other saved details").getKeeperHas(), "Has none of these");
         Assert.assertNotNull(item(data, "App notification phones and choices"));
-        Assert.assertNotNull(item(data, "The people this person blocks"));
+        final PersonInventory.Item blocks = item(data, "The people this person blocks");
+        Assert.assertEquals(blocks.getKeeperHas(), "Keeps their own; combining adds these", "true of either choice");
+        Assert.assertEquals(blocks.getDuplicateHas(), "Saved");
         Assert.assertFalse(data.toString().contains("secret words"), "the kind, never the content");
         Assert.assertFalse(data.toString().contains("Blocked"), "nor who is blocked");
     }

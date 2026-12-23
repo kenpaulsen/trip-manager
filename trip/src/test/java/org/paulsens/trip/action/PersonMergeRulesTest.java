@@ -9,8 +9,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
+import org.mockito.invocation.InvocationOnMock;
 import org.paulsens.trip.action.PersonInventory.Check;
 import org.paulsens.trip.action.PersonInventory.Fate;
 import org.paulsens.trip.action.PersonInventory.Finding;
@@ -390,9 +394,12 @@ public class PersonMergeRulesTest {
             final Trip trip = savedTrip("One room", 20, 30, org, dup);
             final Transaction bill = RemovalFixtures.lodgingBill(room(trip, dup), dup, org, -250f);
             final boolean given = PersonRemovalCommands.MOVE.equals(choice);
+            final PersonInventory inventory = removal.mergeInventory(dup.getId(), keeper.getId());
+            Assert.assertEquals(inventory.getFindings().stream().filter(inventory::movesMoney).map(Finding::getKey)
+                    .sorted().toList(), List.of("ROOM:" + trip.getId(), "TRANSACTIONS"), "they move money");
             merged(dup, keeper, Map.of("ROOM:" + trip.getId(), choice, "TRANSACTIONS",
                     given ? PersonRemovalCommands.MOVE : PersonRemovalCommands.KEEP));
-            Assert.assertEquals(liveIds(keeper), given ? List.of(PersonRemovalCommands.keeperTxId(bill.getTxId(),
+            Assert.assertEquals(liveIds(keeper), given ? List.of(PersonMerge.keeperTxId(bill.getTxId(),
                     dup.getId(), keeper.getId())) : List.of(), choice);
             Assert.assertEquals(liveIds(dup), List.of(), choice);
         }
@@ -485,6 +492,52 @@ public class PersonMergeRulesTest {
         Mockito.verify(watched, Mockito.times(1)).getAllMedia(Mockito.any());
 
         mergeAndExpectTheKeepersComment(inventory, dup, keeper, key, comment);
+    }
+
+    /** An album's comment threads are read side by side, never more than eight at once, and none is missed. */
+    @Test
+    public void albumThreadsAreReadSeveralAtATime() throws IOException {
+        final Person keeper = saved("Keeper");
+        final Person dup = saved("Dupe");
+        final Organization org = savedOrg("Big album", null, null);
+        join(dup, org);
+        final Trip trip = savedTrip("Big album trip", -40, -30, org, dup);
+        final List<String> keys = new ArrayList<>();
+        for (int photo = 0; photo < 20; photo++) {
+            keys.add(albumPhoto(trip, keeper));
+        }
+        commentOn(keys.getFirst(), dup);
+        commentOn(keys.getLast(), dup);
+
+        final DAO watched = Mockito.spy(dao);
+        final ThreadReads reads = new ThreadReads();
+        Mockito.doAnswer(reads::read).when(watched).getRawChatMessagesBefore(
+                Mockito.argThat(id -> id != null && id.photoKeyOrNull() != null), Mockito.any(), Mockito.anyInt(),
+                Mockito.any());
+        final PersonInventory inventory = over(watched).mergeInventory(dup.getId(), keeper.getId());
+        Assert.assertEquals(inventory.finding("CHAT").getCount(), 2, "both comments count");
+        Assert.assertEquals(reads.total.get(), keys.size(), "every thread is read, once");
+        Assert.assertTrue(reads.most.get() > 1 && reads.most.get() <= 8, "at once: " + reads.most.get());
+    }
+
+    /** Counts the photo-thread reads in flight; each waits a moment for a second one to join it. */
+    private static final class ThreadReads {
+        private final AtomicInteger total = new AtomicInteger();
+        private final AtomicInteger running = new AtomicInteger();
+        private final AtomicInteger most = new AtomicInteger();
+        private final CountDownLatch together = new CountDownLatch(2);
+
+        private Object read(final InvocationOnMock call) throws Throwable {
+            total.incrementAndGet();
+            most.accumulateAndGet(running.incrementAndGet(), Math::max);
+            together.countDown();
+            try {
+                together.await(5, TimeUnit.SECONDS);
+                return call.callRealMethod();
+            } finally {
+                running.decrementAndGet();
+            }
+        }
     }
 
     /**

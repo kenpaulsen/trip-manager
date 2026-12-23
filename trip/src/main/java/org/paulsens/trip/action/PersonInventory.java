@@ -229,6 +229,14 @@ public class PersonInventory {
         return room != null && !PersonRemovalCommands.MOVE.equals(plan.codeFor(room));
     }
 
+    /**
+     * Whether this line's choice changes what is re-filed: the payments' own, and a bed that decides a bill
+     * ({@link #closesBill}). The page works the balances out again when such a choice changes.
+     */
+    public boolean movesMoney(final Finding finding) {
+        return "TRANSACTIONS".equals(finding.getKey()) || bedBills.containsValue(finding.getKey());
+    }
+
     public boolean isMerge() {
         return keeperId != null;
     }

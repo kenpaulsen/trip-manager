@@ -311,13 +311,13 @@ branch), `ExpenseReceiptServletTest`, `ExpenseReportResourceTest`, `MoneyFormsTe
 `MediaResourceTest`, `ModelSerializationTest`, `SerializationCompatibilityTest`, `ApiSurfaceTest`.
 
 Browser (`medjugorje/webtest`): `ExpenseReportPwIT` (the oracle and the print view, a currency from the dialog
-then fine-tuned, a matched expense moving its budget line, row commands by identity (a stale click on any row's
-opener opens nothing it should not), receipts uploaded on an
+then fine-tuned, a matched expense moving its budget line, row commands by identity, receipts uploaded on an
 expense and on the report and served only to the report's readers, submitting, an expense paid separately leaving
 the balance, payments recorded against ticked expenses then edited and deleted by identity, a payment chip finding
 its row, an advance spent exactly settling with no payment and then overpaid, the gate matrix including a
-trip manager who may not record a payment), with the card
-and page added to `ReportsDashboardPwIT`, `AdminReportsPwIT` and `AuthGatePwIT`.
+trip manager who may not record a payment), `ExpenseReportRedrawPwIT` (a stale click on any row's opener opens
+nothing it should not, and redraws every part of the report but the typed fields), with the card and page added to
+`ReportsDashboardPwIT`, `AdminReportsPwIT` and `AuthGatePwIT`.
 
 ## Out of scope (for now)
 

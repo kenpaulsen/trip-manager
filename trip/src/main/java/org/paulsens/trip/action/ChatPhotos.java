@@ -13,7 +13,6 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -771,15 +770,11 @@ public class ChatPhotos {
      * Account deletion's sweep of one trip's chat album: every photo this person sent is removed everywhere, as a
      * removed message's photos are. Album photos outlive chat retention, so a photo whose message has expired, or
      * is stored but hidden by the channel's retention, is found only here.
-     *
-     * @return the keys of the album's other photos, whose threads may still hold this person's comments.
      */
-    public Set<String> deleteAlbumPhotosBy(final String tripId, final Person.Id uploader) {
-        final Set<String> others = new LinkedHashSet<>();
+    public void deleteAlbumPhotosBy(final String tripId, final Person.Id uploader) {
         final List<String> paths = new ArrayList<>();
         for (final MediaItem row : DAO.getInstance().getMediaInSlot(slotFor(tripId), Cached.NO)) {
             if (!uploader.getValue().equals(row.getUploadedBy())) {
-                others.add(row.getS3Key());
                 continue;
             }
             deleteStored(row.getS3Key(), row.getSmallKey(), paths);
@@ -789,7 +784,6 @@ public class ChatPhotos {
         if (!paths.isEmpty()) {
             invalidate(paths);
         }
-        return others;
     }
 
     /**

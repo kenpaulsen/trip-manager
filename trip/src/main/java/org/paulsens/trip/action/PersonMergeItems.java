@@ -391,8 +391,8 @@ final class PersonMergeItems {
         final List<PersonDataValue> others = new ArrayList<>();
         for (final PersonDataValue row : rows.values()) {
             if (BlockListCommands.BLOCK_LIST_ID.equals(row.getDataId())) {
-                record("PERSON_DATA", true, () -> compared(text("blockList"), null, null, Text.get("common.saved"),
-                        false));
+                record("PERSON_DATA", true, () -> compared(text("blockList"), null, text("blockListKept"),
+                        Text.get("common.saved"), false));
             } else if (PushDevices.PUSH_DEVICES_ID.equals(row.getDataId())) {
                 record("PERSON_DATA", true, () -> compared(text("phones"), null, text("phonesStay"),
                         text("phonesGone"), false));
