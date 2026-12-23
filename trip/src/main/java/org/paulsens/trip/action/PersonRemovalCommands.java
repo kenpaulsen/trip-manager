@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -31,19 +32,27 @@ import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.AuditAction;
 import org.paulsens.trip.model.AuditOutcome;
-import org.paulsens.trip.model.BindingType;
-import org.paulsens.trip.model.CompositeKey;
+import org.paulsens.trip.model.DataId;
 import org.paulsens.trip.model.Family;
 import org.paulsens.trip.model.MediaItem;
 import org.paulsens.trip.model.Organization;
+import org.paulsens.trip.model.PasskeyCredential;
 import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.Person;
+import org.paulsens.trip.model.PersonDataValue;
+import org.paulsens.trip.model.Privilege;
 import org.paulsens.trip.model.Registration;
+import org.paulsens.trip.model.ReminderSend;
 import org.paulsens.trip.model.Reservation;
 import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripEvent;
+import org.paulsens.trip.model.WaiverAcceptance;
+import org.paulsens.trip.model.chat.ChatAttachment;
 import org.paulsens.trip.model.chat.ChatChannel;
+import org.paulsens.trip.model.chat.ChatMembership;
+import org.paulsens.trip.model.chat.ChatMessage;
+import org.paulsens.trip.model.store.StoreOrder;
 import org.paulsens.trip.pay.LodgingBiller;
 import org.paulsens.trip.security.TokenService;
 import org.paulsens.trip.util.EmailAddresses;
@@ -72,6 +81,17 @@ public class PersonRemovalCommands {
     public static final String KEEP = "keep";
     /** A same-trip registration: the duplicate's replaces the keeper's. */
     public static final String USE = "use";
+    /**
+     * The key prefix of a duplicate's lodging bill that a merge closes rather than re-files (the keeper already
+     * sleeps in that stay and is billed for it), followed by the bill's id.
+     */
+    static final String BILLED_ONCE = "BILLED_ONCE:";
+
+    /** The same for the bill of a bed the merge frees whatever is chosen, since it overlaps one the keeper has. */
+    static final String BED_FREED = "BED_FREED:";
+
+    /** Why a decision about another organization's data is not the caller's, and who can make it. */
+    static final String WITHHELD_WHY = "feedback.personRemoval.withheldWhy";
 
     /** The result of a removal or a merge, as the page shows it. */
     @Value
@@ -178,24 +198,14 @@ public class PersonRemovalCommands {
     }
 
     /**
-     * Whether the keeper already sleeps, on this trip, in a stay that shares a night with one of the duplicate's
-     * (and is not the same stay): giving them the duplicate's bed too would put them in two at once.
+     * Whether the keeper sleeps in another stay of the trip that shares a night with THIS one: giving them this bed
+     * too would put them in two at once, so a merge frees it. Asked of one stay, never of the trip: a person may have
+     * several stays on a trip (docs/lodging.md), and only the one that overlaps is in the way.
      */
-    static boolean keeperSleepsElsewhere(final String tripId, final Person.Id duplicate, final Person.Id keeper) {
-        final List<Reservation> stays = DAO.getInstance().getReservations(tripId, Cached.NO).stream()
-                .filter(Reservation::isActive).toList();
-        for (final Reservation theirs : stays) {
-            if (!theirs.occupies(duplicate) || theirs.occupies(keeper)) {
-                continue;
-            }
-            for (final Reservation mine : stays) {
-                if (mine.occupies(keeper) && !mine.occupies(duplicate)
-                        && RoomAvailability.sharesANight(mine, theirs.getStart(), theirs.getEnd())) {
-                    return true;
-                }
-            }
-        }
-        return false;
+    static boolean keeperSleepsElsewhere(final Reservation stay, final List<Reservation> tripStays,
+            final Person.Id keeper) {
+        return stay.isActive() && !stay.occupies(keeper) && tripStays.stream().anyMatch(other -> other.isActive()
+                && other.occupies(keeper) && RoomAvailability.sharesANight(other, stay.getStart(), stay.getEnd()));
     }
 
     /** Whether this is the caller's own record; no on any doubt. */
@@ -225,6 +235,19 @@ public class PersonRemovalCommands {
     boolean callerManagesTrip(final Trip trip) {
         return callerIsSiteAdmin()
                 || trip.getOrgId() != null && callerManages(Organization.Id.from(trip.getOrgId()));
+    }
+
+    /**
+     * Whether a merge may name this organization's trips and rows to the caller: one whose people they administer.
+     * No organization ("") is a site admin's only; no on any doubt.
+     */
+    boolean callerReachesOrg(final String orgId) {
+        try {
+            return callerIsSiteAdmin() || !orgId.isBlank() && orgSource.get().canViewOrgPeople(orgId);
+        } catch (final RuntimeException ex) {
+            log.error("Could not decide whether the caller reaches organization {}.", orgId, ex);
+            return false;
+        }
     }
 
     /** Whether the caller manages this organization (and so may give its admin seat); no on any doubt. */
@@ -285,7 +308,8 @@ public class PersonRemovalCommands {
             // Reach over only some of their organizations: say so and list nothing, because the rest of the scan
             // would name another organization's trips, money and members. Your own record lists everything.
             return new PersonInventory(subject.getId(), keeper == null ? null : keeper.getId(), displayName(subject),
-                    keeper == null ? null : displayName(keeper), List.copyOf(scan.findings), List.of(), 0);
+                    keeper == null ? null : displayName(keeper), List.copyOf(scan.findings), List.of(), 0,
+                    Map.of());
         }
         scan.trips();
         scan.moneyRows();
@@ -296,8 +320,8 @@ public class PersonRemovalCommands {
         scan.account();
         scan.profile();
         return new PersonInventory(subject.getId(), keeper == null ? null : keeper.getId(), displayName(subject),
-                keeper == null ? null : displayName(keeper), List.copyOf(scan.findings),
-                keeper == null ? List.of() : diffs(keeper, subject), scan.chatCount);
+                keeper == null ? null : displayName(keeper), scan.findings.stream().map(scan.items::attach).toList(),
+                keeper == null ? List.of() : diffs(keeper, subject), scan.chatCount, Map.copyOf(scan.bedBills));
     }
 
     /**
@@ -309,17 +333,38 @@ public class PersonRemovalCommands {
         private final Person keeper;
         private final Person.Id me;
         private final List<Finding> findings = new ArrayList<>();
+        /** The caller's own record, which names everything. */
+        private final boolean own;
+        /** What a merge's counts are made of, recorded as each row is read. */
+        private final PersonMergeItems items;
         private final LocalDateTime now = LocalDateTime.now();
+        /** Every trip's reservations by id, as {@link #trips} reads them: what a lodging bill was for. */
+        private final Map<String, Reservation> stays = new HashMap<>();
+        /** {@link PersonInventory#getBedBills()}. */
+        private final Map<String, String> bedBills = new HashMap<>();
+        /** The duplicate's stays the merge frees whatever is chosen ({@link #keeperSleepsElsewhere}), by id. */
+        private final Set<String> freedStays = new HashSet<>();
         private int chatCount;
+        /** The person's uploads, read once: a whole-table read that two findings split by slot. */
+        private List<MediaItem> uploads;
 
         Scan(final Person subject, final Person keeper) {
             this.subject = subject;
             this.keeper = keeper;
             this.me = subject.getId();
+            this.items = new PersonMergeItems(PersonRemovalCommands.this, subject, keeper);
+            this.own = isCaller(me);
         }
 
         private boolean merging() {
             return keeper != null;
+        }
+
+        private List<MediaItem> uploads() {
+            if (uploads == null) {
+                uploads = uploadsOf(subject);
+            }
+            return uploads;
         }
 
         private String k() {
@@ -340,8 +385,19 @@ public class PersonRemovalCommands {
 
         private void addChoices(final String key, final Group group, final int count, final String label,
                 final String detail, final boolean conflict, final List<Choice> choices) {
-            findings.add(new Finding(key, group, count, label, detail, choices.get(0).getFate(), null, null, null,
+            addChoices(key, group, count, label, detail, conflict, choices, null);
+        }
+
+        /** A merge choice with a note that holds whichever is picked ({@link #chosen} keeps it on Review). */
+        private void addChoices(final String key, final Group group, final int count, final String label,
+                final String detail, final boolean conflict, final List<Choice> choices, final String why) {
+            findings.add(new Finding(key, group, count, label, detail, choices.get(0).getFate(), null, why, null,
                     null, List.copyOf(choices), choices.get(0).getCode(), conflict, List.of()));
+        }
+
+        /** A lodging bill the merge closes. */
+        private void addClosed(final String key, final String label, final String why) {
+            addFixed(key, Group.MONEY, 1, label, Fate.DELETE, why);
         }
 
         /** A fixed outcome in a merge: no choice, one line saying what happens. */
@@ -359,7 +415,8 @@ public class PersonRemovalCommands {
                 return;
             }
             if (isCaller(me)) {
-                add("SELF", Group.ORGANIZATIONS, 1, t("feedback.personRemoval.self"), null, Fate.BLOCK, Check.REACH,
+                // No check: the pages key "Ask a site admin" on REACH, and a site admin cannot do this either.
+                add("SELF", Group.ORGANIZATIONS, 1, t("feedback.personRemoval.self"), null, Fate.BLOCK, null,
                         t("feedback.personRemoval.selfWhy"));
             } else {
                 add("REACH", Group.ORGANIZATIONS, 1, t("feedback.personRemoval.reach"), null, Fate.BLOCK,
@@ -370,44 +427,89 @@ public class PersonRemovalCommands {
         void trips() {
             int seatsPast = 0;
             int roomsPast = 0;
+            int roomsFreed = 0;
             int waivers = 0;
             int reminders = 0;
-            int memberships = 0;
+            // A set: a guest has a guest row and a membership row for the same chat.
+            final Set<ChatChannel.Id> chats = new LinkedHashSet<>();
+            int seatsStay = 0;
             for (final Trip trip : cascade().everyTrip()) {
+                items.walked(trip);
                 final boolean ended = PersonCascade.ended(trip, now);
-                final String title = Util.orDefault(trip.getTitle(), trip.getId());
+                final boolean told = told(trip.getOrgId());
+                // A title names another organization's trip as an item does, so it follows the items' rule.
+                final String title = told
+                        ? Util.orDefault(trip.getTitle(), trip.getId()) : t("feedback.personRemoval.tripWithheld");
                 final boolean seated = seated(trip, me);
                 final Optional<Registration> reg = liveRegistration(trip.getId(), me);
                 if (reg.isPresent() || seated) {
+                    if (ended || told) {
+                        items.place(ended ? "TRIPS_PAST" : "TRIP:" + trip.getId(), trip, reg, ended);
+                    }
                     if (!ended) {
                         upcomingTrip(trip, title, reg);
                     } else {
                         seatsPast++;
+                        seatsStay += coordinatorStays(trip) ? 1 : 0;
                     }
                 }
-                for (final Reservation res : dao().getReservations(trip.getId(), Cached.NO)) {
+                final List<Reservation> tripStays = dao().getReservations(trip.getId(), Cached.NO);
+                final List<Reservation> beds = new ArrayList<>();
+                // Out of the caller's reach a merge gives and frees no bed, on a past trip either: rooms() refuses.
+                final boolean refused = merging() && !told;
+                for (final Reservation res : tripStays) {
+                    stays.put(res.getId().getValue(), res);
                     if (res.isActive() && res.getOccupants() != null && res.getOccupants().contains(me)) {
-                        if (ended) {
+                        beds.add(res);
+                        if (refused) {
+                            continue;
+                        }
+                        final boolean freed = merging() && keeperSleepsElsewhere(res, tripStays, keeper.getId());
+                        if (freed) {
+                            freedStays.add(res.getId().getValue());
+                        }
+                        items.bed(!ended ? "ROOM:" + trip.getId() : freed ? "ROOMS_PAST_FREED" : "ROOMS_PAST", trip,
+                                res, tripStays);
+                        if (ended && freed) {
+                            roomsFreed++;
+                        } else if (ended) {
                             roomsPast++;
-                        } else {
-                            room(trip, title);
                         }
                     }
                 }
-                waivers += dao().getWaiverAcceptances(trip.getId(), me).size();
-                reminders += (int) dao().getReminderSends(trip.getId()).stream()
-                        .filter(send -> me.equals(send.getPersonId())).count();
-                final ChatChannel.Id channel = ChatChannel.Id.forTrip(trip.getId());
-                if (dao().getChatMembership(channel, me, Cached.NO).filter(row -> row.isJoined()).isPresent()) {
-                    memberships++;
+                if (!beds.isEmpty() && (!ended || refused)) {
+                    rooms(trip, title, beds);
                 }
-                chatCount += authored(channel);
+                final List<WaiverAcceptance> signed = dao().getWaiverAcceptances(trip.getId(), me);
+                waivers += signed.size();
+                items.waivers(trip, signed);
+                for (final ReminderSend send : dao().getReminderSends(trip.getId())) {
+                    if (me.equals(send.getPersonId())) {
+                        reminders++;
+                        items.reminder(trip, send);
+                    }
+                }
+                final ChatChannel.Id channel = ChatChannel.Id.forTrip(trip.getId());
+                final Optional<ChatMembership> row = dao().getChatMembership(channel, me, Cached.NO);
+                if (row.filter(ChatMembership::isJoined).isPresent()) {
+                    chats.add(channel);
+                }
+                // Only a trip whose chat they could have written in is read message by message: walking every
+                // trip's whole chat on each render was thousands of reads in a large organization. A row (any
+                // state: one who left still wrote), a place or registration, or a read cursor marks one.
+                if (row.isPresent() || seated || reg.isPresent()
+                        || dao().getChatCursor(channel, me, Cached.NO).isPresent()) {
+                    final int wrote = wroteOn(trip, channel);
+                    chatCount += wrote;
+                    items.wrote(channel, wrote);
+                }
             }
             if (seatsPast > 0) {
                 if (merging()) {
                     addChoices("TRIPS_PAST", Group.TRIPS, seatsPast, t("feedback.personRemoval.tripsPast"), null,
                             false, List.of(choice(MOVE, "feedback.personRemoval.choice.moveTo", null, Fate.MOVE),
-                                    choice(DROP, "feedback.personRemoval.choice.drop", null, Fate.DELETE)));
+                                    choice(DROP, "feedback.personRemoval.choice.drop", null, Fate.DELETE)),
+                            seatsStay > 0 ? t("feedback.personRemoval.coordinatorStays", k()) : null);
                 } else {
                     add("TRIPS_PAST", Group.TRIPS, seatsPast, t("feedback.personRemoval.tripsPast"), null,
                             Fate.DELETE, null, null);
@@ -417,6 +519,10 @@ public class PersonRemovalCommands {
                 add("ROOMS_PAST", Group.TRIPS, roomsPast, t("feedback.personRemoval.roomsPast"), null,
                         merging() ? Fate.MOVE : Fate.DELETE, null, null);
             }
+            if (roomsFreed > 0) {
+                addFixed("ROOMS_PAST_FREED", Group.TRIPS, roomsFreed, t("feedback.personRemoval.roomsPastFreed"),
+                        Fate.DELETE, t("feedback.personRemoval.roomsPastFreedWhy", k()));
+            }
             if (waivers > 0) {
                 add("WAIVERS", Group.RECORDS, waivers, t("feedback.personRemoval.waivers"), null, Fate.KEEP, null,
                         t("feedback.personRemoval.waiversWhy"));
@@ -425,76 +531,131 @@ public class PersonRemovalCommands {
                 add("REMINDER_SENDS", Group.RECORDS, reminders, t("feedback.personRemoval.reminderSends"), null,
                         Fate.SCRUB, null, t("feedback.personRemoval.reminderSendsWhy"));
             }
-            memberships += dao().getGuestChatChannelIds(me, Cached.NO).size();
+            chats.addAll(dao().getGuestChatChannelIds(me, Cached.NO));
             final ChatChannel.Id support = ChatChannel.Id.forSupport();
             if (dao().getChatMembership(support, me, Cached.NO).filter(row -> row.isJoined()).isPresent()) {
-                memberships++;
+                chats.add(support);
             }
-            chatCount += authored(support);
-            if (memberships > 0) {
+            final int asked = authored(support);
+            chatCount += asked;
+            items.wrote(support, asked);
+            chats.forEach(items::chat);
+            if (!chats.isEmpty()) {
                 if (merging()) {
-                    addChoices("CHAT_MEMBERSHIPS", Group.CONVERSATIONS, memberships,
+                    addChoices("CHAT_MEMBERSHIPS", Group.CONVERSATIONS, chats.size(),
                             t("feedback.personRemoval.chatMemberships"), null, false,
                             List.of(choice(MOVE, "feedback.personRemoval.choice.addToChats", null, Fate.MOVE),
                                     choice(DROP, "feedback.personRemoval.choice.drop", null, Fate.DELETE)));
                 } else {
-                    add("CHAT_MEMBERSHIPS", Group.CONVERSATIONS, memberships,
+                    add("CHAT_MEMBERSHIPS", Group.CONVERSATIONS, chats.size(),
                             t("feedback.personRemoval.chatMemberships"), null, Fate.DELETE, null, null);
                 }
             }
+        }
+
+        /**
+         * Whether this organization's trips and money may be named to the caller: their own record lists everything,
+         * and otherwise the items' rule holds. A row with no organization is a site admin's only, as in the ledger.
+         */
+        private boolean told(final String orgId) {
+            return own || items.reaches(orgId);
+        }
+
+        /**
+         * What refuses in an organization out of the caller's reach: that there is something, and that a site admin
+         * decides it. No amount, no link and nothing of how the two people stand there: each is the other
+         * organization's. A finding that lists several rows refuses the same way ({@link PersonMergeItems#attach}).
+         */
+        private void addWithheld(final String key, final Group group, final String label) {
+            add(key, group, 1, label, null, Fate.BLOCK, Check.REACH, t(WITHHELD_WHY));
         }
 
         /** A trip that has not ended: a check for a removal, a choice for a merge. */
         private void upcomingTrip(final Trip trip, final String title, final Optional<Registration> reg) {
             final String key = "TRIP:" + trip.getId();
             final String label = t("feedback.personRemoval.trip", title);
+            if (!told(trip.getOrgId())) {
+                addWithheld(key, Group.TRIPS, label);
+                return;
+            }
             if (!merging()) {
                 addFix(key, Group.TRIPS, 1, label, Check.REGISTERED, t("feedback.personRemoval.tripWhy"),
                         "/admin/tripRegistrations.jsf?trip=" + trip.getId(),
                         t("feedback.personRemoval.fixRegistration"));
                 return;
             }
-            final boolean keeperToo = liveRegistration(trip.getId(), keeper.getId()).isPresent()
-                    || seated(trip, keeper.getId());
-            if (keeperToo) {
-                addChoices(key, Group.TRIPS, 1, label, t("feedback.personRemoval.tripBoth", k(),
-                        statusOf(liveRegistration(trip.getId(), keeper.getId())), statusOf(reg)), true,
-                        List.of(choice(DROP, "feedback.personRemoval.choice.dropDuplicate",
-                                        "feedback.personRemoval.choice.dropDuplicateNote", Fate.DELETE),
-                                choice(USE, "feedback.personRemoval.choice.useDuplicate",
-                                        "feedback.personRemoval.choice.useDuplicateNote", Fate.MOVE)));
-            } else {
-                addChoices(key, Group.TRIPS, 1, label, null, false,
-                        List.of(choice(MOVE, "feedback.personRemoval.choice.moveTo", null, Fate.MOVE),
-                                choice(DROP, "feedback.personRemoval.choice.cancel", null, Fate.DELETE)));
-            }
+            final Optional<Registration> theirs = liveRegistration(trip.getId(), keeper.getId());
+            final boolean keeperToo = theirs.isPresent() || seated(trip, keeper.getId());
+            final String seatNote = coordinatorStays(trip) ? t("feedback.personRemoval.coordinatorStays", k()) : null;
+            addChoices(key, Group.TRIPS, 1, label, keeperToo
+                            ? t("feedback.personRemoval.tripBoth", k(), statusOf(theirs), statusOf(reg)) : null,
+                    keeperToo, tripChoices(keeperToo, theirs.isPresent(), reg.isPresent()), seatNote);
         }
 
-        private void room(final Trip trip, final String title) {
+        /**
+         * What an upcoming trip offers, the default first. The only live registration of the two is never dropped by
+         * default, and never replaced: "use this one" is offered only when both are registered. A move into a
+         * keeper who is registered brings the roster place and event sign-ups; their registration stays.
+         */
+        private List<Choice> tripChoices(final boolean keeperToo, final boolean keeperRegistered,
+                final boolean registered) {
+            final Choice move = choice(MOVE, "feedback.personRemoval.choice.moveTo", null, Fate.MOVE);
+            if (!keeperToo || registered && !keeperRegistered) {
+                return List.of(move, choice(DROP, "feedback.personRemoval.choice.cancel", null, Fate.DELETE));
+            }
+            final Choice drop = choice(DROP, "feedback.personRemoval.choice.dropDuplicate",
+                    keeperRegistered ? "feedback.personRemoval.choice.dropDuplicateNote" : null, Fate.DELETE);
+            return List.of(drop, registered ? choice(USE, "feedback.personRemoval.choice.useDuplicate",
+                    "feedback.personRemoval.choice.useDuplicateNote", Fate.MOVE) : move);
+        }
+
+        /**
+         * Whether the duplicate holds a director or facilitator seat on this trip that the merge will not pass on
+         * ({@link PersonMerge}: only for a caller who manages the trip's organization), so Review says so.
+         */
+        private boolean coordinatorStays(final Trip trip) {
+            final boolean coordinator = (trip.getDirectorIds() != null && trip.getDirectorIds().contains(me))
+                    || (trip.getFacilitatorIds() != null && trip.getFacilitatorIds().contains(me));
+            return merging() && coordinator && !callerManagesTrip(trip);
+        }
+
+        /** The beds on one trip: one line, however many stays, since one choice (or one refusal) covers them. */
+        private void rooms(final Trip trip, final String title, final List<Reservation> beds) {
             final String key = "ROOM:" + trip.getId();
-            if (findings.stream().anyMatch(each -> each.getKey().equals(key))) {
+            final String label = t("feedback.personRemoval.room", title);
+            if (!told(trip.getOrgId())) {
+                addWithheld(key, Group.TRIPS, label);
                 return;
             }
-            final String label = t("feedback.personRemoval.room", title);
             if (!merging()) {
                 addFix(key, Group.TRIPS, 1, label, Check.REGISTERED, t("feedback.personRemoval.roomWhy"),
                         "/admin/lodging.jsf?trip=" + trip.getId(), t("feedback.personRemoval.fixRoom"));
-            } else if (keeperSleepsElsewhere(trip.getId(), me, keeper.getId())) {
-                // The keeper has a bed of their own on one of these nights: two stays at once bill a night
-                // twice (LodgingCommands refuses that shape), so freeing the duplicate's bed is the only choice.
-                addChoices(key, Group.TRIPS, 1, label, null, true,
-                        List.of(choice(DROP, "feedback.personRemoval.choice.freeBed", null, Fate.DELETE)));
+                return;
+            }
+            final long freed = beds.stream().filter(bed -> freedStays.contains(bed.getId().getValue())).count();
+            final Choice free = choice(DROP, "feedback.personRemoval.choice.freeBed",
+                    "feedback.personRemoval.choice.freeBedNote", Fate.DELETE);
+            final Choice give = choice(MOVE, "feedback.personRemoval.choice.giveBed", null, Fate.MOVE);
+            if (freed == beds.size()) {
+                // Two stays at once bill a night twice (LodgingCommands refuses that shape), so freeing the
+                // duplicate's bed is the only choice.
+                addChoices(key, Group.TRIPS, 1, label, null, true, List.of(free));
             } else {
-                addChoices(key, Group.TRIPS, 1, label, null, false,
-                        List.of(choice(MOVE, "feedback.personRemoval.choice.giveBed", null, Fate.MOVE),
-                                choice(DROP, "feedback.personRemoval.choice.freeBed", null, Fate.DELETE)));
+                addChoices(key, Group.TRIPS, 1, label, null, freed > 0, List.of(give, free),
+                        freed > 0 ? t("feedback.personRemoval.roomSome", k()) : null);
             }
         }
 
         void moneyRows() {
             for (final String paymentId : dao().openPaymentIdsOf(me)) {
                 final Payment payment = dao().getPayment(paymentId).orElse(null);
-                if (payment != null && payment.getStatus() != null && payment.getStatus().isOpen()) {
+                if (payment == null || payment.getStatus() == null || !payment.getStatus().isOpen()) {
+                    continue;
+                }
+                if (!told(payment.getOrgId())) {
+                    addWithheld("PAYMENT_OPEN:" + paymentId, Group.MONEY,
+                            t("feedback.personRemoval.paymentOpenWithheld"));
+                } else {
                     addFix("PAYMENT_OPEN:" + paymentId, Group.MONEY, 1,
                             t("feedback.personRemoval.paymentOpen", money(payment.getTotalChargedCents())),
                             Check.PAYMENT, t("feedback.personRemoval.paymentOpenWhy"),
@@ -504,7 +665,13 @@ public class PersonRemovalCommands {
             final List<Transaction> txs = transactionsOf(me);
             if (!merging()) {
                 for (final Map.Entry<String, Long> balance : balancesByOrg(txs).entrySet()) {
-                    if (balance.getValue() < 0) {
+                    if (balance.getValue() >= 0) {
+                        continue;
+                    }
+                    if (!told(balance.getKey())) {
+                        addWithheld("BALANCE:" + balance.getKey(), Group.MONEY,
+                                t("feedback.personRemoval.balanceWithheld"));
+                    } else {
                         addFix("BALANCE:" + balance.getKey(), Group.MONEY, 1,
                                 t("feedback.personRemoval.balanceOwed", money(-balance.getValue()),
                                         orgName(balance.getKey())),
@@ -514,8 +681,12 @@ public class PersonRemovalCommands {
                 }
             }
             if (merging()) {
-                sharedWithKeeper(txs);
+                // Nothing is said of a single row out of the caller's reach: TRANSACTIONS, below, refuses for them all.
+                final List<Transaction> seen = txs.stream().filter(tx -> told(tx.getOrgId())).toList();
+                freedBeds(seen);
+                sharedWithKeeper(seen);
             }
+            items.transactions(txs);
             if (!txs.isEmpty()) {
                 final String label = t("feedback.personRemoval.transactions");
                 if (merging()) {
@@ -529,7 +700,9 @@ public class PersonRemovalCommands {
                             t("feedback.personRemoval.transactionsWhy"));
                 }
             }
-            final int orders = dao().getStoreOrdersOfBuyer(me).size();
+            final List<StoreOrder> bought = dao().getStoreOrdersOfBuyer(me);
+            final int orders = bought.size();
+            items.storeOrders(bought);
             if (orders > 0) {
                 final String label = t("feedback.personRemoval.storeOrders");
                 if (merging()) {
@@ -543,16 +716,58 @@ public class PersonRemovalCommands {
         }
 
         /**
-         * The trip a lodging bill or credit is filed under (the biller binds each to its trip), or null for any
-         * other row: only the biller's ids end in its suffix and this person's id.
+         * The stay a lodging bill is for, or null for any other row (a cancellation credit included): only the
+         * biller's bill ids end in its suffix and this person's id, after the reservation's id.
          */
-        private String lodgingTripOf(final String txId) {
-            if (!txId.endsWith(LodgingBiller.BILL_SUFFIX + me.getValue())
-                    && !txId.endsWith(LodgingBiller.CANCEL_SUFFIX + me.getValue())) {
-                return null;
+        private Reservation stayBilled(final String txId) {
+            final String suffix = LodgingBiller.BILL_SUFFIX + me.getValue();
+            return txId.endsWith(suffix) ? stays.get(txId.substring(0, txId.length() - suffix.length())) : null;
+        }
+
+        /**
+         * The bills for beds the keeper does not get, so they must not owe for them. A stay that overlaps one of
+         * theirs is freed whatever is chosen, and Review gets a line for its bill. Any other stay on an upcoming trip
+         * goes by the room's choice, so its bill is tied to that; on an ended one the bed and its bill both move.
+         */
+        private void freedBeds(final List<Transaction> txs) {
+            for (final Transaction tx : txs) {
+                final Reservation stay = stayBilled(tx.getTxId());
+                if (stay == null || !stay.isActive() || !stay.occupies(me) || stay.occupies(keeper.getId())) {
+                    continue;
+                }
+                final String room = "ROOM:" + stay.getTripId();
+                if (!freedStays.contains(stay.getId().getValue())) {
+                    if (findings.stream().anyMatch(each -> each.getKey().equals(room))) {
+                        bedBills.put(tx.getTxId(), room);
+                    }
+                } else {
+                    addClosed(BED_FREED + tx.getTxId(), t("feedback.personRemoval.bedFreed",
+                            money(Math.abs(AccountDeletionCommands.shareCents(tx)))),
+                            t("feedback.personRemoval.bedFreedWhy", k()));
+                }
             }
-            return dao().getBindings(CompositeKey.join(me.getValue(), txId), BindingType.TRANSACTION,
-                    BindingType.TRIP, Cached.NO).stream().findFirst().orElse(null);
+        }
+
+        /** Whether this is a lodging bill for a stay the keeper sleeps in: the same bed billed twice. */
+        private boolean billedForTheKeepersBed(final Transaction tx) {
+            final Reservation stay = stayBilled(tx.getTxId());
+            return stay != null && stay.isActive() && stay.occupies(keeper.getId());
+        }
+
+        /**
+         * Both hold their own row of one charge, and the merge cannot close the duplicate's: a stay of the keeper's
+         * that they are not in is put right on the lodging page (the duplicate's bill then closes, as
+         * {@link #billedForTheKeepersBed}); a credit or a canceled stay, on Payments.
+         */
+        private void billedBoth(final Transaction tx) {
+            final String what = Util.orDefault(tx.getCategory(), tx.getTxId());
+            final Reservation stay = stayBilled(tx.getTxId());
+            final boolean live = stay != null && stay.isActive();
+            addFix("BILLED:" + tx.getTxId(), Group.MONEY, 1, t("feedback.personRemoval.billedBoth", what),
+                    Check.PAYMENT, t(live ? "feedback.personRemoval.billedBothRoomWhy"
+                            : "feedback.personRemoval.billedBothWhy", k()),
+                    live ? "/admin/lodging.jsf?trip=" + stay.getTripId() : "/admin/payments.jsf",
+                    t(live ? "feedback.personRemoval.fixRoom" : "feedback.personRemoval.fixPayments"));
         }
 
         /**
@@ -568,23 +783,23 @@ public class PersonRemovalCommands {
             }
             for (final Transaction tx : txs) {
                 final Transaction copy = keepersIds.get(keeperTxId(tx.getTxId(), me, keeper.getId()));
+                if (copy != null && billedForTheKeepersBed(tx)) {
+                    // Before the re-run test below: two equal shares of one room can read as a re-filed copy. The
+                    // merge closes the duplicate's bill instead of re-filing it, and Review says so.
+                    keepersIds.remove(copy.getTxId());
+                    addClosed(BILLED_ONCE + tx.getTxId(), t("feedback.personRemoval.billedBoth",
+                            Util.orDefault(tx.getCategory(), tx.getTxId())),
+                            t("feedback.personRemoval.billedOnceWhy", k()));
+                    continue;
+                }
                 if (copy != null && sameRow(copy, tx)) {
                     // A merge that stopped part way already re-filed this one: not a conflict, just done.
                     keepersIds.remove(copy.getTxId());
                     continue;
                 }
-                final String what = Util.orDefault(tx.getCategory(), tx.getTxId());
                 // A row of a group both are in is the SHARED refusal's, below: one problem, one line.
                 if (copy != null && (tx.getGroupId() == null || !tx.getGroupId().equals(copy.getGroupId()))) {
-                    final String lodgingTrip = lodgingTripOf(tx.getTxId());
-                    // A lodging bill comes back on the next recompute while both are occupants: the lasting fix is
-                    // on the reservation, so the refusal points there.
-                    addFix("BILLED:" + tx.getTxId(), Group.MONEY, 1, t("feedback.personRemoval.billedBoth", what),
-                            Check.PAYMENT, t(lodgingTrip == null ? "feedback.personRemoval.billedBothWhy"
-                                    : "feedback.personRemoval.billedBothRoomWhy", k()),
-                            lodgingTrip == null ? "/admin/payments.jsf" : "/admin/lodging.jsf?trip=" + lodgingTrip,
-                            t(lodgingTrip == null ? "feedback.personRemoval.fixPayments"
-                                    : "feedback.personRemoval.fixRoom"));
+                    billedBoth(tx);
                 }
             }
             for (final Transaction tx : keepersIds.values()) {
@@ -595,7 +810,8 @@ public class PersonRemovalCommands {
             for (final Transaction tx : txs) {
                 if (tx.getGroupId() != null && keepersGroups.contains(tx.getGroupId())) {
                     addFix("SHARED:" + tx.getGroupId(), Group.MONEY, 1,
-                            t("feedback.personRemoval.sharedBoth", Util.orDefault(tx.getCategory(), tx.getTxId())),
+                            t("feedback.personRemoval.sharedBoth",
+                                    Util.orDefault(tx.getCategory(), tx.getTxId())),
                             Check.PAYMENT, t("feedback.personRemoval.sharedBothWhy", k()),
                             "/admin/payments.jsf", t("feedback.personRemoval.fixPayments"));
                 }
@@ -607,22 +823,29 @@ public class PersonRemovalCommands {
             if (family == null) {
                 return;
             }
+            items.family(family);
             final boolean soleManager = family.isManager(me)
                     && family.getManagerIds().stream().allMatch(me::equals)
                     && family.getMemberIds().stream().anyMatch(id -> !id.equals(me));
             final Family keeperFamily = merging() ? cascade().familyOf(keeper) : null;
             if (merging()) {
+                final boolean seatFalls = family.isManager(me) && !family.isManager(keeper.getId());
+                final boolean seatPasses = seatFalls && seatPasses(keeper);
                 if (keeperFamily != null && !keeperFamily.getId().equals(family.getId())) {
                     addFix("FAMILY", Group.FAMILY, 1, t("feedback.personRemoval.twoFamilies"), Check.SOLE_MANAGER,
                             t("feedback.personRemoval.twoFamiliesWhy"),
                             "/account/family.jsf?id=" + me.getValue(), t("feedback.personRemoval.fixFamily"));
-                } else if (family.isManager(me) && !family.isManager(keeper.getId())
-                        && !EmailAddresses.isValid(keeper.getEmail())) {
-                    // The seat passes to the keeper, and a family manager must be mailable (FamilyCommands' rule).
-                    addFix("FAMILY", Group.FAMILY, 1, t("feedback.personRemoval.soleManager"), Check.SOLE_MANAGER,
-                            t("feedback.personRemoval.keeperCannotManage", k()),
+                } else if (seatFalls && !seatPasses && !otherManagerStays(family)) {
+                    // The seat cannot pass (a family manager must be mailable, FamilyCommands' rule) and no other
+                    // manager who can be mailed would be left: the family would have nobody to manage it.
+                    addFix("FAMILY", Group.FAMILY, 1, t("feedback.personRemoval.keeperNoAddress"),
+                            Check.SOLE_MANAGER, t("feedback.personRemoval.keeperCannotManage", k()),
                             "/account/family.jsf?id=" + me.getValue(), t("feedback.personRemoval.fixFamily"));
-                } else if (keeperFamily != null && family.isManager(me) && !family.isManager(keeper.getId())) {
+                } else if (seatFalls && !seatPasses) {
+                    addFixed("FAMILY", Group.FAMILY, 1, t("feedback.personRemoval.familyMember"),
+                            keeperFamily == null ? Fate.MOVE : Fate.DELETE,
+                            t("feedback.personRemoval.familyNoSeat", k()));
+                } else if (keeperFamily != null && seatPasses) {
                     addFixed("FAMILY", Group.FAMILY, 1, t("feedback.personRemoval.familyMember"), Fate.MOVE,
                             t("feedback.personRemoval.familyTakesManager", k()));
                 } else if (keeperFamily != null) {
@@ -630,7 +853,7 @@ public class PersonRemovalCommands {
                             t("feedback.personRemoval.familySameWhy", k()));
                 } else {
                     addFixed("FAMILY", Group.FAMILY, 1, t("feedback.personRemoval.familyMember"), Fate.MOVE,
-                            t(family.isManager(me) ? "feedback.personRemoval.familyTakesManager"
+                            t(seatPasses ? "feedback.personRemoval.familyTakesManager"
                                     : "feedback.personRemoval.familyTakesPlace", k()));
                 }
                 return;
@@ -658,6 +881,19 @@ public class PersonRemovalCommands {
             }
         }
 
+        /** Whether a manager besides the two people, with a working address, stays to manage the family. */
+        private boolean otherManagerStays(final Family family) {
+            for (final Person.Id managerId : family.getManagerIds()) {
+                if (!managerId.equals(me) && !managerId.equals(keeper.getId())) {
+                    final Person manager = load(managerId);
+                    if (manager != null && EmailAddresses.isValid(manager.getEmail())) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
         void organizations() {
             int memberships = 0;
             for (final Organization.Id orgId : subject.getOrgIds()) {
@@ -666,6 +902,7 @@ public class PersonRemovalCommands {
                     continue;
                 }
                 memberships++;
+                items.organization(org);
                 if (!org.isAdmin(me)) {
                     continue;
                 }
@@ -689,7 +926,9 @@ public class PersonRemovalCommands {
                         null, merging() ? Fate.MOVE : Fate.DELETE, null,
                         merging() ? t("feedback.personRemoval.orgMembershipsMove", k()) : null);
             }
-            final int privileges = cascade().privilegesNaming(me).size();
+            final List<Privilege> held = cascade().privilegesNaming(me);
+            final int privileges = held.size();
+            items.privileges(held);
             if (privileges > 0) {
                 if (merging() && !callerIsSiteAdmin()) {
                     // Who may grant a privilege differs row by row; only a site admin may grant them all.
@@ -708,8 +947,10 @@ public class PersonRemovalCommands {
 
         void conversations() {
             // Album photos outlive their messages (chat retention), and the CHAT choice decides them.
-            chatCount += (int) uploadsOf(subject).stream().filter(item -> ChatPhotos.isChatSlot(item.getSlot()))
-                    .count();
+            final List<MediaItem> album = uploads().stream().filter(item -> ChatPhotos.isChatSlot(item.getSlot()))
+                    .toList();
+            chatCount += album.size();
+            items.albumPhotos(album);
             if (chatCount > 0) {
                 if (merging()) {
                     addChoices("CHAT", Group.CONVERSATIONS, chatCount, t("feedback.personRemoval.chat"), null, false,
@@ -739,14 +980,19 @@ public class PersonRemovalCommands {
 
         void created() {
             // Chat-album photos are the CHAT finding's, so one choice decides them.
-            final int media = (int) uploadsOf(subject).stream()
-                    .filter(item -> !ChatPhotos.isChatSlot(item.getSlot())).count();
+            final List<MediaItem> media = uploads().stream().filter(item -> !ChatPhotos.isChatSlot(item.getSlot()))
+                    .toList();
+            items.pictures(media);
             int rooms = 0;
             for (final Trip trip : cascade().everyTrip()) {
-                rooms += (int) dao().getReservations(trip.getId(), Cached.NO).stream()
-                        .filter(res -> me.equals(res.getCreatedBy())).count();
+                for (final Reservation res : dao().getReservations(trip.getId(), Cached.NO)) {
+                    if (me.equals(res.getCreatedBy())) {
+                        rooms++;
+                        items.reservation(trip, res);
+                    }
+                }
             }
-            final int total = media + rooms;
+            final int total = media.size() + rooms;
             if (total == 0) {
                 return;
             }
@@ -769,8 +1015,9 @@ public class PersonRemovalCommands {
                 add("LOGIN", Group.ACCOUNT, 1, t("feedback.personRemoval.login", subject.getEmail()), null,
                         Fate.DELETE, null, merging() ? t("feedback.personRemoval.loginMergeWhy", k()) : null);
             }
-            final int passkeys = dao().getPasskeysForUser(me, Cached.NO).size();
-            add("DEVICES", Group.ACCOUNT, passkeys, t("feedback.personRemoval.devices"), null, Fate.DELETE, null,
+            final List<PasskeyCredential> passkeys = dao().getPasskeysForUser(me, Cached.NO);
+            items.passkeys(passkeys);
+            add("DEVICES", Group.ACCOUNT, passkeys.size(), t("feedback.personRemoval.devices"), null, Fate.DELETE, null,
                     null);
             if (subject.getProfilePhotoSlot() != null) {
                 add("PICTURE", Group.ACCOUNT, 1, t("feedback.personRemoval.picture"), null, Fate.DELETE, null, null);
@@ -784,7 +1031,9 @@ public class PersonRemovalCommands {
         void profile() {
             add("PROFILE", Group.PROFILE, 1, t("feedback.personRemoval.profile"), null, Fate.SCRUB, null,
                     merging() ? t("feedback.personRemoval.profileMergeWhy") : t("feedback.personRemoval.profileWhy"));
-            final int data = dao().getPersonDataValues(me, Cached.NO).size();
+            final Map<DataId, PersonDataValue> saved = dao().getPersonDataValues(me, Cached.NO);
+            final int data = saved.size();
+            items.personData(saved);
             if (data > 0) {
                 if (merging()) {
                     addChoices("PERSON_DATA", Group.PROFILE, data, t("feedback.personRemoval.personData"), null,
@@ -797,10 +1046,39 @@ public class PersonRemovalCommands {
             }
         }
 
+        /**
+         * Live messages the person wrote in a trip's chat, and their comments on its photos: every photo a message
+         * there carries, and every row of its album, since an album photo outlives its message (chat retention).
+         */
+        private int wroteOn(final Trip trip, final ChatChannel.Id channel) {
+            final Set<String> photoKeys = new LinkedHashSet<>();
+            int count = 0;
+            for (final ChatMessage message : cascade().rawMessages(channel)) {
+                for (final ChatAttachment attachment : message.getAttachments()) {
+                    if (attachment.getS3Key() != null) {
+                        photoKeys.add(attachment.getS3Key());
+                    }
+                }
+                count += wrote(message) ? 1 : 0;
+            }
+            for (final MediaItem row : dao().getMediaInSlot(ChatPhotos.slotFor(trip.getId()), Cached.NO)) {
+                if (row.getS3Key() != null) {
+                    photoKeys.add(row.getS3Key());
+                }
+            }
+            for (final String key : photoKeys) {
+                count += authored(ChatChannel.Id.forPhoto(key));
+            }
+            return count;
+        }
+
         /** Live messages the person wrote in one channel, read as stored. */
         private int authored(final ChatChannel.Id channel) {
-            return (int) cascade().rawMessages(channel).stream()
-                    .filter(message -> me.equals(message.getAuthorId()) && !message.isDeleted()).count();
+            return (int) cascade().rawMessages(channel).stream().filter(this::wrote).count();
+        }
+
+        private boolean wrote(final ChatMessage message) {
+            return me.equals(message.getAuthorId()) && !message.isDeleted();
         }
     }
 
@@ -903,6 +1181,14 @@ public class PersonRemovalCommands {
     }
 
     /**
+     * Whether a family manager seat may pass to the person who stays: a family manager must be mailable, as
+     * {@code FamilyCommands} requires of everyone it makes a manager.
+     */
+    static boolean seatPasses(final Person keeper) {
+        return EmailAddresses.isValid(keeper.getEmail());
+    }
+
+    /**
      * The person with every other family member on their {@code managedUsers}: what authorization reads, kept in
      * step with the family row as {@code FamilyCommands} keeps it when it grants the manager flag.
      */
@@ -968,14 +1254,21 @@ public class PersonRemovalCommands {
         }
         final Finding txs = inventory.finding("TRANSACTIONS");
         final boolean refile = txs != null && MOVE.equals(plan.codeFor(txs));
-        // Only the duplicate's organizations: those are the balances a merge can change, and the caller reaches
-        // every one of them (the inventory says so); the keeper's others are not this page's to show.
-        final Map<String, Long> duplicates = balancesByOrg(transactionsOf(inventory.getSubjectId()));
+        // Only the duplicate's organizations: those are the balances a merge can change; the keeper's others are not
+        // this page's to show. Nor is one the duplicate has left and the caller does not administer: they may still
+        // have rows there, and the transactions' own items say how many.
+        final List<Transaction> theirs = transactionsOf(inventory.getSubjectId());
+        // A lodging bill the merge closes is not re-filed, so it moves nothing.
+        final Map<String, Long> refiled = balancesByOrg(theirs.stream()
+                .filter(tx -> !inventory.closesBill(tx.getTxId(), plan)).toList());
         final Map<String, Long> before = balancesByOrg(transactionsOf(inventory.getKeeperId()));
         final List<BalanceLine> out = new ArrayList<>();
-        for (final Map.Entry<String, Long> each : duplicates.entrySet()) {
-            final long moved = refile ? each.getValue() : 0L;
-            out.add(new BalanceLine(orgName(each.getKey()), before.getOrDefault(each.getKey(), 0L), moved));
+        for (final String orgId : balancesByOrg(theirs).keySet()) {
+            if (!callerReachesOrg(orgId)) {
+                continue;
+            }
+            final long moved = refile ? refiled.getOrDefault(orgId, 0L) : 0L;
+            out.add(new BalanceLine(orgName(orgId), before.getOrDefault(orgId, 0L), moved));
         }
         return out;
     }
@@ -989,9 +1282,12 @@ public class PersonRemovalCommands {
                 continue;
             }
             final Choice picked = each.choice(plan.choices().get(each.getKey()));
+            // The finding's own note (a coordinator seat that stays) holds whichever choice is picked.
+            final String why = picked.getNote() == null ? each.getWhy()
+                    : each.getWhy() == null ? picked.getNote() : picked.getNote() + " " + each.getWhy();
             out.add(new Finding(each.getKey(), each.getGroup(), each.getCount(), each.getLabel(), picked.getLabel(),
-                    picked.getFate(), each.getCheck(), picked.getNote(), each.getFixUrl(), each.getFixLabel(),
-                    each.getChoices(), picked.getCode(), each.isConflict(), each.getMembers()));
+                    picked.getFate(), each.getCheck(), why, each.getFixUrl(), each.getFixLabel(),
+                    each.getChoices(), picked.getCode(), each.isConflict(), each.getMembers(), each.getItems()));
         }
         return out;
     }
@@ -1112,7 +1408,7 @@ public class PersonRemovalCommands {
         return false;
     }
 
-    private static String statusOf(final Optional<Registration> reg) {
+    static String statusOf(final Optional<Registration> reg) {
         return reg.map(Registration::getStatus).map(Registration.Status::getLabel)
                 .orElse(Text.get("feedback.personRemoval.onRoster"));
     }
@@ -1143,7 +1439,7 @@ public class PersonRemovalCommands {
                 .toList();
     }
 
-    private String orgName(final String orgId) {
+    String orgName(final String orgId) {
         if (orgId == null || orgId.isEmpty()) {
             return t("feedback.ledgerCommands.unassignedOrgName");
         }

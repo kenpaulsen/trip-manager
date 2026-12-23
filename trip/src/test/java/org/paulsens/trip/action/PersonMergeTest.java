@@ -16,6 +16,7 @@ import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.cache.InMemoryCacheClient;
 import org.paulsens.trip.chat.ChatRateLimiter;
 import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.DataId;
 import org.paulsens.trip.model.Family;
 import org.paulsens.trip.model.Organization;
@@ -221,6 +222,9 @@ public class PersonMergeTest {
         final Trip led = savedTrip("Led by Ann", -40, -30, org, ann);
         led.addFacilitatorId(ann.getId());
         Assert.assertTrue(dao.saveTrip(led));
+        final Trip next = savedTrip("Ann leads next", 30, 40, org, ann);
+        next.addDirectorId(ann.getId());
+        Assert.assertTrue(dao.saveTrip(next));
         final OrgCommands orgs = TenancyFixtures.orgsFor(admin);
         final PhotoChatCommands photoChat = new PhotoChatCommands(new ChatRateLimiter(new InMemoryCacheClient()));
         final PersonRemovalCommands scoped = new PersonRemovalCommands(() -> orgs, () -> chat, () -> photoChat,
@@ -231,13 +235,24 @@ public class PersonMergeTest {
         Assert.assertFalse(inventory.isBlocked(), "" + inventory.getBlockers());
         Assert.assertEquals(inventory.finding("PRIVILEGES").getFate(), Fate.DELETE, "no choice to take them");
         Assert.assertFalse(inventory.finding("PRIVILEGES").isHasChoices());
-        final Outcome outcome = scoped.merge(ann.getId(), admin.getId(),
-                RemovalFixtures.answered(inventory, Map.of(), null), "merge", actor(admin));
+        // Review says the coordinator seats stay behind, on a past trip and an upcoming one (F7).
+        final String seatsStay = Text.get("feedback.personRemoval.coordinatorStays", admin.getFirst() + " "
+                + admin.getLast());
+        Assert.assertEquals(inventory.finding("TRIPS_PAST").getWhy(), seatsStay);
+        Assert.assertEquals(inventory.finding("TRIP:" + next.getId()).getWhy(), seatsStay);
+        final MergePlan defaults = RemovalFixtures.answered(inventory, Map.of(), null);
+        Assert.assertTrue(scoped.chosen(inventory, defaults).stream().anyMatch(each -> each.getKey()
+                .equals("TRIP:" + next.getId()) && seatsStay.equals(each.getWhy())), "the Review step keeps the note");
+        Assert.assertNull(removal.mergeInventory(ann.getId(), admin.getId()).finding("TRIPS_PAST").getWhy(),
+                "a site admin passes the seats on, so nothing to say");
+        final Outcome outcome = scoped.merge(ann.getId(), admin.getId(), defaults, "merge", actor(admin));
         Assert.assertTrue(outcome.isOk(), outcome.getMessage());
         Assert.assertFalse(dao.getPrivilege(privilegeId, Cached.NO).map(row -> row.getPeople().contains(admin.getId()))
                 .orElse(false), "the privilege did not come to the merging admin");
         Assert.assertFalse(dao.getTrip(led.getId(), Cached.NO).orElseThrow().getFacilitatorIds()
                 .contains(admin.getId()), "nor the coordinator seat");
+        Assert.assertFalse(dao.getTrip(next.getId(), Cached.NO).orElseThrow().getDirectorIds()
+                .contains(admin.getId()), "on an upcoming trip either");
         Assert.assertTrue(dao.getTrip(led.getId(), Cached.NO).orElseThrow().getPeople().contains(admin.getId()),
                 "the roster place, which carries no standing, did move");
 
@@ -250,7 +265,8 @@ public class PersonMergeTest {
 
     /**
      * A per-person ledger id (a lodging bill) is re-filed under the keeper's id, so the biller finds it as the
-     * keeper's own and does not bill the bed again; a keeper already billed under that id refuses (round 2, F2).
+     * keeper's own and does not bill the bed again (round 2, F2); a keeper already billed for the same stay, and in
+     * it, keeps their own bill and the duplicate's is closed (7e883e22 review F4).
      */
     @Test
     public void aLodgingBillIsReFiledUnderTheKeepersOwnId() throws IOException {
@@ -276,8 +292,9 @@ public class PersonMergeTest {
         RemovalFixtures.lodgingBill(both, twice, org, -300f);
         RemovalFixtures.lodgingBill(both, again, org, -450f);
         final PersonInventory conflict = removal.mergeInventory(twice.getId(), again.getId());
-        Assert.assertTrue(conflict.isBlocked(), "both billed for the same bed is staff's to settle first");
-        Assert.assertNotNull(conflict.finding("BILLED:" + LodgingBiller.billTxId(both.getId(), twice.getId())));
+        Assert.assertFalse(conflict.isBlocked(), "" + conflict.getBlockers());
+        Assert.assertNotNull(conflict.finding(PersonRemovalCommands.BILLED_ONCE
+                + LodgingBiller.billTxId(both.getId(), twice.getId())));
     }
 
     @Test
@@ -460,6 +477,11 @@ public class PersonMergeTest {
                 null, Fate.DELETE, null, null, null, null, List.of(), null, false, List.of());
         Assert.assertNull(fixed.choice("move"));
         Assert.assertFalse(fixed.isHasChoices());
+        final PersonInventory.Finding open = new PersonInventory.Finding("K", PersonInventory.Group.TRIPS, 1, "L",
+                null, Fate.MOVE, null, null, null, null, List.of(
+                        new PersonInventory.Choice("move", "M", null, Fate.MOVE),
+                        new PersonInventory.Choice("drop", "D", null, Fate.DELETE)), "drop", false, List.of());
+        Assert.assertEquals(open.choice("unknown").getCode(), "drop", "a code it never offered is its default");
     }
 
     // ------------------------------------------------------------------ helpers

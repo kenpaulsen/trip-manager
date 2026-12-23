@@ -16,6 +16,7 @@ import org.paulsens.trip.model.Family;
 import org.paulsens.trip.model.OrgMember;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
+import org.paulsens.trip.model.Registration;
 import org.paulsens.trip.model.Reservation;
 import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
@@ -99,6 +100,12 @@ final class RemovalFixtures {
 
     /** An active reservation for the trip's dates with these occupants, as stored. */
     static Reservation room(final Trip trip, final Person... occupants) throws IOException {
+        return stay(trip, trip.getStartDate(), trip.getEndDate(), occupants);
+    }
+
+    /** An active reservation for these dates of the trip, as stored. */
+    static Reservation stay(final Trip trip, final LocalDateTime from, final LocalDateTime to,
+            final Person... occupants) throws IOException {
         final List<Person.Id> ids = new ArrayList<>();
         for (final Person person : occupants) {
             ids.add(person.getId());
@@ -107,11 +114,18 @@ final class RemovalFixtures {
                 .tripId(trip.getId())
                 .orgId(trip.getOrgId())
                 .occupants(ids)
-                .start(trip.getStartDate())
-                .end(trip.getEndDate())
+                .start(from)
+                .end(to)
                 .build();
         Assert.assertTrue(dao().saveReservation(res));
         return dao().getReservation(trip.getId(), res.getId(), Cached.NO).orElseThrow();
+    }
+
+    /** A saved registration of the person for the trip. */
+    static void register(final Trip trip, final Person person, final Registration.Status status)
+            throws IOException {
+        Assert.assertTrue(dao().saveRegistration(new Registration(trip.getId(), person.getId(), LocalDateTime.now(),
+                status, Map.of())));
     }
 
     /** A saved ledger row of the organization. */

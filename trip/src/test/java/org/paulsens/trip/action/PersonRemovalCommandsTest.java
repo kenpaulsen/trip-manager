@@ -210,6 +210,53 @@ public class PersonRemovalCommandsTest {
         Assert.assertTrue(scoped.canRemove(subject.getId()), "every organization is enough");
     }
 
+    /** What still holds a removal in an organization they have left is listed, and not named. */
+    @Test
+    public void aRemovalDoesNotNameAnOrganizationOutOfReach() throws IOException {
+        final Person subject = saved("Leftone");
+        final Person admin = saved("Admin");
+        final Organization mine = savedOrg("Mine", null, null);
+        final Organization theirs = savedOrg("Unseen org", null, null);
+        join(subject, mine);
+        join(admin, mine);
+        TenancyFixtures.grantPeopleAdmin(mine, admin);
+        final Trip trip = savedTrip("Unseen trip", 20, 30, theirs, subject);
+        RemovalFixtures.room(trip, subject);
+        transaction(subject, theirs, Transaction.TransactionType.Bill, -200f, "Trip");
+        transaction(subject, mine, Transaction.TransactionType.Bill, -50f, "Trip");
+        final Payment open = new Payment();
+        open.setPaymentId(UUID.randomUUID().toString());
+        open.setPayerId(subject.getId());
+        open.setOrgId(theirs.getId().getValue());
+        open.setStatus(Payment.Status.CREATED);
+        open.setTotalChargedCents(12500L);
+        open.setCreatedAt(LocalDateTime.now());
+        Assert.assertTrue(dao.createPayment(open));
+        final Person left = dao.getPerson(subject.getId(), Cached.NO).orElseThrow();
+        left.setOrgIds(new ArrayList<>(List.of(mine.getId())));
+        Assert.assertTrue(dao.savePerson(left));
+
+        final PersonInventory inventory = commands(TenancyFixtures.orgsFor(admin),
+                new PhotoChatCommands(new ChatRateLimiter(new InMemoryCacheClient()))).inventory(subject.getId());
+        for (final Map.Entry<String, String> each : Map.of(
+                "TRIP:" + trip.getId(), "Registration: a trip you do not have access to",
+                "ROOM:" + trip.getId(), "Room assignment: a trip you do not have access to",
+                "BALANCE:" + theirs.getId().getValue(),
+                "A balance owed to an organization you do not have access to", "PAYMENT_OPEN:" + open.getPaymentId(),
+                "A card payment in progress that you do not have access to").entrySet()) {
+            final Finding held = finding(inventory, each.getKey());
+            Assert.assertEquals(held.getLabel(), each.getValue(), "no amount and no name");
+            Assert.assertEquals(held.getCheck(), Check.REACH, "a site admin can settle it");
+            Assert.assertTrue(held.isBlocking());
+            Assert.assertTrue(held.getWhy().endsWith("Ask a site admin to do this."), held.getWhy());
+            Assert.assertNull(held.getFixUrl(), "no link to a page they cannot use");
+        }
+        Assert.assertEquals(finding(inventory, "BALANCE:" + mine.getId().getValue()).getLabel(),
+                "Balance owed: $50.00 (" + mine.getName() + ")");
+        Assert.assertEquals(finding(removal.inventory(subject.getId()), "TRIP:" + trip.getId()).getLabel(),
+                "Registration: Unseen trip", "a site admin reads the name");
+    }
+
     // ------------------------------------------------------------------ merge
 
     @Test

@@ -159,14 +159,15 @@ expenses, 20 currencies, 40 receipts per expense, 60 at report level, 100 paymen
 ## PDF and email
 
 - **PDF** (`action/ExpenseReportPdf`, drawn with the shared `action/PdfSheet`): the page's own `ExpensePage`, section
-  for section (details, currencies, budget, expenses with a Payment column (the row's chip) and a Receipts column
-  naming R1, R2..., the payments numbered P1, P2..., the totals' rows down to the balance, a signature line).
-  "Download PDF" is the
-  report alone; "PDF with receipts" appends them: an index (number, what it is for, file, "image" / "PDF, n pages" /
-  "missing"), then each image on a page of its own under its number and each receipt PDF's own pages with its number
-  stamped across the top of the first. A receipt on several expenses has ONE number, printed on each of them, and is
-  appended once with everything it is for ("Shuttle, Dinner"), so a shared statement never multiplies the attachment.
-  An unreadable or missing receipt is listed, never fatal; a character the font lacks prints as "?".
+  for section and in the page's order (details, the cash advanced, currencies, expenses with a Payment column (the row's
+  chip) and a Receipts column naming R1, R2..., then budget vs actual, the payments numbered P1, P2..., the totals' rows
+  down to the balance, a signature line). The expenses come before the budget in the PDF too (owner, 2026-12-20), with
+  the "n expenses have no receipt" line under them. "Download PDF" is the report alone; "PDF with receipts" appends
+  them: an index (number, what it is for, file, "image" / "PDF, n pages" / "missing"), then each image on a page of its
+  own under its number and each receipt PDF's own pages with its number stamped across the top of the first. A receipt
+  on several expenses has ONE number, printed on each of them, and is appended once with everything it is for ("Shuttle,
+  Dinner"), so a shared statement never multiplies the attachment. An unreadable or missing receipt is listed, never
+  fatal; a character the font lacks prints as "?".
 - **Download:** `web/TripMoneyPdfServlet`, `GET /reports/expense-report?trip=[&receipts=true]` (and
   `/reports/budget?trip=` for the budget), the report's view gate; not signed in goes to login, anyone else is
   404. Never a `.pdf` URL (`PdfRedirectFilter`). REST: `GET /api/expenses/trips/{id}/pdf[?receipts=true]`.
@@ -310,7 +311,8 @@ branch), `ExpenseReceiptServletTest`, `ExpenseReportResourceTest`, `MoneyFormsTe
 `MediaResourceTest`, `ModelSerializationTest`, `SerializationCompatibilityTest`, `ApiSurfaceTest`.
 
 Browser (`medjugorje/webtest`): `ExpenseReportPwIT` (the oracle and the print view, a currency from the dialog
-then fine-tuned, a matched expense moving its budget line, row commands by identity, receipts uploaded on an
+then fine-tuned, a matched expense moving its budget line, row commands by identity (a stale click on any row's
+opener opens nothing it should not), receipts uploaded on an
 expense and on the report and served only to the report's readers, submitting, an expense paid separately leaving
 the balance, payments recorded against ticked expenses then edited and deleted by identity, a payment chip finding
 its row, an advance spent exactly settling with no payment and then overpaid, the gate matrix including a

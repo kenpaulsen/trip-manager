@@ -1,0 +1,439 @@
+package org.paulsens.trip.action;
+
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.TemporalAccessor;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.Supplier;
+import org.paulsens.trip.action.PersonInventory.Finding;
+import org.paulsens.trip.action.PersonInventory.Item;
+import org.paulsens.trip.audit.RequestContext;
+import org.paulsens.trip.cache.Cached;
+import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.i18n.Formats;
+import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.model.Accommodation;
+import org.paulsens.trip.model.DataId;
+import org.paulsens.trip.model.Family;
+import org.paulsens.trip.model.MediaItem;
+import org.paulsens.trip.model.Organization;
+import org.paulsens.trip.model.PasskeyCredential;
+import org.paulsens.trip.model.Person;
+import org.paulsens.trip.model.PersonDataValue;
+import org.paulsens.trip.model.Privilege;
+import org.paulsens.trip.model.Registration;
+import org.paulsens.trip.model.ReminderSend;
+import org.paulsens.trip.model.Reservation;
+import org.paulsens.trip.model.TodoStatus;
+import org.paulsens.trip.model.Transaction;
+import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripEvent;
+import org.paulsens.trip.model.WaiverAcceptance;
+import org.paulsens.trip.model.chat.ChatChannel;
+import org.paulsens.trip.model.chat.ChatMembership;
+import org.paulsens.trip.model.store.StoreOrder;
+import org.paulsens.trip.push.PushDevices;
+import org.paulsens.trip.util.Util;
+
+/**
+ * What each count in a merge's inventory is made of, item by item, and what the person who stays already has of it
+ * ({@code docs/person-delete.md}, "The items behind a count"). The inventory's scan hands each row over as it reads
+ * it, under the finding's key, so an item costs no second read of the duplicate's data. A plain removal records
+ * nothing.
+ *
+ * <p>An item names its trip or organization, so one outside the caller's reach is only counted ({@link #record}).
+ * What is private stays private: a chat is a number of messages, never their text; saved data is its kind, never its
+ * content; and who blocks the duplicate is never listed.
+ */
+final class PersonMergeItems {
+
+    private static final String KEY = "feedback.personRemoval.item.";
+    private static final String BETWEEN = " · ";
+
+    private final PersonRemovalCommands removal;
+    private final Person duplicate;
+    /** The person who stays, or null for a removal: nothing is recorded then. */
+    private final Person keeper;
+    private final Locale locale = RequestContext.currentLocale();
+    private final Map<String, List<Item>> items = new HashMap<>();
+    /** How many of a finding's items the caller may not see, by finding key. */
+    private final Map<String, Integer> withheld = new HashMap<>();
+    /** The findings that count something of an organization out of the caller's reach. */
+    private final Set<String> outOfReach = new HashSet<>();
+    private final Map<String, Boolean> reach = new HashMap<>();
+    /** Every trip the scan walked: a chat, a picture and a privilege name theirs by id. */
+    private final Map<String, Trip> trips = new HashMap<>();
+
+    PersonMergeItems(final PersonRemovalCommands removal, final Person duplicate, final Person keeper) {
+        this.removal = removal;
+        this.duplicate = duplicate;
+        this.keeper = keeper;
+    }
+
+    private DAO dao() {
+        return removal.dao();
+    }
+
+    // ------------------------------------------------------------------ the record
+
+    /**
+     * The finding with its items, the ones out of the caller's reach as one line saying how many. A choice that would
+     * decide such an item refuses instead (owner decision 2026-12-22): the caller cannot see what they would be
+     * choosing, and the organization is not theirs to choose for.
+     */
+    Finding attach(final Finding finding) {
+        final List<Item> out = new ArrayList<>(items.getOrDefault(finding.getKey(), List.of()));
+        final int hidden = withheld.getOrDefault(finding.getKey(), 0);
+        if (hidden > 0) {
+            out.add(new Item(text("withheld", hidden), null, null, false));
+        }
+        final Finding full = finding.withItems(List.copyOf(out));
+        return finding.isHasChoices() && outOfReach.contains(finding.getKey())
+                ? full.refusedForReach(Text.get(PersonRemovalCommands.WITHHELD_WHY)) : full;
+    }
+
+    /** One item of an organization's; only counted when the caller has no reach over that organization. */
+    private void record(final String key, final String orgId, final Supplier<Item> item) {
+        if (keeper != null) {
+            if (!reaches(orgId)) {
+                outOfReach.add(key);
+            }
+            record(key, reaches(orgId), item);
+        }
+    }
+
+    /**
+     * {@link #record(String, String, Supplier)} for what may be the site's own (a library picture, the support chat):
+     * with no organization it is only counted for anyone but a site admin, and refuses nothing.
+     */
+    private void recordSiteOrOrg(final String key, final String orgId, final Supplier<Item> item) {
+        if (Util.orDefault(orgId, "").isBlank()) {
+            record(key, reaches(""), item);
+        } else {
+            record(key, orgId, item);
+        }
+    }
+
+    /** {@link PersonRemovalCommands#callerReachesOrg}, asked once per organization of an inventory. */
+    boolean reaches(final String orgId) {
+        return reach.computeIfAbsent(Util.orDefault(orgId, ""), removal::callerReachesOrg);
+    }
+
+    private void record(final String key, final boolean visible, final Supplier<Item> item) {
+        if (keeper == null) {
+            return;
+        }
+        if (visible) {
+            items.computeIfAbsent(key, any -> new ArrayList<>()).add(item.get());
+        } else {
+            withheld.merge(key, 1, Integer::sum);
+        }
+    }
+
+    // ------------------------------------------------------------------ trips
+
+    /** A trip the scan walked, whether or not the duplicate is on it. */
+    void walked(final Trip trip) {
+        trips.put(trip.getId(), trip);
+    }
+
+    /** The duplicate's place on a trip: registration, roster and staff seats, event sign-ups. */
+    void place(final String key, final Trip trip, final Optional<Registration> registration, final boolean ended) {
+        record(key, trip.getOrgId(), () -> placeItem(trip, registration, ended));
+    }
+
+    private Item placeItem(final Trip trip, final Optional<Registration> registration, final boolean ended) {
+        final Person.Id me = duplicate.getId();
+        final List<String> parts = new ArrayList<>();
+        parts.add(Formats.dateSpan(trip.getStartDate(), trip.getEndDate(), locale));
+        registration.ifPresent(reg -> parts.add(reg.getStatus().getLabel()));
+        if (names(trip.getPeople(), me)) {
+            parts.add(Text.get("feedback.personRemoval.onRoster"));
+        }
+        if (names(trip.getDirectorIds(), me)) {
+            parts.add(Text.get("common.spiritualDirector"));
+        }
+        if (names(trip.getFacilitatorIds(), me)) {
+            parts.add(text("coordinator"));
+        }
+        final int events = (int) trip.getTripEvents().stream().map(TripEvent::getParticipants)
+                .filter(people -> names(people, me)).count();
+        if (events > 0) {
+            parts.add(text("events", events));
+        }
+        final Optional<Registration> theirs = removal.liveRegistration(trip.getId(), keeper.getId());
+        if (theirs.isEmpty() && !PersonRemovalCommands.seated(trip, keeper.getId())) {
+            return item(titleOf(trip), parts, text("tripNot", keeperName()), false);
+        }
+        // On an ended trip the keeper's own registration stays whatever is chosen; on an upcoming one the choice says.
+        return item(titleOf(trip), parts, text(ended && theirs.isPresent() ? "tripTooStays" : "tripToo",
+                keeperName(), PersonRemovalCommands.statusOf(theirs)), true);
+    }
+
+    /** The duplicate's bed in one stay, given every reservation of the trip. */
+    void bed(final String key, final Trip trip, final Reservation stay, final List<Reservation> stays) {
+        record(key, trip.getOrgId(), () -> bedItem(trip, stay, stays));
+    }
+
+    private Item bedItem(final Trip trip, final Reservation stay, final List<Reservation> stays) {
+        final List<String> parts = new ArrayList<>();
+        parts.add(Util.orDefault(lodgingName(stay), ""));
+        parts.add(Formats.dateSpan(stay.getStart(), stay.getEnd(), locale));
+        if (stay.occupies(keeper.getId())) {
+            return item(titleOf(trip), parts, text("roomToo", keeperName()), true);
+        }
+        final boolean elsewhere = PersonRemovalCommands.keeperSleepsElsewhere(stay, stays, keeper.getId());
+        return item(titleOf(trip), parts, text(elsewhere ? "roomElsewhere" : "roomNot", keeperName()), elsewhere);
+    }
+
+    private String lodgingName(final Reservation stay) {
+        return stay.getAccommodationId() == null ? null : dao().getAccommodation(stay.getAccommodationId(),
+                Cached.YES).map(Accommodation::getName).orElse(null);
+    }
+
+    /** The documents the duplicate signed for a trip. The keeper's signatures are read only where there are some. */
+    void waivers(final Trip trip, final List<WaiverAcceptance> signed) {
+        if (keeper == null || signed.isEmpty()) {
+            return;
+        }
+        final List<String> theirs = dao().getWaiverAcceptances(trip.getId(), keeper.getId()).stream()
+                .map(WaiverAcceptance::getWaiverId).toList();
+        for (final WaiverAcceptance each : signed) {
+            final boolean both = theirs.contains(each.getWaiverId());
+            record("WAIVERS", trip.getOrgId(), () -> item(Util.orDefault(each.getTitle(), titleOf(trip)),
+                    List.of(titleOf(trip), day(each.getAcceptedAt())),
+                    text(both ? "waiverToo" : "waiverNot", keeperName()), both));
+        }
+    }
+
+    /** A scheduled message sent to the duplicate. */
+    void reminder(final Trip trip, final ReminderSend send) {
+        record("REMINDER_SENDS", trip.getOrgId(), () -> item(
+                Util.orDefault(send.getSubject(), Util.orDefault(send.getReminderName(), titleOf(trip))),
+                List.of(titleOf(trip), day(send.getAt())), null, false));
+    }
+
+    // ------------------------------------------------------------------ conversations
+
+    /** A chat the duplicate is in. The keeper is added only where they have no row: one they left stands. */
+    void chat(final ChatChannel.Id channel) {
+        recordSiteOrOrg("CHAT_MEMBERSHIPS", orgOf(channel), () -> chatItem(channel));
+    }
+
+    private Item chatItem(final ChatChannel.Id channel) {
+        final ChatMembership theirs = dao().getChatMembership(channel, keeper.getId(), Cached.NO).orElse(null);
+        final boolean joined = theirs != null && theirs.isJoined();
+        // A guest's chat is counted by its guest row, which outlives leaving it: the merge adds nobody there.
+        final boolean gone = dao().getChatMembership(channel, duplicate.getId(), Cached.NO)
+                .filter(ChatMembership::isJoined).isEmpty();
+        final String which = joined ? "chatToo" : theirs != null ? "chatLeft" : gone ? "chatGone" : "chatNot";
+        return item(nameOf(channel), List.of(), text(which, keeperName()), joined);
+    }
+
+    /** How many messages and photo comments the duplicate wrote in one chat. */
+    void wrote(final ChatChannel.Id channel, final int count) {
+        if (count > 0) {
+            recordSiteOrOrg("CHAT", orgOf(channel),
+                    () -> item(nameOf(channel), List.of(text("wrote", count)), null, false));
+        }
+    }
+
+    /** The duplicate's chat-album photos, one item for each trip's album. */
+    void albumPhotos(final List<MediaItem> photos) {
+        final Map<String, Integer> byTrip = new HashMap<>();
+        for (final MediaItem photo : photos) {
+            byTrip.merge(ChatPhotos.tripOfSlot(photo.getSlot()), 1, Integer::sum);
+        }
+        for (final Map.Entry<String, Integer> album : byTrip.entrySet()) {
+            final ChatChannel.Id channel = ChatChannel.Id.forTrip(album.getKey());
+            recordSiteOrOrg("CHAT", orgOf(channel), () -> item(nameOf(channel),
+                    List.of(text("albumPhotos", album.getValue())), null, false));
+        }
+    }
+
+    private String nameOf(final ChatChannel.Id channel) {
+        if (channel.isSupport()) {
+            return Text.get("common.support");
+        }
+        final Trip trip = trips.get(channel.tripIdOrNull());
+        return trip == null ? Text.get("common.unknownTrip") : titleOf(trip);
+    }
+
+    private String orgOf(final ChatChannel.Id channel) {
+        final Trip trip = trips.get(channel.tripIdOrNull());
+        return trip == null ? null : trip.getOrgId();
+    }
+
+    // ------------------------------------------------------------------ money
+
+    void transactions(final List<Transaction> rows) {
+        for (final Transaction tx : rows) {
+            record("TRANSACTIONS", tx.getOrgId(), () -> transactionItem(tx));
+        }
+    }
+
+    private Item transactionItem(final Transaction tx) {
+        final long cents = AccountDeletionCommands.shareCents(tx);
+        final String kind = switch (tx.getTxType()) {
+            case Bill -> cents > 0 ? "credit" : "charge";
+            case Donation -> "donation";
+            case null, default -> cents < 0 ? "refund" : "payment";
+        };
+        final String what = text(kind, PersonRemovalCommands.money(Math.abs(cents)));
+        final String category = Util.trimToNull(tx.getCategory());
+        final List<String> parts = new ArrayList<>();
+        parts.add(category == null ? "" : what);
+        parts.add(Formats.date(tx.getTxDate(), locale));
+        parts.add(removal.orgName(tx.getOrgId()));
+        return item(category == null ? what : category, parts, null, false);
+    }
+
+    void storeOrders(final List<StoreOrder> orders) {
+        for (final StoreOrder order : orders) {
+            record("STORE_ORDERS", order.getOrgId(), () -> item(
+                    Text.get("feedback.paymentCommands.storeOrderLabel",
+                            Util.orDefault(order.getOrderNumber(), order.getOrderId())),
+                    List.of(PersonRemovalCommands.money(order.getTotalCents()),
+                            Formats.date(order.getCreatedAt(), locale), removal.orgName(order.getOrgId())),
+                    null, false));
+        }
+    }
+
+    // ------------------------------------------------------------------ family, organizations, privileges
+
+    /** The other members of the duplicate's family; one the caller cannot reach is only counted. */
+    void family(final Family family) {
+        if (keeper == null) {
+            return;
+        }
+        for (final Person.Id id : family.getMemberIds()) {
+            final Person member = id.equals(duplicate.getId()) ? null : removal.load(id);
+            if (member != null) {
+                final boolean same = id.equals(keeper.getId());
+                record("FAMILY", same || removal.canKeep(id), () -> item(PersonRemovalCommands.displayName(member),
+                        family.isManager(id) ? List.of(text("familyManager")) : List.of(),
+                        same ? Text.get("feedback.personRemoval.familySameWhy", keeperName()) : null, same));
+            }
+        }
+    }
+
+    /** One of the duplicate's organizations. */
+    void organization(final Organization org) {
+        final boolean both = keeper != null && keeper.getOrgIds().contains(org.getId());
+        record("ORG_MEMBERSHIPS", org.getId().getValue(), () -> item(org.getName(), List.of(),
+                text(both ? "orgToo" : "orgNot", keeperName()), both));
+    }
+
+    void privileges(final List<Privilege> rows) {
+        for (final Privilege row : rows) {
+            final Trip trip = trips.get(row.getScopeId());
+            record("PRIVILEGES", trip == null ? row.getScopeId() : trip.getOrgId(), () -> privilegeItem(row, trip));
+        }
+    }
+
+    private Item privilegeItem(final Privilege row, final Trip trip) {
+        final boolean both = row.getPeople().contains(keeper.getId());
+        final String name = row.isGlobal() ? PrivilegeSummaries.siteName(row.getName())
+                : trip == null ? OrgPrivNames.orgPrivName(row.getName()) : OrgPrivNames.roleLabel(row.getName());
+        final String scope = row.isGlobal() ? text("siteWide")
+                : trip == null ? removal.orgName(row.getScopeId()) : titleOf(trip);
+        return item(name, List.of(scope), text(both ? "privilegeToo" : "privilegeNot", keeperName()), both);
+    }
+
+    // ------------------------------------------------------------------ created, account, saved data
+
+    /** Library pictures the duplicate uploaded. */
+    void pictures(final List<MediaItem> pictures) {
+        for (final MediaItem picture : pictures) {
+            recordSiteOrOrg("CREATED", picture.getOrgId(), () -> item(
+                    Util.orDefault(Util.trimToNull(picture.getTitle()), text("pictureUntitled")),
+                    List.of(text("pictureAdded", Formats.date(picture.getUploaded(), locale))), null, false));
+        }
+    }
+
+    /** A lodging reservation the duplicate made, for whoever sleeps in it. */
+    void reservation(final Trip trip, final Reservation stay) {
+        record("CREATED", trip.getOrgId(), () -> item(titleOf(trip), List.of(
+                text("reservation", Formats.dateSpan(stay.getStart(), stay.getEnd(), locale)),
+                Util.orDefault(lodgingName(stay), "")), null, false));
+    }
+
+    void passkeys(final List<PasskeyCredential> passkeys) {
+        for (final PasskeyCredential passkey : passkeys) {
+            record("DEVICES", true, () -> item(
+                    Util.orDefault(Util.trimToNull(passkey.getLabel()), text("passkeyUnnamed")),
+                    List.of(text("passkeyAdded", day(Instant.ofEpochSecond(passkey.getCreated())))), null, false));
+        }
+    }
+
+    /** Saved data by kind, never its content: how much there is, and how much of it the keeper has too. */
+    void personData(final Map<DataId, PersonDataValue> rows) {
+        if (keeper == null || rows.isEmpty()) {
+            return;
+        }
+        final Map<DataId, PersonDataValue> theirs = dao().getPersonDataValues(keeper.getId(), Cached.NO);
+        final List<PersonDataValue> todos = new ArrayList<>();
+        final List<PersonDataValue> others = new ArrayList<>();
+        for (final PersonDataValue row : rows.values()) {
+            if (BlockListCommands.BLOCK_LIST_ID.equals(row.getDataId())) {
+                record("PERSON_DATA", true, () -> item(text("blockList"), List.of(), null, false));
+            } else if (PushDevices.PUSH_DEVICES_ID.equals(row.getDataId())) {
+                record("PERSON_DATA", true, () -> item(text("phones"), List.of(),
+                        text("phonesStay", keeperName()), false));
+            } else {
+                (TodoStatus.TODO_PERSON_DATA_VALUE_TYPE.equals(row.getType()) ? todos : others).add(row);
+            }
+        }
+        savedData("todos", todos, theirs);
+        savedData("savedOther", others, theirs);
+    }
+
+    private void savedData(final String label, final Collection<PersonDataValue> rows,
+            final Map<DataId, PersonDataValue> theirs) {
+        if (rows.isEmpty()) {
+            return;
+        }
+        final int both = (int) rows.stream().filter(row -> theirs.containsKey(row.getDataId())).count();
+        record("PERSON_DATA", true, () -> item(text(label, rows.size()), List.of(),
+                both == 0 ? null : text("savedToo", keeperName(), both), both > 0));
+    }
+
+    // ------------------------------------------------------------------ words
+
+    /** An item whose note is the parts that say something, in one line. */
+    private static Item item(final String label, final List<String> parts, final String keeperNote,
+            final boolean both) {
+        final String note = String.join(BETWEEN, parts.stream().filter(part -> !part.isBlank()).toList());
+        return new Item(label, note.isEmpty() ? null : note, keeperNote, both);
+    }
+
+    private static boolean names(final List<Person.Id> people, final Person.Id who) {
+        return people != null && people.contains(who);
+    }
+
+    private static String titleOf(final Trip trip) {
+        return Util.orDefault(trip.getTitle(), trip.getId());
+    }
+
+    private String day(final Instant when) {
+        final TemporalAccessor date = when == null ? null : LocalDateTime.ofInstant(when, ZoneOffset.UTC);
+        return Formats.date(date, locale);
+    }
+
+    private String keeperName() {
+        return PersonRemovalCommands.displayName(keeper);
+    }
+
+    private static String text(final String key, final Object... args) {
+        return Text.get(KEY + key, args);
+    }
+}

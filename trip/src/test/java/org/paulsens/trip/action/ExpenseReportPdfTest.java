@@ -341,4 +341,21 @@ public class ExpenseReportPdfTest {
         assertTrue(text.contains("(plus $1,000.00"), "a split budget line says where the rest of it is:\n" + text);
         assertTrue(text.contains("Fund (not split"), "an unsplit one says it counts in full:\n" + text);
     }
+
+    /**
+     * The PDF follows the page (owner, 2026-12-20): the expenses, their "without receipt" line under them, and only
+     * then the budget they are measured against. The section titles alone prove nothing ("Budget" is also the
+     * expenses table's "Budget line" column), so each section is found by a row only it prints.
+     */
+    @Test
+    public void theExpensesComeBeforeTheBudgetAsOnThePage() throws IOException {
+        final String text = String.join("\n", PdfText.pages(ExpenseReportPdf.render(fullPage(), Map.of(),
+                List.of(), LocalDate.of(2026, 10, 26))));
+        final int tripCost = text.indexOf("Trip cost");
+        final int noReceipt = text.indexOf("2 expenses have no receipt.");
+        final int fund = text.indexOf("Fund (not split");
+        assertTrue(tripCost >= 0 && noReceipt > tripCost, "the receipt line stays with the expenses:\n" + text);
+        assertTrue(fund > noReceipt, "the budget comes after the expenses:\n" + text);
+        assertTrue(text.indexOf("-$108.70") > fund, "the budget's own total closes it:\n" + text);
+    }
 }

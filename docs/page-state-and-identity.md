@@ -124,6 +124,16 @@ current data, not a snapshot) and re-checks authorization.
 > carry it. Make the button ajax (`update=":form:growl"` is usually enough, since the template growl
 > auto-updates). Otherwise the parameter never arrives and the action silently does nothing.
 
+**A row command that OPENS a dialog shows it only on the server's word** (2026-12-20). Its `oncomplete` is
+`if (args.opened) { PF('x').show(); }`, and its command sets `tripUtil.setCallbackParam("opened", true)` only once
+it found the record the `f:param` names (`if (viewScope.xForm.id != null)` after a `*FormFor` that answers a blank
+form for a gone record, or a bean predicate such as `expenses.lineEditable`). Two stale clicks are behind it. A
+button no longer there at decode runs no command, and an unconditional `show()` then opened the form an earlier
+Edit, closed by its X, had left in the view for ANOTHER row, whose Save overwrote that row. A button whose index
+now holds another row does run, with the clicked id, and a gone record's blank form made Save add it back. Such a
+click redraws only its own table (an always-rendered wrapper), never a body that holds unsaved inputs.
+`RowDialogOpenPolicyIT` (private repo) fails a row command whose `show()` no positive `args` flag guards.
+
 **b) Frozen key list -- for a command that binds INTO the row object.** Cell editors and dialogs whose
 fields write straight into the row cannot be served by a parameter: the object the decode writes to has to
 *be* the object the render produced. Freeze a scalar key list in the view and resolve current rows in that
@@ -150,7 +160,7 @@ mutating, and re-check the precondition they were rendered under.
 - [ ] Existence proved with `id.equals(...)`, never a null check on a `get*` result.
 - [ ] Person lists are id lists; mutable if a dataTable sorts them.
 - [ ] Every row command carries `f:param` identity, a frozen key, or a scalar row -- none decode by position.
-- [ ] Any button carrying an `f:param` is ajax.
+- [ ] Any button carrying an `f:param` is ajax; one that opens a dialog opens it only on `args.opened`.
 - [ ] Anything left in the view is `Serializable`, has a declared `serialVersionUID`, and survives Kryo
       skipping its constructor.
 - [ ] No `--` inside an XML comment (Facelets rejects the whole page; the build refuses to stage it).

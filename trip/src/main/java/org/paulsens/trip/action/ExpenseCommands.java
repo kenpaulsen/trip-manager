@@ -670,6 +670,29 @@ public class ExpenseCommands {
         return (line == null) ? newLineForm() : formOf(line);
     }
 
+    /**
+     * Whether the expense dialog may open on this expense: the caller may edit the report, the expense is still on
+     * it, and no recorded payment holds it ({@link #saveLine} refuses the other two). The page's Edit opens on THIS
+     * answer, not on its command having run: a page drawn before another editor's change can decode the click
+     * against a different row's button, which still carries the clicked expense's id, so a gone expense would open
+     * blank (and Save would add it again) and a paid one would open for nothing.
+     */
+    public boolean lineEditable(final String tripId, final String lineId) {
+        final Trip trip = canEditExpenses(tripId) ? gate.viewableTrip(tripId) : null;
+        final TripExpenseReport report = (trip == null) ? null : reportOrDefault(trip, Cached.YES);
+        return report != null && report.line(lineId) != null && !report.isPaid(lineId);
+    }
+
+    /**
+     * Whether the report still holds this expense, for a viewer of the report. A paid expense counts: its receipt
+     * dialog still opens (receipts can be added to it). Gone, its row's Receipts button must open nothing, or the
+     * dialog would list whichever expense the view last named.
+     */
+    public boolean hasLine(final String tripId, final String lineId) {
+        final Trip trip = gate.viewableTrip(tripId);
+        return trip != null && reportOrDefault(trip, Cached.YES).line(lineId) != null;
+    }
+
     private static ExpenseForm formOf(final ExpenseLine line) {
         final ExpenseForm form = new ExpenseForm();
         form.setId(line.getId());

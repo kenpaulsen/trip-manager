@@ -23,6 +23,7 @@ tables added since had been handled by neither path.
 | `PersonCascade` | The removal steps, shared with self-service deletion. Each step is idempotent. |
 | `PersonRemovalCommands` (`#{personRemoval}`) | Inventory, checks, `remove`, `merge`, `makeManager`, reach. |
 | `PersonMerge` | Applies a merge's choices to the keeper; the duplicate is then removed by the cascade. |
+| `PersonMergeItems` | What each count in a merge's inventory is made of, and what the keeper has of it. |
 | `PersonInventory` | What the inventory answers: findings, fates, checks, choices, field differences. |
 | `PersonRemovalPage` (`#{removalPage}`) | The page's request-scoped entry: memoized inventories, posted choices. |
 | `PersonDataStore` | The registry: every table and what removal does to it (below). |
@@ -67,13 +68,22 @@ reports, chat channels and invite links.
 4. **Sole admin** of an organization. Fix: the organization's admins.
 5. **Reach:** a site admin, or `peopleAdmin` in EVERY organization the person belongs to, plus the sign-in rule when
    the person signs in, and management of every organization the person administers, login or not
-   (`OrgCommands.canRemovePerson`). Never yourself: your own record shows its own refusal and lists everything.
+   (`OrgCommands.canRemovePerson`). Never yourself: your own record shows its own refusal (no check, so no "Ask a
+   site admin": a site admin cannot remove themselves either) and lists everything.
    Without it the inventory holds this one finding and nothing else, so nothing from an organization the admin does
    not manage is listed; the page points the admin to a site admin. Someone the admin cannot reach at all
-   (`canAdminPerson`) has no inventory, in a removal or on either side of a merge: the ids are request parameters. A
-   merge's balance lines name only the duplicate's organizations.
+   (`canAdminPerson`) has no inventory, in a removal or on either side of a merge: the ids are request parameters.
+   The removal drawer and the merge sheet then say only that the person is not available, in the same words they use
+   when an admin of limited reach opens someone already removed, so they never tell whether the id is someone in another
+   organization. A merge's balance lines name only the duplicate's organizations that the caller administers.
 
-When the person has chat messages, photos or comments, the removal drawer suggests a merge instead.
+When the person has chat messages, photos or comments, the removal drawer suggests a merge instead. The count reads a
+trip's chat, and the comment threads of every photo in it or in its album, only where the person could have written: a
+chat membership row in any state, a roster or staff place or event sign-up, a registration, or a read cursor. Walking
+every trip's whole chat on each render was thousands of reads in a large organization. One who wrote with none of
+these (a family member or a `tripView` holder who never opened the chat, or a signed-in stranger commenting on a
+visible album photo) is not counted, but their words still move: the merge walks every trip's chat unless the plan
+keeps the chat as a record.
 
 ## Merge
 
@@ -81,13 +91,15 @@ When the person has chat messages, photos or comments, the removal drawer sugges
 
 | Kind | Choices |
 |---|---|
-| Upcoming trip only the duplicate is on | Move to the keeper; Cancel it |
-| Upcoming trip both are on (marked Both) | Drop the duplicate's, keep the keeper's; Use the duplicate's instead (the keeper's registration is deleted first) |
+| Upcoming trip only the duplicate is on | Move to the keeper; Cancel it (a coordinator seat that will not pass is noted) |
+| Upcoming trip both are registered for (marked Both) | Drop the duplicate's, keep the keeper's; Use the duplicate's instead (the keeper's registration is deleted first) |
+| Upcoming trip both are on, only the duplicate registered (marked Both) | Move to the keeper; Cancel it |
+| Upcoming trip both are on, the duplicate not registered (marked Both) | Drop the duplicate's place; Move to the keeper (roster place and event sign-ups; the keeper's registration stays) |
 | Past trips | Move to the keeper; Drop |
-| Upcoming room | Give the bed to the keeper; Free the bed (the only choice when the keeper already sleeps elsewhere on one of those nights) |
+| Upcoming room | Give the bed to the keeper; Free the bed (the only choice when each of the duplicate's stays there shares a night with one of the keeper's; when only some do, both choices stand and those beds are freed either way) |
 | Payments and charges | Re-file under the keeper; Leave under "Deleted Account" |
 | Store orders | Move to the keeper; Leave |
-| Chat messages, album photos, comments | Move to the keeper; Keep as record (album photos count even when their messages have expired) |
+| Chat messages, album photos, comments | Move to the keeper; Keep as record (album photos, and comments on anyone's album photo, count even when their messages have expired) |
 | Chat memberships | Add the keeper to the chats they have no row in (a chat they left or were removed from stands); Drop |
 | Privileges | Give to the keeper; Drop (a site admin only: for anyone else they go with the duplicate) |
 | Pictures and reservations created (chat-album photos are the chat choice's) | Credit to the keeper; Keep as record |
@@ -96,18 +108,63 @@ When the person has chat messages, photos or comments, the removal drawer sugges
 | Family manager, organization admin seats, memberships, past rooms | Fixed: the keeper takes the place (an organization admin is merged away only by someone who manages each organization they administer, so the seat always passes) |
 | Login, devices, picture, mail problem, profile, waivers, message history | Fixed: as for a removal |
 
-In a merge, Registered and a balance owed are choices, not refusals (owner, 2026-12-19); a payment in flight
-and reach over the duplicate still refuse, and so do two different families (unlink one first) and a shared or
-batch charge both people are in (re-filing would give the keeper two shares; staff take one off the charge).
-Reach over the keeper's other organizations is not required: their rows there are only added to. The keeper
-joins the duplicate's organizations before any trip moves, since a roster takes members only. The duplicate's
-family-manager seat passes to the keeper, whether the keeper joins the family or was in it already; managers'
-`managedUsers` follow the family row, as `FamilyCommands` keeps them (Make manager does the same).
+In a merge, Registered and a balance owed are choices, not refusals (owner, 2026-12-19); a payment in flight, reach over
+the duplicate and any decision in an organization out of the caller's reach (next section) still refuse, and so do two
+different families (unlink one first) and a shared or batch charge both people are in (re-filing would give the keeper
+two shares; staff take one off the charge). Two lodging rows of one stay are not a refusal when the keeper sleeps in it:
+the duplicate's bill is that bed billed twice, so the merge closes it (soft-deleted, noted) instead of re-filing it, and
+Review says so; the room's split follows on its next lodging recompute, and the bill is closed whatever is chosen for
+the rest of the ledger. The bill for a bed the merge frees is closed the same way, so the keeper owes for exactly the
+beds they sleep in. That is decided for each STAY, never for the trip, since a person may have several on one
+(`keeperSleepsElsewhere`): a stay that shares a night with one of the keeper's is always freed, and its bill has a
+Review line of its own (`BED_FREED`); any other stay goes by the room's choice on an upcoming trip
+(`PersonInventory.closesBill`), and moves with its bill on an ended one. `theKeeperOwesForExactlyTheBedsTheySleepIn`
+checks the rule over every combination. A bill for a stay the keeper is billed for but not in refuses with the lodging
+page (put the keeper in it; the bill then closes the same way); a cancellation credit or a canceled stay, with Payments.
+Reach over the keeper's other organizations is not required: their rows there are only added to. The keeper joins the
+duplicate's organizations before any trip moves, since a roster takes members only. The duplicate's family-manager seat
+passes to the keeper (one with a working address, below), whether the keeper joins the family or was in it already;
+managers' `managedUsers` follow the family row, as `FamilyCommands` keeps them (Make manager does the same).
+
+### The items behind a count
+
+On the Activity and Review steps a line opens to its items (`PersonInventory.Item`, `PersonMergeItems`): the trips,
+rooms, organizations, chats, payments, privileges and so on, each with what the keeper already has of it ("is on this
+trip too: Confirmed. That registration stays as it is."). The note says what the merge DOES, so a change to
+`PersonMerge` changes it too. The scan records an item as it reads the row, so nothing of the duplicate's is read
+twice, and the page opens a line in the browser: no request redraws the step and loses a choice. A plain removal has
+no items.
+
+An item names its trip or organization, so it is shown only to a caller who administers that organization's people
+(`callerReachesOrg`); the rest are one line saying how many. The rest of the inventory follows the same rule: a trip or
+room of an organization the duplicate has left is "a trip you do not have access to", and the balance lines leave that
+organization out. Your own record names everything.
+
+**A decision out of the caller's reach refuses** (owner decision 2026-12-22), with "Ask a site admin": the caller cannot
+see what they would be choosing, and the organization is not theirs to choose for. In a merge that is any finding with
+choices that counts something of such an organization (its trips, ledger rows, store orders, chats, reservations:
+`PersonMergeItems.attach`), and any bed there, on a past trip too. In a removal it is a trip, room, balance or open
+payment there that a check refuses for (`addWithheld`). The refusal says only that there is something: no amount, no
+link, and never whether the keeper is there too. What belongs to no organization (the support chat, a site-level
+picture) refuses nothing. Every trip and ledger row has one; a row that somehow had none would be a site admin's only,
+as in the ledger.
+
+Never listed: what a chat message says (a count per chat), the content of a private note, whom the duplicate blocks, and
+who blocks the duplicate (that line has no items, and a failed write says "another person's block list", since its
+message reaches the log and the audit trail).
 
 Standing moves only with a caller who could give it: a trip's coordinator seats (director, facilitator) pass to the
-keeper only when the caller manages the trip's organization (a site admin does), and a family's manager seat only to
-a keeper with a working email address (otherwise the merge refuses, as `FamilyCommands` does). Every write the merge
-makes is checked; a failed one stops it before the duplicate is removed.
+keeper only when the caller manages the trip's organization (a site admin does; otherwise the trip's finding says the
+seat stays behind, on the Activity and Review steps), whatever is chosen for the duplicate's registration there, and a
+family's manager seat only to a keeper with a working email address, as `FamilyCommands` requires. A keeper without
+one joins as a plain member while another manager with an address stays; with none left the merge refuses ("Family
+manager seat needs an email address"), and making another member a manager clears it. Every write the merge makes is
+checked, and a failed one stops it before the duplicate is removed: a re-pointed message is read again when the write
+answers empty (gone, or a failed put), and a block is let go only when the person blocked no longer exists.
+
+The only live registration of the two is never dropped by default, and never offered for replacement. A registration
+that moves does so unless the keeper has a live one for that trip. A canceled or never finished registration is a stored
+row too (`NOT_REGISTERED`), and counts as none: the duplicate's real one replaces it.
 
 Field values: the merge copies the fields the admin picked (names, cell, address, birthdate, known traveler
 number, passport, emergency contact, notes). The sign-in email is not one of them: it decides how the keeper
@@ -115,7 +172,8 @@ signs in, so it is changed on the profile, under the sign-in rule.
 
 **Re-filing money** (owner decision 2026-12-19, option b): each live transaction gets a NEW row under the keeper
 with the same id (a per-person id that ends in the duplicate's id, such as a lodging bill or a checkout bill, ends
-in the keeper's instead, so the billers find it as the keeper's own; a keeper already holding that id refuses),
+in the keeper's instead, so the billers find it as the keeper's own; a keeper already holding that id refuses, except
+the lodging bill of a stay the keeper sleeps in, which closes as above),
 type, date, amount, organization and store order; its trip and event bindings move to the new key; a shared row's
 other members (each holds a row of its own, tied by the group id) have the duplicate replaced by the keeper in their
 row's member list; then the old row is soft-deleted with a note naming where it went. Nothing is destroyed, but this
@@ -151,5 +209,9 @@ fix, file an issue, or ignore.
 
 `PersonRemovalCommandsTest` (removal, every check, reach, merge with re-filing and bindings, `use`),
 `PersonMergeTest` (family, organizations, rooms, chats, block lists, person data, the page bean),
+`PersonMergeRulesTest` (the choices besides the defaults, beds and bills both hold, the manager seat, a failed write,
+a re-run, album comments, your own record),
+`PersonMergeItemsTest` (the items behind each count, and what an admin of limited reach is not shown),
+`PersonRemovalPageTest` (the merge sheet's per-field privacy verdict),
 `PersonDataRegistryTest` (the ratchet), `AccountDeletionCommandsTest` (self-service, unchanged, plus the stores the
 trip walk missed), and the pages repo's `PersonRemovePwIT` and `PersonMergePwIT`.

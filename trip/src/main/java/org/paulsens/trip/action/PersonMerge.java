@@ -73,6 +73,17 @@ final class PersonMerge {
         }
     }
 
+    /**
+     * A block-list write must land too: a block that did not move would leave the same human unblocked once the
+     * cascade takes the duplicate off the list. Only a person who no longer exists is let go: there is nobody to
+     * block, and refusing would leave the merge unfinishable.
+     */
+    private static void require(final BlockListCommands.BlockOutcome outcome, final String what) throws IOException {
+        if (!outcome.ok() && !BlockListCommands.REFUSED_NOT_FOUND.equals(outcome.code())) {
+            throw new IOException("The merge did not save " + what + " (" + outcome.code() + ").");
+        }
+    }
+
     private DAO dao() {
         return removal.dao();
     }
@@ -97,9 +108,18 @@ final class PersonMerge {
                 PersonRemovalCommands.takeField(keeper, duplicate, field);
             }
         }
-        // Organizations first: a trip's roster refuses anyone who is not a member of its organization.
+        // Chat first: the inventory counts a trip's chat only where the duplicate has a place there, and trips()
+        // takes the roster place, so a merge stopped after it would find nothing to move on its re-run.
+        // Unless the plan keeps the chat as a record: the inventory counts a trip's chat only where the person had
+        // a place, so a duplicate who only commented on album photos has no CHAT finding, and their words move too.
+        if (!PersonRemovalCommands.KEEP.equals(code("CHAT"))) {
+            moveChat();
+        }
+        // Organizations before trips: a trip's roster refuses anyone who is not a member of its organization.
         organizations();
         trips();
+        // Before the ledger's own choice, and whatever it is: the Review step says these bills are closed.
+        closeBills();
         if (moves("TRANSACTIONS")) {
             refileTransactions();
         }
@@ -114,9 +134,6 @@ final class PersonMerge {
                 }
             }
         }
-        if (moves("CHAT")) {
-            moveChat();
-        }
         if (moves("CHAT_MEMBERSHIPS")) {
             moveMemberships();
         }
@@ -124,7 +141,8 @@ final class PersonMerge {
             final BlockListCommands blocks = new BlockListCommands();
             for (final Person.Id other : removal.cascade().neighbours(duplicate)) {
                 if (!other.equals(keep) && blocks.isBlocked(other, dup)) {
-                    blocks.block(other, keep);
+                    // Never whose: the message reaches the log and the audit trail, and who blocks them is not told.
+                    require(blocks.block(other, keep), "another person's block list");
                 }
             }
         }
@@ -157,6 +175,8 @@ final class PersonMerge {
                 moveTrip(trip);
             } else if (PersonRemovalCommands.MOVE.equals(tripCode)) {
                 moveTrip(trip);
+            } else if (takeSeats(trip) && !Boolean.TRUE.equals(dao().saveTrip(trip))) {
+                throw new IOException("Trip " + trip.getId() + " was not saved after the merge.");
             }
             final String roomCode = ended
                     ? (inventory.finding("ROOMS_PAST") == null ? null : PersonRemovalCommands.MOVE)
@@ -167,10 +187,45 @@ final class PersonMerge {
         }
     }
 
-    /** Registration (unless the keeper has one), roster and staff seats, and event sign-ups and notes. */
+    /**
+     * The duplicate's director and facilitator seats, given to the keeper on the trip object (the caller saves it).
+     * A seat carries standing (a facilitator manages the trip's reminders), so it passes only for a caller who
+     * manages the trip's organization; otherwise it goes with the duplicate and the Review step says so. Whether it
+     * moved; whatever the trip's registration choice, so dropping the duplicate's registration on a trip both are on
+     * does not leave the trip without its director.
+     */
+    private boolean takeSeats(final Trip trip) {
+        if (!removal.callerManagesTrip(trip)) {
+            return false;
+        }
+        boolean changed = false;
+        if (trip.getDirectorIds() != null && trip.getDirectorIds().contains(dup)
+                && !trip.getDirectorIds().contains(keep)) {
+            trip.addDirectorId(keep);
+            changed = true;
+        }
+        if (trip.getFacilitatorIds() != null && trip.getFacilitatorIds().contains(dup)
+                && !trip.getFacilitatorIds().contains(keep)) {
+            trip.addFacilitatorId(keep);
+            changed = true;
+        }
+        return changed;
+    }
+
+    /**
+     * Whether the keeper takes the duplicate's registration on this trip: when they have none, or when theirs is a
+     * canceled or never finished one (a stored row with no registration in it) and the duplicate's is live.
+     */
+    private boolean takesRegistration(final String tripId) {
+        return removal.liveRegistration(tripId, dup).isPresent()
+                ? removal.liveRegistration(tripId, keep).isEmpty()
+                : dao().getRegistration(tripId, keep, Cached.NO).isEmpty();
+    }
+
+    /** Registration (unless the keeper has a live one), roster and staff seats, and event sign-ups and notes. */
     private void moveTrip(final Trip trip) throws IOException {
         final Registration reg = dao().getRegistration(trip.getId(), dup, Cached.NO).orElse(null);
-        if (reg != null && dao().getRegistration(trip.getId(), keep, Cached.NO).isEmpty()) {
+        if (reg != null && takesRegistration(trip.getId())) {
             final Registration moved = new Registration(reg.getTripId(), keep, reg.getCreated(), reg.getStatus(),
                     reg.getOptions(), reg.getPaymentId(), reg.getTicketCode(), reg.getRegistrationType(),
                     reg.getPriceBreakdown(), reg.getAttestations(), reg.getCheckedInAt(), reg.getCheckedInBy(),
@@ -190,17 +245,7 @@ final class PersonMerge {
             trip.setPeople(people);
             changed = true;
         }
-        // A coordinator seat carries standing (a facilitator manages the trip's reminders), so it passes on only
-        // for a caller who manages the trip's organization; otherwise it goes with the duplicate.
-        final boolean seats = removal.callerManagesTrip(trip);
-        if (seats && trip.getDirectorIds() != null && trip.getDirectorIds().contains(dup)) {
-            trip.addDirectorId(keep);
-            changed = true;
-        }
-        if (seats && trip.getFacilitatorIds() != null && trip.getFacilitatorIds().contains(dup)) {
-            trip.addFacilitatorId(keep);
-            changed = true;
-        }
+        changed |= takeSeats(trip);
         for (final TripEvent event : trip.getTripEvents()) {
             moveEvent(event);
         }
@@ -231,12 +276,14 @@ final class PersonMerge {
         }
     }
 
+    /** The keeper takes each of the duplicate's beds except one on nights they already have a bed. */
     private void moveRooms(final String tripId) throws IOException {
-        if (PersonRemovalCommands.keeperSleepsElsewhere(tripId, dup, keep)) {
-            return;
-        }
-        for (final Reservation res : dao().getReservations(tripId, Cached.NO)) {
-            if (res.getOccupants() != null && res.getOccupants().contains(dup)) {
+        final List<Reservation> stays = dao().getReservations(tripId, Cached.NO);
+        // Decided before the first one changes: a bed the keeper is given here is not one they had.
+        final List<Reservation> freed = stays.stream()
+                .filter(res -> PersonRemovalCommands.keeperSleepsElsewhere(res, stays, keep)).toList();
+        for (final Reservation res : stays) {
+            if (res.getOccupants() != null && res.getOccupants().contains(dup) && !freed.contains(res)) {
                 final List<Person.Id> occupants = new ArrayList<>(res.getOccupants());
                 final int at = occupants.indexOf(dup);
                 if (occupants.contains(keep)) {
@@ -264,8 +311,12 @@ final class PersonMerge {
     private void refileTransactions() throws IOException {
         final LocalDateTime now = LocalDateTime.now();
         for (final Transaction tx : removal.transactionsOf(dup)) {
-            final List<Person.Id> group = repoint(tx.getGroupPeople());
+            if (inventory.closesBill(tx.getTxId(), plan)) {
+                // Closed just above. A read right after that write can still answer the live row.
+                continue;
+            }
             final String keepersId = PersonRemovalCommands.keeperTxId(tx.getTxId(), dup, keep);
+            final List<Person.Id> group = repoint(tx.getGroupPeople());
             // The inventory refused any keeper row with this id that is not this row's own re-filed copy.
             if (dao().getTransaction(keep, keepersId, Cached.NO).isEmpty()) {
                 final Transaction copy = new Transaction(keepersId, keep, tx.getGroupId(), tx.getType(),
@@ -284,11 +335,34 @@ final class PersonMerge {
                     }
                 }
             }
-            tx.setDeleted(now);
-            tx.setNote(noteWithMove(tx.getNote()));
-            if (!Boolean.TRUE.equals(dao().saveTransaction(tx))) {
-                throw new IOException("Transaction " + tx.getTxId() + " was not closed after re-filing.");
+            close(tx, now, "[re-filed to " + keep.getValue() + " by merge]");
+        }
+    }
+
+    /**
+     * The duplicate's lodging bills the keeper must not take on, closed with a note. The keeper sleeps in the stay and
+     * is billed for it already: the same bed charged twice, so the keeper's row is the bill, and the bindings go to
+     * it as a re-file's do (which also finishes a re-file that stopped). Or the merge frees the bed, so nobody sleeps
+     * in it: that row keeps its bindings, as a bill the lodging recompute removes does.
+     */
+    private void closeBills() throws IOException {
+        final LocalDateTime now = LocalDateTime.now();
+        for (final Transaction tx : removal.transactionsOf(dup)) {
+            if (inventory.finding(PersonRemovalCommands.BILLED_ONCE + tx.getTxId()) != null) {
+                moveBindings(tx.getTxId(), PersonRemovalCommands.keeperTxId(tx.getTxId(), dup, keep));
+                close(tx, now, "[closed by merge: " + keep.getValue() + " is billed for this stay]");
+            } else if (inventory.closesBill(tx.getTxId(), plan)) {
+                close(tx, now, "[closed by merge: the bed was freed]");
             }
+        }
+    }
+
+    /** Soft-deletes one of the duplicate's rows with a note saying why: nothing is destroyed. */
+    private void close(final Transaction tx, final LocalDateTime now, final String why) throws IOException {
+        tx.setDeleted(now);
+        tx.setNote(tx.getNote() == null || tx.getNote().isBlank() ? why : tx.getNote() + " " + why);
+        if (!Boolean.TRUE.equals(dao().saveTransaction(tx))) {
+            throw new IOException("Transaction " + tx.getTxId() + " was not closed by the merge.");
         }
     }
 
@@ -303,7 +377,7 @@ final class PersonMerge {
         for (final BindingType destType : List.of(BindingType.TRIP, BindingType.TRIP_EVENT)) {
             for (final String dest : dao().getBindings(from, BindingType.TRANSACTION, destType, Cached.NO)) {
                 require(dao().saveBinding(to, BindingType.TRANSACTION, dest, destType, true), "binding " + to);
-                dao().removeBinding(from, BindingType.TRANSACTION, dest, destType, true);
+                require(dao().removeBinding(from, BindingType.TRANSACTION, dest, destType, true), "binding " + from);
             }
         }
     }
@@ -336,11 +410,6 @@ final class PersonMerge {
         return new ArrayList<>(out);
     }
 
-    private String noteWithMove(final String note) {
-        final String moved = "[re-filed to " + keep.getValue() + " by merge]";
-        return note == null || note.isBlank() ? moved : note + " " + moved;
-    }
-
     private void moveStoreOrders() throws IOException {
         for (final StoreOrder order : dao().getStoreOrdersOfBuyer(dup)) {
             order.setBuyerId(keep);
@@ -366,8 +435,9 @@ final class PersonMerge {
             family.getMemberIds().add(keep);
         }
         // The duplicate's manager seat passes to the keeper, in their family or the one the keeper just joined:
-        // the removal that follows takes the duplicate's seat, and a family must keep a manager.
-        if (family.isManager(dup) && !family.isManager(keep)) {
+        // the removal that follows takes the duplicate's seat, and a family must keep a manager. A keeper with no
+        // working address joins without it; the inventory let that through only with another manager staying.
+        if (family.isManager(dup) && !family.isManager(keep) && PersonRemovalCommands.seatPasses(keeper)) {
             family.getManagerIds().add(keep);
             for (final Person.Id managed : duplicate.getManagedUsers()) {
                 if (!managed.equals(keep) && !keeper.getManagedUsers().contains(managed)) {
@@ -432,14 +502,17 @@ final class PersonMerge {
 
     /**
      * The duplicate's messages, photo comments and album photos become the keeper's, everywhere the duplicate
-     * wrote: every trip chat, the photo threads of its photos, and the support channel.
+     * wrote: every trip chat, the comment thread of every photo in it or in its album (an album row outlives its
+     * message, so a thread is found from the row as well), and the support channel.
      */
     private void moveChat() throws IOException {
+        final Set<String> photoKeys = new LinkedHashSet<>();
         for (final Trip trip : removal.cascade().everyTrip()) {
-            final Set<String> photoKeys = new LinkedHashSet<>();
             reassign(ChatChannel.Id.forTrip(trip.getId()), photoKeys);
-            for (final String key : photoKeys) {
-                reassign(ChatChannel.Id.forPhoto(key), null);
+            for (final MediaItem row : dao().getMediaInSlot(ChatPhotos.slotFor(trip.getId()), Cached.NO)) {
+                if (row.getS3Key() != null) {
+                    photoKeys.add(row.getS3Key());
+                }
             }
         }
         reassign(ChatChannel.Id.forSupport(), null);
@@ -447,10 +520,12 @@ final class PersonMerge {
             if (ChatPhotos.isChatSlot(item.getSlot())) {
                 require(dao().saveMedia(item.withUploadedBy(keep.getValue())), "picture " + item.getId());
                 if (item.getS3Key() != null) {
-                    // The album row outlives its message, so its comment thread is found from the row as well.
-                    reassign(ChatChannel.Id.forPhoto(item.getS3Key()), null);
+                    photoKeys.add(item.getS3Key());
                 }
             }
+        }
+        for (final String key : photoKeys) {
+            reassign(ChatChannel.Id.forPhoto(key), null);
         }
     }
 
@@ -464,11 +539,20 @@ final class PersonMerge {
                     }
                 }
             }
-            if (dup.equals(message.getAuthorId()) && !message.isDeleted()) {
-                // Empty only when the message is gone (expired or removed since the page): nothing to move.
-                dao().reassignChatMessageAuthor(channel, message.getId(), keep);
+            // Empty when the message is gone (expired or removed since the page: nothing to move) and also when
+            // the write failed; a fresh read tells the two apart.
+            if (dup.equals(message.getAuthorId()) && !message.isDeleted()
+                    && dao().reassignChatMessageAuthor(channel, message.getId(), keep).isEmpty()
+                    && stillTheirs(channel, message.getId())) {
+                throw new IOException("Message " + message.getId().getValue() + " in " + channel.getValue()
+                        + " was not moved.");
             }
         }
+    }
+
+    private boolean stillTheirs(final ChatChannel.Id channel, final ChatMessage.Id messageId) {
+        return dao().getChatMessage(channel, messageId, Cached.NO)
+                .filter(stored -> dup.equals(stored.getAuthorId()) && !stored.isDeleted()).isPresent();
     }
 
     /** Joins the keeper to every chat the duplicate had joined that the keeper has no membership row in. */
@@ -534,7 +618,7 @@ final class PersonMerge {
                 final BlockListCommands blocks = new BlockListCommands();
                 for (final Person.Id blocked : blocks.blockedBy(dup)) {
                     if (!blocked.equals(keep)) {
-                        blocks.block(keep, blocked);
+                        require(blocks.block(keep, blocked), "the block list of the person who stays");
                     }
                 }
             } else if (PushDevices.PUSH_DEVICES_ID.equals(theirs.getDataId())) {

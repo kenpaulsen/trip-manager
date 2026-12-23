@@ -118,7 +118,8 @@ public class BlockListCommands {
                 return BlockOutcome.ok(List.copyOf(ids));
             }
         } catch (final IOException | RuntimeException ex) {
-            log.warn("Block list not saved for {}", me.getValue(), ex);
+            // No id: a person merge writes other people's lists, and who blocks whom is not the log's to tell.
+            log.warn("A block list was not saved", ex);
         }
         return BlockOutcome.refused(REFUSED_STORE, Text.get("feedback.blockListCommands.notSaved"), blockedBy(me));
     }

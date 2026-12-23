@@ -21,13 +21,13 @@ import static org.paulsens.trip.action.PdfSheet.nonNull;
 
 /**
  * A trip's expense report as a PDF ({@code docs/expense-report.md}, "PDF and email"): the same {@link ExpensePage} the
- * page renders (the report's details, currencies, budget vs actual, every expense with its paid status, the payments
- * recorded, the totals and a signature line), optionally followed by the RECEIPTS, so the treasurer can reconcile it
- * without an account. Each receipt is numbered (R1, R2, ...) on the expense it belongs to; the appendix opens with an
- * index of them, then an image receipt fills a page of its own under its number and a PDF receipt's own pages are
- * appended with its number stamped across the top of the first. (The index names no page numbers: it may itself run to
- * a second page, so any it printed could be wrong.) A receipt whose bytes are gone or cannot be read is listed as
- * missing, never fatal.
+ * page renders, in the page's order (the report's details, the cash advanced, currencies, every expense with its paid
+ * status, budget vs actual, the payments recorded, the totals and a signature line), optionally followed by the
+ * RECEIPTS, so the treasurer can reconcile it without an account. Each receipt is numbered (R1, R2, ...) on the expense
+ * it belongs to; the appendix opens with an index of them, then an image receipt fills a page of its own under its
+ * number and a PDF receipt's own pages are appended with its number stamped across the top of the first. (The index
+ * names no page numbers: it may itself run to a second page, so any it printed could be wrong.) A receipt whose bytes
+ * are gone or cannot be read is listed as missing, never fatal.
  *
  * <p>The sheet's own words (headings, column titles, labels) come from the {@code pdf} bundle in the READER's
  * language, which the caller names: this document is downloaded by the person asking for it AND mailed to the
@@ -105,10 +105,7 @@ public final class ExpenseReportPdf {
                 out.section(Text.forLocale(locale, "pdf.expenseReport.currencies"));
                 out.table(currenciesTable(locale), currencies(page.getCurrencyRows()), null);
             }
-            out.section(Text.forLocale(locale, "common.budget"));
-            out.table(budgetTable(locale), budget(page.getBudgetRows(), locale), new String[] {
-                Text.forLocale(locale, "common.total"), "", "", page.getBudgetTotal(), page.getSpentTotal(),
-                page.getRemainingTotal()});
+            // Expenses before the budget they are measured against, as the page shows them (owner, 2026-12-20).
             out.section(Text.forLocale(locale, "common.expenses"));
             out.table(expensesTable(locale), expenses(page.getLineRows(), receiptLabels), new String[] {
                 Text.forLocale(locale, "pdf.expenseReport.tripCost"), "", "", "", page.getTotal(), "", "", ""});
@@ -116,6 +113,10 @@ public final class ExpenseReportPdf {
                 out.paragraph(Text.forLocale(locale, "pdf.expenseReport.withoutReceipt",
                         page.getLinesWithoutReceipt()), true);
             }
+            out.section(Text.forLocale(locale, "common.budget"));
+            out.table(budgetTable(locale), budget(page.getBudgetRows(), locale), new String[] {
+                Text.forLocale(locale, "common.total"), "", "", page.getBudgetTotal(), page.getSpentTotal(),
+                page.getRemainingTotal()});
             if (!page.getPaymentRows().isEmpty()) {
                 out.section(Text.forLocale(locale, "common.payments"));
                 out.table(paymentsTable(locale), payments(page.getPaymentRows()), new String[] {

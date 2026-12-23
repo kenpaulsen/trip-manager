@@ -2,7 +2,10 @@ package org.paulsens.trip.action;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import lombok.AllArgsConstructor;
 import lombok.Value;
+import lombok.With;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.Person;
 
@@ -81,8 +84,25 @@ public class PersonInventory {
         String reason;
     }
 
+    /**
+     * One thing a merge finding counts: a trip, an organization, a payment. Words for the page only; nothing acts
+     * on an item ({@link PersonMergeItems}).
+     */
+    @Value
+    public static class Item {
+        /** What it is: the trip's title, the organization's name. */
+        String label;
+        /** Its dates, amount or role, or null. */
+        String note;
+        /** What the person who stays has of it, or null when that says nothing. */
+        String keeperNote;
+        /** Both people have it: the page marks it. */
+        boolean both;
+    }
+
     /** One kind of data and what happens to it. */
     @Value
+    @AllArgsConstructor
     public static class Finding {
         /** Stable key, unique in the inventory, e.g. {@code REGISTRATION:tripId}. Merge choices are keyed by it. */
         String key;
@@ -109,6 +129,24 @@ public class PersonInventory {
         boolean conflict;
         /** For {@link Check#SOLE_MANAGER}: the members who could take over. */
         List<MemberOption> members;
+        /** What the count is made of, in a merge; empty for a removal, or when the label already says it all. */
+        @With
+        List<Item> items;
+
+        /** A finding before its items are known. */
+        public Finding(final String key, final Group group, final int count, final String label, final String detail,
+                final Fate fate, final Check check, final String why, final String fixUrl, final String fixLabel,
+                final List<Choice> choices, final String defaultChoice, final boolean conflict,
+                final List<MemberOption> members) {
+            this(key, group, count, label, detail, fate, check, why, fixUrl, fixLabel, choices, defaultChoice,
+                    conflict, members, List.of());
+        }
+
+        /** This line as a refusal that only a site admin can settle: the same count and items, and no choices. */
+        Finding refusedForReach(final String reason) {
+            return new Finding(key, group, count, label, null, Fate.BLOCK, Check.REACH, reason, null, null, List.of(),
+                    null, false, List.of(), items);
+        }
 
         /** The choice for {@code code}, or the default; null when this finding has no choices. */
         public Choice choice(final String code) {
@@ -167,6 +205,24 @@ public class PersonInventory {
     List<FieldDiff> diffs;
     /** Chat messages, photos and comments the person wrote: the removal drawer suggests a merge when non-zero. */
     int chatCount;
+    /**
+     * In a merge, the duplicate's lodging bills for a bed the keeper could have on an upcoming trip, by the key of the
+     * room finding that decides that bed: when the bed is freed, its bill is closed and not re-filed.
+     */
+    Map<String, String> bedBills;
+
+    /**
+     * Whether a merge with these choices closes this ledger row of the duplicate's instead of leaving or re-filing it:
+     * a bed the keeper is billed for already, or a lodging bill for a bed the merge frees.
+     */
+    boolean closesBill(final String txId, final PersonRemovalCommands.MergePlan plan) {
+        if (finding(PersonRemovalCommands.BILLED_ONCE + txId) != null
+                || finding(PersonRemovalCommands.BED_FREED + txId) != null) {
+            return true;
+        }
+        final Finding room = bedBills.containsKey(txId) ? finding(bedBills.get(txId)) : null;
+        return room != null && !PersonRemovalCommands.MOVE.equals(plan.codeFor(room));
+    }
 
     public boolean isMerge() {
         return keeperId != null;

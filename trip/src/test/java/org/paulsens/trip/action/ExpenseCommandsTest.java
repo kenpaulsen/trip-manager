@@ -296,6 +296,39 @@ public class ExpenseCommandsTest {
         assertEquals(stored(id).line(blank.getId()).getPaidStatus(), ExpensePaidStatus.NOT_PAID);
     }
 
+    /**
+     * What a row's Edit and Receipts buttons open on is decided from the expense the server finds, not from a command
+     * having run: a stale page can decode a click against another row's button that carries the clicked id.
+     */
+    @Test
+    public void anExpenseOpensOnlyWhileItIsThereAndEditable() throws IOException {
+        final String id = newTrip().getId();
+        assertTrue(admin.saveLine(id, line(null, "MEALS", "Dinner", "USD", 40.0)));
+        assertTrue(admin.saveLine(id, line(null, "TRANSPORTATION", "Taxi", "USD", 20.0)));
+        final String dinner = lineId(id, "Dinner");
+        final String taxi = lineId(id, "Taxi");
+        assertTrue(admin.lineEditable(id, dinner) && admin.lineEditable(id, taxi));
+        assertTrue(admin.hasLine(id, taxi));
+
+        assertTrue(admin.recordPayment(id, payment(LocalDate.of(2026, 10, 1), 20.0, "Zelle", taxi)));
+        assertFalse(admin.lineEditable(id, taxi), "a paid expense opens no editor");
+        assertTrue(admin.hasLine(id, taxi), "but its receipts still open: new ones may be added");
+        assertTrue(admin.lineEditable(id, dinner));
+        final ExpenseCommands finView = as(grant(PrivilegeCommands.TRIP_FIN_VIEW, id));
+        assertTrue(finView.hasLine(id, dinner), "a viewer opens the receipts");
+        assertFalse(finView.lineEditable(id, dinner), "never the editor");
+
+        assertTrue(admin.deleteLine(id, dinner));
+        assertFalse(admin.lineEditable(id, dinner), "a gone expense opens nothing, so Save cannot add it back");
+        assertFalse(admin.hasLine(id, dinner));
+        assertFalse(admin.lineEditable(id, null));
+        assertFalse(admin.hasLine(id, null));
+
+        final ExpenseCommands stranger = as(Person.Id.newInstance());
+        assertFalse(stranger.hasLine(id, taxi));
+        assertFalse(stranger.lineEditable(id, taxi));
+    }
+
     @Test
     public void aRateIsLockedOnceSubmittedAndWhileAPaidExpenseUsesIt() throws IOException {
         final String id = newTrip().getId();

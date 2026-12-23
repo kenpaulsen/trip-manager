@@ -122,6 +122,21 @@ public class PersonRemovalPage {
         return "D".equals(param(VALUE_PREFIX + field));
     }
 
+    /**
+     * How the Values step shows one differing field of one of the two people ({@code view} is that person's):
+     * cell, address and notes follow the person's own knobs, the other private fields the fixed verdict, and
+     * names are never withheld. Both columns ask here, so the keeper's and the duplicate's masks cannot drift
+     * apart; the private flag comes from the diff, which is where the merge decides which fields are private.
+     */
+    public PrivacyView.State verdict(final PrivacyView view, final FieldDiff diff) {
+        return switch (diff.getField()) {
+            case "notes" -> view.getNotes();
+            case "cell" -> view.getCell();
+            case "address" -> view.getStreet();
+            default -> diff.isPrivateField() ? view.getFixed() : PrivacyView.State.SHOW;
+        };
+    }
+
     /** The Review step's list: the merge's findings with the posted choices applied, grouped by fate. */
     public List<FateGroup> reviewGroups(final String duplicateId, final String keeperId) {
         final PersonInventory inventory = mergeOf(duplicateId, keeperId);
