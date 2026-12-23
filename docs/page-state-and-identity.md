@@ -131,7 +131,9 @@ form for a gone record, or a bean predicate such as `expenses.lineEditable`). Tw
 button no longer there at decode runs no command, and an unconditional `show()` then opened the form an earlier
 Edit, closed by its X, had left in the view for ANOTHER row, whose Save overwrote that row. A button whose index
 now holds another row does run, with the clicked id, and a gone record's blank form made Save add it back. Such a
-click redraws only its own table (an always-rendered wrapper), never a body that holds unsaved inputs.
+click redraws every part of the page drawn from the same record, in always-rendered wrappers, never a body that
+holds unsaved inputs: redrawing only the row's own table left the expense report's balance and payments at an older
+version beside it (2026-12-22).
 `RowDialogOpenPolicyIT` (private repo) fails a row command whose `show()` no positive `args` flag guards.
 
 **b) Frozen key list -- for a command that binds INTO the row object.** Cell editors and dialogs whose
