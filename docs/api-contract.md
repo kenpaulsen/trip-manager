@@ -1083,8 +1083,10 @@ versioned put, so two simultaneous writes can refuse one as "Saved by someone el
   lodging:[LodgingLineForm], summary:BudgetPage}`. `LineForm` = `{id, kind: SHARED|INDIVIDUAL, category, name,
   amount, perNight, note, payee, percentMode, percent, percentOf, onSite, split, sharedTrip, individual}` (`split`
   lines carry their two parts, and `amount` is their sum; `category` is a category id of the trip's organization: an
-  old fixed name such as `TRANSPORTATION`, or a UUID for one the organization added; `docs/budget.md`,
-  "Categories"); `LodgingLineForm` = `{id, offerId, nights, people, rooms, singles, payee, note, onSite,
+  old fixed name such as `TRANSPORTATION`, or a UUID for one the organization added, or `category:sub` for a
+  SHARED line that names a sub-category under a Split category (`LEADER:AIRFARE`); on an INDIVIDUAL line it is
+  optional, and empty when the line has none; `docs/budget.md`, "Categories"); `LodgingLineForm` =
+  `{id, offerId, nights, people, rooms, singles, payee, note, onSite,
   needsRooms, needsSingles, defaultPayee}`. `BudgetPage` carries the page's rows and figures:
   `sharedRows`/`individualRows` `[{id, name, category, note, payee, amount, percentLabel, individualLabel,
   sharedTripLabel, unsplit, onSite, perNight, total}]`,
@@ -1102,7 +1104,9 @@ versioned put, so two simultaneous writes can refuse one as "Saved by someone el
   note, payee, onSite, percent, percentOf, sharedTrip, individual}` → `{id}`. `percentOf` (a line id of the same
   kind) makes it a percent line taking `percent` (12.5 = 12.5%) of that line, and `amount` is ignored; `onSite`
   (paid during the trip) defaults to true. `category` is an id or a name of one of the trip's organization's
-  categories. On a SHARED line of a two-part category (or one already saved in two parts) that is not a percent
+  categories, or `category:sub` (ids or names) on a SHARED line of a Split category; an INDIVIDUAL line may
+  leave it out (none) and takes no Split category. On a SHARED line of a Split category (or one already saved in
+  two parts) that is not a percent
   line, `sharedTrip` and/or `individual` (dollars) enter it as two parts: its amount is their sum,
   `amount` is ignored, and only `individual` counts where payments are listed; on any other line both are
   ignored and `amount` is used. `DELETE .../lines/{lineId}` → `{ok:true}` (already gone also succeeds; refused
@@ -1132,8 +1136,8 @@ versioned put, so two simultaneous writes can refuse one as "Saved by someone el
   separately": still spent, but not part of the balance. A read answers `ORG` for either, and a write of either onto
   a line already paid separately keeps the stored one), `date` a LocalDate or null ("Various"), `amount` in the line's
   OWN currency, `category` a category id of the trip's
-  organization, or `category:part` for one part of a two-part category (`LEADER:AIRFARE`; a write also takes names,
-  "Leader : Airfare"), and `budgetLineId` a budget
+  organization, or `category:sub` for a sub-category under a Split category (`LEADER:AIRFARE`; any category that
+  is not itself Split; a write also takes names, "Leader : Airfare"), and `budgetLineId` a budget
   line or lodging line id (null = not in budget). `PaymentForm` = `{id, date, amount, method, note, lineIds}` with
   `amount` SIGNED dollars (negative = the submitter paid the organization back) and `lineIds` the expenses it settles
   (may be empty). `receipts` = `[{id, lineId, title, pdf, url, thumbUrl}]`, `lineId` null for a report-level receipt.

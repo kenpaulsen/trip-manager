@@ -1,5 +1,6 @@
 package org.paulsens.trip.action;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.io.Serial;
 import java.io.Serializable;
 import java.util.ArrayList;
@@ -35,7 +36,10 @@ public final class BudgetViews {
         private Double toBill;
     }
 
-    /** The line dialog: a SHARED line (with a category) or an INDIVIDUAL one (optionally per night). */
+    /**
+     * The line dialog: a SHARED line (with a category, and a sub-category under a Split one) or an INDIVIDUAL one
+     * (optionally per night, optionally with a category: blank reads "None").
+     */
     @Data
     @NoArgsConstructor
     public static final class LineForm implements Serializable {
@@ -44,6 +48,13 @@ public final class BudgetViews {
         private String id;
         private String kind = "SHARED";
         private String category = "GENERAL";
+        /**
+         * The sub-category of a SHARED line under a Split category; blank for none. The line dialog's own field:
+         * the REST API reads and writes ONE value, {@code category} as {@code LEADER:AIRFARE}, so this stays off
+         * the wire.
+         */
+        @JsonIgnore
+        private String categoryPart;
         private String name;
         private Double amount;
         private boolean perNight;
@@ -144,7 +155,7 @@ public final class BudgetViews {
         private static final long serialVersionUID = 1L;
         private String id;
         private String name;
-        /** The category's label ("Transportation"); empty for a per-person line. */
+        /** The category's label ("Transportation", "Leader : Airfare"); empty for a per-person line with none. */
         private String category;
         private String note;
         private String payee;

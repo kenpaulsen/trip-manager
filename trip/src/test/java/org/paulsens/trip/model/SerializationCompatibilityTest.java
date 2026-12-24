@@ -312,9 +312,8 @@ public class SerializationCompatibilityTest {
                 .abbreviation("Acme").contactEmail("info@acme.example").adminIds(List.of(ADA)).createdBy(ADA)
                 .created(AT).version(3L).build();
         org.setSpendCategories(List.of(SpendCategory.of(SpendCategories.AIRFARE, "Airfare"),
-                new SpendCategory(SpendCategories.LEADER, "Leader", "LDR-1", true, SpendCategories.LODGING,
-                        SpendCategories.AIRFARE, false),
-                new SpendCategory(SpendCategories.GENERAL, "Misc", null, false, null, null, true)));
+                new SpendCategory(SpendCategories.LEADER, "Leader", "LDR-1", true, SpendCategories.AIRFARE, false),
+                new SpendCategory(SpendCategories.GENERAL, "Misc", null, false, null, true)));
         return org;
     }
 
@@ -358,8 +357,9 @@ public class SerializationCompatibilityTest {
     }
 
     private static BudgetLine budgetLine() {
-        return BudgetLine.builder().id("line-guide").kind(BudgetLineKind.SHARED).category(SpendCategories.GENERAL)
-                .name("Guide").amountCents(144_000).note("includes tip").payee("Guide").build();
+        return BudgetLine.builder().id("line-guide").kind(BudgetLineKind.SHARED).category(SpendCategories.LEADER)
+                .categoryPart(SpendCategories.AIRFARE).name("Guide").amountCents(144_000).note("includes tip")
+                .payee("Guide").build();
     }
 
     private static BudgetLodgingLine budgetLodgingLine() {
@@ -415,11 +415,14 @@ public class SerializationCompatibilityTest {
         row.setName("Leader");
         row.setCode("LDR-1");
         row.setTwoPart(true);
-        row.setSharedPartId(SpendCategories.LODGING);
         row.setOwnPartId(SpendCategories.AIRFARE);
         final SpendCategoryCommands.ListForm form = new SpendCategoryCommands.ListForm();
         form.setVersion(4L);
+        form.setOrgName("Acme Inc");
         form.setRows(new ArrayList<>(List.of(row)));
+        form.setSelectedId(SpendCategories.LEADER);
+        form.setRenaming(true);
+        form.setNameTry("Group leader");
         form.setProblem("Name required");
         return form;
     }

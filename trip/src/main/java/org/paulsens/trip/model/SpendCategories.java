@@ -11,11 +11,11 @@ import java.util.Map;
 
 /**
  * An organization's spending categories as one read-only snapshot: built once per page, PDF or API call from the
- * {@link Organization} row and asked for every label, code and two-part rule. Nothing here is stored.
+ * {@link Organization} row and asked for every label, code and Split rule. Nothing here is stored.
  *
  * <p>An organization whose row holds no list reads {@link #legacy()}: every category that was fixed before
- * organizations had their own, plus Airfare, with Scholarships and Leader expenses filed in two parts as Lodging
- * and Airfare (owner, 2026-12-23). Nothing is written until an admin first saves the list, so existing reports
+ * organizations had their own, plus Airfare, with Scholarships and Leader expenses Split and starting on Airfare
+ * (owner, 2026-12-23). Nothing is written until an admin first saves the list, so existing reports
  * read exactly as before. A NEW organization is created with {@link #newOrganization()} stored on its row.
  *
  * <p>An id that is not in the list (a line copied from another organization's trip, a trip moved between
@@ -34,7 +34,7 @@ public final class SpendCategories implements Serializable {
     public static final String AIRFARE = "AIRFARE";
     public static final String LEADER = "LEADER";
     public static final String SCHOLARSHIP = "SCHOLARSHIP";
-    /** Between a two-part category and its part, in a menu value ({@code LEADER:AIRFARE}) and its label. */
+    /** Between a Split category and its sub-category, in a typed value ({@code LEADER:AIRFARE}) and its label. */
     public static final String PART_SEPARATOR = ":";
 
     private static final List<SpendCategory> LEGACY = List.of(
@@ -42,8 +42,8 @@ public final class SpendCategories implements Serializable {
             SpendCategory.of("GUIDE", "Guide"),
             SpendCategory.of("SUPPLIES", "Supplies"),
             SpendCategory.of("TIPS", "Tips"),
-            SpendCategory.twoPart(SCHOLARSHIP, "Scholarships", LODGING, AIRFARE),
-            SpendCategory.twoPart(LEADER, "Leader expenses", LODGING, AIRFARE),
+            SpendCategory.split(SCHOLARSHIP, "Scholarships", AIRFARE),
+            SpendCategory.split(LEADER, "Leader expenses", AIRFARE),
             SpendCategory.of(AIRFARE, "Airfare"),
             SpendCategory.of(LODGING, "Lodging"),
             SpendCategory.of("POSTAGE", "Postage"),
@@ -53,7 +53,7 @@ public final class SpendCategories implements Serializable {
     private static final List<SpendCategory> NEW_ORGANIZATION = List.of(
             SpendCategory.of(AIRFARE, "Airfare"),
             SpendCategory.of(LODGING, "Lodging"),
-            SpendCategory.twoPart(LEADER, "Leader", LODGING, AIRFARE),
+            SpendCategory.split(LEADER, "Leader", AIRFARE),
             SpendCategory.of(GENERAL, "Misc"));
 
     private final List<SpendCategory> all;
@@ -94,7 +94,7 @@ public final class SpendCategories implements Serializable {
         return new SpendCategories(LEGACY);
     }
 
-    /** What a new organization starts with: Airfare, Lodging, Leader (in two parts) and Misc. */
+    /** What a new organization starts with: Airfare, Lodging, Leader (Split, starting on Airfare) and Misc. */
     public static List<SpendCategory> newOrganization() {
         return new ArrayList<>(NEW_ORGANIZATION);
     }
@@ -125,19 +125,19 @@ public final class SpendCategories implements Serializable {
         return nameOf(resolve(id));
     }
 
-    /** "Leader : Airfare" for an expense filed under one part of a two-part category; the base alone without one. */
+    /** "Leader : Airfare" for a line that names a sub-category; the category alone without one. */
     public String label(final String id, final String partId) {
         final SpendCategory part = get(partId);
         return (part == null) ? label(id) : label(id) + " " + PART_SEPARATOR + " " + nameOf(part);
     }
 
-    /** The accounting code an expense shows: its part's, else its category's (owner, 2026-12-23); null = none. */
+    /** The accounting code a line shows: its sub-category's, else its category's (owner, 2026-12-23); null = none. */
     public String code(final String id, final String partId) {
         final SpendCategory part = get(partId);
         return (part != null && part.code() != null) ? part.code() : resolve(id).code();
     }
 
-    /** Whether a budget line of this category may be typed as two parts. */
+    /** Whether the category is Split: its lines name a sub-category, and its budget line may be typed as two parts. */
     public boolean twoPart(final String id) {
         return resolve(id).twoPart();
     }
@@ -166,24 +166,33 @@ public final class SpendCategories implements Serializable {
     }
 
     /**
-     * The parts an expense of this category may be filed under, own part first; empty for a one-part category. A
-     * hidden part is left out, as a hidden category is from every menu.
+     * Whether a line may name this id as its sub-category: a category of the list that is not itself Split, so a
+     * sub-category never has one of its own (owner, 2026-12-24).
      */
-    public List<SpendCategory> partsOf(final String id) {
-        final SpendCategory base = get(id);
-        final List<SpendCategory> parts = new ArrayList<>();
-        if (base != null && base.twoPart()) {
-            addPart(parts, base.ownPartId());
-            addPart(parts, base.sharedPartId());
-        }
-        return parts;
+    public boolean canBeSub(final String id) {
+        final SpendCategory category = get(id);
+        return category != null && !category.twoPart();
     }
 
-    private void addPart(final List<SpendCategory> parts, final String partId) {
-        final SpendCategory part = get(partId);
-        if (part != null && !part.hidden() && !parts.contains(part)) {
-            parts.add(part);
+    /**
+     * The sub-category a NEW line of this category starts on: a Split category's default, when it is still one a
+     * line may name and the menus still offer it; null otherwise. Never applied to a line already saved.
+     */
+    public String defaultSub(final String id) {
+        final SpendCategory base = get(id);
+        final SpendCategory sub = (base == null || !base.twoPart()) ? null : get(base.ownPartId());
+        return (sub == null || sub.twoPart() || sub.hidden()) ? null : sub.id();
+    }
+
+    /** What a Sub-category menu offers, in menu order: every category that is neither Split nor hidden. */
+    public List<SpendCategory> subs() {
+        final List<SpendCategory> subs = new ArrayList<>();
+        for (final SpendCategory category : all) {
+            if (!category.twoPart() && !category.hidden()) {
+                subs.add(category);
+            }
         }
+        return subs;
     }
 
     private static String nameOf(final SpendCategory category) {

@@ -41,7 +41,6 @@ import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.RatePlan;
 import org.paulsens.trip.model.ReservationOffer;
 import org.paulsens.trip.model.SpendCategories;
-import org.paulsens.trip.model.SpendCategory;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripBudget;
 import org.paulsens.trip.pay.BudgetMath;
@@ -49,6 +48,7 @@ import org.paulsens.trip.pay.BudgetMath.LodgingFigures;
 import org.paulsens.trip.pay.BudgetMath.OtherItem;
 import org.paulsens.trip.pay.BudgetMath.PayeeTotal;
 import org.paulsens.trip.pay.LodgingPricing;
+import org.paulsens.trip.util.Util;
 import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
 
 import static org.paulsens.trip.action.MoneyForms.bps;
@@ -370,7 +370,7 @@ public class BudgetCommands {
             final LineRow row = new LineRow();
             row.setId(line.getId());
             row.setName(line.getName());
-            row.setCategory(line.isShared() ? categories.label(line.getCategory()) : "");
+            row.setCategory(categoryLabel(line, categories));
             row.setNote(line.getNote());
             row.setPayee(line.getPayee());
             row.setAmount(money(line.getAmountCents()));
@@ -393,6 +393,18 @@ public class BudgetCommands {
             rows.add(row);
         }
         return rows;
+    }
+
+    /**
+     * The Category a line's own table shows: "Leader : Airfare" for a shared line with a sub-category, the
+     * category alone without one, and nothing for a per-person line filed under none (or under an id its
+     * organization's list does not know, which would otherwise read as the catch-all it was never given).
+     */
+    private static String categoryLabel(final BudgetLine line, final SpendCategories categories) {
+        if (line.isShared()) {
+            return categories.label(line.getCategory(), line.getCategoryPart());
+        }
+        return (categories.get(line.getCategory()) == null) ? "" : categories.label(line.getCategory());
     }
 
     /** Whether a line could be entered as two parts and is not: it counts in full, and the pages say so. */
@@ -432,11 +444,17 @@ public class BudgetCommands {
         return form;
     }
 
-    /** A fresh line form of this kind and category (the page's "Add" buttons pass both). */
+    /**
+     * A fresh line form of this kind and category (the page's "Add" buttons pass both). A SHARED line with no
+     * category named starts on the catch-all; a per-person one starts on None, since its category is optional
+     * (owner, 2026-12-24).
+     */
     public LineForm newLineForm(final String kind, final String category) {
         final LineForm form = new LineForm();
         form.setKind((kind == null || kind.isBlank()) ? BudgetLineKind.SHARED.name() : kind);
-        form.setCategory((category == null || category.isBlank()) ? SpendCategories.GENERAL : category);
+        final boolean named = category != null && !category.isBlank();
+        final String unnamed = BudgetLineKind.INDIVIDUAL.name().equals(form.getKind()) ? "" : SpendCategories.GENERAL;
+        form.setCategory(named ? category : unnamed);
         return form;
     }
 
@@ -448,12 +466,20 @@ public class BudgetCommands {
         return (line == null) ? newLineForm(null, null) : formOf(line, SpendCategoryCommands.of(trip));
     }
 
-    /** The line as a form; a category its organization's list does not know opens as the catch-all. */
+    /**
+     * The line as a form. A shared line's category that its organization's list does not know opens as the
+     * catch-all, and a per-person line's as None; a sub-category the list does not know is left out. The
+     * sub-category is the one the line STORES, never the category's default: a line saved before sub-categories
+     * existed opens on None, so editing its amount cannot re-file it.
+     */
     private static LineForm formOf(final BudgetLine line, final SpendCategories categories) {
         final LineForm form = new LineForm();
         form.setId(line.getId());
         form.setKind(line.getKind().name());
-        form.setCategory(line.isShared() ? categories.known(line.getCategory()) : SpendCategories.GENERAL);
+        final boolean known = categories.get(line.getCategory()) != null;
+        form.setCategory(line.isShared() ? categories.known(line.getCategory()) : (known ? line.getCategory() : ""));
+        form.setCategoryPart((known && categories.get(line.getCategoryPart()) != null) ? line.getCategoryPart()
+                : null);
         form.setName(line.getName());
         form.setAmount(dollars(line.getAmountCents()));
         form.setPerNight(line.isPerNight());
@@ -482,7 +508,8 @@ public class BudgetCommands {
             return false;
         }
         final SpendCategories categories = SpendCategoryCommands.forTripId(tripId);
-        final String category = categories.idOf(form.getCategory());
+        final FiledUnder filed = SpendCategoryCommands.filedAs(categories, form.getCategory());
+        final String category = (filed == null) ? null : filed.category();
         return categories.twoPart(category) || keepsItsParts(tripId, form, category);
     }
 
@@ -505,7 +532,10 @@ public class BudgetCommands {
         return (form == null) ? money(0L) : money(cents(form.getSharedTrip()) + cents(form.getIndividual()));
     }
 
-    /** Every typed line as a form (the REST GET). */
+    /**
+     * Every typed line as a form (the REST GET). A line with a sub-category gives its category as ONE value,
+     * {@code LEADER:AIRFARE}, the form a write takes too, so what a client reads it can send back.
+     */
     public List<LineForm> lineFormsFor(final String tripId) {
         final List<LineForm> forms = new ArrayList<>();
         final Trip trip = gate.viewableTrip(tripId);
@@ -514,27 +544,68 @@ public class BudgetCommands {
         }
         final SpendCategories categories = SpendCategoryCommands.of(trip);
         for (final BudgetLine line : budgetOrDefault(trip, Cached.YES).getLines()) {
-            forms.add(formOf(line, categories));
+            final LineForm form = formOf(line, categories);
+            form.setCategory(SpendCategoryCommands.joined(form.getCategory(), form.getCategoryPart()));
+            form.setCategoryPart(null);
+            forms.add(form);
         }
         return forms;
     }
 
     /**
-     * The line dialog's Category menu: the trip's organization's categories in menu order, value = the id. A hidden
-     * one is offered only when it is the form's own, since a menu without its value posts its first option.
+     * The shared line dialog's Category menu: the trip's organization's categories in menu order, Split ones
+     * included, value = the id. A hidden one is offered only when it is the form's own.
      */
     public List<Choice> categoryChoices(final String tripId, final String current) {
-        final SpendCategories categories = SpendCategoryCommands.forTripId(tripId);
-        final List<Choice> choices = new ArrayList<>();
-        for (final SpendCategory category : categories.all()) {
-            if (!category.hidden() || category.id().equals(current)) {
-                choices.add(choice(category.id(), categories.label(category.id())));
-            }
+        return SpendCategoryCommands.topChoices(SpendCategoryCommands.forTripId(tripId), current, true);
+    }
+
+    /**
+     * The per-person line dialog's Category menu, after the page's own "None": the categories that are not Split
+     * (owner, 2026-12-24: an extra every participant pays is never one person's covered cost).
+     */
+    public List<Choice> extraCategoryChoices(final String tripId, final String current) {
+        return SpendCategoryCommands.topChoices(SpendCategoryCommands.forTripId(tripId), current, false);
+    }
+
+    /**
+     * The Category just chosen in the dialog sets the Sub-category: a Split category's default, none for any
+     * other. Only a choice made in the dialog does this, never opening a saved line.
+     */
+    public void pickCategory(final String tripId, final LineForm form) {
+        if (form != null) {
+            final SpendCategories categories = SpendCategoryCommands.forTripId(tripId);
+            form.setCategoryPart(categories.defaultSub(categories.idOf(form.getCategory())));
         }
-        if (current != null && categories.get(current) == null) {
-            choices.add(choice(current, categories.label(current)));
+    }
+
+    /**
+     * Puts an open line form right after the category list was saved under it: a sub-category the list no longer
+     * allows is dropped, and a per-person line's category that was just made Split goes back to None. What the
+     * line already STORES is left alone, as its own save leaves it.
+     */
+    public void afterCategories(final String tripId, final LineForm form) {
+        final Trip trip = (form == null) ? null : gate.viewableTrip(tripId);
+        if (trip == null) {
+            return;
         }
-        return choices;
+        final SpendCategories categories = SpendCategoryCommands.of(trip);
+        final BudgetLine stored = (form.getId() == null) ? null : budgetOrDefault(trip, Cached.YES).line(form.getId());
+        final String storedCategory = (stored == null) ? null : stored.getCategory();
+        final FiledUnder filed = SpendCategoryCommands.filedAs(categories, form.getCategory(),
+                form.getCategoryPart());
+        if (BudgetLineKind.INDIVIDUAL.name().equals(form.getKind())) {
+            final boolean kept = filed != null && filed.category().equals(storedCategory);
+            form.setCategory((filed == null || (categories.twoPart(filed.category()) && !kept)) ? ""
+                    : filed.category());
+            form.setCategoryPart(null);
+        } else if (filed == null) {
+            form.setCategory(SpendCategories.GENERAL);
+            form.setCategoryPart(null);
+        } else if (!SpendCategoryCommands.partAllowed(categories, filed, storedCategory,
+                (stored == null) ? null : stored.getCategoryPart())) {
+            form.setCategoryPart(null);
+        }
     }
 
     /**
@@ -641,8 +712,8 @@ public class BudgetCommands {
         final List<BudgetLine> out = new ArrayList<>();
         for (final BudgetLine line : lines) {
             out.add(BudgetLine.builder().id(ids.get(line.getId())).kind(line.getKind()).category(line.getCategory())
-                    .name(line.getName()).amountCents(line.getAmountCents()).perNight(line.isPerNight())
-                    .note(line.getNote()).payee(line.getPayee())
+                    .categoryPart(line.getCategoryPart()).name(line.getName()).amountCents(line.getAmountCents())
+                    .perNight(line.isPerNight()).note(line.getNote()).payee(line.getPayee())
                     .percentOf(line.isPercent() ? ids.get(line.getPercentOf()) : null)
                     .percentBps(line.getPercentBps()).offSite(line.isOffSite())
                     .sharedTripCents(line.getSharedTripCents()).build());
@@ -834,8 +905,10 @@ public class BudgetCommands {
             return false;
         }
         final BudgetLineKind kind = parse(BudgetLineKind.class, form.getKind());
-        final String category = SpendCategoryCommands.of(trip).idOf(form.getCategory());
-        final String problem = lineProblem(tripId, form, kind, category);
+        final SpendCategories categories = SpendCategoryCommands.of(trip);
+        final FiledUnder filed = SpendCategoryCommands.filedAs(categories, form.getCategory(),
+                form.getCategoryPart());
+        final String problem = lineProblem(tripId, form, kind, filed);
         if (problem != null) {
             return refuseInto(refusal, problem);
         }
@@ -845,12 +918,18 @@ public class BudgetCommands {
         if (!adding && existing == null) {
             return refuseInto(refusal, Text.get("feedback.budgetCommands.lineGone"));
         }
+        final String filing = filingProblem(categories, kind, filed, existing);
+        if (filing != null) {
+            return refuseInto(refusal, filing);
+        }
         if (adding && budget.getLines().size() >= MAX_LINES) {
             return refuseInto(refusal, Text.get("feedback.budgetCommands.tooManyLines", MAX_LINES));
         }
         final boolean split = savesAsParts(tripId, form);
         final BudgetLine line = BudgetLine.builder().id(adding ? null : existing.getId()).kind(kind)
-                .category(category).name(form.getName())
+                .category((filed == null) ? null : filed.category())
+                .categoryPart((filed == null || kind != BudgetLineKind.SHARED) ? null : filed.part())
+                .name(form.getName())
                 .amountCents(amountCentsOf(form, split))
                 .sharedTripCents(split ? Long.valueOf(cents(form.getSharedTrip())) : null)
                 .percentOf(form.isPercentMode() ? form.getPercentOf() : null)
@@ -876,11 +955,13 @@ public class BudgetCommands {
     }
 
     private String lineProblem(final String tripId, final LineForm form, final BudgetLineKind kind,
-            final String category) {
+            final FiledUnder filed) {
         if (kind == null) {
             return Text.get("feedback.budgetCommands.chooseKind");
         }
-        if (kind == BudgetLineKind.SHARED && category == null) {
+        // A shared line always names a category; a per-person one may name none, but never one nobody knows.
+        final boolean unnamed = kind == BudgetLineKind.INDIVIDUAL && Util.trimToNull(form.getCategory()) == null;
+        if (filed == null && !unnamed) {
             return Text.get("feedback.expenseCommands.chooseCategory");
         }
         if (form.getName() == null || form.getName().isBlank()) {
@@ -891,6 +972,28 @@ public class BudgetCommands {
         }
         final String amount = amountProblem(tripId, form);
         return (amount != null) ? amount : textProblem(form.getNote(), form.getPayee());
+    }
+
+    /**
+     * Why the line cannot be filed as asked, or null. A shared line's sub-category must be one its category
+     * allows ({@link SpendCategoryCommands#partAllowed}); a per-person line takes no Split category and no
+     * sub-category. What the line already stores is always allowed, so a later change to the organization's list
+     * never blocks an edit of something else.
+     */
+    private static String filingProblem(final SpendCategories categories, final BudgetLineKind kind,
+            final FiledUnder filed, final BudgetLine existing) {
+        if (filed == null) {
+            return null;
+        }
+        final String storedCategory = (existing == null) ? null : existing.getCategory();
+        if (kind == BudgetLineKind.SHARED) {
+            return SpendCategoryCommands.partAllowed(categories, filed, storedCategory,
+                    (existing == null) ? null : existing.getCategoryPart()) ? null
+                    : Text.get("feedback.expenseCommands.chooseCategory");
+        }
+        final boolean kept = filed.category().equals(storedCategory);
+        return (filed.part() != null || (categories.twoPart(filed.category()) && !kept))
+                ? Text.get("feedback.budgetCommands.extraCategorySplit") : null;
     }
 
     /** The amount a form saves: none for a percent line (derived on save), the two parts' sum, or as typed. */

@@ -1,5 +1,6 @@
 package org.paulsens.trip.action;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.io.Serial;
 import java.io.Serializable;
 import java.time.LocalDate;
@@ -67,6 +68,12 @@ public final class ExpenseViews {
         private String id;
         private LocalDate date;
         private String category = "GENERAL";
+        /**
+         * The sub-category under a Split category; blank for none. The expense dialog's own field: the REST API
+         * reads and writes ONE value, {@code category} as {@code LEADER:AIRFARE}, so this stays off the wire.
+         */
+        @JsonIgnore
+        private String categoryPart;
         private String description;
         private String currency = "USD";
         private Double amount;
@@ -226,7 +233,7 @@ public final class ExpenseViews {
         private String id;
         /** "Sep 20, 2026", or "Various" for a line without a date. */
         private String dateText;
-        /** "Transportation", or "Leader : Airfare" for an expense filed under one part of a two-part category. */
+        /** "Transportation", or "Leader : Airfare" for an expense that names a sub-category. */
         private String category;
         /** The category's accounting code, shown under it; null when it has none. */
         private String categoryCode;

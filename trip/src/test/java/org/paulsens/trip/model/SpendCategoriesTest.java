@@ -13,7 +13,7 @@ import static org.testng.Assert.assertTrue;
 
 /**
  * {@link SpendCategories} and {@link SpendCategory}: which list an organization reads, and every label, code and
- * two-part answer the pages, the PDF and the REST API ask of it.
+ * Split answer the pages, the PDF and the REST API ask of it.
  */
 public class SpendCategoriesTest {
 
@@ -39,8 +39,12 @@ public class SpendCategoriesTest {
         assertTrue(legacy.twoPart(SpendCategories.SCHOLARSHIP));
         assertTrue(legacy.twoPart(SpendCategories.LEADER));
         assertFalse(legacy.twoPart("GUIDE"));
-        assertEquals(legacy.partsOf(SpendCategories.SCHOLARSHIP).stream().map(SpendCategory::id).toList(),
-                List.of(SpendCategories.AIRFARE, SpendCategories.LODGING), "own part first");
+        assertEquals(legacy.defaultSub(SpendCategories.SCHOLARSHIP), SpendCategories.AIRFARE);
+        assertEquals(legacy.defaultSub(SpendCategories.LEADER), SpendCategories.AIRFARE);
+        assertNull(legacy.defaultSub("GUIDE"), "only a Split category has a default");
+        assertEquals(legacy.subs().stream().map(SpendCategory::id).toList(), List.of("TRANSPORTATION", "GUIDE",
+                "SUPPLIES", "TIPS", SpendCategories.AIRFARE, SpendCategories.LODGING, "POSTAGE", "MEALS",
+                SpendCategories.GENERAL), "every category that is not Split, in menu order");
         assertThrowsOnWrite(legacy.all());
     }
 
@@ -58,7 +62,9 @@ public class SpendCategoriesTest {
         assertEquals(categories.label(SpendCategories.LEADER), "Leader");
         assertEquals(categories.label(SpendCategories.GENERAL), "Misc");
         assertEquals(categories.label(SpendCategories.LEADER, SpendCategories.AIRFARE), "Leader : Airfare");
-        assertEquals(categories.label(SpendCategories.LEADER, SpendCategories.LODGING), "Leader : Lodging");
+        assertEquals(categories.label(SpendCategories.LEADER, SpendCategories.LODGING), "Leader : Lodging",
+                "any category that is not Split may be the sub-category, not only the default");
+        assertEquals(categories.defaultSub(SpendCategories.LEADER), SpendCategories.AIRFARE);
     }
 
     @Test
@@ -73,8 +79,12 @@ public class SpendCategoriesTest {
         assertEquals(categories.label("TRANSPORTATION"), "Misc", "never a blank cell");
         assertEquals(categories.label("TRANSPORTATION", "NOPE"), "Misc", "an unknown part is no part");
         assertFalse(categories.twoPart("TRANSPORTATION"));
-        assertTrue(categories.partsOf("TRANSPORTATION").isEmpty());
-        assertTrue(categories.partsOf(SpendCategories.AIRFARE).isEmpty(), "a one-part category has no parts");
+        assertFalse(categories.canBeSub("TRANSPORTATION"), "an unknown id is no sub-category");
+        assertFalse(categories.canBeSub(null));
+        assertTrue(categories.canBeSub(SpendCategories.AIRFARE));
+        assertFalse(categories.canBeSub(SpendCategories.LEADER), "a Split category is never a sub-category");
+        assertNull(categories.defaultSub("TRANSPORTATION"));
+        assertNull(categories.defaultSub(null));
     }
 
     @Test
@@ -89,14 +99,14 @@ public class SpendCategoriesTest {
     }
 
     @Test
-    public void theCodeIsThePartsElseTheCategorys() {
+    public void theCodeIsTheSubCategorysElseTheCategorys() {
         final SpendCategories categories = SpendCategories.of(List.of(
-                new SpendCategory("LEADER", "Leader", "LDR", true, "LODGING", "AIRFARE", false),
-                new SpendCategory("AIRFARE", "Airfare", "AIR-1", false, null, null, false),
+                new SpendCategory("LEADER", "Leader", "LDR", true, "AIRFARE", false),
+                new SpendCategory("AIRFARE", "Airfare", "AIR-1", false, null, false),
                 SpendCategory.of("LODGING", "Lodging"),
                 SpendCategory.of(SpendCategories.GENERAL, "Misc")));
-        assertEquals(categories.code("LEADER", "AIRFARE"), "AIR-1", "the part's own code");
-        assertEquals(categories.code("LEADER", "LODGING"), "LDR", "a part with none: the category's");
+        assertEquals(categories.code("LEADER", "AIRFARE"), "AIR-1", "the sub-category's own code");
+        assertEquals(categories.code("LEADER", "LODGING"), "LDR", "a sub-category with none: the category's");
         assertEquals(categories.code("LEADER", null), "LDR");
         assertEquals(categories.code("LEADER", "NOPE"), "LDR");
         assertNull(categories.code("LODGING", null), "no code at all");
@@ -106,11 +116,10 @@ public class SpendCategoriesTest {
     @Test
     public void aNameShowsAsTypedAndANamelessCategoryShowsItsId() {
         final SpendCategories categories = SpendCategories.of(List.of(
-                SpendCategory.of("X1", null), SpendCategory.twoPart("BASE", "Base", "X1", null)));
+                SpendCategory.of("X1", null), SpendCategory.split("BASE", "Base", "X1")));
         assertEquals(categories.label("X1"), "X1");
         assertEquals(categories.label("BASE", "X1"), "Base : X1");
-        assertEquals(categories.partsOf("BASE").stream().map(SpendCategory::id).toList(), List.of("X1"),
-                "a missing part is skipped");
+        assertEquals(categories.defaultSub("BASE"), "X1");
     }
 
     @Test
@@ -129,25 +138,25 @@ public class SpendCategoriesTest {
     }
 
     @Test
-    public void bothPartsMayBeTheSameCategoryAndListOnce() {
+    public void aDefaultThatCannotBeChosenIsNoDefault() {
         final SpendCategories categories = SpendCategories.of(List.of(
-                SpendCategory.twoPart("BASE", "Base", "AIR", "AIR"), SpendCategory.of("AIR", "Air")));
-        assertEquals(categories.partsOf("BASE").size(), 1);
-    }
-
-    @Test
-    public void aHiddenCategoryIsNeverOfferedAsAPart() {
-        final SpendCategories categories = SpendCategories.of(List.of(
-                SpendCategory.twoPart("BASE", "Base", "STAY", "AIR"), SpendCategory.of("STAY", "Stay"),
-                new SpendCategory("AIR", "Air", null, false, null, null, true)));
-        assertEquals(categories.partsOf("BASE"), List.of(categories.get("STAY")));
-        assertEquals(categories.label("BASE", "AIR"), "Base : Air", "an expense filed under it keeps its label");
+                SpendCategory.split("BASE", "Base", "AIR"), SpendCategory.split("FUND", "Fund", "BASE"),
+                SpendCategory.split("LOST", "Lost", "GONE"), SpendCategory.split("NONE", "None", null),
+                SpendCategory.of("STAY", "Stay"), new SpendCategory("AIR", "Air", null, false, null, true)));
+        assertNull(categories.defaultSub("BASE"), "a hidden default is not offered, so no new line starts on it");
+        assertNull(categories.defaultSub("FUND"), "a default that was made Split");
+        assertNull(categories.defaultSub("LOST"), "a default the list no longer has");
+        assertNull(categories.defaultSub("NONE"));
+        assertEquals(categories.subs().stream().map(SpendCategory::id).toList(),
+                List.of("STAY", SpendCategories.GENERAL), "neither Split nor hidden");
+        assertTrue(categories.canBeSub("AIR"), "a hidden one is still allowed on the line that already names it");
+        assertEquals(categories.label("BASE", "AIR"), "Base : Air", "a line filed under it keeps its label");
     }
 
     @Test
     public void aHiddenCategoryStillLabelsAndResolves() {
         final SpendCategories categories = SpendCategories.of(List.of(
-                new SpendCategory("OLD", "Old stuff", "OLD-1", false, null, null, true),
+                new SpendCategory("OLD", "Old stuff", "OLD-1", false, null, true),
                 SpendCategory.of(SpendCategories.GENERAL, "Misc")));
         assertTrue(categories.get("OLD").hidden());
         assertEquals(categories.label("OLD"), "Old stuff");
@@ -158,17 +167,14 @@ public class SpendCategoriesTest {
 
     @Test
     public void theRecordNormalizesWhatItIsGiven() {
-        final SpendCategory typed = new SpendCategory(" ID ", "  Name ", " ", false, "A", "B", false);
+        final SpendCategory typed = new SpendCategory(" ID ", "  Name ", " ", false, "B", false);
         assertEquals(typed.id(), "ID");
         assertEquals(typed.name(), "Name");
         assertNull(typed.code(), "blank is no code");
-        assertNull(typed.sharedPartId(), "a one-part category keeps no parts");
-        assertNull(typed.ownPartId());
-        final SpendCategory two = new SpendCategory("L", "Leader", null, true, " A ", " ", false);
-        assertEquals(two.sharedPartId(), "A");
-        assertNull(two.ownPartId());
-        assertEquals(SpendCategory.twoPart("L", "Leader", "A", "B"),
-                new SpendCategory("L", "Leader", null, true, "A", "B", false));
+        assertNull(typed.ownPartId(), "only a Split category keeps a default");
+        assertNull(new SpendCategory("L", "Leader", null, true, " ", false).ownPartId());
+        assertEquals(new SpendCategory("L", "Leader", null, true, " A ", false).ownPartId(), "A");
+        assertEquals(SpendCategory.split("L", "Leader", "B"), new SpendCategory("L", "Leader", null, true, "B", false));
         assertFalse(SpendCategory.of("L", "Leader").hidden());
     }
 

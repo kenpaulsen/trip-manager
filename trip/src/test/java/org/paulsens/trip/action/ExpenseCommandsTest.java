@@ -1453,8 +1453,8 @@ public class ExpenseCommandsTest {
         assertEquals(ExpenseCommands.micros(Double.POSITIVE_INFINITY), 0L);
         assertEquals(ExpenseCommands.micros(0.83), 830_000L);
         final List<Choice> categories = admin.categoryChoices(null, null);
-        assertEquals(categories.size(), SpendCategories.legacy().all().size() + 4,
-                "no trip: the old list, Scholarships and Leader expenses each followed by their two parts");
-        assertEquals(categories.get(12).getLabel(), "Postage");
+        assertEquals(categories.size(), SpendCategories.legacy().all().size(),
+                "no trip: the old list, top-level names only");
+        assertEquals(categories.get(8).getLabel(), "Postage");
     }
 }

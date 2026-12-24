@@ -58,7 +58,6 @@ import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.ReservationOffer;
 import org.paulsens.trip.model.SpendCategories;
-import org.paulsens.trip.model.SpendCategory;
 import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripBudget;
@@ -696,13 +695,20 @@ public class ExpenseCommands {
         return trip != null && reportOrDefault(trip, Cached.YES).line(lineId) != null;
     }
 
-    /** The line as a form; a category its organization's list does not know opens as the catch-all. */
+    /**
+     * The line as a form; a category its organization's list does not know opens as the catch-all, and a
+     * sub-category it does not know is left out. The sub-category is the one the expense STORES, never the
+     * category's default: an expense filed under "Leader" alone opens on None, so editing its amount cannot re-file
+     * it.
+     */
     private static ExpenseForm formOf(final ExpenseLine line, final SpendCategories categories) {
         final ExpenseForm form = new ExpenseForm();
         form.setId(line.getId());
         form.setDate(line.getDate());
         final boolean known = categories.get(line.getCategory()) != null;
-        form.setCategory(known ? menuValue(line.getCategory(), line.getCategoryPart()) : SpendCategories.GENERAL);
+        form.setCategory(known ? line.getCategory() : SpendCategories.GENERAL);
+        form.setCategoryPart((known && categories.get(line.getCategoryPart()) != null) ? line.getCategoryPart()
+                : null);
         form.setDescription(line.getDescription());
         form.setCurrency(line.getCurrency());
         form.setAmount(dollars(line.getAmountMinor()));
@@ -712,7 +718,10 @@ public class ExpenseCommands {
         return form;
     }
 
-    /** Every expense as a form (the REST GET). */
+    /**
+     * Every expense as a form (the REST GET). An expense with a sub-category gives its category as ONE value,
+     * {@code LEADER:AIRFARE}, as it always has and as a write takes it.
+     */
     public List<ExpenseForm> lineFormsFor(final String tripId) {
         final List<ExpenseForm> forms = new ArrayList<>();
         final Trip trip = gate.viewableTrip(tripId);
@@ -721,7 +730,10 @@ public class ExpenseCommands {
         }
         final SpendCategories categories = SpendCategoryCommands.of(trip);
         for (final ExpenseLine line : reportOrDefault(trip, Cached.YES).getLines()) {
-            forms.add(formOf(line, categories));
+            final ExpenseForm form = formOf(line, categories);
+            form.setCategory(SpendCategoryCommands.joined(form.getCategory(), form.getCategoryPart()));
+            form.setCategoryPart(null);
+            forms.add(form);
         }
         return forms;
     }
@@ -823,63 +835,45 @@ public class ExpenseCommands {
     }
 
     /**
-     * The Category menu: the trip's organization's categories in menu order, each two-part one followed by its
-     * parts ("Leader", "Leader : Airfare", "Leader : Lodging"; owner, 2026-12-23); value = the id, or
-     * {@code id:partId} for a part. A hidden category, or a part no longer linked, is offered only as the form's
-     * own value, since a menu without its value posts its first option.
+     * The Category menu: the trip's organization's categories in menu order, Split ones included, value = the id
+     * (owner, 2026-12-24: top-level names only; a Split category's sub-category has a menu of its own). A hidden
+     * category is offered only as the form's own value, since a menu without its value posts its first option.
      */
     public List<Choice> categoryChoices(final String tripId, final String current) {
-        final SpendCategories categories = SpendCategoryCommands.forTripId(tripId);
-        final List<Choice> choices = new ArrayList<>();
-        boolean currentOffered = current == null || current.isBlank();
-        for (final SpendCategory category : categories.all()) {
-            if (category.hidden() && !category.id().equals(current)) {
-                continue;
-            }
-            choices.add(choice(category.id(), categories.label(category.id())));
-            currentOffered |= category.id().equals(current);
-            if (category.hidden()) {
-                continue;
-            }
-            for (final SpendCategory part : categories.partsOf(category.id())) {
-                final String value = menuValue(category.id(), part.id());
-                choices.add(choice(value, categories.label(category.id(), part.id())));
-                currentOffered |= value.equals(current);
-            }
-        }
-        if (!currentOffered) {
-            final Filed filed = filedAs(categories, current);
-            choices.add(choice(current, (filed == null) ? current : categories.label(filed.category(), filed.part())));
-        }
-        return choices;
-    }
-
-    /** What a category menu stores: the id, or {@code id:partId} for one part of a two-part category. */
-    static String menuValue(final String category, final String part) {
-        return (part == null) ? category : category + SpendCategories.PART_SEPARATOR + part;
-    }
-
-    /** A category and the part of it an expense is filed under (null for the category itself). */
-    record Filed(String category, String part) {
+        return SpendCategoryCommands.topChoices(SpendCategoryCommands.forTripId(tripId), current, true);
     }
 
     /**
-     * What a menu value or a typed REST value names: an id or a name ("LEADER", "Leader expenses"), or one of each
-     * joined by a colon for a part ("LEADER:AIRFARE", "Leader : Airfare"). Null when either half names nothing.
+     * The Category just chosen in the dialog sets the Sub-category: a Split category's default, none for any
+     * other. Only a choice made in the dialog does this, never opening a saved expense.
      */
-    static Filed filedAs(final SpendCategories categories, final String value) {
-        final String text = Util.trimToNull(value);
-        if (text == null) {
-            return null;
+    public void pickCategory(final String tripId, final ExpenseForm form) {
+        if (form != null) {
+            final SpendCategories categories = SpendCategoryCommands.forTripId(tripId);
+            form.setCategoryPart(categories.defaultSub(categories.idOf(form.getCategory())));
         }
-        final String whole = categories.idOf(text);
-        final int at = text.indexOf(SpendCategories.PART_SEPARATOR);
-        if (whole != null || at < 0) {
-            return (whole == null) ? null : new Filed(whole, null);
+    }
+
+    /**
+     * Puts an open expense form right after the category list was saved under it: a category the list no longer
+     * knows becomes the catch-all, and a sub-category it no longer allows is dropped. What the expense already
+     * STORES is left alone, as its own save leaves it.
+     */
+    public void afterCategories(final String tripId, final ExpenseForm form) {
+        final Trip trip = (form == null) ? null : gate.viewableTrip(tripId);
+        if (trip == null) {
+            return;
         }
-        final String category = categories.idOf(text.substring(0, at));
-        final String part = categories.idOf(text.substring(at + 1));
-        return (category == null || part == null) ? null : new Filed(category, part);
+        final SpendCategories categories = SpendCategoryCommands.of(trip);
+        final ExpenseLine stored = (form.getId() == null) ? null : reportOrDefault(trip, Cached.YES).line(form.getId());
+        final FiledUnder filed = SpendCategoryCommands.filedAs(categories, form.getCategory(),
+                form.getCategoryPart());
+        if (filed == null) {
+            form.setCategory(SpendCategories.GENERAL);
+            form.setCategoryPart(null);
+        } else if (!partAllowed(categories, filed, stored)) {
+            form.setCategoryPart(null);
+        }
     }
 
     /**
@@ -891,28 +885,40 @@ public class ExpenseCommands {
                 ExpensePaidStatus::getLabel);
     }
 
-    /** The budget line just chosen in the dialog sets the category to match it (still editable after). */
+    /**
+     * The budget line just chosen in the dialog sets the category and the sub-category to match it (both still
+     * editable after). A line of a Split category that names no sub-category gives the category's default, as
+     * choosing that category in the Category menu would.
+     */
     public void pickBudgetLine(final String tripId, final ExpenseForm form) {
-        final String category = (form == null) ? null
-                : categoryOf(budgetOf(tripId), SpendCategoryCommands.forTripId(tripId), form.getBudgetLineId());
-        if (category != null) {
-            form.setCategory(category);
+        final SpendCategories categories = SpendCategoryCommands.forTripId(tripId);
+        final FiledUnder filed = (form == null) ? null
+                : categoryOf(budgetOf(tripId), categories, form.getBudgetLineId());
+        if (filed != null) {
+            form.setCategory(filed.category());
+            form.setCategoryPart((filed.part() == null) ? categories.defaultSub(filed.category()) : filed.part());
         }
     }
 
     /**
-     * The category a budget line implies: its own, Lodging for a lodging line, or the catch-all for a per-person
-     * line; null for no line or one that is gone. Always an id the organization's list knows.
+     * The category a budget line implies: its own with its sub-category, Lodging for a lodging line, and for a
+     * per-person line its category when it names one, else the catch-all; null for no line or one that is gone.
+     * Always ids the organization's list knows.
      */
-    static String categoryOf(final TripBudget budget, final SpendCategories categories, final String budgetLineId) {
+    static FiledUnder categoryOf(final TripBudget budget, final SpendCategories categories,
+            final String budgetLineId) {
         if (budget == null || budgetLineId == null) {
             return null;
         }
         final BudgetLine line = budget.line(budgetLineId);
         if (line != null) {
-            return line.isShared() ? categories.known(line.getCategory()) : SpendCategories.GENERAL;
+            final String category = categories.known(line.getCategory());
+            final boolean part = line.isShared() && category.equals(line.getCategory())
+                    && categories.canBeSub(line.getCategoryPart());
+            return new FiledUnder(category, part ? line.getCategoryPart() : null);
         }
-        return (budget.lodgingLine(budgetLineId) == null) ? null : categories.known(SpendCategories.LODGING);
+        return (budget.lodgingLine(budgetLineId) == null) ? null
+                : new FiledUnder(categories.known(SpendCategories.LODGING), null);
     }
 
     /** The Reports dashboard card's number: what has been spent, or "No expenses yet". */
@@ -1116,7 +1122,7 @@ public class ExpenseCommands {
         final TripBudget budget = budgetOf(tripId);
         final String budgetLineId = Util.trimToNull(form.getBudgetLineId());
         final SpendCategories categories = SpendCategoryCommands.of(trip);
-        final String matched = categoryOf(budget, categories, budgetLineId);
+        final FiledUnder matched = categoryOf(budget, categories, budgetLineId);
         if (budgetLineId != null && matched == null) {
             return refuseInto(refusal, Text.get("feedback.expenseCommands.budgetLineGone"));
         }
@@ -1125,9 +1131,9 @@ public class ExpenseCommands {
         if (!adding && existing == null) {
             return refuseInto(refusal, Text.get("feedback.expenseCommands.expenseGone"));
         }
-        final Filed filed = (Util.trimToNull(form.getCategory()) == null)
-                ? new Filed((matched == null) ? SpendCategories.GENERAL : matched, null)
-                : filedAs(categories, form.getCategory());
+        final FiledUnder filed = (Util.trimToNull(form.getCategory()) == null)
+                ? new FiledUnder((matched == null) ? SpendCategories.GENERAL : matched.category(), null)
+                : SpendCategoryCommands.filedAs(categories, form.getCategory(), form.getCategoryPart());
         if (filed == null || !partAllowed(categories, filed, existing)) {
             return refuseInto(refusal, Text.get("feedback.expenseCommands.chooseCategory"));
         }
@@ -1152,7 +1158,8 @@ public class ExpenseCommands {
         }
         form.setId(line.getId());
         form.setCurrency(currency);
-        form.setCategory(menuValue(filed.category(), filed.part()));
+        form.setCategory(filed.category());
+        form.setCategoryPart(filed.part());
         form.setPaidStatus(paidStatus.name());
         form.setNewCode(null);
         form.setNewRate(null);
@@ -1175,18 +1182,11 @@ public class ExpenseCommands {
         return (status == null) ? ExpensePaidStatus.NOT_PAID : status;
     }
 
-    /**
-     * A part may be chosen when it is one of its category's parts now, or the part the expense is already filed
-     * under (its category's parts were changed since, and an edit must not re-file it).
-     */
-    private static boolean partAllowed(final SpendCategories categories, final Filed filed,
+    /** {@link SpendCategoryCommands#partAllowed} against what the expense already stores. */
+    private static boolean partAllowed(final SpendCategories categories, final FiledUnder filed,
             final ExpenseLine existing) {
-        if (filed.part() == null) {
-            return true;
-        }
-        final boolean kept = existing != null && filed.category().equals(existing.getCategory())
-                && filed.part().equals(existing.getCategoryPart());
-        return kept || categories.partsOf(filed.category()).contains(categories.get(filed.part()));
+        return SpendCategoryCommands.partAllowed(categories, filed, (existing == null) ? null
+                : existing.getCategory(), (existing == null) ? null : existing.getCategoryPart());
     }
 
     private static String lineProblem(final ExpenseForm form) {

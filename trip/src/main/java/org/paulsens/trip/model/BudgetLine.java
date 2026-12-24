@@ -15,8 +15,8 @@ import org.paulsens.trip.util.Util;
  * {@link SpendCategory} ids, or an
  * INDIVIDUAL per-person amount (optionally per night of the trip). Money is long cents. The constructor
  * normalizes, so the builder, Jackson and {@code new BudgetLine()} all produce a line that obeys the rules:
- * a SHARED line always has a category and is never per night, an INDIVIDUAL line has no category, the amount
- * is never negative, and blank text is null.
+ * a SHARED line always has a category and is never per night, an INDIVIDUAL line may have a category but never a
+ * sub-category, the amount is never negative, and blank text is null.
  *
  * <p><b>A percent line</b> ({@code percentOf} set) takes {@code percentBps} basis points of another line of the
  * same kind (Tips = 10% of Guide). Its {@code amountCents} is DERIVED: {@code pay/BudgetMath.resolvePercents}
@@ -40,14 +40,23 @@ public final class BudgetLine implements Serializable {
     @Serial
     // Bumped to 2 (2026-12-23): category went from an enum to a category id, which an old stream cannot fill.
     private static final long serialVersionUID = 2L; // Pinned: SerializationCompatibilityTest says when to bump.
+    // Not bumped for categoryPart (2026-12-24): a field an old stream lacks reads as null, which is "none".
 
     /** 1,000% in basis points: a sanity cap on a percent line, not a business rule. */
     public static final int MAX_PERCENT_BPS = 100_000;
 
     private String id;
     private BudgetLineKind kind;
-    /** A {@link SpendCategory} id of the trip's organization; null exactly when the line is INDIVIDUAL. */
+    /**
+     * A {@link SpendCategory} id of the trip's organization. Never null on a SHARED line; optional on an
+     * INDIVIDUAL one (owner, 2026-12-24), where null reads "None".
+     */
     private String category;
+    /**
+     * The sub-category of a SHARED line filed under a Split category ("Leader : Airfare"), a {@link SpendCategory}
+     * id; null for none. Kept as chosen, so a later change to the category's default never re-files the line.
+     */
+    private String categoryPart;
     private String name;
     private long amountCents;
     private boolean perNight;
@@ -68,6 +77,7 @@ public final class BudgetLine implements Serializable {
             @JsonProperty("id") final String id,
             @JsonProperty("kind") final BudgetLineKind kind,
             @JsonProperty("category") final String category,
+            @JsonProperty("categoryPart") final String categoryPart,
             @JsonProperty("name") final String name,
             @JsonProperty("amountCents") final long amountCents,
             @JsonProperty("perNight") final boolean perNight,
@@ -79,12 +89,14 @@ public final class BudgetLine implements Serializable {
             @JsonProperty("sharedTripCents") final Long sharedTripCents) {
         this.id = (id == null || id.isBlank()) ? UUID.randomUUID().toString() : id;
         this.kind = (kind == null) ? BudgetLineKind.SHARED : kind;
+        final String categoryId = Util.trimToNull(category);
         if (this.kind == BudgetLineKind.SHARED) {
-            final String categoryId = Util.trimToNull(category);
             this.category = (categoryId == null) ? SpendCategories.GENERAL : categoryId;
+            this.categoryPart = Util.trimToNull(categoryPart);
             this.perNight = false;
         } else {
-            this.category = null;
+            this.category = categoryId;
+            this.categoryPart = null;
             this.perNight = perNight;
         }
         this.name = Util.trimToNull(name);
@@ -110,7 +122,7 @@ public final class BudgetLine implements Serializable {
     }
 
     public BudgetLine() {
-        this(null, null, null, null, 0L, false, null, null, null, 0, false, null);
+        this(null, null, null, null, null, 0L, false, null, null, null, 0, false, null);
     }
 
     /** What the line adds per person for a trip of {@code nights}: per-night lines multiply, the rest do not. */

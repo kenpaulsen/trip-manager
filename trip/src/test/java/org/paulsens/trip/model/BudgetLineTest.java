@@ -48,10 +48,13 @@ public class BudgetLineTest {
     }
 
     @Test
-    public void individualLinesDropTheCategoryAndMayBePerNight() {
+    public void individualLinesMayNameACategoryButNoSubCategoryAndMayBePerNight() {
         final BudgetLine line = BudgetLine.builder().id("l1").kind(BudgetLineKind.INDIVIDUAL)
-                .category(SpendCategories.LEADER).perNight(true).amountCents(1000).build();
-        assertNull(line.getCategory());
+                .category(" MEALS ").categoryPart(SpendCategories.AIRFARE).perNight(true).amountCents(1000).build();
+        assertEquals(line.getCategory(), "MEALS", "optional on a per-person line");
+        assertNull(line.getCategoryPart(), "a sub-category belongs to a shared line");
+        assertNull(BudgetLine.builder().kind(BudgetLineKind.INDIVIDUAL).category(" ").build().getCategory(),
+                "none stays none: never the catch-all");
         assertFalse(line.isShared());
         assertEquals(line.totalCents(10), 10_000L);
         assertEquals(line.totalCents(-3), 0L);
@@ -81,6 +84,7 @@ public class BudgetLineTest {
         assertTrue(old.isOnSite());
         assertFalse(old.isPercent());
         assertEquals(old.getCategory(), SpendCategories.GENERAL);
+        assertNull(old.getCategoryPart(), "a row written before sub-categories has none");
         assertEquals(SpendCategories.legacy().label(old.getCategory()), "Other");
     }
 
@@ -88,10 +92,12 @@ public class BudgetLineTest {
     public void jsonRoundTrip() throws Exception {
         final ObjectMapper mapper = DAO.getInstance().getMapper();
         final BudgetLine line = BudgetLine.builder().id("l1").kind(BudgetLineKind.SHARED)
-                .category(SpendCategories.SCHOLARSHIP).name("Sr. Dorothy").amountCents(184_853).note("air")
+                .category(SpendCategories.SCHOLARSHIP).categoryPart(" AIRFARE ").name("Sr. Dorothy")
+                .amountCents(184_853).note("air")
                 .payee("Airline").percentOf("base").percentBps(1_250).offSite(true).build();
         final BudgetLine back = mapper.readValue(mapper.writeValueAsString(line), BudgetLine.class);
         assertEquals(back, line);
+        assertEquals(back.getCategoryPart(), SpendCategories.AIRFARE);
         assertFalse(mapper.writeValueAsString(line).contains("shared"), "Derived flags are not stored");
     }
 

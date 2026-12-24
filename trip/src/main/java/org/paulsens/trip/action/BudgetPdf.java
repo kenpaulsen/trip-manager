@@ -35,8 +35,8 @@ public final class BudgetPdf {
     private static final boolean[] SHARED_RIGHT = {false, false, false, false, true};
     private static final float[] LODGING_WEIGHTS = {120, 110, 62, 62, 60, 60, 58};
     private static final boolean[] LODGING_RIGHT = {false, false, false, false, true, true, true};
-    private static final float[] EXTRAS_WEIGHTS = {170, 170, 100, 92};
-    private static final boolean[] EXTRAS_RIGHT = {false, false, false, true};
+    private static final float[] EXTRAS_WEIGHTS = {150, 90, 130, 80, 82};
+    private static final boolean[] EXTRAS_RIGHT = {false, false, false, false, true};
     private static final float[] PER_OPTION_WEIGHTS = {152, 76, 76, 76, 76, 76};
     private static final boolean[] PER_OPTION_RIGHT = {false, true, true, true, true, true};
     private static final float[] PAYEES_WEIGHTS = {200, 200, 50, 82};
@@ -91,7 +91,7 @@ public final class BudgetPdf {
             lodging(out, page, locale);
             out.section(Text.forLocale(locale, "pdf.budget.individualExtras"));
             out.table(extrasTable(locale), extras(page.getIndividualRows(), locale), new String[] {
-                Text.forLocale(locale, "pdf.budget.perPersonExtras"), "", "", page.getIndividualExtras()});
+                Text.forLocale(locale, "pdf.budget.perPersonExtras"), "", "", "", page.getIndividualExtras()});
             payments(out, page, locale);
             summary(out, page, locale);
             return out.finish(printed);
@@ -117,8 +117,9 @@ public final class BudgetPdf {
 
     private static Table extrasTable(final Locale locale) {
         return Table.of(new String[] {Text.forLocale(locale, "pdf.budget.name"),
-            Text.forLocale(locale, "common.note"), Text.forLocale(locale, "common.payee"),
-            Text.forLocale(locale, "common.perPerson")}, EXTRAS_WEIGHTS, EXTRAS_RIGHT);
+            Text.forLocale(locale, "common.category"), Text.forLocale(locale, "common.note"),
+            Text.forLocale(locale, "common.payee"), Text.forLocale(locale, "common.perPerson")},
+            EXTRAS_WEIGHTS, EXTRAS_RIGHT);
     }
 
     private static Table perOptionTable(final Locale locale) {
@@ -168,7 +169,8 @@ public final class BudgetPdf {
         for (final LineRow r : rows) {
             final String name = r.isPerNight() ? Text.forLocale(locale, "pdf.budget.perNight", r.getName())
                     : r.getName();
-            out.add(new String[] {name, nonNull(r.getNote()),
+            // A per-person line's category is optional: a line with none leaves the cell empty.
+            out.add(new String[] {name, nonNull(r.getCategory()), nonNull(r.getNote()),
                 nonNull(r.getPayee()), withNote(r.getTotal(), r.getPercentLabel())});
         }
         return out;

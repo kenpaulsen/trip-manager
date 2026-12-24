@@ -60,7 +60,7 @@ public final class BudgetMath {
 
     /** The Category a lodging line shows in the payment tables. */
     public static final String LODGING_CATEGORY = "Lodging";
-    /** The Category a per-person (INDIVIDUAL) line shows in the payment tables: it has no category of its own. */
+    /** The Category a per-person (INDIVIDUAL) line with no category of its own shows in the payment tables. */
     public static final String PER_PERSON_CATEGORY = "Per-person extra";
 
     /** How deep a chain of percent lines may go before it is treated as broken (a cycle, in practice). */
@@ -305,11 +305,16 @@ public final class BudgetMath {
     }
 
     /**
-     * The Category a typed line shows: its organization's name for the category (the same in every language: an
-     * admin types it), or {@link #PER_PERSON_CATEGORY} for a per-person line.
+     * The Category a typed line shows where payments are listed: its organization's name for the category (the
+     * same in every language: an admin types it), with its sub-category when it names one ("Leader : Airfare").
+     * A per-person line shows the category it was given, and {@link #PER_PERSON_CATEGORY} when it has none.
      */
     public static String categoryOf(final BudgetLine line, final SpendCategories categories) {
-        return line.isShared() ? categories.label(line.getCategory()) : PER_PERSON_CATEGORY;
+        if (line.isShared()) {
+            return categories.label(line.getCategory(), line.getCategoryPart());
+        }
+        return (categories.get(line.getCategory()) == null) ? PER_PERSON_CATEGORY
+                : categories.label(line.getCategory());
     }
 
     /**
