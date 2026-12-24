@@ -81,7 +81,9 @@ the submit stamp, budget vs actual, payments recorded behind the narrower settle
 only, `TripFinanceGate.canSettle`); arithmetic in `pay/ExpenseMath`; the PDF (`ExpenseReportPdf`, receipts appended) and
 the email to the org's treasurer (`finance.treasurer.email`) through `MailCommands.sendWithAttachment`, the ONE send
 that carries a file (raw MIME over SES `SendRawEmail`); both money PDFs draw with `action/PdfSheet` and download from
-`web/TripMoneyPdfServlet`; see `docs/expense-report.md`), `expenseReceipts` (ExpenseReceipts -- the report's receipts,
+`web/TripMoneyPdfServlet`; see `docs/expense-report.md`), `spendCategories` (SpendCategoryCommands -- the
+organization's category list behind both pages' Category menus and its in-place editor, `WEB-INF/categoryEditor.xhtml`;
+see `docs/budget.md`, "Categories"), `expenseReceipts` (ExpenseReceipts -- the report's receipts,
 images or PDFs, in the media bucket under `receipts/{tripId}/` and slot `receipts-{tripId}`, served ONLY by
 `web/ExpenseReceiptServlet` at `/expense-receipts/{id}` behind the report's view gate: never a CDN URL, fenced out of
 every media listing, and the CDN denied the prefix by `MediaStack`), `lodgingAccess` (LodgingAccessCommands -- the

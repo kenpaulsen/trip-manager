@@ -34,7 +34,6 @@ import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNotNull;
 import static org.testng.Assert.assertNull;
-import static org.testng.Assert.assertSame;
 import static org.testng.Assert.assertTrue;
 
 /**
@@ -213,14 +212,15 @@ public class SpendCategoryCommandsTest {
         assertFalse(leader.isAdded());
         assertNull(form.getProblem());
 
-        assertSame(SpendCategoryCommands.of(trip), SpendCategories.legacy());
-        assertSame(SpendCategoryCommands.forTripId(trip.getId()), SpendCategories.legacy());
-        assertSame(SpendCategoryCommands.forTripId(null), SpendCategories.legacy());
-        assertSame(SpendCategoryCommands.forTripId(" "), SpendCategories.legacy());
-        assertSame(SpendCategoryCommands.forTripId(UUID.randomUUID().toString()), SpendCategories.legacy());
-        assertSame(SpendCategoryCommands.of(null), SpendCategories.legacy());
-        assertSame(SpendCategoryCommands.of(Trip.builder().id(UUID.randomUUID().toString()).build()),
-                SpendCategories.legacy(), "a trip with no organization");
+        assertEquals(SpendCategoryCommands.of(trip).all(), SpendCategories.legacy().all());
+        assertEquals(SpendCategoryCommands.forTripId(trip.getId()).all(), SpendCategories.legacy().all());
+        assertEquals(SpendCategoryCommands.forTripId(null).all(), SpendCategories.legacy().all());
+        assertEquals(SpendCategoryCommands.forTripId(" ").all(), SpendCategories.legacy().all());
+        assertEquals(SpendCategoryCommands.forTripId(UUID.randomUUID().toString()).all(),
+                SpendCategories.legacy().all());
+        assertEquals(SpendCategoryCommands.of(null).all(), SpendCategories.legacy().all());
+        assertEquals(SpendCategoryCommands.of(Trip.builder().id(UUID.randomUUID().toString()).build()).all(),
+                SpendCategories.legacy().all(), "a trip with no organization");
     }
 
     // ------------------------------------------------------------------ editing and saving
@@ -271,6 +271,19 @@ public class SpendCategoryCommandsTest {
         rowOf(stale, SpendCategories.AIRFARE).setName("Flights");
         assertFalse(admin.save(id, stale), "opened before the save above");
         assertEquals(stale.getProblem(), Text.get("feedback.spendCategories.changed"));
+    }
+
+    @Test
+    public void anUnrelatedSaveOfTheOrganizationDoesNotRefuseTheEditor() throws IOException {
+        final String id = newOrgTrip().getId();
+        final ListForm form = admin.editForm(id);
+        final Organization org = DAO.getInstance().getOrganization(Organization.Id.from(
+                DAO.getInstance().getTrip(id, Cached.NO).orElseThrow().getOrgId()), Cached.NO).orElseThrow();
+        org.setAbbreviation("Changed " + System.nanoTime());
+        assertTrue(DAO.getInstance().saveOrganization(org), "a save of the row that leaves the categories alone");
+        rowOf(form, SpendCategories.AIRFARE).setCode("A-9");
+        assertTrue(admin.save(id, form), form.getProblem());
+        assertEquals(SpendCategoryCommands.forTripId(id).code(SpendCategories.AIRFARE, null), "A-9");
         assertEquals(TenancyFixtures.reread(org).getSpendCategories().get(0).name(), "Airfare", "nothing saved");
 
         final ListForm invalid = admin.editForm(id);

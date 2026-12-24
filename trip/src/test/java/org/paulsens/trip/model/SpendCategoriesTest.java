@@ -9,7 +9,6 @@ import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNotSame;
 import static org.testng.Assert.assertNull;
-import static org.testng.Assert.assertSame;
 import static org.testng.Assert.assertTrue;
 
 /**
@@ -27,13 +26,13 @@ public class SpendCategoriesTest {
         assertEquals(ids(SpendCategories.legacy()), List.of("TRANSPORTATION", "GUIDE", "SUPPLIES", "TIPS",
                 SpendCategories.SCHOLARSHIP, SpendCategories.LEADER, SpendCategories.AIRFARE, SpendCategories.LODGING,
                 "POSTAGE", "MEALS", SpendCategories.GENERAL));
-        assertSame(SpendCategories.of((Organization) null), SpendCategories.legacy());
+        assertEquals(SpendCategories.of((Organization) null).all(), SpendCategories.legacy().all());
         final Organization org = Organization.builder().name("Old org").build();
-        assertSame(SpendCategories.of(org), SpendCategories.legacy(), "no list stored");
+        assertEquals(SpendCategories.of(org).all(), SpendCategories.legacy().all(), "no list stored");
         org.setSpendCategories(new ArrayList<>());
-        assertSame(SpendCategories.of(org), SpendCategories.legacy(), "an empty list is no list");
-        assertSame(SpendCategories.of((List<SpendCategory>) null), SpendCategories.legacy());
-        assertSame(SpendCategories.of(List.of()), SpendCategories.legacy());
+        assertEquals(SpendCategories.of(org).all(), SpendCategories.legacy().all(), "an empty list is no list");
+        assertEquals(SpendCategories.of((List<SpendCategory>) null).all(), SpendCategories.legacy().all());
+        assertEquals(SpendCategories.of(List.of()).all(), SpendCategories.legacy().all());
         final SpendCategories legacy = SpendCategories.legacy();
         assertEquals(legacy.label(SpendCategories.GENERAL), "Other");
         assertEquals(legacy.label(SpendCategories.LEADER), "Leader expenses");

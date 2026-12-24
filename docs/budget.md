@@ -239,8 +239,16 @@ goes through `model/SpendCategories`, a snapshot built once per page, PDF or API
   on the trip whose page it is (site admin, the trip's finance admins) or an admin of the trip's organization
   (owner, 2026-12-23); the organization is always the trip's own. Save reads the row uncached, refuses a list opened
   before someone else's save, sets the list alone, and saves through `OrgCommands.saveAuthorized` (audited:
-  "spending categories changed").
+  "spending categories changed"). The editor sits in the two dialogs, so an org admin reaches it only on a trip
+  whose budget or expense dialogs they may open (a trip role or a finance grant): the pages' own gates are unchanged.
 - The REST APIs take `category` by id or by name, and the expense API also `category:part`.
+- **The accounting code shows on the page and in the PDF only**: the expense report has no CSV export (the owner
+  asked for one too, 2026-12-23; there was none to put it in, and adding one is the owner's call).
+- **Rollback limit.** The build before this one read `category` as a closed enum. Once a line is saved under an id it
+  never had (Airfare, Lodging, Postage or Meals on a budget line, or any category an admin added), that build
+  cannot parse the trip's budget or expense report row and shows it as absent until the roll forward; and an
+  organization it saves drops its stored list (lines under an added category then read as the catch-all). So this
+  release is not safely rolled back once a new category is used: roll forward instead.
 
 ## PDF
 

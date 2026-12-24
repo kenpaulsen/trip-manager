@@ -56,13 +56,21 @@ public class SpendCategoryCommands {
         this.gate = new TripFinanceGate(callerSource, () -> new TripCommands(() -> new OrgCommands(callerSource)));
     }
 
-    /** The editor: every category as a row, in menu order, and the organization version it was read at. */
+    /**
+     * The editor: every category as a row, in menu order, and the list as it was when the editor opened. A save is
+     * refused only when the organization's list changed since then, never for an unrelated save of the row (brand
+     * colors, site pages): that would refuse a treasurer's typing for nothing.
+     */
     @Data
     @NoArgsConstructor
     public static final class ListForm implements Serializable {
         @Serial
         private static final long serialVersionUID = 1L;
+        /** The organization the list was read from: a trip moved meanwhile must not overwrite another's list. */
+        private String orgId;
         private long version;
+        /** The organization's list when the editor opened. */
+        private List<SpendCategory> opened = new ArrayList<>();
         private List<Row> rows = new ArrayList<>();
         /** Why the last save was refused, shown inside the editor. */
         private String problem;
@@ -136,7 +144,9 @@ public class SpendCategoryCommands {
             return null;
         }
         final ListForm form = new ListForm();
+        form.setOrgId(org.getId().getValue());
         form.setVersion(org.getVersion());
+        form.setOpened(new ArrayList<>(SpendCategories.of(org).all()));
         for (final SpendCategory category : SpendCategories.of(org).all()) {
             form.getRows().add(rowOf(category));
         }
@@ -204,7 +214,8 @@ public class SpendCategoryCommands {
         }
         final OrgCommands orgs = orgs();
         final Organization fresh = orgOf(gate.viewableTrip(tripId), Cached.NO);
-        if (fresh == null || fresh.getVersion() != form.getVersion()) {
+        if (fresh == null || !fresh.getId().getValue().equals(form.getOrgId())
+                || !SpendCategories.of(fresh).all().equals(form.getOpened())) {
             form.setProblem(Text.get("feedback.spendCategories.changed"));
             return false;
         }
@@ -217,6 +228,18 @@ public class SpendCategoryCommands {
         form.setVersion((saved == null) ? fresh.getVersion() : saved.getVersion());
         form.setRows((saved == null) ? form.getRows() : saved.getRows());
         form.setProblem(null);
+        return true;
+    }
+
+    /**
+     * Whether the list is open in the dialog, which then refuses its own Save (the list's problem says why): the
+     * dialog's Save would close the list and quietly drop what was typed in it.
+     */
+    public boolean stillOpen(final ListForm form) {
+        if (form == null) {
+            return false;
+        }
+        form.setProblem(Text.get("feedback.spendCategories.closeListFirst"));
         return true;
     }
 

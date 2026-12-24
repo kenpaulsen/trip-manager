@@ -1080,11 +1080,12 @@ versioned put, so two simultaneous writes can refuse one as "Saved by someone el
 ### Budget (`/api/budget`, Accept `application/vnd.trip.budget.v1+json`)
 
 - `GET /api/budget/trips/{tripId}` → `{inputs:{people, tripNights, perPersonBudget, toBill}, lines:[LineForm],
-  lodging:[LodgingLineForm], summary:BudgetPage}`. `LineForm` = `{id, kind: SHARED|INDIVIDUAL, category:
-  TRANSPORTATION|GUIDE|SUPPLIES|TIPS|SCHOLARSHIP|LEADER|GENERAL, name, amount, perNight, note, payee, percentMode,
-  percent, percentOf, onSite, split, sharedTrip, individual}` (`split` lines carry their two parts, and `amount`
-  is their sum); `LodgingLineForm` = `{id, offerId, nights, people, rooms, singles, payee, note,
-  onSite, needsRooms, needsSingles, defaultPayee}`. `BudgetPage` carries the page's rows and figures:
+  lodging:[LodgingLineForm], summary:BudgetPage}`. `LineForm` = `{id, kind: SHARED|INDIVIDUAL, category, name,
+  amount, perNight, note, payee, percentMode, percent, percentOf, onSite, split, sharedTrip, individual}` (`split`
+  lines carry their two parts, and `amount` is their sum; `category` is a category id of the trip's organization: an
+  old fixed name such as `TRANSPORTATION`, or a UUID for one the organization added; `docs/budget.md`,
+  "Categories"); `LodgingLineForm` = `{id, offerId, nights, people, rooms, singles, payee, note, onSite,
+  needsRooms, needsSingles, defaultPayee}`. `BudgetPage` carries the page's rows and figures:
   `sharedRows`/`individualRows` `[{id, name, category, note, payee, amount, percentLabel, individualLabel,
   sharedTripLabel, unsplit, onSite, perNight, total}]`,
   `lodgingRows` `[{id, label, ratePlanName, quantities, priceLabel, costLabel, revenue, hotelCost, margin,
@@ -1100,8 +1101,9 @@ versioned put, so two simultaneous writes can refuse one as "Saved by someone el
 - `POST /api/budget/trips/{tripId}/lines` / `PUT .../lines/{lineId}` `{kind, category, name, amount, perNight,
   note, payee, onSite, percent, percentOf, sharedTrip, individual}` → `{id}`. `percentOf` (a line id of the same
   kind) makes it a percent line taking `percent` (12.5 = 12.5%) of that line, and `amount` is ignored; `onSite`
-  (paid during the trip) defaults to true. On a SHARED line whose category is SCHOLARSHIP or LEADER and that is
-  not a percent line, `sharedTrip` and/or `individual` (dollars) enter it as two parts: its amount is their sum,
+  (paid during the trip) defaults to true. `category` is an id or a name of one of the trip's organization's
+  categories. On a SHARED line of a two-part category (or one already saved in two parts) that is not a percent
+  line, `sharedTrip` and/or `individual` (dollars) enter it as two parts: its amount is their sum,
   `amount` is ignored, and only `individual` counts where payments are listed; on any other line both are
   ignored and `amount` is used. `DELETE .../lines/{lineId}` → `{ok:true}` (already gone also succeeds; refused
   while a percent line follows it).
@@ -1129,8 +1131,9 @@ versioned put, so two simultaneous writes can refuse one as "Saved by someone el
   `NOT_PAID|ORG|REIMBURSED` (`NOT_PAID` is "Claimed" and counts in the balance; `ORG` and `REIMBURSED` both read "Paid
   separately": still spent, but not part of the balance. A read answers `ORG` for either, and a write of either onto
   a line already paid separately keeps the stored one), `date` a LocalDate or null ("Various"), `amount` in the line's
-  OWN currency, `category` one of
-  `TRANSPORTATION|GUIDE|SUPPLIES|TIPS|SCHOLARSHIP|LEADER|LODGING|POSTAGE|MEALS|GENERAL`, and `budgetLineId` a budget
+  OWN currency, `category` a category id of the trip's
+  organization, or `category:part` for one part of a two-part category (`LEADER:AIRFARE`; a write also takes names,
+  "Leader : Airfare"), and `budgetLineId` a budget
   line or lodging line id (null = not in budget). `PaymentForm` = `{id, date, amount, method, note, lineIds}` with
   `amount` SIGNED dollars (negative = the submitter paid the organization back) and `lineIds` the expenses it settles
   (may be empty). `receipts` = `[{id, lineId, title, pdf, url, thumbUrl}]`, `lineId` null for a report-level receipt.
@@ -1149,7 +1152,7 @@ versioned put, so two simultaneous writes can refuse one as "Saved by someone el
   remainingNegative, notInBudget, note, unsplit}] (`budget` of a split line of a two-part category is its
   individual costs only, and its `note` reads "plus $1,000.00 in shared trip costs", null otherwise; `unsplit`
   marks a line that could be split and is not, which counts in full), budgetTotal, spentTotal, remainingTotal,
-  lineRows:[{id, dateText, category,
+  lineRows:[{id, dateText, category, categoryCode (the accounting code shown under it; null when none),
   description, amountText, usd, foreign, rateMissing, budgetLabel, receiptCount, note, paidKey, paidChip, paymentId}],
   reportReceipts, warnings[]}`. Dollar figures are computed on every read at the CURRENT rate; `balance` (the claimed
   expenses less the cash advanced and the payments) is unsigned and `balanceLabel` says who it is due to, or

@@ -37,7 +37,7 @@ public final class SpendCategories implements Serializable {
     /** Between a two-part category and its part, in a menu value ({@code LEADER:AIRFARE}) and its label. */
     public static final String PART_SEPARATOR = ":";
 
-    private static final SpendCategories LEGACY = new SpendCategories(List.of(
+    private static final List<SpendCategory> LEGACY = List.of(
             SpendCategory.of("TRANSPORTATION", "Transportation"),
             SpendCategory.of("GUIDE", "Guide"),
             SpendCategory.of("SUPPLIES", "Supplies"),
@@ -48,7 +48,7 @@ public final class SpendCategories implements Serializable {
             SpendCategory.of(LODGING, "Lodging"),
             SpendCategory.of("POSTAGE", "Postage"),
             SpendCategory.of("MEALS", "Meals"),
-            SpendCategory.of(GENERAL, "Other")));
+            SpendCategory.of(GENERAL, "Other"));
 
     private static final List<SpendCategory> NEW_ORGANIZATION = List.of(
             SpendCategory.of(AIRFARE, "Airfare"),
@@ -79,17 +79,19 @@ public final class SpendCategories implements Serializable {
     /** The organization's list; {@link #legacy()} for a null organization or one that never saved a list. */
     public static SpendCategories of(final Organization org) {
         final List<SpendCategory> stored = (org == null) ? null : org.getSpendCategories();
-        return (stored == null || stored.isEmpty()) ? LEGACY : new SpendCategories(stored);
+        return new SpendCategories((stored == null || stored.isEmpty()) ? LEGACY : stored);
     }
 
     /** The list an explicit set of categories makes (an edit being checked before it is saved). */
     public static SpendCategories of(final List<SpendCategory> categories) {
-        return (categories == null || categories.isEmpty()) ? LEGACY : new SpendCategories(categories);
+        return new SpendCategories((categories == null || categories.isEmpty()) ? LEGACY : categories);
     }
 
     /** What an organization that never saved a list reads. */
     public static SpendCategories legacy() {
-        return LEGACY;
+        // A new snapshot each time, never a shared one: a snapshot is Serializable, and a shared instance would be
+        // a serializable singleton (SpotBugs SING_SINGLETON_IMPLEMENTS_SERIALIZABLE). It is a few small objects.
+        return new SpendCategories(LEGACY);
     }
 
     /** What a new organization starts with: Airfare, Lodging, Leader (in two parts) and Misc. */
