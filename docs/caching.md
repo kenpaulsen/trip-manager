@@ -418,6 +418,18 @@ session login is the only auth mechanism the API has today.
 - Pub/sub works in-process; the invalidation broadcast is a no-op with one JVM (and skipped via the
   per-JVM origin id anyway). `DAO.invalidate` still clears, so the endpoint behaves.
 
+## Sessions -- which requests save them
+
+The session lives in the JVM's heap, and Valkey holds the copy that a restart or a deploy reads back. A request
+saves the whole session to Valkey when it ends, except a GET or HEAD of `/api/*`, a JSF resource or a static file:
+those only read, and each save costs the size of the whole session (view state included), on every stylesheet and
+every chat poll. A session created by such a request is saved all the same.
+
+So **a GET under `/api` must never change the session.** In a running JVM the change would look fine, and the next
+deploy would lose it, unless a page view or a write happened to save the session in between. Make it a POST, as
+every endpoint that signs someone in already is. The same holds for a servlet that serves a file-like path
+(`*.js`, `*.png`, ...). Pages are always saved, `/p/*` included.
+
 ## Sessions -- serialization and `serialVersionUID`
 
 Sessions live in Valkey through Redisson, and Redisson writes them with Kryo's `JavaSerializer` -- plain

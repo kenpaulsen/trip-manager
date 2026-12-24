@@ -47,6 +47,8 @@ budget and expenses (`getClasses()` is the authoritative list) +
   allow-list `DiscoverTripMapper.publicAlbum`, which drops `description` and `uploadedBy`), never the DAO, a
   `Trip`, `TripMapper` or `personId()`. A field added to `MediaItemDto` must be decided in `publicAlbum` too.
   `docs/discover-tenancy-review.md` before any change.
+- A GET never changes the session: the session is not saved after a GET under `/api`, so the change would be lost at
+  the next deploy. Make it a POST (`docs/caching.md`, "which requests save them").
 - API authentication is dual: session cookie OR `Authorization: Bearer` (feature-gated by
   `api.token.enabled`, default off). Read `docs/api-tokens.md` before touching `TripAuthFilter`,
   `AuthResource`, `TokenService`, `RememberMeService`, `SelectorTokens`, the `auth_tokens` table, or
