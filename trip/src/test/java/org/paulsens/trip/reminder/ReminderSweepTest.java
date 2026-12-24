@@ -24,6 +24,7 @@ import org.paulsens.trip.action.ReminderClock;
 import org.paulsens.trip.action.ReminderSender;
 import org.paulsens.trip.action.TestCallers;
 import org.paulsens.trip.cache.CacheClient;
+import org.paulsens.trip.cache.CacheKeys;
 import org.paulsens.trip.cache.InMemoryCacheClient;
 import org.paulsens.trip.cache.NoopCacheClient;
 import org.paulsens.trip.dynamo.DAO;
@@ -163,6 +164,26 @@ public class ReminderSweepTest {
     }
 
     // ------------------------------------------------------------------ what fires
+
+    /**
+     * A trip with no messages is remembered as such, so the quarter hours that follow do not read its row; a
+     * message saved afterwards is still sent by the very next sweep.
+     */
+    @Test
+    public void aMessageSavedAfterTheTripWasFoundEmptyIsSentByTheNextSweep() throws IOException {
+        final Trip trip = newTrip();
+        final String tess = traveler(trip);
+        final ReminderSweep scheduler = scheduler(enabled);
+        final String remembered = CacheKeys.reminderNoPlanKey(trip.getId());
+
+        scheduler.sweepAt(nine(TODAY));
+        assertEquals(mails(tess), 0);
+        assertEquals(DAO.getInstance().getCacheClient().getValue(remembered).orElse(null), "none");
+        plan(trip, reminder(trip, TripReminder.Kind.COUNTDOWN, TODAY, false));
+        assertEquals(DAO.getInstance().getCacheClient().getValue(remembered).orElse(null), "saved");
+        scheduler.sweepAt(nine(TODAY));
+        assertEquals(mails(tess), 1);
+    }
 
     @Test
     public void anApprovedMessageFiresOnceOnItsDate() throws IOException {

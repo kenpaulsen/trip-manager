@@ -12,7 +12,7 @@ import java.util.function.BiConsumer;
  * Test helper: forwards every {@link CacheClient} call to a delegate so a test can override just the one
  * or two operations it wants to observe or sabotage ({@code InMemoryCacheClient} is final on purpose).
  */
-abstract class ForwardingCacheClient implements CacheClient {
+public abstract class ForwardingCacheClient implements CacheClient {
     private final CacheClient delegate;
 
     protected ForwardingCacheClient(final CacheClient delegate) {

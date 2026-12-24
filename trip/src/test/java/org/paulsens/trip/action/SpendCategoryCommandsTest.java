@@ -70,14 +70,14 @@ public class SpendCategoryCommandsTest {
 
     /** Opens the editor as a site admin, changes it, and saves it. */
     private void edit(final String tripId, final Consumer<ListForm> change) {
-        final ListForm form = admin.editForm(tripId);
+        final ListForm form = admin.editForm(tripId, null);
         change.accept(form);
         assertTrue(admin.save(tripId, form), form.getProblem());
     }
 
     /** Adds a category that is not Split and answers its id. */
     private String addCategory(final String tripId, final String name, final String code) {
-        final ListForm form = admin.editForm(tripId);
+        final ListForm form = admin.editForm(tripId, null);
         final Row row = added(form, name);
         row.setCode(code);
         assertTrue(admin.save(tripId, form), form.getProblem());
@@ -171,8 +171,8 @@ public class SpendCategoryCommandsTest {
         assertTrue(as(grant(PrivilegeCommands.TRIP_FIN_ADMIN, id)).canEdit(id), "who records the trip's payments");
         final SpendCategoryCommands manager = as(grant(PrivilegeCommands.TRIP_MGR, id));
         assertFalse(manager.canEdit(id), "a trip manager, who may edit the budget, records no payment");
-        assertNull(manager.editForm(id));
-        final ListForm form = admin.editForm(id);
+        assertNull(manager.editForm(id, null));
+        final ListForm form = admin.editForm(id, null);
         assertFalse(manager.save(id, form));
         assertEquals(form.getProblem(), Text.get("feedback.spendCategories.notAllowed"));
         assertFalse(as(grant(PrivilegeCommands.TRIP_FIN_VIEW, id)).canEdit(id), "a viewer edits nothing");
@@ -188,7 +188,7 @@ public class SpendCategoryCommandsTest {
                 org.getId().getValue(), PrivilegeCommands.VIEW_FINANCES).withNewPerson(orgAdmin.getId())));
         final SpendCategoryCommands orgAdmins = new SpendCategoryCommands(() -> TenancyFixtures.callerFor(orgAdmin));
         assertTrue(orgAdmins.canEdit(id), "an admin of the trip's organization");
-        assertNotNull(orgAdmins.editForm(id));
+        assertNotNull(orgAdmins.editForm(id, null));
         assertFalse(as(grant(PrivilegeCommands.VIEW_FINANCES, org.getId().getValue())).canEdit(id),
                 "reading the org's finances alone is not enough");
         final Person otherAdmin = TenancyFixtures.savedPerson("CatOther");
@@ -198,7 +198,7 @@ public class SpendCategoryCommandsTest {
 
         assertFalse(admin.canEdit(UUID.randomUUID().toString()), "an unknown trip");
         assertFalse(admin.canEdit(null));
-        assertNull(admin.editForm(null));
+        assertNull(admin.editForm(null, null));
         assertFalse(admin.save(id, null), "nothing to save");
     }
 
@@ -215,7 +215,7 @@ public class SpendCategoryCommandsTest {
         assertTrue(new OrgCommands(() -> TenancyFixtures.callerFor(orgAdmin)).canManageOrg(org.getId().getValue()));
         final SpendCategoryCommands orgAdmins = new SpendCategoryCommands(() -> TenancyFixtures.callerFor(orgAdmin));
         assertFalse(orgAdmins.canEdit(id), "the trip's money is not theirs to read");
-        assertNull(orgAdmins.editForm(id));
+        assertNull(orgAdmins.editForm(id, null));
     }
 
     // ------------------------------------------------------------------ reading the list
@@ -225,7 +225,7 @@ public class SpendCategoryCommandsTest {
         final Organization org = TenancyFixtures.org("Legacy");
         TenancyFixtures.legacyCategories(org.getId().getValue());
         final Trip trip = TenancyFixtures.tripOwnedBy(org);
-        final ListForm form = admin.editForm(trip.getId());
+        final ListForm form = admin.editForm(trip.getId(), null);
         assertEquals(form.getRows().stream().map(Row::getId).toList(),
                 SpendCategories.legacy().all().stream().map(SpendCategory::id).toList());
         assertEquals(form.getVersion(), TenancyFixtures.reread(org).getVersion());
@@ -260,10 +260,10 @@ public class SpendCategoryCommandsTest {
     public void anAddedRowIsSavedOntoTheOrganizationAndAStaleEditorIsRefused() {
         final Organization org = TenancyFixtures.org("Save");
         final String id = TenancyFixtures.tripOwnedBy(org).getId();
-        final ListForm form = admin.editForm(id);
+        final ListForm form = admin.editForm(id, null);
         assertEquals(form.getRows().stream().map(Row::getId).toList(), List.of(SpendCategories.AIRFARE,
                 SpendCategories.LODGING, SpendCategories.LEADER, SpendCategories.GENERAL), "the new org's list");
-        final ListForm stale = admin.editForm(id);
+        final ListForm stale = admin.editForm(id, null);
 
         form.setProblem("an earlier refusal");
         admin.add(form);
@@ -311,7 +311,7 @@ public class SpendCategoryCommandsTest {
     @Test
     public void aListOpenedForOneOrganizationIsNeverSavedOverAnother() throws IOException {
         final String id = newOrgTrip().getId();
-        final ListForm form = admin.editForm(id);
+        final ListForm form = admin.editForm(id, null);
         // The other organization's list is the very same new-organization list, so only the pin tells them apart.
         final Organization other = TenancyFixtures.org("Categories elsewhere");
         final Trip moved = DAO.getInstance().getTrip(id, Cached.NO).orElseThrow();
@@ -327,7 +327,7 @@ public class SpendCategoryCommandsTest {
     @Test
     public void anUnrelatedSaveOfTheOrganizationDoesNotRefuseTheEditor() throws IOException {
         final String id = newOrgTrip().getId();
-        final ListForm form = admin.editForm(id);
+        final ListForm form = admin.editForm(id, null);
         final Organization org = DAO.getInstance().getOrganization(Organization.Id.from(
                 DAO.getInstance().getTrip(id, Cached.NO).orElseThrow().getOrgId()), Cached.NO).orElseThrow();
         org.setAbbreviation("Changed " + System.nanoTime());
@@ -336,7 +336,7 @@ public class SpendCategoryCommandsTest {
         assertTrue(admin.save(id, form), form.getProblem());
         assertEquals(SpendCategoryCommands.forTripId(id).code(SpendCategories.AIRFARE, null), "A-9");
 
-        final ListForm invalid = admin.editForm(id);
+        final ListForm invalid = admin.editForm(id, null);
         rowOf(invalid, SpendCategories.AIRFARE).setName(" ");
         assertFalse(admin.save(id, invalid));
         assertEquals(invalid.getProblem(), Text.get("feedback.spendCategories.nameRequired"));
@@ -457,12 +457,12 @@ public class SpendCategoryCommandsTest {
         form.setNameTry(" Airfare ");
         assertTrue(admin.save(id, form), "a name opened and left as it was is no rename");
 
-        final ListForm adding = admin.editForm(id);
+        final ListForm adding = admin.editForm(id, null);
         admin.add(adding);
         adding.setNameTry("Visas");
         assertTrue(admin.save(id, adding), "a new category takes the name typed for it: " + adding.getProblem());
         assertNotNull(SpendCategoryCommands.forTripId(id).idOf("Visas"));
-        final ListForm clash = admin.editForm(id);
+        final ListForm clash = admin.editForm(id, null);
         admin.add(clash);
         clash.setNameTry("visas");
         assertFalse(admin.save(id, clash));
@@ -753,6 +753,17 @@ public class SpendCategoryCommandsTest {
         expenses.pickBudgetLine(id, room);
         assertEquals(room.getCategory(), SpendCategories.LEADER, "a line that is gone changes nothing");
         expenses.pickBudgetLine(id, null);
+        // A REST write that names no category takes the matched line's whole, and never the category's default.
+        final ExpenseForm restRoom = line(null, " ", "Luka room, REST", "USD", 310.0);
+        restRoom.setBudgetLineId(luka.getId());
+        assertTrue(expenses.saveLine(id, restRoom), restRoom.getProblem());
+        assertEquals(storedLine(id, "Luka room, REST").getCategory(), SpendCategories.LEADER);
+        assertEquals(storedLine(id, "Luka room, REST").getCategoryPart(), SpendCategories.LODGING);
+        final ExpenseForm restTaxi = line(null, null, "Ivo taxi, REST", "USD", 20.0);
+        restTaxi.setBudgetLineId(ivo.getId());
+        assertTrue(expenses.saveLine(id, restTaxi), restTaxi.getProblem());
+        assertEquals(storedLine(id, "Ivo taxi, REST").getCategory(), SpendCategories.LEADER);
+        assertNull(storedLine(id, "Ivo taxi, REST").getCategoryPart(), "the default is not applied by a save");
 
         // The list changes under an open dialog: a choice it no longer allows is dropped, a stored one is kept.
         edit(id, form -> rowOf(form, SpendCategories.LEADER).setTwoPart(false));
@@ -765,6 +776,19 @@ public class SpendCategoryCommandsTest {
         assertEquals(stored.getCategoryPart(), SpendCategories.LODGING);
         assertTrue(budget.saveLine(id, stored), "an edit keeps what the line is filed under: " + stored.getProblem());
         assertEquals(budget.budgetPage(id).getSharedRows().get(0).getCategory(), "Leader : Lodging");
+        // The budget line keeps its pair, but a NEW expense matched to it now is not handed a sub-category its own
+        // save would refuse: Leader is no longer Split.
+        final ExpenseForm later = line(null, SpendCategories.GENERAL, "Luka dinner", "USD", 40.0);
+        later.setBudgetLineId(luka.getId());
+        expenses.pickBudgetLine(id, later);
+        assertEquals(later.getCategory(), SpendCategories.LEADER);
+        assertNull(later.getCategoryPart());
+        assertTrue(expenses.saveLine(id, later), later.getProblem());
+        assertNull(storedLine(id, "Luka dinner").getCategoryPart());
+        final ExpenseForm restLater = line(null, "", "Luka lunch, REST", "USD", 15.0);
+        restLater.setBudgetLineId(luka.getId());
+        assertTrue(expenses.saveLine(id, restLater), restLater.getProblem());
+        assertNull(storedLine(id, "Luka lunch, REST").getCategoryPart());
         final LineForm lost = budgetLine("SHARED", "NOPE", "Lost", 1.0);
         budget.afterCategories(id, lost);
         assertEquals(lost.getCategory(), SpendCategories.GENERAL);

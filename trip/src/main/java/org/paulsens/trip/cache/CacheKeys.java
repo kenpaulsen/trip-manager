@@ -395,6 +395,14 @@ public final class CacheKeys {
     }
 
     /**
+     * What the quarter-hour sweep last learned about one trip's messages ({@code ReminderDAO.getPlanToSend}):
+     * "nothing to send", or that a save has happened since. Never the messages themselves.
+     */
+    public static String reminderNoPlanKey(final String tripId) {
+        return FORMAT_VERSION + "reminder:noplan:" + tripId;
+    }
+
+    /**
      * The best-effort lock on one day's trip-reminder run ({@code ReminderSweep}): it only saves a second
      * instance the same reads. The once-only guarantee is the send ledger in DynamoDB, never this key.
      */

@@ -94,7 +94,7 @@ public class VersionedPutConditionTest {
 
     @Test
     public void reminderPlanSavesOnItsSortKey() throws IOException {
-        final ReminderDAO dao = new ReminderDAO(DAO.getInstance().getMapper(), store);
+        final ReminderDAO dao = new ReminderDAO(DAO.getInstance().getMapper(), store, new InMemoryCacheClient());
         final TripReminderPlan plan = TripReminderPlan.builder().tripId("trip-" + RandomData.genAlpha(10)).build();
         assertCreateThenReplace(() -> dao.savePlan(plan), ReminderDAO.REMINDERS_TABLE, "sk");
     }

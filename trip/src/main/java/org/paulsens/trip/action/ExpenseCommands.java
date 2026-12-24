@@ -903,7 +903,9 @@ public class ExpenseCommands {
     /**
      * The category a budget line implies: its own with its sub-category, Lodging for a lodging line, and for a
      * per-person line its category when it names one, else the catch-all; null for no line or one that is gone.
-     * Always ids the organization's list knows.
+     * Always a pair a NEW expense may be saved under: ids the organization's list knows, and the sub-category
+     * only while the line's category is still Split. A budget line keeps the pair it stores after its category
+     * stops being Split, but an expense matched to it now would be refused with it.
      */
     static FiledUnder categoryOf(final TripBudget budget, final SpendCategories categories,
             final String budgetLineId) {
@@ -914,7 +916,7 @@ public class ExpenseCommands {
         if (line != null) {
             final String category = categories.known(line.getCategory());
             final boolean part = line.isShared() && category.equals(line.getCategory())
-                    && categories.canBeSub(line.getCategoryPart());
+                    && categories.twoPart(category) && categories.canBeSub(line.getCategoryPart());
             return new FiledUnder(category, part ? line.getCategoryPart() : null);
         }
         return (budget.lodgingLine(budgetLineId) == null) ? null
@@ -1131,8 +1133,10 @@ public class ExpenseCommands {
         if (!adding && existing == null) {
             return refuseInto(refusal, Text.get("feedback.expenseCommands.expenseGone"));
         }
-        final FiledUnder filed = (Util.trimToNull(form.getCategory()) == null)
-                ? new FiledUnder((matched == null) ? SpendCategories.GENERAL : matched.category(), null)
+        // A blank category takes the matched budget line's, sub-category included, as the dialog's Budget line
+        // menu does. Never the category's DEFAULT sub-category: only a choice in a dialog seeds that.
+        final FiledUnder unfiled = (matched == null) ? new FiledUnder(SpendCategories.GENERAL, null) : matched;
+        final FiledUnder filed = (Util.trimToNull(form.getCategory()) == null) ? unfiled
                 : SpendCategoryCommands.filedAs(categories, form.getCategory(), form.getCategoryPart());
         if (filed == null || !partAllowed(categories, filed, existing)) {
             return refuseInto(refusal, Text.get("feedback.expenseCommands.chooseCategory"));

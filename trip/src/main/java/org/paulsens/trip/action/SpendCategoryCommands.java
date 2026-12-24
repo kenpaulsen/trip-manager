@@ -219,6 +219,16 @@ public class SpendCategoryCommands {
     }
 
     /**
+     * Whether a per-person budget line may be saved under this category: any that is not Split, or the very
+     * category the line already stores ({@code storedCategory}), made Split since. The one writing of the rule,
+     * for the line's own save and for putting an open form right after the list was saved under it.
+     */
+    static boolean extraAllowed(final SpendCategories categories, final FiledUnder filed,
+            final String storedCategory) {
+        return !categories.twoPart(filed.category()) || filed.category().equals(storedCategory);
+    }
+
+    /**
      * A Category menu, in menu order: every category the menus offer (a Split one only when {@code withSplit}),
      * value = the id. A hidden one, a Split one the menu leaves out, or an id the list does not know is offered
      * only when it is {@code current}, the form's own value, since a menu without its value posts its first option.
@@ -297,11 +307,6 @@ public class SpendCategoryCommands {
     }
 
     // ================================================================== the editor
-
-    /** {@link #editForm(String, String)} showing the first category. */
-    public ListForm editForm(final String tripId) {
-        return editForm(tripId, null);
-    }
 
     /**
      * The editor's form for this trip's organization, read uncached, showing the category {@code selectId} names

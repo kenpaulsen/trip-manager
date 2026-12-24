@@ -86,7 +86,8 @@ Three shapes, told apart by `TripReminder.Anchor`:
 ## Model and storage
 
 `trip_reminders` (PK `tripId`, SK `sk`), one partition per trip, **uncached** (`ReminderDAO`: the plan decides
-whether mail may go out, so a stale approval must never be read):
+whether mail may go out, so a stale approval must never be read). The one thing the cache is told is that a
+trip has nothing to send, for the sweep alone ("The sweep's reads", under Deploying):
 
 | Item | `sk` | What |
 |------|------|------|
@@ -423,10 +424,23 @@ still holds the row it mailed them.
   message saved with its own time and zone hashes differently there and reads "Changed, approve again". No error
   says why. Fix forward instead. The next time a stored enum grows, ship enum-tolerant reading one release
   ahead.
-- **The sweep's reads.** Every quarter hour the sweep reads the (uncached) plan of every trip that ended within
-  `ENDED_WITHIN_DAYS`: about 29,000 one-item reads a day for 300 such trips, a few cents a month at on-demand
-  prices. Accepted as it stands (2026-12-15, during the push of phase 2). If it grows, skip the plan read for a
-  trip that has none (a cached set of trip ids with a plan, invalidated by `saveReminderPlan`).
+- **The sweep's reads.** Every quarter hour the sweep asks for the plan of every trip that ended within
+  `ENDED_WITHIN_DAYS`. Until 2026-12-24 each was a read of the table: about 29,000 one-item reads a day for 300
+  such trips, a few cents a month, accepted on 2026-12-15 and then fixed at the owner's word. Now a trip found
+  with NOTHING to send (no row, or a row with no message) is remembered in the cache for an hour
+  (`ReminderDAO.getPlanToSend`, key `t1:reminder:noplan:<tripId>`), so it costs one cache read a quarter hour
+  and one table read an hour. Only that answer is remembered: a plan that holds a message is read from the
+  table every time, drafts and approvals included, and every other reader (the page, a send by hand, a waiting
+  send) still reads the row.
+  - A save writes its own value OVER the remembered one (`savePlan`, the only writer of the row), and the sweep
+    writes "nothing" only where the key is absent, so an answer read just before a save cannot land after it. A
+    message saved after its trip was found empty is sent by the next sweep.
+  - The hour is the backstop for a save that could not say so: the cache refused that one write, or a task of
+    the release before this one made the save during the deploy that brings this in. Such a message is first
+    seen up to an hour late, inside a dated message's one day of catch-up and a flight message's 24-hour
+    window: late, never lost. A cache that is down or remembers nothing means every read goes to the table.
+  - A row written around `ReminderDAO.savePlan` (a script, a restore) is not seen for up to that hour either;
+    clear the caches after one (`docs/caching.md`, "Invalidating from a script").
 - Rerun `install-starter-templates.sh` to install the four starter texts (optional, see above).
 - Turn on `reminders.enabled` under Settings, "Scheduled trip messages", when ready.
 

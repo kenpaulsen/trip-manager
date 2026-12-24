@@ -28,7 +28,7 @@ import org.paulsens.trip.util.Util;
  * as a payment during the trip.
  *
  * <p><b>A split line</b> ({@code sharedTripCents} not null; a typed SHARED line, whose category the organization
- * marks two-part when it is saved)
+ * marks Split, the stored {@code twoPart}, when it is saved)
  * says how much of {@code amountCents} pays for that person's share of costs the budget ALREADY lists in its
  * other lines (the coach, the guide, the lodging). That part is nobody's to pay a second time, so
  * {@link #payableCents} leaves it out, while {@code amountCents} stays the whole amount: the group still has to
@@ -113,9 +113,9 @@ public final class BudgetLine implements Serializable {
     /**
      * The line's half of the rule for which lines may be entered as two parts: a SHARED line whose amount is typed.
      * Not a percent line: its amount is derived on every save, so a part of it typed once would go stale. The
-     * other half, a category its organization marks two-part, needs the organization's list, so the budget's
+     * other half, a category its organization marks Split, needs the organization's list, so the budget's
      * dialog and its "Not split" hint ask it there ({@code BudgetCommands}); a line already split keeps its two
-     * parts when its category is later made one-part, so unticking a category never rewrites a saved line.
+     * parts when its category later stops being Split, so unticking a category never rewrites a saved line.
      */
     public static boolean canSplit(final BudgetLineKind kind, final boolean percent) {
         return kind == BudgetLineKind.SHARED && !percent;

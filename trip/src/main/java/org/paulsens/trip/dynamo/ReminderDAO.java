@@ -2,6 +2,7 @@ package org.paulsens.trip.dynamo;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -10,6 +11,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Predicate;
+import org.paulsens.trip.cache.CacheClient;
+import org.paulsens.trip.cache.CacheKeys;
+import org.paulsens.trip.cache.Cached;
+import org.paulsens.trip.cache.NearCacheContext;
 import org.paulsens.trip.model.OrgOutreach;
 import org.paulsens.trip.model.OutreachStop;
 import org.paulsens.trip.model.Person;
@@ -32,7 +37,11 @@ import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedExce
  *
  * <p>Deliberately UNCACHED, like the audit table: the plan decides whether mail may go out, so a stale
  * approval must never be read, and a send claim has no business living in a cache whose local-mode twin IS the
- * store. The reads are one small partition per trip, on one admin page and one daily job.
+ * store. The reads are one small partition per trip, on one admin page and the quarter-hour sweep.
+ *
+ * <p>The one thing the cache is told is that a trip has NOTHING to send ({@link #getPlanToSend}): the sweep asks
+ * about every current trip four times an hour and most have no messages. A plan, an approval or a send is never
+ * read from it.
  */
 public class ReminderDAO {
     /** Package-visible so {@link InMemoryPersistence} can register the table for local mode. */
@@ -43,15 +52,29 @@ public class ReminderDAO {
     private static final String CONTENT = "content";
     /** Below DynamoDB's 400 KB item cap with room for the key attributes. */
     static final int MAX_PLAN_BYTES = 350_000;
+    /**
+     * How long "this trip has nothing to send" is believed before the table is asked again. A save replaces that
+     * answer at once, so this bounds only the case where the save could not say so: the cache refused that one
+     * write, or a task of the release before this one made the save during a deploy. A message saved then is
+     * first seen by the sweep up to this much later, which is inside a dated message's one day of catch-up and a
+     * flight message's 24-hour window, so it is late and never lost.
+     */
+    static final Duration NOTHING_TO_SEND_TTL = Duration.ofHours(1);
+    /** The remembered answer: the trip's row was read and held no message. */
+    static final String NOTHING_TO_SEND = "none";
+    /** What a save leaves in its place, so an answer read before the save cannot be written after it. */
+    static final String SAVED_SINCE = "saved";
 
     private final ObjectMapper mapper;
     private final JsonRows rows;
     private final Persistence persistence;
+    private final CacheClient cache;
 
-    protected ReminderDAO(final ObjectMapper mapper, final Persistence persistence) {
+    protected ReminderDAO(final ObjectMapper mapper, final Persistence persistence, final CacheClient cache) {
         this.mapper = mapper;
         this.rows = new JsonRows(mapper);
         this.persistence = persistence;
+        this.cache = cache;
     }
 
     // ================================================================== the plan
@@ -78,12 +101,40 @@ public class ReminderDAO {
                     .sdkHttpResponse().isSuccessful();
             if (!saved) {
                 plan.setVersion(expected);
+                return false;
             }
-            return saved;
+            // Written OVER whatever the sweep remembered, never removed: a sweep that read "no messages" just
+            // before this put writes its answer only if the key is absent, so it cannot land after this one.
+            // This method is the only writer of the row, so every save says so.
+            cache.putValue(CacheKeys.reminderNoPlanKey(plan.getTripId()), SAVED_SINCE, NOTHING_TO_SEND_TTL);
+            return true;
         } catch (final ConditionalCheckFailedException ex) {
             plan.setVersion(expected);
             throw ex;
         }
+    }
+
+    /**
+     * The quarter-hour sweep's read of a trip's plan: {@link #getPlan}, except that a trip found with nothing to
+     * send is not read again for {@link #NOTHING_TO_SEND_TTL} or until its plan is saved. Only that one answer is
+     * remembered; a plan that holds a message is read fresh every time, drafts and approvals included. A cache
+     * that is down, refuses the write or remembers nothing means the row is read, exactly as before.
+     */
+    protected Optional<TripReminderPlan> getPlanToSend(final String tripId) {
+        if (tripId == null || tripId.isBlank()) {
+            return Optional.empty();
+        }
+        final String key = CacheKeys.reminderNoPlanKey(tripId);
+        // Asked of the shared cache itself, never of this task's own copy of it: another task may have saved.
+        final Optional<String> remembered = NearCacheContext.call(Cached.NO, () -> cache.getValue(key));
+        if (remembered.filter(NOTHING_TO_SEND::equals).isPresent()) {
+            return Optional.empty();
+        }
+        final Optional<TripReminderPlan> plan = getPlan(tripId);
+        if (plan.isEmpty() || plan.get().getReminders().isEmpty()) {
+            cache.putValueIfAbsent(key, NOTHING_TO_SEND, NOTHING_TO_SEND_TTL);
+        }
+        return plan;
     }
 
     protected Optional<TripReminderPlan> getPlan(final String tripId) {

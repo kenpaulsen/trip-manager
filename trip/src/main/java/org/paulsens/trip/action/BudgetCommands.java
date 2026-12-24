@@ -500,31 +500,45 @@ public class BudgetCommands {
 
     /**
      * Whether the dialog offers "two parts" for this form: a line that may have them ({@link BudgetLine#canSplit})
-     * of a category the trip's organization marks two-part, or a line already saved in two parts under the same
+     * of a category the trip's organization marks Split, or a line already saved in two parts under the same
      * category, which keeps them after its category is made one-part (an edit never quietly merges them).
      */
     public boolean splittable(final String tripId, final LineForm form) {
-        if (form == null || !BudgetLine.canSplit(parse(BudgetLineKind.class, form.getKind()), form.isPercentMode())) {
-            return false;
-        }
-        final SpendCategories categories = SpendCategoryCommands.forTripId(tripId);
-        final FiledUnder filed = SpendCategoryCommands.filedAs(categories, form.getCategory());
-        final String category = (filed == null) ? null : filed.category();
-        return categories.twoPart(category) || keepsItsParts(tripId, form, category);
+        return form != null
+                && mayHaveParts(SpendCategoryCommands.forTripId(tripId), form, () -> storedLine(tripId, form));
     }
 
-    private boolean keepsItsParts(final String tripId, final LineForm form, final String category) {
-        final Trip trip = (form.getId() == null || category == null) ? null : knownTrip(tripId);
-        final BudgetLine stored = (trip == null) ? null : budgetOrDefault(trip, Cached.YES).line(form.getId());
+    /**
+     * {@link #splittable} against the list and the stored line a caller already holds: a save judges the category
+     * by the one copy of the list it files the line under, and reads neither again. The stored line is asked for
+     * only when the category alone does not answer.
+     */
+    private boolean mayHaveParts(final SpendCategories categories, final LineForm form,
+            final Supplier<BudgetLine> stored) {
+        if (!BudgetLine.canSplit(parse(BudgetLineKind.class, form.getKind()), form.isPercentMode())) {
+            return false;
+        }
+        final FiledUnder filed = SpendCategoryCommands.filedAs(categories, form.getCategory());
+        final String category = (filed == null) ? null : filed.category();
+        return categories.twoPart(category) || (category != null && keepsItsParts(stored.get(), category));
+    }
+
+    private static boolean keepsItsParts(final BudgetLine stored, final String category) {
         return stored != null && stored.isSplit() && category.equals(stored.getCategory());
+    }
+
+    /** The line a form edits, as the page's cached budget holds it; null for a new line or an unknown trip. */
+    private BudgetLine storedLine(final String tripId, final LineForm form) {
+        final Trip trip = (form.getId() == null) ? null : knownTrip(tripId);
+        return (trip == null) ? null : budgetOrDefault(trip, Cached.YES).line(form.getId());
     }
 
     /**
      * Whether the form is saved as two parts: ticked AND still allowed. A form left ticked by an earlier
      * category (or a body naming parts on a line that cannot have them) is one amount.
      */
-    private boolean savesAsParts(final String tripId, final LineForm form) {
-        return form.isSplit() && splittable(tripId, form);
+    private boolean savesAsParts(final SpendCategories categories, final LineForm form, final BudgetLine stored) {
+        return form.isSplit() && mayHaveParts(categories, form, () -> stored);
     }
 
     /** The two typed parts added up, for the dialog's Amount row ("$1,850.00"). */
@@ -595,9 +609,9 @@ public class BudgetCommands {
         final FiledUnder filed = SpendCategoryCommands.filedAs(categories, form.getCategory(),
                 form.getCategoryPart());
         if (BudgetLineKind.INDIVIDUAL.name().equals(form.getKind())) {
-            final boolean kept = filed != null && filed.category().equals(storedCategory);
-            form.setCategory((filed == null || (categories.twoPart(filed.category()) && !kept)) ? ""
-                    : filed.category());
+            final boolean allowed = filed != null
+                    && SpendCategoryCommands.extraAllowed(categories, filed, storedCategory);
+            form.setCategory(allowed ? filed.category() : "");
             form.setCategoryPart(null);
         } else if (filed == null) {
             form.setCategory(SpendCategories.GENERAL);
@@ -908,13 +922,15 @@ public class BudgetCommands {
         final SpendCategories categories = SpendCategoryCommands.of(trip);
         final FiledUnder filed = SpendCategoryCommands.filedAs(categories, form.getCategory(),
                 form.getCategoryPart());
-        final String problem = lineProblem(tripId, form, kind, filed);
-        if (problem != null) {
-            return refuseInto(refusal, problem);
-        }
+        // Read before the form is judged (the checks keep their order): whether a line may be typed as two parts
+        // depends on what it already stores.
         final TripBudget budget = budgetOrDefault(trip, Cached.NO);
         final boolean adding = form.getId() == null || form.getId().isBlank();
         final BudgetLine existing = adding ? null : budget.line(form.getId());
+        final String problem = lineProblem(categories, existing, form, kind, filed);
+        if (problem != null) {
+            return refuseInto(refusal, problem);
+        }
         if (!adding && existing == null) {
             return refuseInto(refusal, Text.get("feedback.budgetCommands.lineGone"));
         }
@@ -925,7 +941,7 @@ public class BudgetCommands {
         if (adding && budget.getLines().size() >= MAX_LINES) {
             return refuseInto(refusal, Text.get("feedback.budgetCommands.tooManyLines", MAX_LINES));
         }
-        final boolean split = savesAsParts(tripId, form);
+        final boolean split = savesAsParts(categories, form, existing);
         final BudgetLine line = BudgetLine.builder().id(adding ? null : existing.getId()).kind(kind)
                 .category((filed == null) ? null : filed.category())
                 .categoryPart((filed == null || kind != BudgetLineKind.SHARED) ? null : filed.part())
@@ -954,8 +970,8 @@ public class BudgetCommands {
         return true;
     }
 
-    private String lineProblem(final String tripId, final LineForm form, final BudgetLineKind kind,
-            final FiledUnder filed) {
+    private String lineProblem(final SpendCategories categories, final BudgetLine existing, final LineForm form,
+            final BudgetLineKind kind, final FiledUnder filed) {
         if (kind == null) {
             return Text.get("feedback.budgetCommands.chooseKind");
         }
@@ -970,15 +986,15 @@ public class BudgetCommands {
         if (form.getName().trim().length() > MAX_NAME) {
             return Text.get("feedback.budgetCommands.nameTooLong", MAX_NAME);
         }
-        final String amount = amountProblem(tripId, form);
+        final String amount = amountProblem(categories, existing, form);
         return (amount != null) ? amount : textProblem(form.getNote(), form.getPayee());
     }
 
     /**
      * Why the line cannot be filed as asked, or null. A shared line's sub-category must be one its category
-     * allows ({@link SpendCategoryCommands#partAllowed}); a per-person line takes no Split category and no
-     * sub-category. What the line already stores is always allowed, so a later change to the organization's list
-     * never blocks an edit of something else.
+     * allows ({@link SpendCategoryCommands#partAllowed}); a per-person line takes no sub-category and no Split
+     * category ({@link SpendCategoryCommands#extraAllowed}). What the line already stores is always allowed, so a
+     * later change to the organization's list never blocks an edit of something else.
      */
     private static String filingProblem(final SpendCategories categories, final BudgetLineKind kind,
             final FiledUnder filed, final BudgetLine existing) {
@@ -991,8 +1007,7 @@ public class BudgetCommands {
                     (existing == null) ? null : existing.getCategoryPart()) ? null
                     : Text.get("feedback.expenseCommands.chooseCategory");
         }
-        final boolean kept = filed.category().equals(storedCategory);
-        return (filed.part() != null || (categories.twoPart(filed.category()) && !kept))
+        return (filed.part() != null || !SpendCategoryCommands.extraAllowed(categories, filed, storedCategory))
                 ? Text.get("feedback.budgetCommands.extraCategorySplit") : null;
     }
 
@@ -1005,11 +1020,11 @@ public class BudgetCommands {
     }
 
     /** Why the form's amount cannot be saved, or null, by the way it is entered. */
-    private String amountProblem(final String tripId, final LineForm form) {
+    private String amountProblem(final SpendCategories categories, final BudgetLine existing, final LineForm form) {
         if (form.isPercentMode()) {
             return percentProblem(form);
         }
-        return savesAsParts(tripId, form) ? partsProblem(form)
+        return savesAsParts(categories, form, existing) ? partsProblem(form)
                 : dollarsProblem("feedback.moneyForms.amountRange", form.getAmount());
     }
 

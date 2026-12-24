@@ -37,8 +37,9 @@ public final class ExpenseLine implements Serializable {
     /** A {@link SpendCategory} id of the trip's organization; never null. */
     private String category;
     /**
-     * The part of a two-part category it is filed under ("Leader : Airfare"), a {@link SpendCategory} id; null for
-     * the category itself. Kept as the part chosen, so a later change to the category's parts never re-files it.
+     * The sub-category it is filed under within a Split category ("Leader : Airfare"), the {@link SpendCategory}
+     * id of any category that is not itself Split; null for the category alone. Kept as chosen, so a later
+     * change to either category never re-files it.
      */
     private String categoryPart;
     private String description;

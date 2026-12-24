@@ -218,8 +218,9 @@ public class ExpenseReportResource extends BaseResource {
      * an ISO date or null ("Various"), {@code amount} in the line's own currency, {@code currency} USD or one the
      * report has, or a new code together with {@code rate} to add it in the same save, {@code paidStatus}
      * NOT_PAID (the default), ORG or REIMBURSED. {@code category} is one of the trip's organization's categories,
-     * by id or by name, or one part of a two-part category as {@code category:part} ({@code LEADER:AIRFARE},
-     * "Leader : Airfare"). Answers {@code {id}}.
+     * by id or by name, or a Split category with a sub-category as {@code category:sub} ({@code LEADER:AIRFARE},
+     * "Leader : Airfare"; the sub-category is any category that is not itself Split). Left out, it is the
+     * matched budget line's, sub-category included. Answers {@code {id}}.
      */
     @POST
     @Path("trips/{tripId}/lines")

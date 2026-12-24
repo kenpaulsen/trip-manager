@@ -200,7 +200,9 @@ public final class ReminderSweep implements RecurringJobHandler {
     }
 
     private int sweepTrip(final Trip trip, final Instant at) {
-        final TripReminderPlan plan = DAO.getInstance().getReminderPlan(trip.getId()).orElse(null);
+        // Most trips have no messages: that one answer is remembered for an hour (ReminderDAO.getPlanToSend), so
+        // the quarter hours in between cost such a trip one cache read and no table read.
+        final TripReminderPlan plan = DAO.getInstance().getReminderPlanToSend(trip.getId()).orElse(null);
         if (plan == null || plan.getReminders().isEmpty()) {
             return 0;
         }

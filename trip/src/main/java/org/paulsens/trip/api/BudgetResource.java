@@ -100,7 +100,9 @@ public class BudgetResource extends BaseResource {
      * Body: {@code {kind, category, name, amount, perNight, note, payee, onSite, percent, percentOf}}; a line
      * with {@code percentOf} takes {@code percent} (12.5 = 12.5%) of that line and ignores {@code amount}.
      * {@code onSite} defaults to true. {@code category} is one of the trip's organization's categories, by id (the
-     * old fixed names such as {@code TRANSPORTATION} are ids) or by name. Answers {@code {id}}.
+     * old fixed names such as {@code TRANSPORTATION} are ids) or by name; on a SHARED line a Split category may
+     * name a sub-category as {@code category:sub} ({@code LEADER:AIRFARE}), and on an INDIVIDUAL line it is
+     * optional ({@code ""} for none) and never a Split one. Answers {@code {id}}.
      */
     @POST
     @Path("trips/{tripId}/lines")

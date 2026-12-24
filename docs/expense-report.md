@@ -65,7 +65,7 @@ budget it was spending against, or keep the receipts.
 | `model/ExpenseLine` | `id`, `date` (null reads "Various"), `category` (a `SpendCategory` id of the trip's organization) and `categoryPart` (its sub-category under a Split category, or null), `description`, `currency` (USD by default), `amountMinor` (hundredths of the line's own currency), `budgetLineId` (a `BudgetLine` or `BudgetLodgingLine` id, or null), `note`, `receiptIds`, `paidStatus` (`ExpensePaidStatus`, NOT_PAID by default) |
 | `model/ExpensePayment` | `id`, `date`, `amountCents` (SIGNED: positive paid to the submitter, negative paid back to the organization), `method`, `note`, `lineIds` (the expenses it settles; may be empty, a pure settlement of the balance), `recordedById`, `recordedBy`, `recordedOn` |
 | `ExpensePaidStatus` | NOT_PAID ("Claimed", no chip), ORG and REIMBURSED (both "Paid separately", label and chip). The page's menu offers NOT_PAID and ORG; a line stored REIMBURSED opens as ORG and `saveLine` keeps its stored value while it stays paid separately |
-| `SpendCategories` | The organization's categories, shared with the budget: `docs/budget.md`, "Categories". A budget line implies its own category, a lodging line Lodging, a per-person line the catch-all |
+| `SpendCategories` | The organization's categories, shared with the budget: `docs/budget.md`, "Categories". A budget line implies its own category and, while that category is still Split, its sub-category; a lodging line Lodging; a per-person line its category when it names one, else the catch-all (`ExpenseCommands.categoryOf`) |
 | `ExpenseStatus` | DRAFT, SUBMITTED, PARTLY_PAID, OVERPAID, PAID (labeled "Settled"), from `ExpenseMath.status`: Settled when nothing is due either way on a report that is submitted or has a payment, and no rate is missing; else, with payments, Overpaid (they went past what the submitter was owed) or Partly paid; else Submitted once stamped, else Draft |
 
 The rate runs the way the sheet wrote it ("USD / EUR 0.83"), with the inverse ("1 EUR = $1.2048") shown
@@ -90,7 +90,7 @@ expenses, 20 currencies, 40 receipts per expense, 60 at report level, 100 paymen
 | payments / still due | Σ signed payment amounts / due + payments: the BALANCE the page shows, unsigned beside who it is due to | −9,410.41 + 9,000.00 → "Still due to Ken Paulsen" 410.41 |
 | settled | still due = 0, AND submitted or paid against, AND no missing rate (a fresh draft balances at zero too) | |
 | coverage (the bar) | paid separately; by the advance = clamp(advanced, 0, claimed); by payments = clamp(payments, 0, claimed − by the advance); still owed = the rest of claimed. These four are never negative and add up to the total. Due back = max(0, still due): an unspent advance or an overpayment, drawn apart | |
-| budgeted(line) | a typed line: `BudgetMath.payableCents` (a split line of a two-part category counts only its individual costs: its shared trip costs are spent through the lines that list them; a per-person line × people); a lodging line: its hotel COST | |
+| budgeted(line) | a typed line: `BudgetMath.payableCents` (a line of a Split category typed as two parts counts only its individual costs: its shared trip costs are spent through the lines that list them; a per-person line × people); a lodging line: its hotel COST | |
 | spent(line) / remaining | Σ usd of the expenses matched to it / budgeted − spent (red when negative) | |
 | Not in budget | Σ usd of unmatched expenses AND of expenses whose budget line was deleted, so the Spent column always adds up to the total | |
 | per currency | lines, foreign total, USD total (line by line) | 283.00 EUR = $340.96 |
@@ -209,7 +209,7 @@ to that kind; Edit / Delete by `advanceId`); Currencies; Expenses (Edit / Up / D
 `WEB-INF/expenseLineActions.xhtml`, a Receipts button per expense, and a Payment column with the row's chip: "Paid
 separately", or the payment that settles it, "P1"); Budget (budget vs actual, with Not in budget and totals; below
 the expenses since 2026-12-19, at the owner's request; a split budget line is budgeted at its individual costs
-and says "plus $1,000.00 in shared trip costs" under its name, and a line of a two-part category nobody
+and says "plus $1,000.00 in shared trip costs" under its name, and a line of a Split category nobody
 has split wears "Not split: counted in full", `docs/budget.md`, "Split lines"); Payments (the table, numbered
 P1, P2 in the order recorded, Record payment / Edit / Delete for a finance admin); Report receipts; the totals
 card.

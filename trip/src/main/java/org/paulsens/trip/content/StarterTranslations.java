@@ -14,10 +14,10 @@ import org.paulsens.trip.model.Language;
  * Templates page like any other row, and an installed row is never rewritten by a later install.
  *
  * <p>Reviewed and approved by the owner with the bundles ({@code docs/i18n.md}); the {@link NoticeStarters}
- * notices and chat mail followed on 2026-12-17. Every row's description says which language and which starter it
- * is. The
- * {@code {{tokens}}} are the English starters' own, character for character: the senders fill the same names
- * whatever the language.
+ * notices and chat mail followed on 2026-12-17. The exception is any starter named in {@link #AWAITING_REVIEW}:
+ * its versions are written here but installed by nothing until the owner has read them. Every row's description
+ * says which language and which starter it is. The {@code {{tokens}}} are the English starters' own, character
+ * for character: the senders fill the same names whatever the language.
  */
 public final class StarterTranslations {
 

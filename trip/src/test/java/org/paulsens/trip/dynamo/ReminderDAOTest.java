@@ -1,9 +1,16 @@
 package org.paulsens.trip.dynamo;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
+import org.paulsens.trip.cache.CacheClient;
+import org.paulsens.trip.cache.CacheKeys;
+import org.paulsens.trip.cache.ForwardingCacheClient;
+import org.paulsens.trip.cache.InMemoryCacheClient;
+import org.paulsens.trip.cache.NoopCacheClient;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.ReminderSend;
 import org.paulsens.trip.model.TripReminder;
@@ -31,6 +38,94 @@ public class ReminderDAOTest {
         return ReminderSend.builder().tripId(tripId).reminderId("r1").sendDate(DAY).personId(Person.Id.from(personId))
                 .reminderName("One").personName(personId).toEmail(personId + "@example.com").subject("s")
                 .at(Instant.parse("2027-03-03T17:00:00Z")).build();
+    }
+
+    /** A cache that also notes how long each value written through it is to live. */
+    private static final class TtlNotingCache extends ForwardingCacheClient {
+        private final List<Duration> ttls = new ArrayList<>();
+
+        TtlNotingCache() {
+            super(new InMemoryCacheClient());
+        }
+
+        @Override
+        public boolean putValue(final String key, final String value, final Duration ttl) {
+            ttls.add(ttl);
+            return super.putValue(key, value, ttl);
+        }
+
+        @Override
+        public boolean putValueIfAbsent(final String key, final String value, final Duration ttl) {
+            ttls.add(ttl);
+            return super.putValueIfAbsent(key, value, ttl);
+        }
+    }
+
+    private static ReminderDAO daoOn(final Persistence store, final CacheClient cache) {
+        return new ReminderDAO(DAO.getInstance().getMapper(), store, cache);
+    }
+
+    /**
+     * The sweep's read remembers ONE answer, "nothing to send", and a save replaces it at once. A save that could
+     * not tell the cache is the case the time limit bounds: the trip is skipped until the answer is gone.
+     */
+    @Test
+    public void theSweepsReadRemembersOnlyThatATripHasNothingToSend() throws IOException {
+        final Persistence store = new InMemoryPersistence();
+        final TtlNotingCache cache = new TtlNotingCache();
+        final ReminderDAO dao = daoOn(store, cache);
+        final TripReminderPlan plan = plan();
+        final String key = CacheKeys.reminderNoPlanKey(plan.getTripId());
+
+        assertTrue(dao.getPlanToSend(plan.getTripId()).isEmpty());
+        assertEquals(cache.getValue(key).orElse(null), ReminderDAO.NOTHING_TO_SEND);
+        assertTrue(dao.savePlan(plan));
+        assertEquals(cache.getValue(key).orElse(null), ReminderDAO.SAVED_SINCE, "a save replaces the answer");
+        assertEquals(dao.getPlanToSend(plan.getTripId()).orElseThrow(), plan, "and the next sweep reads the plan");
+        assertEquals(cache.getValue(key).orElse(null), ReminderDAO.SAVED_SINCE, "a plan itself is never remembered");
+        assertEquals(cache.ttls, List.of(ReminderDAO.NOTHING_TO_SEND_TTL, ReminderDAO.NOTHING_TO_SEND_TTL),
+                "both values expire");
+
+        // A save whose word never reached the cache (another cache stands in for the refused write).
+        final TripReminderPlan unseen = plan();
+        final String unseenKey = CacheKeys.reminderNoPlanKey(unseen.getTripId());
+        assertTrue(dao.getPlanToSend(unseen.getTripId()).isEmpty());
+        assertTrue(daoOn(store, new InMemoryCacheClient()).savePlan(unseen));
+        assertTrue(dao.getPlanToSend(unseen.getTripId()).isEmpty(), "believed until the answer expires");
+        assertEquals(dao.getPlan(unseen.getTripId()).orElseThrow(), unseen, "every other reader reads the row");
+        cache.removeKey(unseenKey);
+        assertEquals(dao.getPlanToSend(unseen.getTripId()).orElseThrow(), unseen, "then the sweep reads it too");
+
+        assertTrue(dao.getPlanToSend(null).isEmpty());
+        assertTrue(dao.getPlanToSend(" ").isEmpty());
+    }
+
+    /** An answer read before a save is never written after it: the save's own value is in the way. */
+    @Test
+    public void nothingToSendNeverReplacesWhatASaveWrote() throws IOException {
+        final Persistence store = new InMemoryPersistence();
+        final InMemoryCacheClient cache = new InMemoryCacheClient();
+        final ReminderDAO dao = daoOn(store, cache);
+        final TripReminderPlan empty = TripReminderPlan.builder().tripId("trip-" + RandomData.genAlpha(10)).build();
+        final String key = CacheKeys.reminderNoPlanKey(empty.getTripId());
+        assertTrue(dao.savePlan(empty));
+        assertTrue(dao.getPlanToSend(empty.getTripId()).orElseThrow().getReminders().isEmpty());
+        assertEquals(cache.getValue(key).orElse(null), ReminderDAO.SAVED_SINCE,
+                "a plan with no messages is nothing to send, but the save's value stays");
+        cache.removeKey(key);
+        assertTrue(dao.getPlanToSend(empty.getTripId()).isPresent());
+        assertEquals(cache.getValue(key).orElse(null), ReminderDAO.NOTHING_TO_SEND, "remembered once it is gone");
+        assertTrue(dao.getPlanToSend(empty.getTripId()).isEmpty());
+    }
+
+    /** With no cache, or one that remembers nothing, the row is read every time. */
+    @Test
+    public void withoutACacheTheSweepReadsTheRowEveryTime() throws IOException {
+        final ReminderDAO dao = daoOn(new InMemoryPersistence(), new NoopCacheClient());
+        final TripReminderPlan plan = plan();
+        assertTrue(dao.getPlanToSend(plan.getTripId()).isEmpty());
+        assertTrue(dao.savePlan(plan));
+        assertEquals(dao.getPlanToSend(plan.getTripId()).orElseThrow(), plan);
     }
 
     @Test

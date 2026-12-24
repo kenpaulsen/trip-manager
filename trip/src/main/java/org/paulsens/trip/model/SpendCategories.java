@@ -82,8 +82,11 @@ public final class SpendCategories implements Serializable {
         return new SpendCategories((stored == null || stored.isEmpty()) ? LEGACY : stored);
     }
 
-    /** The list an explicit set of categories makes (an edit being checked before it is saved). */
-    public static SpendCategories of(final List<SpendCategory> categories) {
+    /**
+     * The list an explicit set of categories makes. For this package's tests only: the application reads a list
+     * through {@link #of(Organization)}, and the editor checks an edit row by row before it saves.
+     */
+    static SpendCategories of(final List<SpendCategory> categories) {
         return new SpendCategories((categories == null || categories.isEmpty()) ? LEGACY : categories);
     }
 

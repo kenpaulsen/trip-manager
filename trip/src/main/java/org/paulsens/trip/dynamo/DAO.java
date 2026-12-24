@@ -159,8 +159,9 @@ public final class DAO {
         this.expenseDao = new ExpenseReportDAO(mapper, persistence, cacheClient);
         this.waiverDao = new WaiverDAO(mapper, persistence, cacheClient);
         this.storeDao = new StoreDAO(mapper, persistence, cacheClient);
-        // No cacheClient: the plan decides whether mail may go out and a send claim must never be a cache entry.
-        this.reminderDao = new ReminderDAO(mapper, persistence);
+        // The cache is told one thing only, "this trip has nothing to send" (ReminderDAO.getPlanToSend): the plan
+        // decides whether mail may go out and a send claim must never be a cache entry.
+        this.reminderDao = new ReminderDAO(mapper, persistence, cacheClient);
         // No cacheClient: a job's claim is a conditional put, and must never be answered from a cache.
         this.jobDao = new JobDAO(mapper, persistence);
         // No cacheClient: payment rows authorize captures and steer money; a stale read double-charges.
@@ -597,6 +598,13 @@ public final class DAO {
     }
     public Optional<TripReminderPlan> getReminderPlan(final String tripId) {
         return reminderDao.getPlan(tripId);
+    }
+    /**
+     * The quarter-hour sweep's read: the plan, uncached, except that a trip found with nothing to send is not
+     * asked about again for an hour or until its plan is saved. Every other reader uses {@link #getReminderPlan}.
+     */
+    public Optional<TripReminderPlan> getReminderPlanToSend(final String tripId) {
+        return reminderDao.getPlanToSend(tripId);
     }
     /** True when this call claimed the send; false when that traveler, reminder and date were already claimed. */
     public boolean claimReminderSend(final ReminderSend send) throws IOException {
