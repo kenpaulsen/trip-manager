@@ -34,7 +34,8 @@ import static org.paulsens.trip.action.MoneyForms.choice;
  * who may record payments on the trip whose page they are on (a site admin or that trip's finance admins), or an
  * admin of the organization that owns the trip (owner, 2026-12-23). The organization is always the trip's own,
  * never one the page names. A save starts from an uncached read of the row and sets the list alone on it, so no
- * other field of the organization can ride along, and it refuses a list opened before someone else's save.
+ * other field of the organization can ride along, and it refuses a list whose categories someone else changed
+ * since it was opened.
  */
 @Named("spendCategories")
 @ApplicationScoped

@@ -271,6 +271,23 @@ public class SpendCategoryCommandsTest {
         rowOf(stale, SpendCategories.AIRFARE).setName("Flights");
         assertFalse(admin.save(id, stale), "opened before the save above");
         assertEquals(stale.getProblem(), Text.get("feedback.spendCategories.changed"));
+        assertEquals(TenancyFixtures.reread(org).getSpendCategories().get(0).name(), "Airfare", "nothing saved");
+    }
+
+    @Test
+    public void aListOpenedForOneOrganizationIsNeverSavedOverAnother() throws IOException {
+        final String id = newOrgTrip().getId();
+        final ListForm form = admin.editForm(id);
+        // The other organization's list is the very same new-organization list, so only the pin tells them apart.
+        final Organization other = TenancyFixtures.org("Categories elsewhere");
+        final Trip moved = DAO.getInstance().getTrip(id, Cached.NO).orElseThrow();
+        moved.setOrgId(other.getId().getValue());
+        assertTrue(DAO.getInstance().saveTrip(moved));
+        rowOf(form, SpendCategories.AIRFARE).setCode("A-1");
+        assertFalse(admin.save(id, form), "opened while the trip belonged to its earlier organization");
+        assertEquals(form.getProblem(), Text.get("feedback.spendCategories.changed"));
+        assertEquals(TenancyFixtures.reread(other).getSpendCategories(),
+                SpendCategories.newOrganization(), "the other organization's list is unchanged");
     }
 
     @Test
@@ -284,7 +301,6 @@ public class SpendCategoryCommandsTest {
         rowOf(form, SpendCategories.AIRFARE).setCode("A-9");
         assertTrue(admin.save(id, form), form.getProblem());
         assertEquals(SpendCategoryCommands.forTripId(id).code(SpendCategories.AIRFARE, null), "A-9");
-        assertEquals(TenancyFixtures.reread(org).getSpendCategories().get(0).name(), "Airfare", "nothing saved");
 
         final ListForm invalid = admin.editForm(id);
         rowOf(invalid, SpendCategories.AIRFARE).setName(" ");

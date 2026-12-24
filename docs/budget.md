@@ -234,21 +234,25 @@ goes through `model/SpendCategories`, a snapshot built once per page, PDF or API
   Lodging" (menu value `LEADER:AIRFARE`), stored as `ExpenseLine.categoryPart`. The part chosen is kept, so a later
   change to the category's parts never re-files an expense. The row shows the accounting code under the category:
   the part's code, else the category's (owner, 2026-12-23), and the PDF prints it in the Category cell.
-- **Editing** (`WEB-INF/categoryEditor.xhtml`, `#{spendCategories}`): "Edit categories" under the Category menu of
-  the budget line dialog and of the expense dialog opens the list in place. Who may edit is who may record payments
-  on the trip whose page it is (site admin, the trip's finance admins) or an admin of the trip's organization
-  (owner, 2026-12-23); the organization is always the trip's own. Save reads the row uncached, refuses a list opened
-  before someone else's save, sets the list alone, and saves through `OrgCommands.saveAuthorized` (audited:
-  "spending categories changed"). The editor sits in the two dialogs, so an org admin reaches it only on a trip
-  whose budget or expense dialogs they may open (a trip role or a finance grant): the pages' own gates are unchanged.
+- **Editing** (`WEB-INF/categoryEditor.xhtml`, `#{spendCategories}`): "Edit categories" under the Category menu of the
+  budget line dialog and of the expense dialog opens the list in place. Who may edit is who may record payments on the
+  trip whose page it is (site admin, the trip's finance admins) or an admin of the trip's organization (owner,
+  2026-12-23); the organization is always the trip's own. Save reads the row uncached, refuses a list whose categories
+  someone else changed since it was opened (or opened for another organization), sets the list alone, and saves
+  through `OrgCommands.saveAuthorized` (audited: "spending categories changed"). The editor sits in the two dialogs,
+  so an org admin reaches it only on a trip whose budget or expense dialogs they may open (a trip role or a finance
+  grant): the pages' own gates are unchanged. The owner accepted this on 2026-12-23 (no separate way in from the
+  organization's settings).
 - The REST APIs take `category` by id or by name, and the expense API also `category:part`.
 - **The accounting code shows on the page and in the PDF only**: the expense report has no CSV export (the owner
-  asked for one too, 2026-12-23; there was none to put it in, and adding one is the owner's call).
+  asked for one too, 2026-12-23; there was none to put it in, and the owner then decided that the page and the PDF
+  are enough, 2026-12-23).
 - **Rollback limit.** The build before this one read `category` as a closed enum. Once a line is saved under an id it
   never had (Airfare, Lodging, Postage or Meals on a budget line, or any category an admin added), that build
   cannot parse the trip's budget or expense report row and shows it as absent until the roll forward; and an
   organization it saves drops its stored list (lines under an added category then read as the catch-all). So this
-  release is not safely rolled back once a new category is used: roll forward instead.
+  release is not safely rolled back once a new category is used: roll forward instead. The owner accepted this
+  limit on 2026-12-23, in place of shipping a tolerant reader first.
 
 ## PDF
 
