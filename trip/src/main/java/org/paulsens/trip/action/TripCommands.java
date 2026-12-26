@@ -78,6 +78,12 @@ public class TripCommands {
      * constant: that enum is what a TRIP is conducted in, and no trip is conducted in "any".
      */
     public static final String ANY_LANGUAGE = "Any";
+
+    /**
+     * A Trip Listings section's "Conferences" property: {@code true} lists public conferences beside the
+     * pilgrimages. Blank (every section before 2026-12) leaves them out, as the listing always has.
+     */
+    public static final String LISTING_CONFERENCES = "conferences";
     /** How long a finished pilgrimage stays on the public landing page (user-set product rule). */
     private static final int PUBLIC_PAST_DAYS = 7;
 
@@ -1409,6 +1415,39 @@ public class TripCommands {
     }
 
     /**
+     * {@link #publicTripUrlFor} for a Trip Listings section that sends every visitor to the trip's page on its
+     * organization's OWN site (the section's "Trip links" property, owner 2026-12-26), whatever that organization
+     * chose as its {@link SharedSiteRegisterTarget}. The section asks; the Trips menu and every other listing keep
+     * the organization's own choice.
+     */
+    public String ownSiteTripUrlFor(final Trip trip, final boolean registered) {
+        if (trip == null || trip.getId() == null) {
+            return "/";
+        }
+        final SiteCommands site = new SiteCommands();
+        return ownSiteTripUrl(trip, registered, SiteContext.current(), TripCommands::ownerOf, site::orgSiteUrl);
+    }
+
+    /**
+     * {@link #ownSiteTripUrlFor} on explicit facts: the testable half. Only a SHARED site's answer differs from
+     * {@link #publicTripUrl(Trip, boolean, SiteContext, java.util.function.Function,
+     * java.util.function.UnaryOperator)}, and only for a hosted trip the viewer is not registered on: an external
+     * trip still leaves for its own website, a registered viewer still gets this site's page (their status lives
+     * here), and an organization with no site of its own has nowhere else to send anyone.
+     */
+    static String ownSiteTripUrl(final Trip trip, final boolean registered, final SiteContext site,
+            final java.util.function.Function<String, Optional<Organization>> ownerLookup,
+            final java.util.function.UnaryOperator<String> orgSiteUrl) {
+        if (registered || !site.isShared() || !externalUrl(trip).isEmpty()) {
+            return publicTripUrl(trip, registered, site, ownerLookup, orgSiteUrl);
+        }
+        return ownerLookup.apply(trip.getOrgId())
+                .filter(Organization::hasOwnSite)
+                .map(owner -> withSlash(orgSiteUrl.apply(owner.getSlug())) + DETAIL_URL.substring(1) + trip.getId())
+                .orElse(DETAIL_URL + trip.getId());
+    }
+
+    /**
      * An external trip's own website, screened for a link: the stored URL when it is absolute http(s), else "".
      * EVERY page reads it here, and every bean through {@link #externalUrl}. The stored value is typed by a trip
      * manager, and a {@code javascript:} URL in an href would run as whoever clicks it, on a listing other
@@ -1665,17 +1704,18 @@ public class TripCommands {
         final boolean anyLanguage = language != null && ANY_LANGUAGE.equals(language.trim());
         final Language wanted = parseLanguage(language);
         final boolean cfpwOnly = Boolean.parseBoolean(values.get("cfpwOnly")) && !SiteContext.current().isOrg();
+        final boolean conferences = Boolean.parseBoolean(values.get(LISTING_CONFERENCES));
         final int max = parsePositive(values.get("maxCount"), Integer.MAX_VALUE);
         return publicTripsWithPartners(scope.partnerPicks()).stream()
                 .filter(scope::listsInTripListing)
                 .filter(trip -> anyLanguage || trip.getLanguageOrDefault() == wanted)
                 .filter(trip -> !cfpwOnly || trip.isCfpw())
-                .filter(trip -> !trip.isConference())
+                .filter(trip -> conferences || !trip.isConference())
                 .limit(max)
                 .toList();
     }
 
-    private static int parsePositive(final String raw, final int fallback) {
+    static int parsePositive(final String raw, final int fallback) {
         if (raw == null || raw.isBlank()) {
             return fallback;
         }

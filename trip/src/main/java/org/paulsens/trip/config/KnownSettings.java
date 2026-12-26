@@ -151,6 +151,26 @@ public final class KnownSettings {
             "site.layout", Config.Type.STRING, "")
             .withOrgOnly().withChoices(LAYOUT_CLASSIC, LAYOUT_FULL_WIDTH);
 
+    /**
+     * The SHARED site's own home page layout (owner, 2026-12-26: the shared site lists every organization's trips
+     * and wants band sections). Its own setting rather than the site's row of {@link #SITE_LAYOUT}: that one is
+     * org-explicit and its row here means nothing, and this one no organization's site ever reads. Blank is classic,
+     * so a deployment that never sets it serves the page it always did. Only the home page changes
+     * ({@code BrandCommands.isFullWidth}); a trip's page on the shared site keeps its own layout rule.
+     */
+    public static final SettingDef SITE_SHARED_LAYOUT = new SettingDef(
+            "site.shared.layout", Config.Type.STRING, "")
+            .withChoices(LAYOUT_CLASSIC, LAYOUT_FULL_WIDTH);
+
+    /**
+     * The SHARED site's own accent palette, one of the stock {@link #THEME_PALETTES}; blank keeps the platform's
+     * default theme. It colors EVERY page of the shared site, as an organization's palette does on its site. No
+     * custom palette here: those belong to an organization's row.
+     */
+    public static final SettingDef SITE_SHARED_THEME_PALETTE = new SettingDef(
+            "site.shared.theme.palette", Config.Type.STRING, "")
+            .withChoices(THEME_PALETTES.toArray(String[]::new));
+
     public static final SettingDef SITE_LOGO_URL = new SettingDef(
             "site.logo.url", Config.Type.STRING, "").withOrgOnly().withHttpUrl();
 
@@ -664,7 +684,8 @@ public final class KnownSettings {
     private static final List<SettingSection> SECTIONS = List.of(
             new SettingSection("Site",
                     List.of(SITE_ORG_NAME, SITE_ORGSITES_BASE_DOMAIN, MAIL_SHARED_DOMAINS, SITE_ANALYTICS_ID,
-                            SITE_LANGUAGES, API_LANGUAGES_MIN_APP_VERSION, SITE_PAGE_STYLESHEETS)),
+                            SITE_LANGUAGES, API_LANGUAGES_MIN_APP_VERSION, SITE_PAGE_STYLESHEETS,
+                            SITE_SHARED_LAYOUT, SITE_SHARED_THEME_PALETTE)),
             new SettingSection(BRANDING_SECTION,
                     List.of(SITE_THEME_PALETTE, SITE_THEME_DARK, SITE_LAYOUT, SITE_LOGO_URL, SITE_FAVICON_URL,
                             SITE_OG_IMAGE_URL,

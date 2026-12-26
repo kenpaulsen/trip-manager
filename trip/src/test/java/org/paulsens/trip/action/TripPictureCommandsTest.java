@@ -736,6 +736,9 @@ public class TripPictureCommandsTest {
                 + " (min-width: 1384px) calc((100vw - 436px) / 3), (min-width: 1064px) calc((100vw - 420px) / 2),"
                 + " (min-width: 992px) calc(100vw - 404px), (min-width: 715px) calc(100vw - 360px),"
                 + " calc(100vw - 110px)");
+        Assert.assertEquals(bean.orgSizes(true), "(min-width: 788px) 360px, calc(100vw - 28px)");
+        Assert.assertEquals(bean.orgSizes(false), "(min-width: 1164px) 360px, (min-width: 992px) calc(100vw - 404px),"
+                + " (min-width: 715px) calc(100vw - 360px), calc(100vw - 110px)");
     }
 
     /**

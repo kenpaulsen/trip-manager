@@ -771,6 +771,19 @@ public class TripPictureCommands extends PhotoUploadBean {
     }
 
     /**
+     * The {@code sizes} attribute of the picture that leads an organization's block in a By organization listing
+     * ({@code tripOrgBlock.xhtml}): 360px beside the trips once the listing's block is 760px wide, the whole block
+     * above them below that ({@code tripCards.css}, which names this method). The block is {@link #wideSizes}'
+     * column, so it reaches 760px at a 788px window on a full-width page (760 + 28) and at 1164px on a classic one
+     * (760 + 404).
+     */
+    public String orgSizes(final boolean fullWidth) {
+        return fullWidth
+                ? "(min-width: 788px) 360px, " + FULL_WIDTH_NARROW
+                : "(min-width: 1164px) 360px, " + CLASSIC_ONE_COLUMN;
+    }
+
+    /**
      * The trip page gallery's one responsive rule: three thumbnails from a 480px window down, not the strip's
      * five. Five slots on a phone leave each thumbnail about 35px wide, too small to tell apart or to tap; and
      * the strip cannot simply be hidden there, because PrimeFaces binds the gallery's swipe on the thumbnail

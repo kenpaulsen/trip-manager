@@ -5,15 +5,19 @@ import jakarta.inject.Named;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import lombok.Value;
 import org.paulsens.trip.api.Beans;
+import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.ContentInstance;
+import org.paulsens.trip.model.Language;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Registration;
@@ -40,6 +44,10 @@ import org.paulsens.trip.site.SiteContext;
  * page draws as a generated cover in the site's own colors. Never a stock photo the organization
  * did not choose, and never another organization's picture: the fallback is read from the TRIP's organization.
  *
+ * <p><b>By organization</b> (the section's Layout property, owner 2026-12-26: a shared site that sends visitors on to
+ * each organization's own site) draws the SAME cards grouped by the organization that offers them
+ * ({@link #organizations}): no second listing, so a trip's state, cover and fallback are one rule in both layouts.
+ *
  * <p>Anonymous-safe and render-only: a null viewer looks up no registration, nothing here touches a session or a
  * view, and the list is memoized for the request because a page asks for it several times.
  */
@@ -52,6 +60,23 @@ public class TripCardCommands {
      * sharpness on a listing (owner, 2026-11-17). The trip's own page still offers the full-size picture.
      */
     public static final int CARD_MAX_WIDTH = TripPicture.WIDTHS.get(1);
+
+    /** The section property naming how its trips are drawn: blank or {@link #LAYOUT_CARDS}, the picture cards. */
+    public static final String PROP_LAYOUT = "layout";
+    public static final String LAYOUT_CARDS = "cards";
+    /** One block per organization: its picture, logo and site link beside its next few trips. */
+    public static final String LAYOUT_ORGANIZATIONS = "organizations";
+    /** By organization only: how many of each organization's trips its block lists. */
+    public static final String PROP_PER_ORG = "perOrg";
+    /** {@link #PROP_PER_ORG} left blank: enough to choose from, short enough that six organizations fit a page. */
+    public static final int DEFAULT_PER_ORG = 3;
+    /**
+     * The section property naming where a trip opens: blank or {@link #LINKS_ORG_CHOICE} what its organization
+     * chose for shared sites, {@link #LINKS_OWN_SITE} always its page on that organization's own site.
+     */
+    public static final String PROP_TRIP_LINKS = "tripLinks";
+    public static final String LINKS_ORG_CHOICE = "org-choice";
+    public static final String LINKS_OWN_SITE = "own-site";
 
     /** The one registration state a card shows. */
     public enum State {
@@ -141,6 +166,28 @@ public class TripCardCommands {
         }
     }
 
+    /** One organization's block of a By organization listing. Request-scoped by use, like a {@link Card}. */
+    @Value
+    public static class OrgGroup {
+        /** The organization's name; for trips with no organization, the provider they name (possibly ""). */
+        String name;
+        /**
+         * The organization's own site, trailing slash included; null when it has none, when the trips have no
+         * organization, or when the request is already ON that site.
+         */
+        String siteUrl;
+        /** {@link #siteUrl} as a reader would say it ("centerforpeacewest.com"); null with it. */
+        String siteHost;
+        /** The organization's logo, only when it is one it uploaded here ({@link #brandLogoOf}); else null. */
+        String logoUrl;
+        /** Its first listed trip, whose picture leads the block; never null (a group has at least one trip). */
+        Card lead;
+        /** The trips the block lists, in listing order: the section's count of them, or all with no site to go to. */
+        List<Card> cards;
+        /** How many more of its listed trips the block leaves to the organization's own site; 0 with no site. */
+        int more;
+    }
+
     private final Supplier<TripCommands> trips;
     private final Supplier<RegistrationCommands> registrations;
     private final Supplier<TripPageCommands> pages;
@@ -149,6 +196,8 @@ public class TripCardCommands {
     private final Supplier<SiteContext> site;
     private final Supplier<LocalDateTime> clock;
     private final Supplier<Map<String, Object>> requestMap;
+    private final Function<Organization, String> orgLogo;
+    private final Function<Organization, String> orgSite;
 
     public TripCardCommands() {
         this(() -> Beans.get(TripCommands.class), () -> Beans.get(RegistrationCommands.class),
@@ -157,11 +206,22 @@ public class TripCardCommands {
                 RequestMemo::facesRequestMap);
     }
 
-    /** Every collaborator explicit: the test seam. Eight, each one a bean a unit test cannot look up. */
+    /** The cards' collaborators explicit: the test seam. Eight, each one a bean a unit test cannot look up. */
     TripCardCommands(final Supplier<TripCommands> trips, final Supplier<RegistrationCommands> registrations,
             final Supplier<TripPageCommands> pages, final Supplier<TripPictureCommands> pictures,
             final Function<Organization, String> orgImage, final Supplier<SiteContext> site,
             final Supplier<LocalDateTime> clock, final Supplier<Map<String, Object>> requestMap) {
+        this(trips, registrations, pages, pictures, orgImage, site, clock, requestMap,
+                TripCardCommands::brandLogoOf, TripCardCommands::siteOf);
+    }
+
+    /** {@link #TripCardCommands(Supplier, Supplier, Supplier, Supplier, Function, Supplier, Supplier, Supplier)}
+     *  plus the two facts only a By organization listing reads: an organization's logo and its site's address. */
+    TripCardCommands(final Supplier<TripCommands> trips, final Supplier<RegistrationCommands> registrations,
+            final Supplier<TripPageCommands> pages, final Supplier<TripPictureCommands> pictures,
+            final Function<Organization, String> orgImage, final Supplier<SiteContext> site,
+            final Supplier<LocalDateTime> clock, final Supplier<Map<String, Object>> requestMap,
+            final Function<Organization, String> orgLogo, final Function<Organization, String> orgSite) {
         this.trips = trips;
         this.registrations = registrations;
         this.pages = pages;
@@ -170,6 +230,8 @@ public class TripCardCommands {
         this.site = site;
         this.clock = clock;
         this.requestMap = requestMap;
+        this.orgLogo = orgLogo;
+        this.orgSite = orgSite;
     }
 
     /** Every card of the section, in listing order, the featured one included. */
@@ -194,11 +256,93 @@ public class TripCardCommands {
     private List<Card> build(final ContentInstance instance, final Person.Id viewer) {
         final List<Trip> listed = trips.get().getPublicTripsFor(instance);
         final Trip next = nextDeparture(listed);
+        final boolean ownSite = LINKS_OWN_SITE.equals(valueOf(instance, PROP_TRIP_LINKS));
         final List<Card> cards = new ArrayList<>();
         for (final Trip trip : listed) {
-            cards.add(cardOf(trip, viewer, trip == next));
+            cards.add(cardOf(trip, viewer, trip == next, ownSite));
         }
         return cards;
+    }
+
+    /** One of the section's own values, trimmed; "" when it has none. */
+    private static String valueOf(final ContentInstance instance, final String property) {
+        final String value = instance.getValues().get(property);
+        return value == null ? "" : value.trim();
+    }
+
+    /** Whether the section draws one block per organization ({@link #organizations}) rather than its cards. */
+    public boolean byOrganization(final ContentInstance instance) {
+        return instance != null && LAYOUT_ORGANIZATIONS.equals(valueOf(instance, PROP_LAYOUT));
+    }
+
+    /**
+     * The section's cards grouped by the organization that offers them, in the order each organization first
+     * appears in the listing: the organization with the soonest trip leads. Every listed trip is in exactly one
+     * group; trips with no organization (legacy rows) share one group per provider name, which has no site to
+     * link. An organization with nothing listed has no group: the section says who is going, not who exists.
+     */
+    public List<OrgGroup> organizations(final ContentInstance instance, final Person.Id viewer) {
+        if (instance == null) {
+            return List.of();
+        }
+        final String key = "tripCards.orgs:" + instance.getId() + ":" + (viewer == null ? "" : viewer.getValue());
+        return RequestMemo.get(requestMap.get(), key, () -> group(instance, viewer));
+    }
+
+    private List<OrgGroup> group(final ContentInstance instance, final Person.Id viewer) {
+        final int shown = TripCommands.parsePositive(valueOf(instance, PROP_PER_ORG), DEFAULT_PER_ORG);
+        final Map<String, List<Card>> byOwner = new LinkedHashMap<>();
+        for (final Card card : cards(instance, viewer)) {
+            byOwner.computeIfAbsent(ownerKeyOf(card.getTrip()), owner -> new ArrayList<>()).add(card);
+        }
+        return byOwner.values().stream().map(cards -> groupOf(cards, shown)).toList();
+    }
+
+    /** What two trips share when one block lists them both: their organization, else their provider's name. */
+    private static String ownerKeyOf(final Trip trip) {
+        final String orgId = trip.getOrgId();
+        return orgId == null || orgId.isBlank() ? "provider:" + providerOf(trip) : "org:" + orgId;
+    }
+
+    private static String providerOf(final Trip trip) {
+        return trip.getProvider() == null ? "" : trip.getProvider().trim();
+    }
+
+    private OrgGroup groupOf(final List<Card> cards, final int shown) {
+        final Trip first = cards.getFirst().getTrip();
+        final Optional<Organization> owner = TripCommands.ownerOf(first.getOrgId());
+        final String name = owner.map(Organization::getName).orElseGet(() -> providerOf(first));
+        final String siteUrl = owner.filter(this::linksToSiteOf).map(orgSite).orElse(null);
+        // With no site to send a reader on to, the block is the only place its trips are listed: all of them.
+        final int cap = siteUrl == null ? cards.size() : shown;
+        final List<Card> listed = List.copyOf(cards.subList(0, Math.min(cap, cards.size())));
+        return new OrgGroup(name, siteUrl, hostOf(siteUrl), owner.map(orgLogo).orElse(null), cards.getFirst(),
+                listed, cards.size() - listed.size());
+    }
+
+    /** An organization with a site of its own that is not the site this request is already on. */
+    private boolean linksToSiteOf(final Organization org) {
+        return org.hasOwnSite() && !site.get().isSiteOf(org.getId().getValue());
+    }
+
+    /** A site address as a reader says it: no scheme, no path ("https://a.example/" is "a.example"); null for null. */
+    static String hostOf(final String siteUrl) {
+        if (siteUrl == null) {
+            return null;
+        }
+        final int scheme = siteUrl.indexOf("://");
+        final String rest = scheme < 0 ? siteUrl : siteUrl.substring(scheme + 3);
+        final int path = rest.indexOf('/');
+        return path < 0 ? rest : rest.substring(0, path);
+    }
+
+    /**
+     * The trip's language in its own words ("Español") when it is not the language the reader is reading in, else
+     * null: a listing of every language marks the trips a reader may not follow, and only those.
+     */
+    public String otherLanguage(final Trip trip) {
+        final Language language = trip == null ? null : trip.getLanguageOrDefault();
+        return language == null || language == RequestContext.currentLanguage() ? null : language.getDisplayName();
     }
 
     /**
@@ -211,7 +355,7 @@ public class TripCardCommands {
         return listed.stream().filter(trip -> TripCommands.notStartedBy(trip, today)).findFirst().orElse(null);
     }
 
-    private Card cardOf(final Trip trip, final Person.Id viewer, final boolean featured) {
+    private Card cardOf(final Trip trip, final Person.Id viewer, final boolean featured, final boolean ownSite) {
         final TripPicture cover = trip.getCover();
         final TripPictureCommands pics = (cover == null) ? null : pictures.get();
         final boolean partner = TripCommands.isPartnerTrip(trip, site.get());
@@ -223,7 +367,9 @@ public class TripCardCommands {
                 : RegistrationCommands.statusOf(registrations.get().getRegistration(trip.getId(), viewer));
         final boolean registered = status != Registration.Status.NOT_REGISTERED;
         final State state = stateOf(trip, status);
-        return new Card(trip, trips.get().publicTripUrlFor(trip, registered), state, labelOf(state, trip), cover,
+        final String url = ownSite ? trips.get().ownSiteTripUrlFor(trip, registered)
+                : trips.get().publicTripUrlFor(trip, registered);
+        return new Card(trip, url, state, labelOf(state, trip), cover,
                 cover == null ? null : pics.url(cover, CARD_MAX_WIDTH),
                 cover == null ? null : pics.srcsetUpTo(cover, CARD_MAX_WIDTH),
                 cover == null ? fallbackOf(trip) : null, orgName, featured, partner);
@@ -288,6 +434,25 @@ public class TripCardCommands {
      */
     public static String orgPictureOf(final String orgId) {
         return TripCommands.ownerOf(orgId).map(TripCardCommands::brandImageOf).orElse(null);
+    }
+
+    /**
+     * An organization's logo for its block of a By organization listing, by the cards' own rule: only an image it
+     * UPLOADED here, never a typed address on a host only that organization chose (a shared listing is read by
+     * every organization's visitors). Null for none; the block then shows the organization's name alone.
+     */
+    private static String brandLogoOf(final Organization org) {
+        return brandLogoOf(org, Beans.get(BrandCommands.class), Beans.get(BrandingPhotos.class));
+    }
+
+    /** {@link #brandLogoOf(Organization)} with its two beans explicit: the half a unit test can run. */
+    static String brandLogoOf(final Organization org, final BrandCommands brand, final BrandingPhotos photos) {
+        return photos.firstUploadOf(org.getId().getValue(), brand.lookOf(org).logoUrl());
+    }
+
+    /** An organization's own site, trailing slash included, as the admin pages link it. */
+    private static String siteOf(final Organization org) {
+        return new SiteCommands().orgSiteUrlOf(org);
     }
 
     /** {@link #brandImageOf(Organization)} with its two beans explicit: the half a unit test can run. */

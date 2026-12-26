@@ -103,6 +103,40 @@ public class PublicTripUrlTest {
         assertEquals(url(trip("https://example.org/go"), true, SHARED, home), DETAIL);
     }
 
+    /**
+     * A Trip Listings section may ask for the trip's page on its organization's OWN site whatever the organization
+     * chose (owner, 2026-12-26): only a shared site's answer for a hosted trip changes.
+     */
+    @Test
+    public void aSectionMaySendEveryoneToTheOrganizationsOwnSite() {
+        final String ownPage = "https://qop.unitetrip.com/trip/tripDetails.jsf?trip=" + TRIP_ID;
+        for (final SharedSiteRegisterTarget target : SharedSiteRegisterTarget.values()) {
+            assertEquals(TripCommands.ownSiteTripUrl(trip(null), false, SHARED, owner("qop", target), ORG_SITE),
+                    ownPage, "whatever the organization chose: " + target);
+        }
+        final Function<String, Optional<Organization>> home = owner("qop", SharedSiteRegisterTarget.ORG_HOME);
+        assertEquals(TripCommands.ownSiteTripUrl(trip(null), false, SHARED, owner("qop", null),
+                slug -> "http://" + slug + ".localhost:8080"), "http://qop.localhost:8080/trip/tripDetails.jsf?trip="
+                + TRIP_ID, "a base without its trailing slash still forms a whole URL");
+        assertEquals(TripCommands.ownSiteTripUrl(trip(null), true, SHARED, home, ORG_SITE), DETAIL,
+                "a registered viewer's status lives here");
+        assertEquals(TripCommands.ownSiteTripUrl(trip("https://example.org/go"), false, SHARED, home, ORG_SITE),
+                "https://example.org/go", "an external trip still leaves for its own website");
+        assertEquals(TripCommands.ownSiteTripUrl(trip(null), false, SHARED, owner(" ", null), ORG_SITE), DETAIL,
+                "no site of its own: nowhere else to send anyone");
+        assertEquals(TripCommands.ownSiteTripUrl(trip(null), false, SHARED, id -> Optional.empty(), ORG_SITE), DETAIL,
+                "an unreadable owner");
+        final SiteContext orgSite = SiteContext.org(Organization.Id.from(ORG_ID), "qop", "qop.unitetrip.com");
+        assertEquals(TripCommands.ownSiteTripUrl(trip(null), false, orgSite, home, ORG_SITE), DETAIL,
+                "off a shared site the answer is the usual one");
+        final TripCommands trips = new TripCommands(() -> null);
+        assertEquals(trips.ownSiteTripUrlFor(null, false), "/");
+        final Trip idless = Trip.builder().build();
+        idless.setId(null);
+        assertEquals(trips.ownSiteTripUrlFor(idless, false), "/");
+        assertEquals(trips.ownSiteTripUrlFor(trip(null), false), DETAIL, "no request bound: not a shared site");
+    }
+
     @Test
     public void thePageEntryPointIsAnonymousSafe() {
         final TripCommands trips = new TripCommands(() -> null);

@@ -5,6 +5,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.paulsens.trip.action.TripCardCommands;
 import org.paulsens.trip.action.TripCommands;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
@@ -133,6 +134,35 @@ public class ProgrammaticTypesTest {
                 null, null, TemplateKind.PROGRAMMATIC, null, null, "no-such-type");
         Assert.assertEquals(ProgrammaticTypes.placeholdersOf(retired), stored,
                 "an unregistered type falls back to what the row stored");
+    }
+
+    /**
+     * The Trip Listings section's layout properties (owner, 2026-12-26): every one optional, and each menu's FIRST
+     * choice is what a blank value already means, so a section saved before they existed draws what it always did.
+     */
+    @Test
+    public void aListingsLayoutPropertiesAreOptionalAndBlankKeepsTodaysCards() {
+        final ProgrammaticContentTemplate listings = ProgrammaticTypes.byId("pilgrimages").orElseThrow();
+        for (final String name : List.of(PilgrimagesType.PROP_LAYOUT, PilgrimagesType.PROP_PER_ORG,
+                PilgrimagesType.PROP_CONFERENCES, PilgrimagesType.PROP_TRIP_LINKS)) {
+            final Placeholder property = listings.getProperties().stream()
+                    .filter(ph -> ph.getName().equals(name)).findFirst().orElseThrow();
+            Assert.assertFalse(property.isRequired(), name + " may be left blank");
+        }
+        Assert.assertEquals(values(listings, PilgrimagesType.PROP_LAYOUT),
+                List.of(TripCardCommands.LAYOUT_CARDS, TripCardCommands.LAYOUT_ORGANIZATIONS));
+        Assert.assertEquals(values(listings, PilgrimagesType.PROP_CONFERENCES), List.of("false", "true"));
+        Assert.assertEquals(values(listings, PilgrimagesType.PROP_TRIP_LINKS),
+                List.of(TripCardCommands.LINKS_ORG_CHOICE, TripCardCommands.LINKS_OWN_SITE));
+        Assert.assertTrue(listings.choicesFor(PilgrimagesType.PROP_PER_ORG).isEmpty(), "a number, typed");
+        Assert.assertTrue(listings.sharedSiteOnlyProperties().contains(PilgrimagesType.PROP_TRIP_LINKS),
+                "where a trip opens is a shared site's question: an organization's own site links its own pages");
+        Assert.assertFalse(listings.sharedSiteOnlyProperties().contains(PilgrimagesType.PROP_LAYOUT),
+                "an organization's own site may draw its listing By organization too (its trip partners)");
+    }
+
+    private static List<String> values(final ProgrammaticContentTemplate type, final String property) {
+        return type.choicesFor(property).stream().map(ProgrammaticContentTemplate.Choice::value).toList();
     }
 
     /**

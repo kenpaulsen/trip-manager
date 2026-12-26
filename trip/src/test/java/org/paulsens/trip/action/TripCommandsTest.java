@@ -289,6 +289,26 @@ public class TripCommandsTest {
                 "no language still means English");
     }
 
+    /**
+     * Conferences stay out of a listing unless its "Conferences" property asks for them (owner, 2026-12-26: a
+     * By organization section lists an organization's public conference beside its pilgrimages).
+     */
+    @Test
+    public void aListingShowsConferencesOnlyWhenItAsks() {
+        final List<Trip> without = tripCommands.getPublicTripsFor(languageInstance(TripCommands.ANY_LANGUAGE));
+        assertTrue(without.stream().noneMatch(Trip::isConference), "left out, as the listing always has");
+
+        final ContentInstance asking = languageInstance(TripCommands.ANY_LANGUAGE);
+        asking.getValues().put(TripCommands.LISTING_CONFERENCES, "true");
+        final List<Trip> with = tripCommands.getPublicTripsFor(asking);
+        assertTrue(with.stream().anyMatch(Trip::isConference), "the seeds carry a public conference");
+        assertEquals(with.stream().filter(trip -> !trip.isConference()).toList(), without,
+                "and every pilgrimage is still listed, in the same order");
+
+        asking.getValues().put(TripCommands.LISTING_CONFERENCES, "banana");
+        assertEquals(tripCommands.getPublicTripsFor(asking), without, "a non-boolean reads as false");
+    }
+
     private static Set<Trip> union(final List<Trip> first, final List<Trip> second) {
         final Set<Trip> all = new HashSet<>(first);
         all.addAll(second);

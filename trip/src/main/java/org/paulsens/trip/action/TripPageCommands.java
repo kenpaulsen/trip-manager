@@ -78,15 +78,15 @@ public class TripPageCommands {
     private final Supplier<Boolean> orgFullWidth;
 
     public TripPageCommands() {
-        this(RequestMemo::facesRequestMap, LocalDateTime::now, () -> new BrandCommands().isFullWidth());
+        this(RequestMemo::facesRequestMap, LocalDateTime::now, () -> new BrandCommands().isOrgFullWidth());
     }
 
     /** Test seam: a request map (null for none) and the current time. */
     TripPageCommands(final Supplier<Map<String, Object>> requestMap, final Supplier<LocalDateTime> clock) {
-        this(requestMap, clock, () -> new BrandCommands().isFullWidth());
+        this(requestMap, clock, () -> new BrandCommands().isOrgFullWidth());
     }
 
-    /** Test seam adding the host organization's layout choice ({@code BrandCommands.isFullWidth}). */
+    /** Test seam adding the host organization's layout choice ({@code BrandCommands.isOrgFullWidth}). */
     TripPageCommands(final Supplier<Map<String, Object>> requestMap, final Supplier<LocalDateTime> clock,
             final Supplier<Boolean> orgFullWidth) {
         this.requestMap = requestMap;

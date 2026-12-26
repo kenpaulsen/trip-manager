@@ -27,6 +27,7 @@ import static org.paulsens.trip.action.TenancyFixtures.runOnSite;
 public class SiteLayoutTest {
 
     private static final String LAYOUT = KnownSettings.SITE_LAYOUT.getName();
+    private static final SiteContext SHARED = SiteContext.shared("www.visitqueenofpeace.com");
 
     private Organization org;
     private SiteContext orgSite;
@@ -47,13 +48,87 @@ public class SiteLayoutTest {
     }
 
     @Test
-    public void theMarketingHostIsAlwaysFullWidthAndTheSharedHostsNever() {
+    public void theMarketingHostIsAlwaysFullWidthAndTheSharedHostsOnlyWhenTheSiteSaysSo() {
         runOnSite(SiteContext.marketing("unitetrip.com"), () -> Assert.assertTrue(brand.isFullWidth()));
         runOnSite(SiteContext.marketing("www.localhost"), () -> Assert.assertTrue(brand.isFullWidth()));
-        runOnSite(SiteContext.shared("www.visitqueenofpeace.com"), () -> Assert.assertFalse(brand.isFullWidth(),
-                "the shared site keeps its card and sidebar"));
+        runOnSite(SHARED, () -> Assert.assertFalse(brand.isFullWidth(),
+                "the shared site keeps its card and sidebar until its own setting says otherwise"));
         runOnSite(SiteContext.shared(null), () -> Assert.assertFalse(brand.isFullWidth()));
         Assert.assertFalse(brand.isFullWidth(), "off a bound request: classic, and no session consulted");
+    }
+
+    /**
+     * The shared site has a layout and a palette of its own (owner, 2026-12-26), in settings no organization's
+     * site reads: blank is the page and the theme it always had.
+     */
+    @Test
+    public void theSharedSiteChoosesItsOwnLayoutAndPalette() throws IOException {
+        final String defaultTheme = brand.getTheme();
+        final String defaultLayoutCss = brand.getLayoutCss();
+        stored(Map.of());
+        try {
+            sharedLook(KnownSettings.LAYOUT_FULL_WIDTH, "blue");
+            runOnSite(SHARED, () -> Assert.assertTrue(brand.isFullWidth(), "the site's own choice"));
+            runOnSite(SHARED, () -> Assert.assertEquals(brand.getTheme(), "freya-blue-light"));
+            runOnSite(SHARED, () -> Assert.assertEquals(brand.getLayoutCss(), "layout-blue-light"));
+            runOnSite(SHARED, () -> Assert.assertFalse(brand.isOrgFullWidth(),
+                    "a trip's page follows an ORGANIZATION's layout, never the shared site's"));
+            runOnSite(orgSite, () -> Assert.assertFalse(brand.isFullWidth(), "an organization never inherits it"));
+            runOnSite(orgSite, () -> Assert.assertEquals(brand.getTheme(), defaultTheme));
+            runOnSite(SiteContext.marketing("unitetrip.com"),
+                    () -> Assert.assertEquals(brand.getTheme(), defaultTheme, "nor does the marketing host"));
+
+            stored(Map.of(LAYOUT, KnownSettings.LAYOUT_FULL_WIDTH,
+                    KnownSettings.SITE_THEME_PALETTE.getName(), "green"));
+            runOnSite(orgSite, () -> Assert.assertTrue(brand.isOrgFullWidth()));
+            runOnSite(orgSite, () -> Assert.assertEquals(brand.getTheme(), "freya-green-light"));
+            sharedLook("", "");
+            runOnSite(SHARED, () -> Assert.assertFalse(brand.isFullWidth(), "nor the shared site an organization's"));
+            runOnSite(SHARED, () -> Assert.assertEquals(brand.getTheme(), defaultTheme));
+            runOnSite(SHARED, () -> Assert.assertEquals(brand.getLayoutCss(), defaultLayoutCss));
+
+            Assert.assertFalse(new ConfigCommands().saveKnown(
+                    Map.of(KnownSettings.SITE_SHARED_THEME_PALETTE.getName(), "mauve"), "test"),
+                    "a palette that is not shipped is refused: it would be a stylesheet 404 on every page");
+            Assert.assertFalse(new ConfigCommands().saveKnown(
+                    Map.of(KnownSettings.SITE_SHARED_LAYOUT.getName(), "wide"), "test"));
+            // A row written by hand bypasses the save path; the page still falls back.
+            Assert.assertTrue(DAO.getInstance().saveConfig(new Config(
+                    KnownSettings.SITE_SHARED_THEME_PALETTE.getName(), "mauve", Config.Type.STRING, null, null,
+                    "test")));
+            Assert.assertTrue(DAO.getInstance().saveConfig(new Config(
+                    KnownSettings.SITE_SHARED_LAYOUT.getName(), "wide", Config.Type.STRING, null, null, "test")));
+            runOnSite(SHARED, () -> Assert.assertEquals(brand.getTheme(), defaultTheme));
+            runOnSite(SHARED, () -> Assert.assertFalse(brand.isFullWidth()));
+        } finally {
+            sharedLook("", "");
+            stored(Map.of());
+        }
+        Assert.assertFalse(KnownSettings.SITE_SHARED_LAYOUT.isOrgOverridable(), "no organization has a say in it");
+        Assert.assertFalse(KnownSettings.SITE_SHARED_THEME_PALETTE.isOrgOverridable());
+        Assert.assertFalse(KnownSettings.isBranding(KnownSettings.SITE_SHARED_LAYOUT.getName()),
+                "edited on the site's Settings page, not on an Appearance page");
+    }
+
+    /** The Appearance page shows the ORGANIZATION's look even when an admin opens it on the shared host. */
+    @Test
+    public void anAppearancePageOnTheSharedHostStillShowsTheOrganizationsLook() throws IOException {
+        stored(Map.of(LAYOUT, KnownSettings.LAYOUT_CLASSIC));
+        try {
+            sharedLook(KnownSettings.LAYOUT_FULL_WIDTH, "blue");
+            brand.setAppearanceViewSource(() -> org.getId().getValue());
+            runOnSite(SHARED, () -> Assert.assertFalse(brand.isFullWidth(), "the organization's own layout"));
+            runOnSite(SHARED, () -> Assert.assertNotEquals(brand.getTheme(), "freya-blue-light"));
+        } finally {
+            sharedLook("", "");
+            stored(Map.of());
+        }
+    }
+
+    private static void sharedLook(final String layout, final String palette) {
+        Assert.assertTrue(new ConfigCommands().saveKnown(Map.of(
+                KnownSettings.SITE_SHARED_LAYOUT.getName(), layout,
+                KnownSettings.SITE_SHARED_THEME_PALETTE.getName(), palette), "test"));
     }
 
     @Test
@@ -62,8 +137,7 @@ public class SiteLayoutTest {
         runOnSite(orgSite, () -> Assert.assertFalse(brand.isFullWidth(), "blank is classic"));
         stored(Map.of(LAYOUT, KnownSettings.LAYOUT_FULL_WIDTH));
         runOnSite(orgSite, () -> Assert.assertTrue(brand.isFullWidth(), "the org's own choice, on its own host"));
-        runOnSite(SiteContext.shared("www.visitqueenofpeace.com"), () -> Assert.assertFalse(brand.isFullWidth(),
-                "an org's choice never reaches another host"));
+        runOnSite(SHARED, () -> Assert.assertFalse(brand.isFullWidth(), "an org's choice never reaches another host"));
         stored(Map.of(LAYOUT, KnownSettings.LAYOUT_CLASSIC));
         runOnSite(orgSite, () -> Assert.assertFalse(brand.isFullWidth()));
         stored(Map.of(LAYOUT, "wide"));
