@@ -494,6 +494,24 @@ public class PersonMergeRulesTest {
         mergeAndExpectTheKeepersComment(inventory, dup, keeper, key, comment);
     }
 
+    /** A reservation the duplicate made is counted from the one read of its trip's rooms, not from a second. */
+    @Test
+    public void aTripsRoomsAreReadOnce() throws IOException {
+        final Person keeper = saved("Keeper");
+        final Person dup = saved("Dupe");
+        final Organization org = savedOrg("Rooms once", null, null);
+        join(dup, org);
+        final Trip trip = savedTrip("Rooms once trip", -40, -30, org, keeper);
+        final Reservation booked = room(trip, keeper);
+        booked.setCreatedBy(dup.getId());
+        Assert.assertTrue(dao.saveReservation(booked));
+
+        final DAO watched = Mockito.spy(dao);
+        final PersonInventory inventory = over(watched).mergeInventory(dup.getId(), keeper.getId());
+        Assert.assertEquals(inventory.finding("CREATED").getCount(), 1, "the reservation they made counts");
+        Mockito.verify(watched, Mockito.times(1)).getReservations(Mockito.eq(trip.getId()), Mockito.any());
+    }
+
     /** An album's comment threads are read side by side, never more than eight at once, and none is missed. */
     @Test
     public void albumThreadsAreReadSeveralAtATime() throws IOException {

@@ -73,6 +73,8 @@ final class PersonScan {
     private final LocalDateTime now = LocalDateTime.now();
     /** Every trip's reservations by id, as {@link #trips} reads them: what a lodging bill was for. */
     private final Map<String, Reservation> stays = new HashMap<>();
+    /** The reservations the person made, as {@link #trips} meets them, so {@link #created} reads no trip again. */
+    private final List<Made> made = new ArrayList<>();
     /** {@link PersonInventory#getBedBills()}. */
     private final Map<String, String> bedBills = new HashMap<>();
     /**
@@ -234,6 +236,9 @@ final class PersonScan {
             final boolean refused = merging() && !told;
             for (final Reservation res : tripStays) {
                 stays.put(res.getId().getValue(), res);
+                if (me.equals(res.getCreatedBy())) {
+                    made.add(new Made(trip, res));
+                }
                 if (res.isActive() && res.getOccupants() != null && res.getOccupants().contains(me)) {
                     beds.add(res);
                     if (refused) {
@@ -756,21 +761,19 @@ final class PersonScan {
         }
     }
 
+    /** A reservation the person made, and its trip. */
+    private record Made(Trip trip, Reservation stay) {
+    }
+
     private void created() {
         // Chat-album photos are the CHAT finding's, so one choice decides them.
         final List<MediaItem> media = uploads().stream().filter(item -> !ChatPhotos.isChatSlot(item.getSlot()))
                 .toList();
         items.pictures(media);
-        int rooms = 0;
-        for (final Trip trip : cascade().everyTrip()) {
-            for (final Reservation res : dao().getReservations(trip.getId(), Cached.NO)) {
-                if (me.equals(res.getCreatedBy())) {
-                    rooms++;
-                    items.reservation(trip, res);
-                }
-            }
+        for (final Made each : made) {
+            items.reservation(each.trip(), each.stay());
         }
-        final int total = media.size() + rooms;
+        final int total = media.size() + made.size();
         if (total == 0) {
             return;
         }
