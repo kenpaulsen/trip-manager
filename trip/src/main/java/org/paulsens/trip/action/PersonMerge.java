@@ -135,9 +135,9 @@ final class PersonMerge {
                 }
             }
         }
-        if (moves("CHAT_MEMBERSHIPS")) {
-            moveMemberships();
-        }
+        // Whatever the chats' choice is, and when there is none: a moderator's removal is not a membership to pass
+        // on or to drop, and a duplicate removed from their only chat has no CHAT_MEMBERSHIPS finding at all.
+        moveMemberships(moves("CHAT_MEMBERSHIPS"));
         if (moves("BLOCKED_BY")) {
             final BlockListCommands blocks = new BlockListCommands();
             for (final Person.Id other : removal.cascade().neighbours(duplicate)) {
@@ -569,13 +569,14 @@ final class PersonMerge {
 
     /**
      * Joins the keeper to the chats the duplicate had joined that the keeper has no membership row in, where
-     * {@link #keepersRow} gives them one.
+     * {@link #keepersRow} gives them one ({@code join}; false when the chats' choice is to drop them), and in
+     * either case passes on a moderator's REMOVAL of the duplicate ({@link #removedRow}).
      *
      * <p>Guest or plain is read off the duplicate's row, never off the {@code person:} reverse index: posting from
      * off the roster and redeeming an invite as a participant both write that index row beside a PLAIN row, and a
      * merge that took the index for "guest" handed the keeper a guest-marked row, which is a grant, in its place.
      */
-    private void moveMemberships() throws IOException {
+    private void moveMemberships(final boolean join) throws IOException {
         final Instant now = Instant.now();
         final List<ChatChannel.Id> channels = new ArrayList<>();
         final Map<ChatChannel.Id, Trip> listed = new HashMap<>();
@@ -587,13 +588,17 @@ final class PersonMerge {
         final Set<ChatChannel.Id> indexed = new LinkedHashSet<>(dao().getGuestChatChannelIds(dup, Cached.NO));
         channels.addAll(indexed);
         for (final ChatChannel.Id channel : new LinkedHashSet<>(channels)) {
-            final ChatMembership theirs = dao().getChatMembership(channel, dup, Cached.NO)
-                    .filter(ChatMembership::isJoined).orElse(null);
+            final ChatMembership theirs = dao().getChatMembership(channel, dup, Cached.NO).orElse(null);
             // Only a chat the keeper has no row in: a row they left, or one a moderator removed them from, stands.
             if (theirs == null || dao().getChatMembership(channel, keep, Cached.NO).isPresent()) {
                 continue;
             }
-            final ChatMembership row = keepersRow(theirs, channel, listed.computeIfAbsent(channel, this::tripOf), now);
+            if (theirs.getState() == ChatMembership.MemberState.REMOVED) {
+                require(dao().saveChatMembership(removedRow(theirs, channel, now)), "chat removal " + channel);
+                continue;
+            }
+            final ChatMembership row = !join || !theirs.isJoined() ? null
+                    : keepersRow(theirs, channel, listed.computeIfAbsent(channel, this::tripOf), now);
             if (row == null) {
                 continue;
             }
@@ -603,6 +608,20 @@ final class PersonMerge {
             }
             require(dao().saveChatMembership(row), "chat membership " + channel);
         }
+    }
+
+    /**
+     * A moderator's removal of the duplicate, as the keeper's row. No row means JOINED for anyone with standing on
+     * the trip, so a removal that stayed behind with the duplicate ended with the merge: the keeper took the place
+     * on the roster and the person who had been removed read and posted again. Written whether or not the keeper
+     * has that standing today, since a REMOVED row gets no mail and opens nothing, and it is what keeps the
+     * removal true if they are put on the trip later. A plain row, never a guest's: REMOVED is refused by an
+     * invite link too, and only an administrator's add-back reverses it.
+     */
+    private ChatMembership removedRow(final ChatMembership theirs, final ChatChannel.Id channel, final Instant now) {
+        return ChatMembership.joining(channel, keep, theirs.getJoinedAt() == null ? now : theirs.getJoinedAt())
+                .withRemoved(theirs.getLeftAt() == null ? now : theirs.getLeftAt(), theirs.getLeftReason(),
+                        theirs.getRemovedBy());
     }
 
     /** The trip of a chat the sweep's own list did not hold (a guest's chat on a trip outside it); null for none. */

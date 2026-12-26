@@ -1,5 +1,6 @@
 package org.paulsens.trip.action;
 
+import jakarta.faces.context.FacesContext;
 import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -9,6 +10,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.mockito.MockedStatic;
+import org.mockito.Mockito;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
@@ -170,6 +173,29 @@ final class RemovalFixtures {
             }
         }
         return new PersonRemovalCommands.MergePlan(choices, takeFields);
+    }
+
+    /** A test body that may fail as the commands under test do. */
+    @FunctionalInterface
+    interface Body {
+        void run() throws IOException;
+    }
+
+    /**
+     * Runs {@code body} as a request whose SIGNED-IN user is a site admin, by the session role that
+     * {@code PersonCommands.hasRole("admin")} reads. Not the {@code Caller} a test hands to {@code OrgCommands}:
+     * without a {@code FacesContext} that role is nobody's, so a test that only passes a site-admin caller never
+     * shows what {@code ChatCommands.isTripMember} answers for an administrator.
+     */
+    static void asSignedInAdmin(final Body body) throws IOException {
+        final FacesContext ctx = Mockito.mock(FacesContext.class, Mockito.RETURNS_DEEP_STUBS);
+        final Map<String, Object> session = new HashMap<>(Map.of(PersonCommands.ACTIVE_USER_ROLE, "admin"));
+        Mockito.when(ctx.getExternalContext().getApplicationMap()).thenReturn(new HashMap<>());
+        Mockito.when(ctx.getExternalContext().getSessionMap()).thenReturn(session);
+        try (MockedStatic<FacesContext> faces = Mockito.mockStatic(FacesContext.class)) {
+            faces.when(FacesContext::getCurrentInstance).thenReturn(ctx);
+            body.run();
+        }
     }
 
     static AuditActor actor(final Person person) {

@@ -492,6 +492,26 @@ public class PersonMergeItemsTest {
         Assert.assertTrue(dao.savePerson(fresh));
     }
 
+    /**
+     * A privilege passes to the keeper only in a site admin's merge; for anyone else the Privileges line is fixed
+     * and they stay behind. So a chat only the duplicate's {@code tripView} would have opened is already known not
+     * to be added, and the sheet must not promise it beside "Add ... to the chats they are missing".
+     */
+    @Test
+    public void aChatOnlyAPrivilegeCouldPassOnIsPromisedOnlyToSomeoneWhoCanMoveIt() throws IOException {
+        final Trip viewed = savedTrip("Viewed chat", -40, -30, org);
+        membership(viewed, dup, true);
+        Assert.assertTrue(dao.savePrivilege(new Privilege(Privilege.idFor(PrivilegeCommands.TRIP_VIEW, viewed.getId()),
+                "test", new ArrayList<>(List.of(dup.getId())))));
+
+        Assert.assertEquals(item(asSiteAdmin().finding("CHAT_MEMBERSHIPS"), "Viewed chat").getKeeperHas(),
+                "Not in this chat yet", "a site admin may give the privilege, and the chat with it");
+        final PersonInventory scoped = commands(TenancyFixtures.orgsFor(peopleAdmin()))
+                .mergeInventory(dup.getId(), keeper.getId());
+        Assert.assertEquals(item(scoped.finding("CHAT_MEMBERSHIPS"), "Viewed chat").getKeeperHas(),
+                "Not in this chat, and not added");
+    }
+
     private Person peopleAdmin() throws IOException {
         final Person admin = saved("Admin");
         join(admin, org);

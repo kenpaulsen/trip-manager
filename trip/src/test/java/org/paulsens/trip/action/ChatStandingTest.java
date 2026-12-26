@@ -115,6 +115,25 @@ public class ChatStandingTest {
     }
 
     /**
+     * What the split is for. A signed-in site admin takes part in every chat, which is about the CALLER, so only
+     * {@code isTripMember} says it; a person's own standing does not change with who is asking.
+     */
+    @Test
+    public void aSignedInSiteAdminIsATripMemberAndTheStrangerStillHasNoStanding() throws IOException {
+        final Person stranger = member("Stranger");
+        Assert.assertFalse(chat.isTripMember(trip.getId(), stranger.getId()), "test setup: nobody is signed in");
+
+        RemovalFixtures.asSignedInAdmin(() -> askedByAnAdmin(stranger));
+    }
+
+    private void askedByAnAdmin(final Person stranger) {
+        Assert.assertTrue(PersonCommands.getPersonCommands().hasRole("admin"), "test setup: the session role");
+        Assert.assertTrue(chat.isTripMember(trip.getId(), stranger.getId()),
+                "an administrator's request opens the chat of a trip they are not on");
+        Assert.assertFalse(own(stranger), "and the person asked ABOUT has no more standing than before");
+    }
+
+    /**
      * The people bean answers an id it cannot find with a blank person under a NEW id. The roster and the
      * privilege name the id that was asked about, so that is what they are checked against, as before the split.
      */

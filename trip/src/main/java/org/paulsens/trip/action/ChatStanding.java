@@ -8,8 +8,9 @@ import org.paulsens.trip.model.Person;
 
 /**
  * Whether a person takes part in a trip's chat in their OWN right: the part of {@code ChatCommands.isTripMember}
- * that looks only at the person. A place on the roster, the trip's {@code tripView} privilege, anyone of their
- * family on the roster, or (for someone not yet moved into a family) a person they manage on it.
+ * that looks only at the person. A place on the roster, anyone of their family on the roster, or (for someone not
+ * yet moved into a family) a person they manage on it ({@link #throughPeople}), or the trip's {@code tripView}
+ * privilege.
  *
  * <p>Its own class because two callers must agree on it and one of them cannot use {@code isTripMember}: that
  * also lets a site admin in, by the role of whoever is SIGNED IN, which is right for a request and wrong for
@@ -34,10 +35,21 @@ final class ChatStanding {
         if (tripId == null || roster == null || id == null) {
             return false;
         }
-        return roster.contains(id)
-                || new PrivilegeCommands().check("tripView", tripId, id)
-                || (person != null && (familyOn(roster, person)
-                        || person.getManagedUsers().stream().anyMatch(roster::contains)));
+        return throughPeople(roster, id, person)
+                || new PrivilegeCommands().check(PrivilegeCommands.TRIP_VIEW, tripId, id);
+    }
+
+    /**
+     * {@link #own} without the privilege: the roster, the family and the people managed. Apart because a privilege
+     * is the one standing that does not always follow a person: a merge passes it on only for a site admin, so
+     * for anyone else's merge the duplicate's {@code tripView} is known to stay behind ({@code PersonMergeItems}).
+     */
+    static boolean throughPeople(final List<Person.Id> roster, final Person.Id id, final Person person) {
+        if (roster == null || id == null) {
+            return false;
+        }
+        return roster.contains(id) || (person != null && (familyOn(roster, person)
+                || person.getManagedUsers().stream().anyMatch(roster::contains)));
     }
 
     /**

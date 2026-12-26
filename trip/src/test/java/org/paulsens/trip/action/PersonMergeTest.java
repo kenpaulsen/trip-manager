@@ -605,8 +605,7 @@ public class PersonMergeTest {
     /**
      * A keeper who takes part in a trip's chat in their own right gets the duplicate's row though neither has a
      * place on the trip: without it they would open a limited-history chat to an empty thread (no row, nothing
-     * visible) and a moderator's mute of the duplicate would end with the merge. Their own right, never the
-     * caller's: a site admin runs this merge, and the standing asked about is the keeper's.
+     * visible) and a moderator's mute of the duplicate would end with the merge.
      */
     @Test
     public void aKeeperWithTheirOwnStandingGetsTheRowFromOffTheRoster() throws IOException {
@@ -681,13 +680,58 @@ public class PersonMergeTest {
         final ChatChannel channel = chat.ensureChannel(viewed.getId(), actor(friend));
         Assert.assertTrue(dao.saveChatMembership(ChatMembership.joining(channel.getId(), dup.getId(), FIRST_JOIN)));
 
+        // Signed in as a site admin, for whom isTripMember says yes about ANYBODY: the keeper's own standing is
+        // what is asked, and nothing came to them.
+        RemovalFixtures.asSignedInAdmin(() -> mergeDroppingPrivileges(dup, keeper));
+
+        Assert.assertTrue(dao.getChatMembership(channel.getId(), keeper.getId(), Cached.NO).isEmpty(),
+                "no standing came to the keeper, though a signed-in site admin ran the merge");
+    }
+
+    private void mergeDroppingPrivileges(final Person dup, final Person keeper) throws IOException {
+        Assert.assertTrue(PersonCommands.getPersonCommands().hasRole("admin"), "test setup: the session role");
         final Outcome outcome = removal.merge(dup.getId(), keeper.getId(),
                 RemovalFixtures.answered(removal.mergeInventory(dup.getId(), keeper.getId()),
                         Map.of("PRIVILEGES", PersonRemovalCommands.DROP), null), "merge", actor(keeper));
         Assert.assertTrue(outcome.isOk(), outcome.getMessage());
+    }
 
-        Assert.assertTrue(dao.getChatMembership(channel.getId(), keeper.getId(), Cached.NO).isEmpty(),
-                "no standing came to the keeper, though a site admin ran the merge");
+    /**
+     * No row means JOINED for anyone with standing on the trip, so a removal left behind with the duplicate ended
+     * with the merge: the keeper took the roster place and the person a moderator had removed was back in the
+     * chat. It passes as a removal, whatever the chats' choice is (here there is none: the duplicate has joined
+     * no chat, so the sheet has no such line).
+     */
+    @Test
+    public void aModeratorsRemovalPassesToTheKeeper() throws IOException {
+        final Person keeper = saved("Keeper");
+        final Person dup = saved("Dupe");
+        final Person friend = saved("Friend");
+        final Organization org = savedOrg("Removed", null, null);
+        join(keeper, org);
+        join(dup, org);
+        join(friend, org);
+        final Trip trip = savedTrip("Removed from its chat", 30, 40, org, dup, friend);
+        final ChatChannel channel = chat.ensureChannel(trip.getId(), actor(friend));
+        final java.time.Instant removedAt = java.time.Instant.parse("2026-11-01T00:00:00Z");
+        Assert.assertTrue(dao.saveChatMembership(ChatMembership.joining(channel.getId(), dup.getId(), FIRST_JOIN)
+                .withRemoved(removedAt, "spam", "moderator")));
+        final PersonInventory inventory = removal.mergeInventory(dup.getId(), keeper.getId());
+        Assert.assertNull(inventory.finding("CHAT_MEMBERSHIPS"), "test setup: no chat they are still in");
+
+        final Outcome outcome = removal.merge(dup.getId(), keeper.getId(),
+                RemovalFixtures.answered(inventory, Map.of(), null), "merge", actor(keeper));
+        Assert.assertTrue(outcome.isOk(), outcome.getMessage());
+
+        Assert.assertTrue(dao.getTrip(trip.getId(), Cached.NO).orElseThrow().getPeople().contains(keeper.getId()),
+                "test setup: the keeper took the place, which alone would let them into the chat");
+        final ChatMembership row = dao.getChatMembership(channel.getId(), keeper.getId(), Cached.NO).orElseThrow();
+        Assert.assertEquals(row.getState(), ChatMembership.MemberState.REMOVED, "the removal stands");
+        Assert.assertEquals(row.getLeftAt(), removedAt);
+        Assert.assertEquals(row.getLeftReason(), "spam");
+        Assert.assertEquals(row.getRemovedBy(), "moderator", "the add-back warning names who and why");
+        Assert.assertFalse(row.isGuest());
+        Assert.assertNotNull(chat.readDenial(channel, keeper.getId()), "and the chat refuses them");
     }
 
     /** Someone else posts in the trip's chat and the reader marks it read, which is what writes the reader's row. */

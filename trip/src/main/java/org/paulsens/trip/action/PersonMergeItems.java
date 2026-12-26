@@ -256,15 +256,21 @@ final class PersonMergeItems {
 
     /**
      * Whether no choice on the sheet can add the keeper to this chat: a trip's chat, the duplicate's row not a
-     * guest's, and neither of the two with standing on the trip now ({@link ChatStanding#own}), so the merge has
-     * none to pass on. Where the duplicate has standing the answer waits on the trip's, the family's and the
-     * privileges' choices, and the choice's own note says so.
+     * guest's, the keeper without standing on the trip now ({@link ChatStanding#own}), and the duplicate with none
+     * the merge could pass on. A place and a family can pass, by the trip's and the family's own choices, and the
+     * chats' choice says so in its note. A privilege passes only in a site admin's merge: for anyone else the
+     * Privileges line is fixed, they stay behind, and a chat only {@code tripView} would have opened is already
+     * known not to be added.
      */
     private boolean neverAdded(final ChatChannel.Id channel, final ChatMembership dups) {
         final Trip trip = trips.get(channel.tripIdOrNull());
-        return trip != null && trip.getPeople() != null && !dups.isGuest()
-                && !ChatStanding.own(trip.getId(), trip.getPeople(), keeper.getId(), keeper)
-                && !ChatStanding.own(trip.getId(), trip.getPeople(), duplicate.getId(), duplicate);
+        if (trip == null || trip.getPeople() == null || dups.isGuest()
+                || ChatStanding.own(trip.getId(), trip.getPeople(), keeper.getId(), keeper)) {
+            return false;
+        }
+        return removal.callerIsSiteAdmin()
+                ? !ChatStanding.own(trip.getId(), trip.getPeople(), duplicate.getId(), duplicate)
+                : !ChatStanding.throughPeople(trip.getPeople(), duplicate.getId(), duplicate);
     }
 
     /** How many messages and photo comments the duplicate wrote in one chat. */
