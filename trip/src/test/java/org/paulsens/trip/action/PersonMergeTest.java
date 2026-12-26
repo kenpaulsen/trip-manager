@@ -484,6 +484,7 @@ public class PersonMergeTest {
                 "no row in the chat of a trip the keeper is not on");
     }
 
+    private static final java.time.Instant REMOVED_AT = java.time.Instant.parse("2026-11-01T00:00:00Z");
     private static final java.time.Instant FIRST_JOIN = java.time.Instant.parse("2026-03-01T00:00:00Z");
     private static final ChatNotifyPref QUIET =
             ChatNotifyPref.defaults().withEmail(false, false).withPushMode(ChatNotifyPref.PushMode.OFF);
@@ -734,6 +735,16 @@ public class PersonMergeTest {
         Assert.assertNotNull(chat.readDenial(channel, keeper.getId()), "and the chat refuses them");
     }
 
+    /** The trip's chat, with the duplicate in it as a guest who was muted and then removed at {@link #REMOVED_AT}. */
+    private ChatChannel chatAGuestWasRemovedFrom(final Trip trip, final Person dup, final Person friend,
+            final java.time.Instant mutedUntil) throws IOException {
+        final ChatChannel channel = chat.ensureChannel(trip.getId(), actor(friend));
+        Assert.assertTrue(dao.saveChatMembership(dressed(
+                ChatMembership.guestJoining(channel.getId(), dup.getId(), FIRST_JOIN, "sel"), mutedUntil)
+                .withRemoved(REMOVED_AT, "spam", "moderator")));
+        return channel;
+    }
+
     /**
      * The removal passes with the WHOLE row, because an administrator's add-back only flips the state
      * ({@code ChatCommands.addMember} is {@code withRejoined} on the row it finds): a guest added back without
@@ -749,12 +760,8 @@ public class PersonMergeTest {
         join(dup, org);
         join(friend, org);
         final Trip trip = savedTrip("A guest, removed", 30, 40, org, friend);
-        final ChatChannel channel = chat.ensureChannel(trip.getId(), actor(friend));
         final java.time.Instant mutedUntil = java.time.Instant.now().plusSeconds(3600);
-        final java.time.Instant removedAt = java.time.Instant.parse("2026-11-01T00:00:00Z");
-        Assert.assertTrue(dao.saveChatMembership(dressed(
-                ChatMembership.guestJoining(channel.getId(), dup.getId(), FIRST_JOIN, "sel"), mutedUntil)
-                .withRemoved(removedAt, "spam", "moderator")));
+        final ChatChannel channel = chatAGuestWasRemovedFrom(trip, dup, friend, mutedUntil);
         Assert.assertTrue(dao.addGuestChatChannel(dup.getId(), channel.getId()));
 
         final Outcome outcome = removal.merge(dup.getId(), keeper.getId(),
@@ -764,7 +771,7 @@ public class PersonMergeTest {
 
         final ChatMembership row = dao.getChatMembership(channel.getId(), keeper.getId(), Cached.NO).orElseThrow();
         Assert.assertEquals(row.getState(), ChatMembership.MemberState.REMOVED);
-        Assert.assertEquals(row.getLeftAt(), removedAt);
+        Assert.assertEquals(row.getLeftAt(), REMOVED_AT);
         Assert.assertTrue(row.isGuest(), "the mark that will let them back in");
         Assert.assertEquals(row.getJoinedAt(), FIRST_JOIN);
         Assert.assertNotNull(chat.readDenial(channel, keeper.getId()), "removed: the mark opens nothing yet");
@@ -776,6 +783,39 @@ public class PersonMergeTest {
         Assert.assertTrue(dao.saveChatMembership(back));
         assertDressed(back, mutedUntil, "added back");
         Assert.assertNull(chat.readDenial(channel, keeper.getId()), "added back, a guest reads the chat again");
+    }
+
+    /**
+     * Where a joined row would not have passed at all (the place stayed with the duplicate, and nothing else of
+     * theirs on the trip came to the keeper), the removal still does, as a PLAIN row: a guest mark is what admits
+     * someone with no standing, and the duplicate's was beside a roster place that the keeper did not take.
+     */
+    @Test
+    public void aRemovalPassesPlainWhereAJoinedRowWouldNotPassAtAll() throws IOException {
+        final Person keeper = saved("Keeper");
+        final Person dup = saved("Dupe");
+        final Person friend = saved("Friend");
+        final Organization org = savedOrg("Removed, no standing", null, null);
+        join(keeper, org);
+        join(dup, org);
+        join(friend, org);
+        final Trip trip = savedTrip("Place dropped", 30, 40, org, dup, friend);
+        final java.time.Instant mutedUntil = java.time.Instant.now().plusSeconds(3600);
+        final ChatChannel channel = chatAGuestWasRemovedFrom(trip, dup, friend, mutedUntil);
+
+        final Outcome outcome = removal.merge(dup.getId(), keeper.getId(),
+                RemovalFixtures.answered(removal.mergeInventory(dup.getId(), keeper.getId()),
+                        Map.of("TRIP:" + trip.getId(), PersonRemovalCommands.DROP), null), "merge", actor(keeper));
+        Assert.assertTrue(outcome.isOk(), outcome.getMessage());
+
+        Assert.assertFalse(dao.getTrip(trip.getId(), Cached.NO).orElseThrow().getPeople().contains(keeper.getId()),
+                "test setup: the place was dropped, so the keeper has no standing on the trip");
+        final ChatMembership row = dao.getChatMembership(channel.getId(), keeper.getId(), Cached.NO).orElseThrow();
+        Assert.assertEquals(row.getState(), ChatMembership.MemberState.REMOVED);
+        Assert.assertEquals(row.getLeftAt(), REMOVED_AT);
+        Assert.assertFalse(row.isGuest(), "added back, they must not be let in by a mark that went with a place");
+        Assert.assertEquals(row.getJoinedAt(), FIRST_JOIN);
+        assertDressed(row.withRejoined(java.time.Instant.now(), "admin"), mutedUntil, "added back");
     }
 
     /**
