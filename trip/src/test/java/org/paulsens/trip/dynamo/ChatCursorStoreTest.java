@@ -212,11 +212,14 @@ public class ChatCursorStoreTest {
         Assert.assertTrue(observedDao.saveMembership(ChatMembership.joining(CHANNEL, ME, CREATED)));
         Assert.assertTrue(observedDao.saveCursor(CHANNEL, ME, FIRST, null));
         forgetCachedCursor();
-        observed.afterNextMiss = () -> observedDao.saveCursor(CHANNEL, ME, SECOND, null);
+        // Only the receipt's cache write, which is what lands first: the row this read is about to load still
+        // says FIRST, so an unconditional put-back would write FIRST over SECOND.
+        final String key = CacheKeys.chatCursorKey(CHANNEL.getValue(), ME.getValue());
+        observed.afterNextMiss = () -> cache.putValue(key, SECOND.getValue(), CacheKeys.CHAT_CURSOR_TTL);
 
-        observedDao.getCursor(CHANNEL, ME);
+        Assert.assertEquals(observedDao.getCursor(CHANNEL, ME).orElse(null), FIRST, "test setup: the row answered");
 
-        Assert.assertEquals(observedDao.getCursor(CHANNEL, ME).orElse(null), SECOND);
+        Assert.assertEquals(observedDao.getCursor(CHANNEL, ME).orElse(null), SECOND, "the newer cursor stands");
     }
 
     /**

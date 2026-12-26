@@ -426,6 +426,67 @@ public class PersonMergeTest {
                 .getCreatedBy(), keeper.getId());
     }
 
+    /**
+     * Since a read receipt gives a roster member a chat row ({@code ChatJoin.byReading}), nearly every duplicate
+     * has one. Passed on floored at the merge, it hid everything earlier from the keeper once the chat's history
+     * was limited; passed on for a trip whose place the merge dropped, it put someone who is not on that trip in
+     * its {@code @all} and its digest (review of the durable cursor, 2026-12-26).
+     */
+    @Test
+    public void aRowFromReadingPassesAsItWasAndOnlyWhereTheKeeperBelongs() throws IOException {
+        final Person keeper = saved("Keeper");
+        final Person dup = saved("Dupe");
+        final Person friend = saved("Friend");
+        final Organization org = savedOrg("Readers", null, null);
+        join(keeper, org);
+        join(dup, org);
+        join(friend, org);
+        final Trip taken = savedTrip("Place taken", 30, 40, org, dup, friend);
+        final Trip dropped = savedTrip("Place dropped", 50, 60, org, dup, friend);
+        readBy(dup, taken, friend);
+        final ChatMessage readOnTaken = readBy(dup, taken, friend);
+        readBy(dup, dropped, friend);
+        final ChatChannel takenChat = chat.getChannel(taken.getId());
+        final ChatChannel droppedChat = chat.getChannel(dropped.getId());
+        Assert.assertTrue(dao.getChatMembership(droppedChat.getId(), dup.getId(), Cached.NO).isPresent(),
+                "test setup: reading wrote the duplicate's row");
+        // The row keeps the cursor of an earlier read; the cache holds the newest, and the cache outranks the row.
+        final ChatMembership dupRow = dao.getChatMembership(takenChat.getId(), dup.getId(), Cached.NO).orElseThrow();
+        Assert.assertTrue(dao.saveChatMembership(dupRow.withLastRead(ChatMessage.Id.of(1L))));
+        for (final Trip trip : List.of(taken, dropped)) {
+            final List<Person.Id> before = dao.getTrip(trip.getId(), Cached.NO).orElseThrow().getPeople();
+            Assert.assertTrue(before.contains(dup.getId()) && !before.contains(keeper.getId()),
+                    "test setup: both places are the duplicate's alone before the merge");
+        }
+
+        final Outcome outcome = removal.merge(dup.getId(), keeper.getId(),
+                RemovalFixtures.answered(removal.mergeInventory(dup.getId(), keeper.getId()),
+                        Map.of("TRIP:" + dropped.getId(), PersonRemovalCommands.DROP), null), "merge", actor(keeper));
+        Assert.assertTrue(outcome.isOk(), outcome.getMessage());
+
+        final ChatMembership kept = dao.getChatMembership(takenChat.getId(), keeper.getId(), Cached.NO).orElseThrow();
+        Assert.assertTrue(kept.isJoined());
+        Assert.assertEquals(kept.getJoinedAt(), takenChat.getCreated(), "the duplicate's floor, never the merge");
+        Assert.assertEquals(kept.getLastReadMessageId(), readOnTaken.getId(),
+                "and how far they had read, by the cached cursor where it is newer than the row's");
+        final List<Person.Id> takenRoster = dao.getTrip(taken.getId(), Cached.NO).orElseThrow().getPeople();
+        Assert.assertTrue(takenRoster.contains(keeper.getId()) && !takenRoster.contains(dup.getId()),
+                "a moved place: the keeper is on the roster and the duplicate is off it");
+        Assert.assertFalse(dao.getTrip(dropped.getId(), Cached.NO).orElseThrow().getPeople().contains(keeper.getId()),
+                "test setup: the keeper did not take that place");
+        Assert.assertTrue(dao.getChatMembership(droppedChat.getId(), keeper.getId(), Cached.NO).isEmpty(),
+                "no row in the chat of a trip the keeper is not on");
+    }
+
+    /** Someone else posts in the trip's chat and the reader marks it read, which is what writes the reader's row. */
+    private ChatMessage readBy(final Person reader, final Trip trip, final Person author) {
+        final ChatCommands.SendResult sent =
+                chat.send(trip.getId(), author.getId(), "read this", null, null, actor(author));
+        Assert.assertTrue(sent.isOk(), "test setup: send");
+        Assert.assertTrue(chat.markRead(trip.getId(), reader.getId(), sent.getMessageObj().getId()));
+        return sent.getMessageObj();
+    }
+
     @Test
     public void thePageCommandsRemoveMergeAndPromote() throws IOException {
         final Person keeper = saved("Keeper");

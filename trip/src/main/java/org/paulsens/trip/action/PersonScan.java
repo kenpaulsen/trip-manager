@@ -330,7 +330,8 @@ final class PersonScan {
             if (merging()) {
                 addChoices("CHAT_MEMBERSHIPS", Group.CONVERSATIONS, chats.size(),
                         t("feedback.personRemoval.chatMemberships"), null, false,
-                        List.of(choice(MOVE, "feedback.personRemoval.choice.addToChats", null, Fate.MOVE),
+                        List.of(choice(MOVE, "feedback.personRemoval.choice.addToChats",
+                                        "feedback.personRemoval.choice.addToChatsNote", Fate.MOVE),
                                 choice(DROP, "feedback.personRemoval.choice.drop", null, Fate.DELETE)));
             } else {
                 add("CHAT_MEMBERSHIPS", Group.CONVERSATIONS, chats.size(),

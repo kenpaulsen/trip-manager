@@ -102,7 +102,7 @@ move: the merge walks every trip's chat unless the plan keeps the chat as a reco
 | Payments and charges | Re-file under the keeper; Leave under "Deleted Account" |
 | Store orders | Move to the keeper; Leave |
 | Chat messages, album photos, comments | Move to the keeper; Keep as record (album photos, and comments on anyone's album photo, count even when their messages have expired) |
-| Chat memberships | Add the keeper to the chats they have no row in (a chat they left or were removed from stands); Drop |
+| Chat memberships | Add the keeper to the chats they have no row in (a chat they left or were removed from stands), with the duplicate's own join date and read cursor, but not to the chat of a trip whose place the merge left with the duplicate; Drop |
 | Privileges | Give to the keeper; Drop (a site admin only: for anyone else they go with the duplicate) |
 | Pictures and reservations created (chat-album photos are the chat choice's) | Credit to the keeper; Keep as record |
 | Named on block lists | Block the keeper instead; Take off the list |

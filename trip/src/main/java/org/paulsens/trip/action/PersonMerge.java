@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -566,12 +567,23 @@ final class PersonMerge {
                 .filter(stored -> dup.equals(stored.getAuthorId()) && !stored.isDeleted()).isPresent();
     }
 
-    /** Joins the keeper to every chat the duplicate had joined that the keeper has no membership row in. */
+    /**
+     * Joins the keeper to every chat the duplicate had joined that the keeper has no membership row in.
+     *
+     * <p>A plain row passes as the duplicate's own, {@code joinedAt} and read cursor included: the keeper is the
+     * same person, and a row floored at the merge would hide everything earlier from them the day the chat's
+     * history is limited (the roster backfill skips anyone who has a row). It passes only where the keeper belongs
+     * ({@link #rowPasses}). Both matter since a read receipt writes a roster member's row
+     * ({@code ChatJoin.byReading}): nearly every traveler now has one, where only someone who had set a
+     * preference or posted from off the roster did (review of the durable cursor, 2026-12-26).
+     */
     private void moveMemberships() throws IOException {
         final Instant now = Instant.now();
         final List<ChatChannel.Id> channels = new ArrayList<>();
+        final Map<ChatChannel.Id, Trip> tripOf = new HashMap<>();
         for (final Trip trip : removal.cascade().everyTrip()) {
             channels.add(ChatChannel.Id.forTrip(trip.getId()));
+            tripOf.put(ChatChannel.Id.forTrip(trip.getId()), trip);
         }
         channels.add(ChatChannel.Id.forSupport());
         final Set<ChatChannel.Id> guestOf = new LinkedHashSet<>(dao().getGuestChatChannelIds(dup, Cached.NO));
@@ -587,11 +599,28 @@ final class PersonMerge {
                 require(dao().addGuestChatChannel(keep, channel), "guest channel " + channel);
                 require(dao().saveChatMembership(ChatMembership.guestJoining(channel, keep, now,
                         theirs.getInvitedVia())), "chat membership " + channel);
-            } else {
-                require(dao().saveChatMembership(ChatMembership.joining(channel, keep, now)
-                        .withRole(theirs.getRole())), "chat membership " + channel);
+            } else if (rowPasses(tripOf.get(channel))) {
+                final Instant since = theirs.getJoinedAt() == null ? now : theirs.getJoinedAt();
+                // Through the DAO's own read, not off the row: the cached cursor outranks the row's and may be newer.
+                require(dao().saveChatMembership(ChatMembership.joining(channel, keep, since)
+                        .withRole(theirs.getRole())
+                        .withLastRead(dao().getChatCursor(channel, dup, Cached.NO).orElse(null))),
+                        "chat membership " + channel);
             }
         }
+    }
+
+    /**
+     * Whether the duplicate's plain row in a trip's chat becomes the keeper's. On a roster member it says no more
+     * than "was on the trip", so where the merge left that place behind (the roster, read after {@link #trips},
+     * still names the duplicate and not the keeper) a row for the keeper would put someone who is not on the trip
+     * in its {@code @all} and its digest. A row held WITHOUT a roster place (a family member or a
+     * {@code tripView} holder who posted) is that person's standing in the chat itself and passes, as does a chat
+     * that is no trip's.
+     */
+    private boolean rowPasses(final Trip trip) {
+        final List<Person.Id> roster = trip == null ? null : trip.getPeople();
+        return roster == null || roster.contains(keep) || !roster.contains(dup);
     }
 
     // ------------------------------------------------------------------ created and person data

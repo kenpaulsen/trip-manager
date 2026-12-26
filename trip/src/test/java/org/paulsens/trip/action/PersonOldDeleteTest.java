@@ -26,6 +26,8 @@ import org.paulsens.trip.model.Registration;
 import org.paulsens.trip.model.ReminderSend;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripEvent;
+import org.paulsens.trip.model.chat.ChatChannel;
+import org.paulsens.trip.model.chat.ChatMembership;
 import org.paulsens.trip.security.TokenService;
 import org.paulsens.trip.util.RandomData;
 import org.testng.Assert;
@@ -181,6 +183,36 @@ public class PersonOldDeleteTest {
         Assert.assertFalse(removal.merge(old.getId(), keeper.getId(),
                 new PersonRemovalCommands.MergePlan(Map.of(), Set.of("first")), "merge", actor(keeper)).isOk());
         Assert.assertEquals(dao.getPerson(keeper.getId(), Cached.NO).orElseThrow().getFirst(), "Keeper");
+    }
+
+    /**
+     * An old record still holds its roster places, so its chat rows pass by the rule a live duplicate's do
+     * ({@code PersonMerge.moveMemberships}): with the place, as the row was, and not where the place is dropped.
+     */
+    @Test
+    public void anOldRecordsChatRowsPassWithItsPlaces() throws IOException {
+        final PersonRemovalCommands removal = as(TenancyFixtures.asSiteAdmin());
+        final Trip upcoming = savedTrip("Upcoming", 30, 40, theirs);
+        upcoming.setPeople(new ArrayList<>(List.of(old.getId())));
+        Assert.assertTrue(dao.saveTrip(upcoming));
+        final Instant since = Instant.parse("2025-06-01T00:00:00Z");
+        final ChatChannel.Id movedChat = ChatChannel.Id.forTrip(festival.getId());
+        final ChatChannel.Id droppedChat = ChatChannel.Id.forTrip(upcoming.getId());
+        for (final ChatChannel.Id channel : List.of(movedChat, droppedChat)) {
+            Assert.assertTrue(dao.saveChatMembership(ChatMembership.joining(channel, old.getId(), since)));
+        }
+        final PersonInventory inventory = removal.mergeInventory(old.getId(), keeper.getId());
+        Assert.assertNotNull(inventory.finding("CHAT_MEMBERSHIPS"), "test setup: the chats are found");
+
+        final Outcome outcome = removal.merge(old.getId(), keeper.getId(), RemovalFixtures.answered(inventory,
+                Map.of("TRIP:" + upcoming.getId(), PersonRemovalCommands.DROP), null), "merge", actor(keeper));
+        Assert.assertTrue(outcome.isOk(), outcome.getMessage());
+
+        final ChatMembership kept = dao.getChatMembership(movedChat, keeper.getId(), Cached.NO).orElseThrow();
+        Assert.assertTrue(kept.isJoined());
+        Assert.assertEquals(kept.getJoinedAt(), since, "the old record's own floor, never the merge");
+        Assert.assertTrue(dao.getChatMembership(droppedChat, keeper.getId(), Cached.NO).isEmpty(),
+                "no row in the chat of a trip whose place stayed with the old record");
     }
 
     @Test
