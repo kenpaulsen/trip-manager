@@ -593,12 +593,8 @@ final class PersonMerge {
             if (theirs == null || dao().getChatMembership(channel, keep, Cached.NO).isPresent()) {
                 continue;
             }
-            if (theirs.getState() == ChatMembership.MemberState.REMOVED) {
-                require(dao().saveChatMembership(removedRow(theirs, channel, now)), "chat removal " + channel);
-                continue;
-            }
-            final ChatMembership row = !join || !theirs.isJoined() ? null
-                    : keepersRow(theirs, channel, listed.computeIfAbsent(channel, this::tripOf), now);
+            final Trip trip = listed.computeIfAbsent(channel, this::tripOf);
+            final ChatMembership row = rowFor(theirs, channel, trip, join, now);
             if (row == null) {
                 continue;
             }
@@ -610,18 +606,35 @@ final class PersonMerge {
         }
     }
 
+    /** The keeper's row for the duplicate's, by its state: a removal always, a membership where chosen, else none. */
+    private ChatMembership rowFor(final ChatMembership theirs, final ChatChannel.Id channel, final Trip trip,
+            final boolean join, final Instant now) {
+        if (theirs.getState() == ChatMembership.MemberState.REMOVED) {
+            return removedRow(theirs, channel, trip, now);
+        }
+        return join && theirs.isJoined() ? keepersRow(theirs, channel, trip, now) : null;
+    }
+
     /**
      * A moderator's removal of the duplicate, as the keeper's row. No row means JOINED for anyone with standing on
      * the trip, so a removal that stayed behind with the duplicate ended with the merge: the keeper took the place
      * on the roster and the person who had been removed read and posted again. Written whether or not the keeper
      * has that standing today, since a REMOVED row gets no mail and opens nothing, and it is what keeps the
-     * removal true if they are put on the trip later. A plain row, never a guest's: REMOVED is refused by an
-     * invite link too, and only an administrator's add-back reverses it.
+     * removal true if they are put on the trip later.
+     *
+     * <p>It is the row {@link #keepersRow} would have given them, removed: an administrator's add-back only
+     * flips the state ({@code ChatMembership.withRejoined}), so whatever is not on the row now is lost for good.
+     * A guest added back without the guest mark would hold a JOINED row that mails them a chat they cannot open,
+     * and a mute that was running when they were removed would be over. Where keepersRow gives none (no standing
+     * came to the keeper, and no guest's row to keep), a plain row carries the rest.
      */
-    private ChatMembership removedRow(final ChatMembership theirs, final ChatChannel.Id channel, final Instant now) {
-        return ChatMembership.joining(channel, keep, theirs.getJoinedAt() == null ? now : theirs.getJoinedAt())
-                .withRemoved(theirs.getLeftAt() == null ? now : theirs.getLeftAt(), theirs.getLeftReason(),
-                        theirs.getRemovedBy());
+    private ChatMembership removedRow(final ChatMembership theirs, final ChatChannel.Id channel, final Trip trip,
+            final Instant now) {
+        final ChatMembership asJoined = keepersRow(theirs, channel, trip, now);
+        final ChatMembership row = asJoined != null ? asJoined
+                : carried(theirs, channel, false, theirs.getJoinedAt() == null ? now : theirs.getJoinedAt());
+        return row.withRemoved(theirs.getLeftAt() == null ? now : theirs.getLeftAt(), theirs.getLeftReason(),
+                theirs.getRemovedBy());
     }
 
     /** The trip of a chat the sweep's own list did not hold (a guest's chat on a trip outside it); null for none. */
