@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -111,10 +110,7 @@ public class ContentDAO {
             return List.of();
         }
         return cache.getPartition(section.trim()).stream()
-                .sorted(Comparator.comparingInt(ContentInstance::getPosition)
-                        .thenComparing(ContentInstance::getEventDate,
-                                Comparator.nullsLast(Comparator.naturalOrder()))
-                        .thenComparing(ContentInstance::getId))
+                .sorted(ContentInstance.PAGE_ORDER)
                 .toList();
     }
 

@@ -10,6 +10,7 @@ import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -36,6 +37,15 @@ import org.paulsens.trip.content.StarterTemplates;
 public final class ContentInstance implements Serializable {
     @Serial
     private static final long serialVersionUID = 1L; // Pinned: SerializationCompatibilityTest says when to bump.
+
+    /**
+     * The order rows of one section are shown in: by position, ties by event date (none last), then id for stability.
+     * One constant, because more than the page reads it: where two rows claim one source, the first in this order
+     * keeps it ({@code PageTranslateCommands}, {@code migrate.VersionLinkMigration}).
+     */
+    public static final Comparator<ContentInstance> PAGE_ORDER = Comparator.comparingInt(ContentInstance::getPosition)
+            .thenComparing(ContentInstance::getEventDate, Comparator.nullsLast(Comparator.naturalOrder()))
+            .thenComparing(ContentInstance::getId);
 
     @JsonProperty("id")
     private String id;

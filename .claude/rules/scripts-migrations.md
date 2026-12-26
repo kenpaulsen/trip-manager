@@ -33,7 +33,9 @@ first unit not cleared, `verify`, `rollback`; rows are read and conditionally re
 `migrate/ProcessorKeySetsCli` (the private `scripts/migrate-processor-keysets.sh`) moves SANDBOX-mode processor
 configs' test keys from the live slot to the test slot; every secret write goes through `ProcessorSecrets.put`
 (read-merge-write, refused when the read fails), so it can touch only the config it names
-(`docs/migrations/processor-key-sets.md`). The
+(`docs/migrations/processor-key-sets.md`). `migrate/VersionLinkCli` (the private `scripts/translate/link-versions.sh`)
+links language-version rows written before linking to their sources from an owner-built mapping file, adding only
+`sourceId`, `sourceHash` and `machineHash` through `dynamo/RawRows` (`docs/migrations/version-links.md`). The
 family-accounts
 migration scripts (report/migrate/consistency) live in the private repo's `scripts/` -- see
 `docs/family-accounts.md`.

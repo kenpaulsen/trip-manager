@@ -1311,8 +1311,14 @@ public class PageTranslateCommands {
         return new RowWork(source, fieldsOf(source));
     }
 
-    private List<Placeholder> fieldsOf(final ContentInstance row) {
-        return TranslatableFields.of(content().resolveTemplate(row));
+    /**
+     * The fields of a row a translation sends and its machine hash covers: its template's translatable prompts, as
+     * this class resolves the template. Public, and free of the caller (resolving a template needs none), so the
+     * one-time version-link backfill ({@code migrate.VersionLinkMigration}) hashes a row exactly as the states and
+     * {@link #correctedByHand} read it.
+     */
+    public static List<Placeholder> fieldsOf(final ContentInstance row) {
+        return TranslatableFields.of(new ContentCommands().resolveTemplate(row));
     }
 
     private static String where(final ContentInstance source) {
