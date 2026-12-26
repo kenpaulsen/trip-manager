@@ -321,16 +321,10 @@ public class TripCardCommandsTest {
                 null, null, TYPED, ACME_UPLOAD, null, null, null, null, null, null, null));
         final BrandingPhotos photos = localPhotos();
 
-        try (MockedStatic<Beans> beans = Mockito.mockStatic(Beans.class)) {
-            beans.when(() -> Beans.get(TripCommands.class)).thenReturn(trips);
-            beans.when(() -> Beans.get(TripPageCommands.class)).thenReturn(pages);
-            beans.when(() -> Beans.get(BrandCommands.class)).thenReturn(brand);
-            beans.when(() -> Beans.get(BrandingPhotos.class)).thenReturn(photos);
-
-            final TripCardCommands.Card card = new TripCardCommands().cards(instance, null).getFirst();
-            Assert.assertEquals(card.getFallbackUrl(), ACME_UPLOAD, "The upload, never the typed link preview");
-            Assert.assertEquals(card.getState(), TripCardCommands.State.REGISTER);
-        }
+        final TripCardCommands.Card card = withDefaultWiring(brand, photos,
+                () -> new TripCardCommands().cards(instance, null).getFirst());
+        Assert.assertEquals(card.getFallbackUrl(), ACME_UPLOAD, "The upload, never the typed link preview");
+        Assert.assertEquals(card.getState(), TripCardCommands.State.REGISTER);
         final ArgumentCaptor<Organization> asked = ArgumentCaptor.forClass(Organization.class);
         Mockito.verify(brand).lookOf(asked.capture());
         Assert.assertEquals(asked.getValue().getId().getValue(), FakeData.ACME_ORG_ID);
@@ -379,5 +373,201 @@ public class TripCardCommandsTest {
         undated.setStartDate(null);   // the builder defaults one
         listed(undated, later);
         Assert.assertSame(cards.featured(instance, null).getTrip(), later, "A trip with no start date is never next");
+    }
+
+    // --- By organization (the section's Layout property, owner 2026-12-26) ---
+
+    private static final String ACME_SITE = "https://acme.unitetrip.com/";
+    private static final String ACME_LOGO = "http://acme.localhost:8080/branding-photos/"
+            + BrandingPhotos.keyFor(FakeData.ACME_ORG_ID, "logo", 9L, "png");
+
+    /** The bean with the two facts only a By organization listing reads made explicit. */
+    private TripCardCommands grouping() {
+        return new TripCardCommands(() -> trips, () -> registrations, () -> pages, () -> pictures,
+                org -> orgImage, () -> site, () -> NOW, () -> requestMap,
+                org -> FakeData.ACME_ORG_ID.equals(org.getId().getValue()) ? ACME_LOGO : null,
+                org -> "https://" + org.getSlug() + ".unitetrip.com/");
+    }
+
+    private static Trip tripOf(final String id, final int startInDays, final String orgId) {
+        final Trip trip = trip(id, startInDays);
+        trip.setOrgId(orgId);
+        return trip;
+    }
+
+    private void values(final Map<String, String> values) {
+        Mockito.when(instance.getValues()).thenReturn(values);
+    }
+
+    @Test
+    public void aSectionDrawsByOrganizationOnlyWhenItsLayoutSaysSo() {
+        Assert.assertFalse(cards.byOrganization(null));
+        Assert.assertFalse(cards.byOrganization(instance), "no values at all: the picture cards");
+        values(Map.of(TripCardCommands.PROP_LAYOUT, TripCardCommands.LAYOUT_CARDS));
+        Assert.assertFalse(cards.byOrganization(instance));
+        values(Map.of(TripCardCommands.PROP_LAYOUT, " " + TripCardCommands.LAYOUT_ORGANIZATIONS + " "));
+        Assert.assertTrue(cards.byOrganization(instance), "a stray space is forgiven, like every listing property");
+    }
+
+    @Test
+    public void tripsAreGroupedByTheirOrganizationInListingOrder() {
+        final Trip acme1 = tripOf("acme1", 10, FakeData.ACME_ORG_ID);
+        final Trip cfpw1 = tripOf("cfpw1", 20, FakeData.CFPW_ORG_ID);
+        final Trip acme2 = tripOf("acme2", 30, FakeData.ACME_ORG_ID);
+        final Trip acme3 = tripOf("acme3", 40, FakeData.ACME_ORG_ID);
+        final Trip acme4 = tripOf("acme4", 50, FakeData.ACME_ORG_ID);
+        listed(acme1, cfpw1, acme2, acme3, acme4);
+        final TripCardCommands grouped = grouping();
+
+        final List<TripCardCommands.OrgGroup> groups = grouped.organizations(instance, null);
+        Assert.assertEquals(groups.size(), 2, "one block per organization");
+        final TripCardCommands.OrgGroup acme = groups.get(0);
+        Assert.assertEquals(acme.getName(), "Acme Inc", "the organization with the soonest trip leads");
+        Assert.assertEquals(acme.getSiteUrl(), ACME_SITE);
+        Assert.assertEquals(acme.getSiteHost(), "acme.unitetrip.com");
+        Assert.assertEquals(acme.getLogoUrl(), ACME_LOGO);
+        Assert.assertSame(acme.getLead().getTrip(), acme1, "its first listed trip leads the block");
+        Assert.assertEquals(acme.getCards().stream().map(card -> card.getTrip().getId()).toList(),
+                List.of("acme1", "acme2", "acme3"), "three by default, in listing order");
+        Assert.assertEquals(acme.getMore(), 1, "the fourth is left to the organization's own site");
+
+        final TripCardCommands.OrgGroup cfpw = groups.get(1);
+        Assert.assertEquals(cfpw.getCards().size(), 1);
+        Assert.assertEquals(cfpw.getMore(), 0);
+        Assert.assertNull(cfpw.getLogoUrl(), "no uploaded logo: the block shows the name alone");
+        Assert.assertSame(grouped.organizations(instance, null), groups, "memoized for the request");
+        Mockito.verify(trips, Mockito.times(1)).getPublicTripsFor(instance);
+        Assert.assertTrue(grouped.organizations(null, null).isEmpty(), "No section, no blocks");
+    }
+
+    @Test
+    public void theSectionSaysHowManyTripsEachBlockLists() {
+        listed(tripOf("a1", 10, FakeData.ACME_ORG_ID), tripOf("a2", 20, FakeData.ACME_ORG_ID));
+        values(Map.of(TripCardCommands.PROP_PER_ORG, "1"));
+        final TripCardCommands.OrgGroup one = grouping().organizations(instance, null).getFirst();
+        Assert.assertEquals(one.getCards().size(), 1);
+        Assert.assertEquals(one.getMore(), 1);
+
+        for (final String nonsense : new String[] {"", "0", "-2", "many"}) {
+            requestMap.clear();
+            values(Map.of(TripCardCommands.PROP_PER_ORG, nonsense));
+            Assert.assertEquals(grouping().organizations(instance, null).getFirst().getCards().size(), 2,
+                    "'" + nonsense + "' falls back to " + TripCardCommands.DEFAULT_PER_ORG);
+        }
+    }
+
+    /** Legacy trips with no organization share a block per provider name, which has no site and no logo. */
+    @Test
+    public void tripsWithNoOrganizationGroupByTheirProvider() {
+        final Trip tours = tripOf("tours", 10, null);
+        tours.setProvider(" Old Tours ");
+        final Trip same = tripOf("same", 20, " ");
+        same.setProvider("Old Tours");
+        final Trip nobody = tripOf("nobody", 30, null);
+        nobody.setProvider(null);
+        final Trip gone = tripOf("gone", 40, "no-such-organization");
+        listed(tours, same, nobody, gone);
+
+        final List<TripCardCommands.OrgGroup> groups = grouping().organizations(instance, null);
+        Assert.assertEquals(groups.stream().map(TripCardCommands.OrgGroup::getName).toList(),
+                List.of("Old Tours", "", "CFPW"), "an organization that cannot be read is named by its provider");
+        Assert.assertEquals(groups.getFirst().getCards().size(), 2);
+        for (final TripCardCommands.OrgGroup group : groups) {
+            Assert.assertNull(group.getSiteUrl());
+            Assert.assertNull(group.getSiteHost());
+            Assert.assertNull(group.getLogoUrl());
+        }
+    }
+
+    @Test
+    public void aBlockLinksToAnOrganizationsSiteUnlessTheRequestIsAlreadyThere() {
+        listed(tripOf("a1", 10, FakeData.ACME_ORG_ID), tripOf("x1", 20, FakeData.EXTERNAL_ORG_ID));
+        site = SiteContext.org(Organization.Id.from(FakeData.ACME_ORG_ID), "acme", "acme.unitetrip.com");
+        final List<TripCardCommands.OrgGroup> groups = grouping().organizations(instance, null);
+        Assert.assertNull(groups.get(0).getSiteUrl(), "this IS Acme's site");
+
+        // With no site to send a reader on to, the block is the only place its trips are listed: all of them.
+        requestMap.clear();
+        listed(tripOf("a1", 10, FakeData.ACME_ORG_ID), tripOf("a2", 20, FakeData.ACME_ORG_ID));
+        values(Map.of(TripCardCommands.PROP_PER_ORG, "1"));
+        final TripCardCommands.OrgGroup own = grouping().organizations(instance, null).getFirst();
+        Assert.assertEquals(own.getCards().size(), 2, "the cap is for a block that links onward");
+        Assert.assertEquals(own.getMore(), 0);
+        final Organization external = TripCommands.ownerOf(FakeData.EXTERNAL_ORG_ID).orElseThrow();
+        Assert.assertEquals(groups.get(1).getSiteUrl() != null, external.hasOwnSite(),
+                "another organization links to its site exactly when it has one");
+
+        Assert.assertNull(TripCardCommands.hostOf(null));
+        Assert.assertEquals(TripCardCommands.hostOf("http://acme.localhost:8080/"), "acme.localhost:8080");
+        Assert.assertEquals(TripCardCommands.hostOf("https://centerforpeacewest.com"), "centerforpeacewest.com");
+        Assert.assertEquals(TripCardCommands.hostOf("acme.example/home"), "acme.example");
+    }
+
+    @Test
+    public void theSectionsTripLinksPropertyChoosesTheLinkRule() {
+        final Trip only = trip("only", 10);
+        listed(only);
+        Mockito.when(trips.ownSiteTripUrlFor(ArgumentMatchers.any(Trip.class), ArgumentMatchers.anyBoolean()))
+                .thenReturn("https://acme.unitetrip.com/trip/tripDetails.jsf?trip=only");
+
+        values(Map.of(TripCardCommands.PROP_TRIP_LINKS, TripCardCommands.LINKS_ORG_CHOICE));
+        Assert.assertEquals(cards.cards(instance, null).getFirst().getUrl(), "/trip/tripDetails.jsf?trip=only");
+        requestMap.clear();
+        values(Map.of(TripCardCommands.PROP_TRIP_LINKS, TripCardCommands.LINKS_OWN_SITE));
+        Assert.assertEquals(cards.cards(instance, null).getFirst().getUrl(),
+                "https://acme.unitetrip.com/trip/tripDetails.jsf?trip=only");
+        Mockito.verify(trips).ownSiteTripUrlFor(only, false);
+    }
+
+    @Test
+    public void aTripsLanguageIsNamedOnlyWhenItIsNotTheReaders() {
+        final Trip english = trip("english", 10);
+        english.setLanguage(org.paulsens.trip.model.Language.English);
+        final Trip spanish = trip("spanish", 20);
+        spanish.setLanguage(org.paulsens.trip.model.Language.Spanish);
+        Assert.assertNull(cards.otherLanguage(null));
+        Assert.assertNull(cards.otherLanguage(english), "the reader's own language needs no mark");
+        Assert.assertEquals(cards.otherLanguage(spanish), org.paulsens.trip.model.Language.Spanish.getDisplayName());
+    }
+
+    /** A logo follows the cards' rule for a cover's stand-in: only an image the organization uploaded here. */
+    @Test
+    public void onlyAnUploadedLogoIsShown() throws Exception {
+        final BrandCommands brand = new BrandCommands();
+        final BrandingPhotos photos = localPhotos();
+        Assert.assertEquals(TripCardCommands.brandLogoOf(acmeWith(Map.of(
+                KnownSettings.SITE_LOGO_URL.getName(), ACME_LOGO)), brand, photos), ACME_LOGO);
+        Assert.assertNull(TripCardCommands.brandLogoOf(acmeWith(Map.of(
+                KnownSettings.SITE_LOGO_URL.getName(), TYPED)), brand, photos), "a typed address on another host");
+        Assert.assertNull(TripCardCommands.brandLogoOf(acmeWith(Map.of()), brand, photos), "no logo chosen");
+    }
+
+    /** The bean as CDI builds it reads the logo by that rule and the site's address from the organization. */
+    @Test
+    public void theDefaultWiringReadsTheOrganizationsLogoAndSite() throws Exception {
+        listed(tripOf("a1", 30, FakeData.ACME_ORG_ID));
+        final BrandCommands brand = Mockito.mock(BrandCommands.class);
+        Mockito.when(brand.lookOf(ArgumentMatchers.any())).thenReturn(new BrandCommands.OrgLook(null, false, null,
+                ACME_LOGO, null, null, null, null, null, null, null, null, null, null));
+        final BrandingPhotos photos = localPhotos();
+
+        final TripCardCommands.OrgGroup acme = withDefaultWiring(brand, photos,
+                () -> new TripCardCommands().organizations(instance, null).getFirst());
+        Assert.assertEquals(acme.getLogoUrl(), ACME_LOGO);
+        Assert.assertTrue(acme.getSiteUrl().endsWith("/"), acme.getSiteUrl());
+        Assert.assertTrue(acme.getSiteUrl().contains("acme"), acme.getSiteUrl());
+        Assert.assertNotNull(acme.getSiteHost());
+    }
+
+    /** {@code body}'s answer with the beans the CDI constructor looks up answering this test's mocks. */
+    private <T> T withDefaultWiring(final BrandCommands brand, final BrandingPhotos photos,
+            final java.util.function.Supplier<T> body) {
+        try (MockedStatic<Beans> beans = Mockito.mockStatic(Beans.class)) {
+            beans.when(() -> Beans.get(TripCommands.class)).thenReturn(trips);
+            beans.when(() -> Beans.get(TripPageCommands.class)).thenReturn(pages);
+            beans.when(() -> Beans.get(BrandCommands.class)).thenReturn(brand);
+            beans.when(() -> Beans.get(BrandingPhotos.class)).thenReturn(photos);
+            return body.get();
+        }
     }
 }

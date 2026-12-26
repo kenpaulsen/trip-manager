@@ -1397,7 +1397,11 @@ Which settings: those `KnownSettings` marks with `.withOrgOverride()` -- `home.p
 plus two org-explicit kinds (`.withOrgOnly()`): `site.analytics.id` and the org-only **Branding** defs
 (`site.theme.palette`, `site.logo.url`, ...; see "Branding" below). An org host resolves an org-explicit setting
 from the org's override or the compiled default and *never* from the site's row, so the shared site's analytics
-property can never collect an org site's traffic. The site's row of `site.analytics.id` is the SHARED hosts' own
+property can never collect an org site's traffic. The shared site's own look is two settings of its own that no
+organization's site reads, on admin Settings: `site.shared.layout` (`classic` or `full-width`, its home page only)
+and `site.shared.theme.palette` (a stock palette, every page of the shared site); blank keeps the classic page and
+the platform's default theme (`BrandCommands.look`, 2026-12-26). The site's row of `site.analytics.id` is the
+SHARED hosts' own
 id (`BrandCommands.getPageAnalyticsId`, since issue #123; until then the page carried a retired Universal
 Analytics id as a literal). Either id is a GA4 measurement id (`G-...`): both save paths refuse anything that is
 not one plain token (`SettingDef.withAnalyticsId`, the screen `SettingDef.analyticsId`), and the page screens a

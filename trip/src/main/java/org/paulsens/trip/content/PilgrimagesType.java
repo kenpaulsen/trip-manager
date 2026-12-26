@@ -11,6 +11,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.paulsens.trip.action.OrgTripPartners;
+import org.paulsens.trip.action.TripCardCommands;
 import org.paulsens.trip.action.TripCommands;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
@@ -37,6 +38,13 @@ final class PilgrimagesType implements ProgrammaticContentTemplate {
     static final String PROP_LANGUAGE = "language";
     static final String PROP_CFPW_ONLY = "cfpwOnly";
     static final String PROP_MAX_COUNT = "maxCount";
+    /** How the section draws its trips, and what By organization lists: {@link TripCardCommands} acts on both. */
+    static final String PROP_LAYOUT = TripCardCommands.PROP_LAYOUT;
+    static final String PROP_PER_ORG = TripCardCommands.PROP_PER_ORG;
+    /** Whether public conferences are listed too ({@code TripCommands.LISTING_CONFERENCES}); blank = no. */
+    static final String PROP_CONFERENCES = TripCommands.LISTING_CONFERENCES;
+    /** Where a trip opens on a shared site ({@link TripCardCommands#PROP_TRIP_LINKS}). */
+    static final String PROP_TRIP_LINKS = TripCardCommands.PROP_TRIP_LINKS;
     /** The trip-partner picks ({@link PartnerPicks}), an organization's own site only. */
     static final String PROP_INCLUDE_PARTNERS = PartnerPicks.PROPERTY;
 
@@ -72,6 +80,18 @@ final class PilgrimagesType implements ProgrammaticContentTemplate {
                 new Placeholder(PROP_MAX_COUNT, Placeholder.Type.TEXT,
                         Text.get("server.types.pilgrimages.maxCountLabel"),
                         Text.get("server.types.pilgrimages.maxCountHint"), false).notTranslated(),
+                new Placeholder(PROP_LAYOUT, Placeholder.Type.CHOICE,
+                        Text.get("server.types.pilgrimages.layoutLabel"),
+                        Text.get("server.types.pilgrimages.layoutHint"), false),
+                new Placeholder(PROP_PER_ORG, Placeholder.Type.TEXT,
+                        Text.get("server.types.pilgrimages.perOrgLabel"),
+                        Text.get("server.types.pilgrimages.perOrgHint"), false).notTranslated(),
+                new Placeholder(PROP_CONFERENCES, Placeholder.Type.CHOICE,
+                        Text.get("server.types.pilgrimages.conferencesLabel"),
+                        Text.get("server.types.pilgrimages.conferencesHint"), false),
+                new Placeholder(PROP_TRIP_LINKS, Placeholder.Type.CHOICE,
+                        Text.get("server.types.pilgrimages.tripLinksLabel"),
+                        Text.get("server.types.pilgrimages.tripLinksHint"), false),
                 SharedSiteOrgChoices.property(),
                 new Placeholder(PROP_INCLUDE_PARTNERS, Placeholder.Type.MULTI_CHOICE,
                         Text.get("server.types.pilgrimages.partnersLabel"),
@@ -157,10 +177,13 @@ final class PilgrimagesType implements ProgrammaticContentTemplate {
         return new ContentInstance("preview", null, "", TYPE_ID, 0, new HashMap<>(values), null, 0, 0, null, null);
     }
 
-    /** Provider and org curation are shared-site questions; an org's site is implicitly its own provider. */
+    /**
+     * Provider and org curation are shared-site questions; an org's site is implicitly its own provider. So is
+     * where a trip opens: on an organization's own site a trip link is always that site's own page.
+     */
     @Override
     public Set<String> sharedSiteOnlyProperties() {
-        return Set.of(PROP_CFPW_ONLY, SharedSiteOrgChoices.PROP_INCLUDE_ORGS);
+        return Set.of(PROP_CFPW_ONLY, SharedSiteOrgChoices.PROP_INCLUDE_ORGS, PROP_TRIP_LINKS);
     }
 
     /**
@@ -194,6 +217,24 @@ final class PilgrimagesType implements ProgrammaticContentTemplate {
         }
         if (PROP_INCLUDE_PARTNERS.equals(propertyName)) {
             return partnerChoices(ListingScope.partnerReceiver(SiteContext.current()));
+        }
+        // Each of the three below leaves its first choice as what a blank value already means, so the menu's own
+        // "Choose" row and that choice draw the same page: a section saved before the property existed is unchanged.
+        if (PROP_LAYOUT.equals(propertyName)) {
+            return List.of(
+                    new Choice(TripCardCommands.LAYOUT_CARDS, Text.get("server.types.pilgrimages.layoutCards")),
+                    new Choice(TripCardCommands.LAYOUT_ORGANIZATIONS,
+                            Text.get("server.types.pilgrimages.layoutOrganizations")));
+        }
+        if (PROP_CONFERENCES.equals(propertyName)) {
+            return List.of(new Choice("false", Text.get("server.types.pilgrimages.conferencesOut")),
+                    new Choice("true", Text.get("server.types.pilgrimages.conferencesIn")));
+        }
+        if (PROP_TRIP_LINKS.equals(propertyName)) {
+            return List.of(
+                    new Choice(TripCardCommands.LINKS_ORG_CHOICE,
+                            Text.get("server.types.pilgrimages.tripLinksOrgChoice")),
+                    new Choice(TripCardCommands.LINKS_OWN_SITE, Text.get("server.types.pilgrimages.tripLinksOwnSite")));
         }
         return List.of();
     }

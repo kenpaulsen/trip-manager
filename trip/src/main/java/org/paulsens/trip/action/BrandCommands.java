@@ -259,15 +259,40 @@ public class BrandCommands {
     /**
      * Whether the HOME page drops the content card and the sidebar so its band sections span the window:
      * always on the product's own marketing host, and on an organization's site when it chose
-     * {@code site.layout = full-width} (its Appearance page). False on the shared hosts, off a bound
-     * request, and for any other stored value -- the classic layout is the safe answer, and the page
-     * markup those hosts render is then byte-for-byte what it was. No session is consulted.
+     * {@code site.layout = full-width} (its Appearance page), and on a shared host when the SITE chose
+     * {@code site.shared.layout = full-width} (admin Settings). False for any other stored value: the classic
+     * layout is the safe answer, and the page markup a host renders is then byte-for-byte what it was. No
+     * session is consulted.
      */
     public boolean isFullWidth() {
         if (SiteContext.current().isMarketing()) {
             return true;
         }
-        return KnownSettings.LAYOUT_FULL_WIDTH.equals(setting(KnownSettings.SITE_LAYOUT));
+        return KnownSettings.LAYOUT_FULL_WIDTH.equals(
+                look(KnownSettings.SITE_LAYOUT, KnownSettings.SITE_SHARED_LAYOUT));
+    }
+
+    /**
+     * {@link #isFullWidth} as an ORGANIZATION chose it, never the shared site's own choice: the default layout of
+     * a trip's page ({@code TripPageCommands}), which follows the trip's host organization. The shared site's
+     * choice is about its home page; the trip pages it serves keep the layout they had.
+     */
+    public boolean isOrgFullWidth() {
+        return SiteContext.current().isMarketing()
+                || KnownSettings.LAYOUT_FULL_WIDTH.equals(setting(KnownSettings.SITE_LAYOUT));
+    }
+
+    /**
+     * One of the two look settings a shared site has a say in: where an organization's look applies (its own host,
+     * or its Appearance page with the admin's unsaved choices) that organization's {@code orgDef}; else, on a
+     * shared host, the site's own {@code sharedDef} (admin Settings); else null. The two are separate settings on
+     * purpose: an organization never inherits the shared site's look, and the shared site never an organization's.
+     */
+    private String look(final SettingDef orgDef, final SettingDef sharedDef) {
+        if (SiteContext.current().isShared() && org().isEmpty()) {
+            return blankToDefault(config.siteString(sharedDef), sharedDef);
+        }
+        return setting(orgDef);
     }
 
     /**
@@ -329,7 +354,8 @@ public class BrandCommands {
      * draws the platform default rather than a custom theme with none of its colors set.
      */
     private String palette() {
-        return resolvedPalette(org().orElse(null), setting(KnownSettings.SITE_THEME_PALETTE));
+        return resolvedPalette(org().orElse(null),
+                look(KnownSettings.SITE_THEME_PALETTE, KnownSettings.SITE_SHARED_THEME_PALETTE));
     }
 
     /**

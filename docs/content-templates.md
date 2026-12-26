@@ -506,6 +506,39 @@ back to what it stored. On the page, `contentSections.xhtml` emits one staticall
 registered type behind a `rendered=` guard -- the ONE place build-time `c:forEach` is used, safe because the
 registry never changes at runtime.
 
+### Trip Listings: picture cards, or one block per organization (2026-12-26)
+
+A Trip Listings section (`pilgrimages`) has four optional properties besides its filters. Each one's blank value,
+and the first choice of its menu, is what the section drew before the property existed.
+
+| Property | Values | What it does |
+|----------|--------|--------------|
+| `layout` | `cards` (blank), `organizations` | `organizations` draws one block per organization |
+| `perOrg` | a number (blank = 3) | By organization: how many of an organization's trips its block lists |
+| `conferences` | `false` (blank), `true` | lists public conferences too (`TripCommands.LISTING_CONFERENCES`) |
+| `tripLinks` | `org-choice` (blank), `own-site` | shared sites only: where a trip opens |
+
+**By organization** is for a shared site that sends its visitors on to each organization's own site (owner,
+2026-12-26). `TripCardCommands.organizations(instance, viewer)` groups the SAME cards the picture layout draws
+(one rule for a trip's state, cover and stand-in), in the order each organization first appears, so the one with
+the soonest trip leads. A block (`OrgGroup`) holds the organization's name, its site (`siteUrl`, null on that
+organization's own site, for one with no site, and for legacy trips with no organization, which group under their
+provider's name), its logo, its first trip's card (whose picture leads the block), the trips it lists and how many
+more it leaves to the organization's site. A block with no site to go on to lists ALL its trips: it is then the
+only place they are listed. An organization with nothing listed has no block.
+
+The logo follows the cards' rule for a cover's stand-in: only an image the organization UPLOADED here
+(`BrandingPhotos.firstUploadOf`), never a typed address on another host, because a shared listing is read by
+every organization's visitors. With no uploaded logo the block shows the organization's name alone.
+
+`tripLinks = own-site` makes every card of the section open the trip's page on its organization's own site,
+whatever the organization chose as its Shared-site Register target (`org-admin.md`):
+`TripCommands.ownSiteTripUrl`. A registered viewer still gets the shared detail page (their status lives there),
+an external trip still leaves for its own website, and an organization with no site keeps the shared page.
+`publicTripUrl` itself is unchanged; the Trips menu still follows each organization's own choice.
+
+To hide an organization from a shared site's listing, untick it in the section's "Organizations shown".
+
 ## Rendering, editing, privileges
 
 - `#{content}` helpers drive the include: `getForView`, `childrenFor`, `getKind`, `typeId`, `render`
@@ -1188,8 +1221,10 @@ the renderer), so an EXTERNAL trip's Register buttons leave for its External Tri
 at render, never at seeding: the URL may be added or changed after the page exists. Only a trip the site may show
 (`ListingScope.reachable`) is resolved; another organization's trip id stays as stored, as does a failed lookup.
 
-**The full-width layout.** `BrandCommands.isFullWidth()` is true on the product's marketing host and on an
-org site whose `site.layout` setting is `full-width` (`org-admin.md`, "Branding"); `homePage.xhtml` passes
+**The full-width layout.** `BrandCommands.isFullWidth()` is true on the product's marketing host, on an
+org site whose `site.layout` setting is `full-width` (`org-admin.md`, "Branding"), and on a shared host when the
+SITE's own `site.shared.layout` is `full-width` (admin Settings, 2026-12-26; blank is classic, so a deployment that
+never sets it serves the page it always did); `homePage.xhtml` passes
 it to `mainTemplate.xhtml` as the `fullWidth` ui:param, which builds (`c:if`, build time -- the
 `mainContent` insert may only be built once) either the classic card-and-sidebar grid or a bare
 `.layoutFull` holding the sections and the footer, and `template.xhtml` widens `.layout-content` with
@@ -1197,8 +1232,10 @@ it to `mainTemplate.xhtml` as the `fullWidth` ui:param, which builds (`c:if`, bu
 from the request parameter because the branch is built before its initPage; `conference.md`) and, on the marketing
 host only, an Editable Page (`page.xhtml` passes `site.marketingSite`: the platform org's Pricing and Why UniteTrip are
 bands; an org's Editable Pages keep the classic card whatever its `site.layout` says; `MarketingSitePagesPwIT`) change;
-every other page, and every shared host, renders the classic markup byte for byte
-(`OrgSubdomainPwIT.theClassicLayoutIsUnchanged`). In edit mode the dashed section frames wrap each band, which then
+every other page, and a shared host that has not chosen full width, renders the classic markup byte for byte
+(`OrgSubdomainPwIT.theClassicLayoutIsUnchanged`). A trip's page takes its default from an ORGANIZATION's choice
+only (`BrandCommands.isOrgFullWidth`): the shared site's choice is about its home page, and the trip pages it
+serves keep the layout they had. In edit mode the dashed section frames wrap each band, which then
 stays inside its frame rather than reaching the window's edges.
 
 **A page's own stylesheet** (every content page since 2026-11-26; `PageStylesheets` as `#{pageStyles}`). Each
