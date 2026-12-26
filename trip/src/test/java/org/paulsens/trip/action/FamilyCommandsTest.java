@@ -230,6 +230,9 @@ public class FamilyCommandsTest {
 
         assertTrue(commands.deleteFamilyMember(typo.getId()));
         assertTrue(dao.getPerson(typo.getId(), Cached.NO).isEmpty(), "Soft-deleted people stop resolving");
+        // The delete marks the row first and scrubs it after: the name must not survive as an old record's does.
+        final Person row = dao.getStoredPerson(typo.getId()).orElseThrow();
+        assertEquals(row.getFirst() + " " + row.getLast(), "Deleted Account");
         final Family family = dao.getFamily(reload(owner).getFamilyId(), Cached.NO).orElseThrow();
         assertFalse(family.isMember(typo.getId()));
         assertFalse(reload(owner).getManagedUsers().contains(typo.getId()),

@@ -21,6 +21,7 @@ import org.paulsens.trip.action.PhotoChatCommands;
 import org.paulsens.trip.action.ProfilePhotoCommands;
 import org.paulsens.trip.action.TenancyFixtures;
 import org.paulsens.trip.audit.AuditActor;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.cache.InMemoryCacheClient;
 import org.paulsens.trip.chat.ChatRateLimiter;
 import org.paulsens.trip.dynamo.DAO;
@@ -53,8 +54,8 @@ import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 /**
  * The soft-deleted people report in local mode: an old-style soft delete (only the {@code deleted} stamp) is listed
  * with everything that still names the person, and a person removed through the real admin cascade shows nothing
- * but the scrubbed row and the money it keeps. The fake has no people table and a deleted person leaves the cache,
- * so each test hands the report the deleted row itself.
+ * but the scrubbed row and the money it keeps. A deleted person leaves the cache and the fake's people scan lists
+ * only what was saved, among it other classes' people, so each test hands the report the deleted row itself.
  */
 public class PersonOrphanReportTest {
 
@@ -204,6 +205,36 @@ public class PersonOrphanReportTest {
         Assert.assertEquals(tally.transactionCents(), 0L);
         Assert.assertTrue(PersonOrphanReport.render(result, Instant.now())
                 .contains("Nothing found in the stores checked, beyond the scrubbed row and the kept money records."));
+    }
+
+    /** A record the old trash icon deleted, once a site admin has finished it, reads as scrubbed: no leftovers. */
+    @Test
+    public void anOldRecordFinishedByASiteAdminShowsNoLeftovers() throws IOException {
+        final Person old = TestPeople.save(Person.builder().first("Olden").last("T" + TestPeople.unique())
+                .email(TestPeople.address("olden")).cell("5550001111").build());
+        final Person.Id me = old.getId();
+        final Organization org = TenancyFixtures.org("Finished", old);
+        Assert.assertTrue(dao.savePersonDataValue(PersonDataValue.builder().userId(me).dataId(DataId.newInstance())
+                .type("string").content("x").build()));
+        final Person marked = dao.getPerson(me, Cached.NO).orElseThrow();
+        marked.delete();
+        Assert.assertTrue(dao.savePerson(marked), "the old trash icon: the row marked, nothing else touched");
+        Assert.assertTrue(report(List.of(dao.getStoredPerson(me).orElseThrow())).scan().tallies().get(0)
+                .leftovers() > 0, "before: the membership, the person data and the row's details");
+
+        final ChatCommands chat = new ChatCommands(new ChatRateLimiter(new InMemoryCacheClient()));
+        final PersonRemovalCommands removal = new PersonRemovalCommands(TenancyFixtures::asSiteAdmin, () -> chat,
+                () -> new PhotoChatCommands(new ChatRateLimiter(new InMemoryCacheClient())),
+                () -> Mockito.mock(ProfilePhotoCommands.class), TokenService::getInstance);
+        final PersonRemovalCommands.Outcome outcome = removal.remove(me, "delete",
+                new AuditActor("admin@test", "admin"));
+        Assert.assertTrue(outcome.isOk(), outcome.getMessage());
+
+        final Person finished = dao.getStoredPerson(me).orElseThrow();
+        Assert.assertEquals(finished.getFirst(), "Deleted (Olden)");
+        final Tally tally = report(List.of(finished)).scan().tallies().get(0);
+        Assert.assertEquals(tally.rowFields(), List.of(), "the marked names are the scrub's, not a leftover");
+        Assert.assertEquals(tally.leftovers(), 0, "nothing left in " + org.getName());
     }
 
     @Test

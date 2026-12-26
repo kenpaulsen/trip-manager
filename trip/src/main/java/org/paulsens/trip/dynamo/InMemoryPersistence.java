@@ -4,8 +4,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
@@ -57,6 +59,10 @@ public class InMemoryPersistence implements Persistence {
      * reads) so unrelated code paths keep working.
      */
     private static final Map<String, TableKeys> TABLES = Map.ofEntries(
+            // People rows round-trip locally: a soft-deleted person is hidden by every lookup and dropped from
+            // the cache, so the row is the only place one is, and finishing an old removal reads it back.
+            Map.entry(PersonDAO.PERSON_TABLE, new TableKeys(PersonDAO.ID, null,
+                    Map.of(PersonDAO.EMAIL_INDEX, new TableKeys(PersonDAO.EMAIL_ATTR, null)))),
             Map.entry(AuditDAO.AUDIT_TABLE, new TableKeys(AuditDAO.PARTITION, AuditDAO.SORT)),
             Map.entry(ChatDAO.CHANNELS_TABLE, new TableKeys(ChatDAO.ATTR_CHANNEL_ID, null)),
             Map.entry(ChatDAO.MEMBERS_TABLE, new TableKeys(ChatDAO.ATTR_CHANNEL_ID, ChatDAO.ATTR_PERSON_ID)),
@@ -296,8 +302,8 @@ public class InMemoryPersistence implements Persistence {
     }
 
     /**
-     * Table scans. The {@code people} table reports the seeded fake people; everything else stays empty
-     * (chat loaders do not scan).
+     * Table scans. A registered table reports what was written to it, and the {@code people} table the seeded
+     * fake people as well; everything else stays empty (chat loaders do not scan).
      */
     @Override
     public List<Map<String, AttributeValue>> scanAll(
@@ -315,13 +321,30 @@ public class InMemoryPersistence implements Persistence {
                     : store.getOrDefault(tableName, Map.of()).values()) {
                 items.addAll(partition.values());
             }
+            if (PersonDAO.PERSON_TABLE.equals(tableName)) {
+                addUnsavedFakePeople(items);
+            }
             return items;
         }
-        if (!PersonDAO.PERSON_TABLE.equals(builder.build().tableName()) || FakeData.getFakePeople() == null) {
-            return Persistence.super.scanAll(request);
+        return Persistence.super.scanAll(request);
+    }
+
+    /**
+     * The seeded fake people that no save has written yet: a store built before the seed ran (or never seeded)
+     * still has to show them to the search index's cold scan, or every local search answers nothing.
+     */
+    private void addUnsavedFakePeople(final List<Map<String, AttributeValue>> items) {
+        if (FakeData.getFakePeople() == null) {
+            return;
         }
-        final List<Map<String, AttributeValue>> items = new ArrayList<>();
+        final Set<String> saved = new HashSet<>();
+        for (final Map<String, AttributeValue> item : items) {
+            saved.add(item.get(PersonDAO.ID).s());
+        }
         for (final org.paulsens.trip.model.Person person : FakeData.getFakePeople()) {
+            if (saved.contains(person.getId().getValue())) {
+                continue;
+            }
             try {
                 items.add(Map.of(
                         "id", AttributeValue.builder().s(person.getId().getValue()).build(),
@@ -330,7 +353,6 @@ public class InMemoryPersistence implements Persistence {
                 throw new IllegalStateException("Unable to serialize fake person " + person.getId(), ex);
             }
         }
-        return items;
     }
 
     /**

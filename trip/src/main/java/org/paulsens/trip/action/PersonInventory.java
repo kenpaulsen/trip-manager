@@ -215,6 +215,11 @@ public class PersonInventory {
      * room finding that decides that bed: when the bed is freed, its bill is closed and not re-filed.
      */
     Map<String, String> bedBills;
+    /**
+     * Whether the one leaving is a record the old trash icon deleted: its row keeps the two names, marked
+     * "Deleted (...)", so the group that says what is kept does not promise the name is removed.
+     */
+    boolean oldRecord;
 
     /**
      * Whether a merge with these choices closes this ledger row of the duplicate's instead of leaving or re-filing it:
@@ -289,7 +294,8 @@ public class PersonInventory {
                 continue;
             }
             final int total = matching.stream().mapToInt(Finding::getCount).sum();
-            final String fateKey = "feedback.personRemoval.fate." + fate.getKey();
+            final String fateKey = "feedback.personRemoval.fate."
+                    + (oldRecord && fate == Fate.SCRUB ? "scrubOld" : fate.getKey());
             out.add(new FateGroup(fate, Text.get(fateKey), matching, matching.size(), total));
         }
         return out;

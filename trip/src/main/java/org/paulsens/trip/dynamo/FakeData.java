@@ -34,6 +34,7 @@ import org.paulsens.trip.model.Address;
 import org.paulsens.trip.model.Airport;
 import org.paulsens.trip.model.ContentInstance;
 import org.paulsens.trip.model.ContentTemplate;
+import org.paulsens.trip.model.DataId;
 import org.paulsens.trip.model.Family;
 import org.paulsens.trip.model.Language;
 import org.paulsens.trip.model.MediaItem;
@@ -42,6 +43,7 @@ import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.PaymentProcessorConfig;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Person.Sex;
+import org.paulsens.trip.model.PersonDataValue;
 import org.paulsens.trip.model.Privilege;
 import org.paulsens.trip.model.ProcessorType;
 import org.paulsens.trip.model.Registration;
@@ -138,6 +140,7 @@ public final class FakeData {
             addFakeLodging();
             relaxChatLimitsForFakeTrips();
             addEndedAlbumChatGuest();
+            addOldDeletedPerson();
             // The metrics dashboard's demo week (two servers, a deploy two days ago); once per JVM, outside t1:.
             DemoMetrics.seedOnce(DAO.getInstance().getCacheClient(), Instant.now());
         }
@@ -432,6 +435,34 @@ public final class FakeData {
                     .burstLimit(MAX_CHAT_RATE_LIMIT)
                     .sustainedLimit(MAX_CHAT_RATE_LIMIT)
                     .build()));
+        }
+    }
+
+    /** The person local mode seeds as deleted the old way ({@link #addOldDeletedPerson}). */
+    public static final String OLD_DELETED_PERSON_ID = "9d2b6f0e-41c7-4a35-b8e2-0f6a7c3d1e54";
+
+    /**
+     * One person the old trash icon soft-deleted: only the row was marked, so no lookup finds them, while a note
+     * of theirs still names the id. No page or API makes such a row any more, and production has dozens, so local
+     * mode and the browser tests need one for a site admin to finish or merge ({@code docs/person-delete.md},
+     * "Existing orphans"). On no roster and in no organization, so nothing else here meets them. Written again on
+     * every seed, which also puts back the name a finished removal marked.
+     */
+    private static void addOldDeletedPerson() {
+        final Person old = Person.builder()
+                .id(Person.Id.from(OLD_DELETED_PERSON_ID))
+                .first("Olden")
+                .last("Trashed")
+                .email("olden.trashed@example.com")
+                .build();
+        old.delete();
+        seedPerson(old);
+        try {
+            DAO.getInstance().savePersonDataValue(PersonDataValue.builder()
+                    .userId(old.getId()).dataId(DataId.from("note-old-deleted"))
+                    .type("note").content("left behind").build());
+        } catch (final IOException ex) {
+            throw new IllegalStateException("The old deleted person's note was not seeded.", ex);
         }
     }
 

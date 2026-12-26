@@ -245,19 +245,19 @@ public class PersonRemovalCommands {
      * ids come from request parameters, so the caller's reach is decided here, before anything is read.
      */
     public PersonInventory inventory(final Person.Id subjectId) {
-        final Person subject = canKeep(subjectId) ? load(subjectId) : null;
+        final Person subject = canKeep(subjectId) ? leaving(subjectId) : null;
         return subject == null ? null : build(subject, null);
     }
 
     /**
-     * What merging {@code duplicateId} into {@code keeperId} would do; null unless both are live, distinct people the
-     * caller can reach.
+     * What merging {@code duplicateId} into {@code keeperId} would do; null unless both are distinct people the
+     * caller can reach. The keeper is live; the duplicate is too, except for a site admin ({@link #leaving}).
      */
     public PersonInventory mergeInventory(final Person.Id duplicateId, final Person.Id keeperId) {
         if (duplicateId == null || duplicateId.equals(keeperId) || !canKeep(duplicateId) || !canKeep(keeperId)) {
             return null;
         }
-        final Person duplicate = load(duplicateId);
+        final Person duplicate = leaving(duplicateId);
         final Person keeper = load(keeperId);
         return duplicate == null || keeper == null ? null : build(duplicate, keeper);
     }
@@ -278,7 +278,7 @@ public class PersonRemovalCommands {
         if (!DELETE_WORD.equalsIgnoreCase(challenge == null ? "" : challenge.trim())) {
             return new Outcome(false, t("feedback.accountDeletionCommands.typeToConfirm", DELETE_WORD));
         }
-        final Person subject = load(subjectId);
+        final Person subject = leaving(subjectId);
         if (subject == null) {
             return new Outcome(false, Text.get("api.shared.noSuchPerson"));
         }
@@ -307,13 +307,15 @@ public class PersonRemovalCommands {
     /** The admin cascade: the person's words stay, nobody else is taken along. */
     void runCascade(final Person subject, final AuditActor actor) throws IOException {
         final PersonCascade cascade = cascade();
+        // Read before any step touches the row: only one opened through leaving() arrives already deleted.
+        final boolean oldRecord = subject.getDeleted() != null;
         cascade.revokeAccess(subject, actor);
         cascade.erasePresence(subject, actor, PersonCascade.Words.KEEP);
         cascade.leaveTrips(subject);
         cascade.detachFamily(subject, List.of());
         cascade.leaveOrganizations(subject);
         cascade.forgetMailProblem(subject);
-        cascade.scrubAndSoftDelete(subject);
+        cascade.scrubAndSoftDelete(subject, oldRecord);
     }
 
     /**
@@ -321,7 +323,8 @@ public class PersonRemovalCommands {
      * family. Through {@link FamilyCommands}' own rules, so who may do it and who may manage stay one rule.
      */
     public Outcome makeManager(final Person.Id subjectId, final Person.Id newManagerId, final AuditActor actor) {
-        final Person subject = load(subjectId);
+        // As the inventory that offers this fix: the one leaving may be a record deleted the old way.
+        final Person subject = leaving(subjectId);
         final Person member = load(newManagerId);
         if (subject == null || member == null || !canRemove(subjectId)) {
             return new Outcome(false, t("feedback.personRemoval.notAllowed"));
@@ -408,12 +411,12 @@ public class PersonRemovalCommands {
         if (!sameFindings(inventory, plan)) {
             return new Outcome(false, t("feedback.personRemoval.changed"));
         }
-        final Person duplicate = load(duplicateId);
+        final Person duplicate = leaving(duplicateId);
         final Person keeper = load(keeperId);
         final String identity = identity(duplicate) + " into " + identity(keeper);
         try {
             new PersonMerge(this, duplicate, keeper, inventory, plan, actor).run();
-            runCascade(load(duplicateId), actor);
+            runCascade(leaving(duplicateId), actor);
         } catch (final RuntimeException | IOException ex) {
             log.error("Person merge did not complete for {}", identity, ex);
             Audit.builder(AuditAction.ALARM, AuditOutcome.FAILURE).actor(actor)
@@ -549,6 +552,35 @@ public class PersonRemovalCommands {
         return personId == null ? null : dao().getPerson(personId, Cached.NO).orElse(null);
     }
 
+    /**
+     * The person a removal or a merge takes away: a live one, or for a site admin one the old trash icon
+     * soft-deleted. That icon marked the row and left every other table alone, and no lookup finds such a row any
+     * more, so without this their rosters, registrations and privileges could never be moved or cleared (owner
+     * decision 2026-12-26). A site admin only: the row's organizations may be gone from it, so nobody else's reach
+     * over it can be judged.
+     */
+    Person leaving(final Person.Id personId) {
+        final Person live = load(personId);
+        return live != null ? live : oldRecord(personId);
+    }
+
+    /**
+     * The row the old trash icon soft-deleted, as it is stored, for the page that opens one by its id; null for a
+     * live person, for an id nobody has, and for anyone but a site admin. Null too once the cascade has been through
+     * the row ({@link PersonCascade#finished}), whether a removal took the person away ("Deleted Account") or this
+     * very path finished an old record ("Deleted (Ana)"): they are simply gone, a merge posted twice finds nobody
+     * the second time, and what was kept under them on purpose (their words, their money) is not something a later
+     * merge should hand to anyone.
+     */
+    public Person oldRecord(final Person.Id personId) {
+        if (personId == null || !callerIsSiteAdmin()) {
+            return null;
+        }
+        return dao().getStoredPerson(personId)
+                .filter(stored -> stored.getDeleted() != null && !PersonCascade.finished(stored))
+                .orElse(null);
+    }
+
     /** A live registration: one whose status is not NOT_REGISTERED. */
     Optional<Registration> liveRegistration(final String tripId, final Person.Id personId) {
         return dao().getRegistration(tripId, personId, Cached.NO)
@@ -590,10 +622,13 @@ public class PersonRemovalCommands {
         return balances;
     }
 
-    /** Media rows this person uploaded: library pictures and chat-album photos, by id or by address. */
+    /**
+     * Media rows this person uploaded: library pictures and chat-album photos, by id or by address. By the address
+     * only while it is theirs ({@link PersonCascade#ownAddress}): an old record's may be a live person's now.
+     */
     List<MediaItem> uploadsOf(final Person person) {
         final String id = person.getId().getValue();
-        final String email = person.getEmail();
+        final String email = cascade().ownAddress(person);
         return dao().getAllMedia(Cached.NO).stream()
                 .filter(item -> item.getUploadedBy() != null
                         && (item.getUploadedBy().equals(id)

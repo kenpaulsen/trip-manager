@@ -19,6 +19,7 @@ import org.paulsens.trip.action.PersonInventory.MemberOption;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.model.Creds;
 import org.paulsens.trip.model.DataId;
 import org.paulsens.trip.model.Family;
 import org.paulsens.trip.model.MediaItem;
@@ -118,7 +119,12 @@ final class PersonScan {
     private PersonInventory answer(final List<Finding> listed, final List<FieldDiff> diffs,
             final Map<String, String> bills) {
         return new PersonInventory(subject.getId(), merging() ? keeper.getId() : null,
-                displayName(subject), merging() ? k() : null, listed, diffs, chatCount, bills);
+                displayName(subject), merging() ? k() : null, listed, diffs, chatCount, bills, oldRecord());
+    }
+
+    /** Whether the one leaving is a record the old trash icon deleted: its names are kept, marked. */
+    private boolean oldRecord() {
+        return subject.getDeleted() != null;
     }
 
     private DAO dao() {
@@ -790,9 +796,11 @@ final class PersonScan {
     }
 
     private void account() {
-        final boolean login = subject.getEmail() != null && !subject.getEmail().isBlank()
-                && dao().getCredsForCodeLogin(subject.getEmail(), Cached.NO) != null;
-        if (login) {
+        // What the cascade does, said the same way: a login for the address that belongs to somebody else, and a
+        // delivery problem on an address a live person holds now, are theirs and stay (an old record's duplicate).
+        final Creds creds = subject.getEmail() == null || subject.getEmail().isBlank() ? null
+                : dao().getCredsForCodeLogin(subject.getEmail(), Cached.NO);
+        if (creds != null && me.equals(creds.getUserId())) {
             add("LOGIN", Group.ACCOUNT, 1, t(merging() ? "feedback.personRemoval.loginMerge"
                             : "feedback.personRemoval.login", subject.getEmail()), null,
                     Fate.DELETE, null, merging() ? t("feedback.personRemoval.loginMergeWhy", k()) : null);
@@ -804,7 +812,8 @@ final class PersonScan {
         if (subject.getProfilePhotoSlot() != null) {
             add("PICTURE", Group.ACCOUNT, 1, t("feedback.personRemoval.picture"), null, Fate.DELETE, null, null);
         }
-        if (subject.getEmail() != null && dao().getMailProblem(subject.getEmail(), Cached.NO).isPresent()) {
+        final String address = cascade().ownAddress(subject);
+        if (address != null && dao().getMailProblem(address, Cached.NO).isPresent()) {
             add("MAIL_PROBLEM", Group.ACCOUNT, 1, t("feedback.personRemoval.mailProblem"), null, Fate.DELETE,
                     null, null);
         }
@@ -814,7 +823,7 @@ final class PersonScan {
         // In a merge the Values step has shown every value that differs, so there is nothing to add.
         if (!merging()) {
             add("PROFILE", Group.PROFILE, 1, t("feedback.personRemoval.profile"), null, Fate.SCRUB, null,
-                    t("feedback.personRemoval.profileWhy"));
+                    t(oldRecord() ? "feedback.personRemoval.profileWhyOld" : "feedback.personRemoval.profileWhy"));
         }
         final Map<DataId, PersonDataValue> saved = dao().getPersonDataValues(me, Cached.NO);
         final int data = saved.size();

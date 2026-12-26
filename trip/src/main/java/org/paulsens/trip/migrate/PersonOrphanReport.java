@@ -59,7 +59,8 @@ public final class PersonOrphanReport {
 
     /**
      * The scrubbed name ({@code action.PersonCascade.DELETED_FIRST}/{@code DELETED_LAST}, not visible from here).
-     * Restated rather than widened; the test that removes a person through the real cascade catches a drift.
+     * Restated rather than widened; the tests that remove a person through the real cascade catch a drift. A
+     * record the old trash icon deleted is scrubbed to "Deleted (Ana)" "Deleted (Silva)" when it is finished.
      */
     static final String SCRUBBED_FIRST = "Deleted";
     static final String SCRUBBED_LAST = "Account";
@@ -384,7 +385,7 @@ public final class PersonOrphanReport {
      */
     static List<String> rowFields(final Person person) {
         final List<String> fields = new ArrayList<>();
-        if (!SCRUBBED_FIRST.equals(person.getFirst()) || !SCRUBBED_LAST.equals(person.getLast())) {
+        if (!scrubbedName(person.getFirst(), SCRUBBED_FIRST) || !scrubbedName(person.getLast(), SCRUBBED_LAST)) {
             fields.add("name");
         }
         field(fields, "nickname", hasText(person.getNickname()));
@@ -403,6 +404,11 @@ public final class PersonOrphanReport {
         field(fields, "managedUsers", person.getManagedUsers() != null && !person.getManagedUsers().isEmpty());
         field(fields, "orgIds", person.getOrgIds() != null && !person.getOrgIds().isEmpty());
         return fields;
+    }
+
+    /** A name as the scrub leaves it: the scrubbed word, or a finished old record's "Deleted (...)". */
+    private static boolean scrubbedName(final String name, final String word) {
+        return name != null && (name.equals(word) || name.startsWith(SCRUBBED_FIRST + " ("));
     }
 
     private static void field(final List<String> fields, final String name, final boolean present) {

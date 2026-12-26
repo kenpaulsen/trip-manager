@@ -421,10 +421,11 @@ final class PersonCascade {
      */
     void leaveTrips(final Person person) throws IOException {
         final Person.Id me = person.getId();
+        final String address = ownAddress(person);
         for (final Trip trip : everyTrip()) {
             // The record of reminder emails (docs/reminders.md) holds a name and the address mailed. Every trip
             // is checked, not only the person's own: a family manager's address is on their dependents' rows.
-            dao().scrubReminderSends(trip.getId(), me, person.getEmail(), DELETED_NAME);
+            dao().scrubReminderSends(trip.getId(), me, address, DELETED_NAME);
             if (dao().getRegistration(trip.getId(), me, Cached.NO).isPresent()
                     && !Boolean.TRUE.equals(dao().deleteRegistration(trip.getId(), me))) {
                 throw new IOException("The registration on trip " + trip.getId() + " was not deleted.");
@@ -476,10 +477,10 @@ final class PersonCascade {
      * otherwise, so the email still never goes to that person twice.
      */
     private void leaveOutreach(final Person person) throws IOException {
+        final String address = ownAddress(person);
         for (final Organization org : dao().getOrganizations(Cached.NO)) {
             final String orgId = org.getId().getValue();
-            dao().scrubReminderSends(TripReminderPlan.orgKey(orgId), person.getId(), person.getEmail(),
-                    DELETED_NAME);
+            dao().scrubReminderSends(TripReminderPlan.orgKey(orgId), person.getId(), address, DELETED_NAME);
             dao().deleteOutreachStop(orgId, person.getId());
         }
     }
@@ -569,20 +570,46 @@ final class PersonCascade {
      * would otherwise outlive the person and name them. Not when another live person still uses the address.
      */
     void forgetMailProblem(final Person person) {
-        final String email = person.getEmail();
-        if (email == null || email.isBlank()) {
-            return;
-        }
-        final Person holder = dao().getPersonByEmail(email, Cached.NO);
-        if (holder == null || holder.getId().equals(person.getId())) {
-            dao().removeMailProblem(email);
+        final String address = ownAddress(person);
+        if (address != null) {
+            dao().removeMailProblem(address);
         }
     }
 
-    /** The PII scrub, then the soft delete the DAO already honours (lookups, email index, search tokens). */
+    /**
+     * The person's address while it is still theirs alone to erase; null when they have none, or when another LIVE
+     * person holds it now. Only a record the old trash icon deleted can be in that state: a soft delete frees the
+     * address, and the usual duplicate is the live record that then took it. Whatever is found by the address (the
+     * reminders mailed to it, its delivery problem, uploads stamped with it) is that person's, not the old record's.
+     */
+    String ownAddress(final Person person) {
+        final String email = person.getEmail();
+        if (email == null || email.isBlank()) {
+            return null;
+        }
+        final Person holder = dao().getPersonByEmail(email, Cached.NO);
+        return holder == null || holder.getId().equals(person.getId()) ? email : null;
+    }
+
+    /** The PII scrub, then the soft delete the DAO already honors (lookups, email index, search tokens). */
     void scrubAndSoftDelete(final Person person) throws IOException {
-        person.setFirst(DELETED_FIRST);
-        person.setLast(DELETED_LAST);
+        scrubAndSoftDelete(person, false);
+    }
+
+    /**
+     * As {@link #scrubAndSoftDelete(Person)}; with {@code oldRecord}, for a row the old trash icon had already
+     * soft-deleted, which keeps who it was in its name, as "Deleted (Ana)" "Deleted (Silva)", and keeps the day it
+     * was deleted (owner decision 2026-12-26): its id is still on money and audit rows, and eighty rows that all
+     * read "Deleted Account" would tell the owner nothing about them.
+     *
+     * <p>The caller says which it is, and decides before its cascade starts. The row cannot: a family member's
+     * delete marks the row deleted first and scrubs it afterwards, and read off the row that looked like an old
+     * record, so the member's name stayed on file.
+     */
+    void scrubAndSoftDelete(final Person person, final boolean oldRecord) throws IOException {
+        final boolean deletedBefore = oldRecord && person.getDeleted() != null;
+        person.setFirst(deletedBefore ? keptName(person.getFirst(), DELETED_FIRST) : DELETED_FIRST);
+        person.setLast(deletedBefore ? keptName(person.getLast(), DELETED_LAST) : DELETED_LAST);
         person.setNickname(null);
         person.setMiddle(null);
         person.setEmail(null);
@@ -599,10 +626,40 @@ final class PersonCascade {
         person.getManagedUsers().clear();
         person.setFamilyId(null);
         person.setOrgIds(new ArrayList<>());
-        person.delete();
+        if (!deletedBefore) {
+            person.delete();
+        }
         if (!Boolean.TRUE.equals(dao().savePerson(person))) {
             throw new IOException("The person row was not saved.");
         }
+    }
+
+    /**
+     * Whether the cascade has been through this row: both names read as its scrub leaves them, "Deleted Account"
+     * after a removal or "Deleted (Ana)" "Deleted (Silva)" after an old record was finished. Nothing the old trash
+     * icon left reads like that, and the scrub is the cascade's last step, so such a row has nothing left to finish.
+     */
+    static boolean finished(final Person person) {
+        return marked(person.getFirst(), DELETED_FIRST) && marked(person.getLast(), DELETED_LAST);
+    }
+
+    private static boolean marked(final String name, final String scrubbed) {
+        return name != null && (name.equals(scrubbed) || name.startsWith(DELETED_FIRST + " ("));
+    }
+
+    /**
+     * A name of someone deleted before, marked as such: "Deleted (Ana)". One with nothing in it, already marked,
+     * or already scrubbed by a removal takes or keeps the scrubbed word, so running this twice changes nothing.
+     */
+    static String keptName(final String name, final String scrubbed) {
+        if (name == null || name.isBlank()) {
+            return scrubbed;
+        }
+        final String trimmed = name.trim();
+        if (marked(trimmed, scrubbed)) {
+            return trimmed;
+        }
+        return DELETED_FIRST + " (" + trimmed + ")";
     }
 
     // ------------------------------------------------------------------ lookups

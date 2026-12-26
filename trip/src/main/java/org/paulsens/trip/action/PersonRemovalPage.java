@@ -9,6 +9,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
 import org.paulsens.trip.action.PersonInventory.FieldDiff;
@@ -41,6 +42,8 @@ public class PersonRemovalPage {
     private final Map<String, PersonInventory> memo = new HashMap<>();
     /** The page names the balances several times per draw, and each answer reads both ledgers uncached. */
     private final Map<String, List<BalanceLine>> balanceMemo = new HashMap<>();
+    /** The same for a record deleted the old way: named several times per draw, each an uncached read. */
+    private final Map<String, Optional<Person>> oldMemo = new HashMap<>();
 
     public PersonRemovalPage() {
         this(() -> org.paulsens.trip.api.Beans.get(PersonRemovalCommands.class),
@@ -81,7 +84,19 @@ public class PersonRemovalPage {
         return memo.computeIfAbsent("r:" + personId, key -> removal().inventory(id(personId)));
     }
 
-    /** What merging the duplicate into the keeper would do; null unless both are live, distinct people. */
+    /**
+     * The record the old trash icon soft-deleted behind this id, as it is stored, for a site admin who opens it
+     * to finish it; null for a live person, an id nobody has, and anyone else ({@code docs/person-delete.md}).
+     */
+    public Person oldRecord(final String personId) {
+        if (personId == null || personId.isBlank()) {
+            return null;
+        }
+        return oldMemo.computeIfAbsent(personId, key -> Optional.ofNullable(removal().oldRecord(id(personId))))
+                .orElse(null);
+    }
+
+    /** What merging the duplicate into the keeper would do; null unless they are distinct people within reach. */
     public PersonInventory mergeOf(final String duplicateId, final String keeperId) {
         if (duplicateId == null || keeperId == null || duplicateId.isBlank() || keeperId.isBlank()) {
             return null;
@@ -141,6 +156,7 @@ public class PersonRemovalPage {
     private void forgetReads() {
         memo.clear();
         balanceMemo.clear();
+        oldMemo.clear();
     }
 
     // ------------------------------------------------------------------ commands

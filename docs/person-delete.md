@@ -227,6 +227,42 @@ People deleted by the old trash icon still have leftovers. `migrate/PersonOrphan
 repo's script, `docs/ops-scripts.md` there) REPORTS them, read-only; the owner decides per finding whether to
 fix, file an issue, or ignore.
 
+**Finishing one (owner decision 2026-12-26).** No lookup finds a soft-deleted row (`PersonDAO.getPerson` hides it,
+and the cache and the search index drop it), so the removal and the merge could not open one at all. For a SITE
+ADMIN only, `PersonRemovalCommands.leaving` falls back to the stored row (`DAO.getStoredPerson`, always read from the
+table): `inventory`/`remove` finish the removal, and `mergeInventory`/`merge` take the record as the DUPLICATE. The
+person who stays is always live. A site admin only, because such a row may no longer say which organizations it
+was in, so nobody else's reach over it can be judged.
+
+Nothing else needed changing, because the cascade never finds a person's data through the person: it walks every
+trip of every organization for rosters, registrations, event sign-ups, rooms and privileges, and reads logins,
+passkeys, person data and money by the person's id. Only the membership rows and the family come from the row
+itself (`orgIds`, `familyId`), which an old row still holds when it has any. The login step is owner-checked, so an
+address that now belongs to the live record's login is left alone.
+
+The row then keeps who it was: its names become "Deleted (Ana)" and "Deleted (Silva)", everything else on it is
+blanked, and the day it was deleted stands (`PersonCascade.scrubAndSoftDelete(person, oldRecord)`, `keptName`).
+`runCascade` says which kind it is, read before any step touches the row: a family member's delete marks the row
+deleted first and scrubs it afterwards, so the row itself cannot tell. Every other removal still ends as "Deleted
+Account". The removal sheet says so for an old record (`profileWhyOld`, `fate.scrubOld`).
+
+Once the cascade has been through a row it is closed for good (`PersonCascade.finished`: both names read as the
+scrub leaves them): a finished old record is no longer an old record, exactly as someone a removal took away is
+not. A merge posted twice finds nobody the second time, and what was kept under the record (its words, its money)
+is not for a later merge to hand on. The orphan report reads the marked names as scrubbed.
+
+**An address a live person holds now.** A soft delete frees the address, so the usual duplicate is a live record
+with the SAME address, which two live people never have. `PersonCascade.ownAddress` answers the address only
+while no other live person holds it; otherwise the reminders mailed to it, its delivery problem and the uploads
+stamped with it are that person's and stay, the login is theirs by its owner check, and the sheet lists neither
+the sign-in nor the delivery problem as going.
+
+On the Person hub a site admin opens such a record by its id (`admin/adminManagePerson.jsf?id=...`; the orphan
+report lists the ids): there is no hub to draw, only a card with "Merge into a live record" and "Finish the
+removal". The merge sheet then shows the day it was deleted and offers no "Keep ... instead". Local mode seeds one
+such person (`FakeData.OLD_DELETED_PERSON_ID`) and stores people rows in its in-memory table, so the row can be
+read back.
+
 ## Tests
 
 `PersonRemovalCommandsTest` (removal, every check, reach, merge with re-filing and bindings, `use`),
@@ -235,5 +271,6 @@ fix, file an issue, or ignore.
 a re-run, album comments, your own record),
 `PersonMergeItemsTest` (the items behind each count, and what an admin of limited reach is not shown),
 `PersonRemovalPageTest` (the fields a merge offers, and what its buttons call a person),
+`PersonOldDeleteTest` (a record the old trash icon deleted: merged, finished, refused to anyone but a site admin),
 `PersonDataRegistryTest` (the ratchet), `AccountDeletionCommandsTest` (self-service, unchanged, plus the stores the
-trip walk missed), and the pages repo's `PersonRemovePwIT` and `PersonMergePwIT`.
+trip walk missed), and the pages repo's `PersonRemovePwIT`, `PersonMergePwIT` and `PersonOldDeletePwIT`.

@@ -25,9 +25,11 @@ paths:
   hours after its start, so an arrival flight must take off ~2h+ before check-in to arrive with the group.
 - **A test that fails only on CI is usually TestNG CLASS ORDER**: surefire's `runOrder=filesystem` is readdir
   order (APFS vs Linux). Reproduce with `mvn -B test -pl trip -Dsurefire.runOrder=reversealphabetical
-  -Djacoco.skip=true`. The suite shares ONE `DAO` and cache, and the fake has no people table, so after any
-  `clearAllCaches()` every seeded person is unresolvable until `FakeData.addFakeData()` runs again: a class that
-  needs the seeds re-seeds in `@BeforeClass`. `-Dtest='A,B'` re-alphabetizes, so it cannot force an order; drive
+  -Djacoco.skip=true`. The suite shares ONE `DAO` and cache. Since 2026-12-26 the fake HAS a people table: a
+  person some test saved stays in it for the life of the shared `DAO`, reloads after `clearAllCaches()`, and turns
+  up in the people scan (so in search) of every later class. Tables the fake still lacks (registrations, trip
+  events, person data, transactions) live only in the cache, so a class that needs the seeds still re-seeds with
+  `FakeData.addFakeData()` in `@BeforeClass`. `-Dtest='A,B'` re-alphabetizes, so it cannot force an order; drive
   the victim after `clearAllCaches()` in a scratch test.
 - A test that flips `LocalMode`'s `resolved` off (`MailSendSesPathTest`) MUST call `DAO.getInstance()` BEFORE the
   flip: the singleton picks its `Persistence` once, so the first touch afterwards (the audit sink's writer) builds

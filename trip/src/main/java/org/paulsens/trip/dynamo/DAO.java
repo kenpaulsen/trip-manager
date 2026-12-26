@@ -315,6 +315,10 @@ public final class DAO {
     public Optional<Person> getPerson(final Person.Id id, final Cached cached) {
         return NearCacheContext.call(cached, () -> personDao.getPerson(id));
     }
+    /** The stored row, a soft-deleted one included, always read from the table. */
+    public Optional<Person> getStoredPerson(final Person.Id id) {
+        return personDao.getStoredPerson(id);
+    }
     public Person getPersonByEmail(final String email, final Cached cached) {
         return NearCacheContext.call(cached, () -> personDao.getPersonByEmail(email));
     }

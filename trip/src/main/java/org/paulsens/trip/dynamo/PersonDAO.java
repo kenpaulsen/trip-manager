@@ -28,7 +28,7 @@ import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
  * ({@link SearchIndex} over the {@link PersonMatch} tokens: name and cell-digit suffixes, whole email and cell).
  */
 public class PersonDAO {
-    private static final String ID = "id";
+    static final String ID = "id";
     private static final String CONTENT = "content";
     static final String PERSON_TABLE = "people";
     /** Top-level (lowercased) copy of the person's email; partition key of the {@link #EMAIL_INDEX} GSI. */
@@ -92,6 +92,18 @@ public class PersonDAO {
             return Optional.empty();
         }
         return cache.get(id.getValue(), this::loadPersonById);
+    }
+
+    /**
+     * The stored row whatever its state, read past the cache: a soft-deleted one too, which {@link #getPerson}
+     * hides. Only for finishing what an old soft delete left behind ({@code docs/person-delete.md}).
+     */
+    protected Optional<Person> getStoredPerson(final Person.Id id) {
+        if (id == null) {
+            return Optional.empty();
+        }
+        final Map<String, AttributeValue> key = Map.of(ID, AttributeValue.builder().s(id.getValue()).build());
+        return Optional.ofNullable(rows.get(persistence, PERSON_TABLE, key, Person.class));
     }
 
     protected Person getPersonByEmail(final String email) {
