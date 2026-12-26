@@ -58,8 +58,11 @@ Beyond who may make one, the kind changes copy and a few defaults, never permiss
   ("Join Pilgrimage" / "Register Selected Travelers" for a pilgrimage, byte-for-byte what it was).
 - `FamilyCommands.missingProfileFields(person, trip)`: a conference never asks for a passport.
 - Conferences are left out of the PILGRIMAGE-shaped public views (the per-language sidebar lists and their
-  language sections, the Trip Listings content section, the countdown cards) through
-  `TripCommands.publicPilgrimages()`. `getPublicTrips()` itself, which the REST `open` listing reads, keeps them.
+  language sections, the countdown cards) through `TripCommands.publicPilgrimages()`. `getPublicTrips()` itself,
+  which the REST `open` listing reads, keeps them. A Trip Listings content section leaves them out too
+  (`TripCommands.getPublicTripsFor`'s own filter) unless its "Conferences" property asks for them, and then it
+  lists the site's own, never a trip partner's (`content-templates.md`, "Trip Listings: picture cards, or one
+  block per organization").
 
 ## Typed, priceable registration questions
 

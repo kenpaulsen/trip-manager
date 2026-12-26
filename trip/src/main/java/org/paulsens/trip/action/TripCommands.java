@@ -80,8 +80,9 @@ public class TripCommands {
     public static final String ANY_LANGUAGE = "Any";
 
     /**
-     * A Trip Listings section's "Conferences" property: {@code true} lists public conferences beside the
-     * pilgrimages. Blank (every section before 2026-12) leaves them out, as the listing always has.
+     * A Trip Listings section's "Conferences" property: {@code true} lists the site's public conferences beside
+     * its other trips. Blank (every section before 2026-12) leaves them out, as the listing always has. A trip
+     * partner's conference is never listed, whatever this says ({@code docs/org-admin.md}, "Trip partners").
      */
     public static final String LISTING_CONFERENCES = "conferences";
     /** How long a finished pilgrimage stays on the public landing page (user-set product rule). */
@@ -1441,6 +1442,16 @@ public class TripCommands {
         if (registered || !site.isShared() || !externalUrl(trip).isEmpty()) {
             return publicTripUrl(trip, registered, site, ownerLookup, orgSiteUrl);
         }
+        return onOwnSite(trip, ownerLookup, orgSiteUrl);
+    }
+
+    /**
+     * The trip's page on its organization's own site, or this site's when the organization has none. The one
+     * writing of that address: a trip partner's card and an own-site listing row must open the same page.
+     */
+    private static String onOwnSite(final Trip trip,
+            final java.util.function.Function<String, Optional<Organization>> ownerLookup,
+            final java.util.function.UnaryOperator<String> orgSiteUrl) {
         return ownerLookup.apply(trip.getOrgId())
                 .filter(Organization::hasOwnSite)
                 .map(owner -> withSlash(orgSiteUrl.apply(owner.getSlug())) + DETAIL_URL.substring(1) + trip.getId())
@@ -1541,11 +1552,7 @@ public class TripCommands {
         if (isPartnerTrip(trip, site)) {
             // A trip partner's trip on this org's own site: nothing about it is served here (ListingScope.reaches),
             // so registered or not, the visitor goes to its page on its own organization's site.
-            return ownerLookup.apply(trip.getOrgId())
-                    .filter(Organization::hasOwnSite)
-                    .map(owner -> withSlash(orgSiteUrl.apply(owner.getSlug())) + DETAIL_URL.substring(1)
-                            + trip.getId())
-                    .orElse(detail);
+            return onOwnSite(trip, ownerLookup, orgSiteUrl);
         }
         if (registered || !site.isShared()) {
             return detail;
@@ -1693,6 +1700,8 @@ public class TripCommands {
      * tenant isolation is a property of the site, not an option an editor could forget to tick. The one addition
      * there is the trip partners the section picked ({@link PartnerPicks}), each only while its organization still
      * grants this one ({@link ListingScope#listsInTripListing}, {@code docs/org-admin.md} "Trip partners").
+     * Conferences are listed only when the section asks ({@link #LISTING_CONFERENCES}), and a trip partner's never:
+     * the terms of a grant leave conferences out, and this filter is the one place that holds them to it.
      */
     public List<Trip> getPublicTripsFor(final ContentInstance instance) {
         if (instance == null) {
@@ -1703,14 +1712,15 @@ public class TripCommands {
         final String language = values.get("language");
         final boolean anyLanguage = language != null && ANY_LANGUAGE.equals(language.trim());
         final Language wanted = parseLanguage(language);
-        final boolean cfpwOnly = Boolean.parseBoolean(values.get("cfpwOnly")) && !SiteContext.current().isOrg();
+        final SiteContext site = SiteContext.current();
+        final boolean cfpwOnly = Boolean.parseBoolean(values.get("cfpwOnly")) && !site.isOrg();
         final boolean conferences = Boolean.parseBoolean(values.get(LISTING_CONFERENCES));
         final int max = parsePositive(values.get("maxCount"), Integer.MAX_VALUE);
         return publicTripsWithPartners(scope.partnerPicks()).stream()
                 .filter(scope::listsInTripListing)
                 .filter(trip -> anyLanguage || trip.getLanguageOrDefault() == wanted)
                 .filter(trip -> !cfpwOnly || trip.isCfpw())
-                .filter(trip -> conferences || !trip.isConference())
+                .filter(trip -> !trip.isConference() || conferences && !isPartnerTrip(trip, site))
                 .limit(max)
                 .toList();
     }

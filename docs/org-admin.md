@@ -1193,7 +1193,12 @@ the Profile tab beside "Shared sites" (a one-per-line radio, `orgRegisterTarget`
 
 The rule lives in ONE method, `TripCommands.publicTripUrl(trip, viewer)`, which the landing page's chip
 (`WEB-INF/ptypes/pilgrimages.xhtml`) and the Trips menu (`WEB-INF/menu.xhtml`, for a viewer who is not on
-the trip) both call, so no route can send a visitor somewhere the other would not:
+the trip) both call, so no route can send a visitor somewhere the other would not. One exception, which the
+shared site's editor chooses per section: a Trip Listings section whose "Trip links" property is `own-site`
+sends every row to the trip's page on its organization's own site whatever the organization chose
+(`TripCommands.ownSiteTripUrl`; `content-templates.md`, "Trip Listings: picture cards, or one block per
+organization"). An organization with no site, an external trip and a registered visitor fall back to this
+rule there too.
 
 - **Only on a shared site.** On an org's own site (or the marketing host) a trip link is always that site's
   own detail page.

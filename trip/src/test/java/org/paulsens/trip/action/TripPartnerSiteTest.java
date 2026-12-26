@@ -16,6 +16,7 @@ import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.ContentInstance;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.site.ListingScope;
 import org.paulsens.trip.site.PartnerPicks;
 import org.paulsens.trip.site.SiteContext;
@@ -105,6 +106,33 @@ public class TripPartnerSiteTest {
                 "a single trip pick lists that trip only");
         Assert.assertFalse(listed("org:" + grantorId() + ",trip:" + unlisted.getId()).contains(unlisted.getId()),
                 "a trip not shown on its own homepage is never listed, even picked by id");
+    }
+
+    /**
+     * A grant never covers a conference. A section that lists conferences lists its OWN site's, and a partner's
+     * stays out even when the section picked every trip of that partner or that conference by id.
+     */
+    @Test
+    public void aPartnersConferenceIsNeverListedEvenWhenTheSectionListsConferences() throws IOException {
+        final Trip theirs = conference(grantor, "Partner Conference", 20);
+        final Trip ours = conference(receiver, "Own Conference", 25);
+        final ContentInstance section = listing("org:" + grantorId() + ",trip:" + theirs.getId());
+        section.getValues().put(TripCommands.LISTING_CONFERENCES, "true");
+
+        final List<String> shown = onSite(receiverSite, () -> trips.getPublicTripsFor(section)).stream()
+                .map(Trip::getId).toList();
+        Assert.assertTrue(shown.contains(ours.getId()), "the site's own conference is listed when asked");
+        Assert.assertFalse(shown.contains(theirs.getId()), "a partner's conference never is");
+        Assert.assertTrue(shown.contains(shared1.getId()), "the partner's other trips are still listed");
+        Assert.assertFalse(listed("org:" + grantorId()).contains(ours.getId()), "and none at all unless asked");
+    }
+
+    private static Trip conference(final Organization owner, final String title, final int inDays)
+            throws IOException {
+        final Trip trip = publicTrip(owner, title, inDays, true);
+        trip.setKind(TripKind.CONFERENCE);
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
+        return trip;
     }
 
     @Test

@@ -5,6 +5,7 @@ import jakarta.inject.Named;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -276,9 +277,10 @@ public class TripCardCommands {
     }
 
     /**
-     * The section's cards grouped by the organization that offers them, in the order each organization first
-     * appears in the listing: the organization with the soonest trip leads. Every listed trip is in exactly one
-     * group; trips with no organization (legacy rows) share one group per provider name, which has no site to
+     * The section's cards grouped by the organization that offers them, the trips still to start in front
+     * ({@link #upcomingFirst}): the organization whose next departure is soonest leads, each block leads with its
+     * own next departure, and a trip that has left or ended is listed after them. Every listed trip is in exactly
+     * one group; trips with no organization (legacy rows) share one group per provider name, which has no site to
      * link. An organization with nothing listed has no group: the section says who is going, not who exists.
      */
     public List<OrgGroup> organizations(final ContentInstance instance, final Person.Id viewer) {
@@ -292,10 +294,21 @@ public class TripCardCommands {
     private List<OrgGroup> group(final ContentInstance instance, final Person.Id viewer) {
         final int shown = TripCommands.parsePositive(valueOf(instance, PROP_PER_ORG), DEFAULT_PER_ORG);
         final Map<String, List<Card>> byOwner = new LinkedHashMap<>();
-        for (final Card card : cards(instance, viewer)) {
+        for (final Card card : upcomingFirst(cards(instance, viewer), clock.get().toLocalDate())) {
             byOwner.computeIfAbsent(ownerKeyOf(card.getTrip()), owner -> new ArrayList<>()).add(card);
         }
         return byOwner.values().stream().map(cards -> groupOf(cards, shown)).toList();
+    }
+
+    /**
+     * The listing with the trips still to start in front ({@link TripCommands#notStartedBy}, the picture cards'
+     * own rule for the next departure), each half in the order it came. A public trip stays listed until a week
+     * after it ENDS, oldest start first, so without this a trip already under way led its organization's block
+     * and took a row of its cap from a trip a reader can still join.
+     */
+    private static List<Card> upcomingFirst(final List<Card> cards, final LocalDate today) {
+        return cards.stream()
+                .sorted(Comparator.comparing(card -> !TripCommands.notStartedBy(card.getTrip(), today))).toList();
     }
 
     /** What two trips share when one block lists them both: their organization, else their provider's name. */

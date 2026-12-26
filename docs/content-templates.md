@@ -515,17 +515,20 @@ and the first choice of its menu, is what the section drew before the property e
 |----------|--------|--------------|
 | `layout` | `cards` (blank), `organizations` | `organizations` draws one block per organization |
 | `perOrg` | a number (blank = 3) | By organization: how many of an organization's trips its block lists |
-| `conferences` | `false` (blank), `true` | lists public conferences too (`TripCommands.LISTING_CONFERENCES`) |
+| `conferences` | `false` (blank), `true` | lists the site's public conferences too, never a trip partner's |
 | `tripLinks` | `org-choice` (blank), `own-site` | shared sites only: where a trip opens |
 
 **By organization** is for a shared site that sends its visitors on to each organization's own site (owner,
 2026-12-26). `TripCardCommands.organizations(instance, viewer)` groups the SAME cards the picture layout draws
-(one rule for a trip's state, cover and stand-in), in the order each organization first appears, so the one with
-the soonest trip leads. A block (`OrgGroup`) holds the organization's name, its site (`siteUrl`, null on that
-organization's own site, for one with no site, and for legacy trips with no organization, which group under their
-provider's name), its logo, its first trip's card (whose picture leads the block), the trips it lists and how many
-more it leaves to the organization's site. A block with no site to go on to lists ALL its trips: it is then the
-only place they are listed. An organization with nothing listed has no block.
+(one rule for a trip's state, cover and stand-in), with the trips still to start in front
+(`TripCommands.notStartedBy`, the picture cards' own "next departure" rule): the listing keeps a trip until a week
+after it ends, and one already under way must not lead a block or take a row of its cap. So the organization whose
+next departure is soonest leads, and each block leads with its own next departure. A block (`OrgGroup`) holds the
+organization's name, its site (`siteUrl`, null on that organization's own site, for one with no site, and for
+legacy trips with no organization, which group under their provider's name), its logo, its lead trip's card (whose
+picture leads the block), the trips it lists and how many more it leaves to the organization's site. A block with
+no site to go on to lists ALL its trips: it is then the only place they are listed. An organization with nothing
+listed has no block.
 
 The logo follows the cards' rule for a cover's stand-in: only an image the organization UPLOADED here
 (`BrandingPhotos.firstUploadOf`), never a typed address on another host, because a shared listing is read by
@@ -537,7 +540,10 @@ whatever the organization chose as its Shared-site Register target (`org-admin.m
 an external trip still leaves for its own website, and an organization with no site keeps the shared page.
 `publicTripUrl` itself is unchanged; the Trips menu still follows each organization's own choice.
 
-To hide an organization from a shared site's listing, untick it in the section's "Organizations shown".
+To hide an organization from a shared site's listing, untick it in the section's "Organizations shown". The
+site's menus, countdowns and trip pages follow EVERY section's picks on its home page, a section hidden by its
+"Show until" date included (`ListingScope.curatedOnPageOf`), so a hidden listing that still names the
+organization keeps it reachable: clear that listing's picks too.
 
 ## Rendering, editing, privileges
 

@@ -440,6 +440,35 @@ public class TripCardCommandsTest {
         Assert.assertTrue(grouped.organizations(null, null).isEmpty(), "No section, no blocks");
     }
 
+    /**
+     * A public trip stays listed until a week after it ends, oldest start first. One already under way must not
+     * lead its organization's block, take a row of the cap from a trip still to come, or put its organization
+     * ahead of one whose trip leaves sooner.
+     */
+    @Test
+    public void aTripAlreadyUnderWayNeverLeadsABlockNorCostsAnUpcomingTripItsRow() {
+        final Trip acmeGone = tripOf("acmeGone", -3, FakeData.ACME_ORG_ID);
+        final Trip cfpwNext = tripOf("cfpwNext", 5, FakeData.CFPW_ORG_ID);
+        final Trip acme1 = tripOf("acme1", 10, FakeData.ACME_ORG_ID);
+        final Trip acme2 = tripOf("acme2", 20, FakeData.ACME_ORG_ID);
+        final Trip acme3 = tripOf("acme3", 30, FakeData.ACME_ORG_ID);
+        listed(acmeGone, cfpwNext, acme1, acme2, acme3);
+
+        final List<TripCardCommands.OrgGroup> groups = grouping().organizations(instance, null);
+        Assert.assertEquals(groups.stream().map(TripCardCommands.OrgGroup::getName).toList(),
+                List.of("CFPW", "Acme Inc"), "the organization whose next departure is soonest leads");
+        final TripCardCommands.OrgGroup acme = groups.get(1);
+        Assert.assertSame(acme.getLead().getTrip(), acme1, "the block leads with its next departure");
+        Assert.assertEquals(acme.getCards().stream().map(card -> card.getTrip().getId()).toList(),
+                List.of("acme1", "acme2", "acme3"), "the cap goes to the trips still to start");
+        Assert.assertEquals(acme.getMore(), 1, "the trip under way is the one left to the organization's site");
+
+        requestMap.clear();
+        listed(acmeGone);
+        final TripCardCommands.OrgGroup only = grouping().organizations(instance, null).getFirst();
+        Assert.assertSame(only.getLead().getTrip(), acmeGone, "with nothing still to start, what is listed leads");
+    }
+
     @Test
     public void theSectionSaysHowManyTripsEachBlockLists() {
         listed(tripOf("a1", 10, FakeData.ACME_ORG_ID), tripOf("a2", 20, FakeData.ACME_ORG_ID));

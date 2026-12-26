@@ -2,6 +2,7 @@ package org.paulsens.trip.action;
 
 import jakarta.servlet.http.HttpSession;
 import java.io.IOException;
+import java.time.LocalDateTime;
 import java.util.Locale;
 import java.util.Map;
 import org.paulsens.trip.cache.Cached;
@@ -9,6 +10,7 @@ import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.Config;
 import org.paulsens.trip.model.Organization;
+import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.site.SiteContext;
 import org.paulsens.trip.util.RandomData;
 import org.paulsens.trip.web.FakeSessions;
@@ -108,6 +110,35 @@ public class SiteLayoutTest {
         Assert.assertFalse(KnownSettings.SITE_SHARED_THEME_PALETTE.isOrgOverridable());
         Assert.assertFalse(KnownSettings.isBranding(KnownSettings.SITE_SHARED_LAYOUT.getName()),
                 "edited on the site's Settings page, not on an Appearance page");
+    }
+
+    /**
+     * A trip's page with no layout of its own takes its ORGANIZATION's, through the bean's own wiring: with the
+     * shared site full-width, a trip page there must keep its card and sidebar.
+     */
+    @Test
+    public void aTripPageFollowsItsOrganizationsLayoutNeverTheSharedSites() throws IOException {
+        final Trip hosted = TenancyFixtures.tripOwnedBy(TenancyFixtures.org("layouthosted"));
+        final Trip own = TenancyFixtures.tripOwnedBy(org);
+        stored(Map.of(LAYOUT, KnownSettings.LAYOUT_FULL_WIDTH));
+        try {
+            sharedLook(KnownSettings.LAYOUT_FULL_WIDTH, "");
+            runOnSite(SHARED, () -> Assert.assertFalse(lookOf(new TripPageCommands(), hosted).fullWidth(),
+                    "the page the site serves: the shared site's layout is its home page's alone"));
+            runOnSite(SHARED, () -> Assert.assertFalse(
+                    lookOf(new TripPageCommands(() -> null, LocalDateTime::now), hosted).fullWidth()));
+            runOnSite(orgSite, () -> Assert.assertTrue(lookOf(new TripPageCommands(), own).fullWidth(),
+                    "an organization's choice still reaches its trips' pages"));
+        } finally {
+            sharedLook("", "");
+            stored(Map.of());
+        }
+    }
+
+    private static TripPageCommands.PageLook lookOf(final TripPageCommands pages, final Trip trip) {
+        final TripPageCommands.PageLook look = pages.lookFor(trip.getId());
+        Assert.assertNotNull(look, "the site serves this trip's page");
+        return look;
     }
 
     /** The Appearance page shows the ORGANIZATION's look even when an admin opens it on the shared host. */

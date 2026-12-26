@@ -179,7 +179,8 @@ final class PilgrimagesType implements ProgrammaticContentTemplate {
 
     /**
      * Provider and org curation are shared-site questions; an org's site is implicitly its own provider. So is
-     * where a trip opens: on an organization's own site a trip link is always that site's own page.
+     * where a trip opens: on an organization's own site the organization's Shared-site Register target plays no
+     * part, so there is nothing to choose.
      */
     @Override
     public Set<String> sharedSiteOnlyProperties() {
