@@ -225,7 +225,8 @@ public class PersonMergeItemsTest {
         final Trip joined = savedTrip("Joined chat", -40, -30, org, dup, keeper);
         final Trip left = savedTrip("Left chat", -40, -30, org, dup, keeper);
         final Trip fresh = savedTrip("Fresh chat", -40, -30, org, dup);
-        for (final Trip trip : List.of(joined, left, fresh)) {
+        final Trip stale = savedTrip("Stale chat", -40, -30, org);
+        for (final Trip trip : List.of(joined, left, fresh, stale)) {
             membership(trip, dup, true);
         }
         membership(joined, keeper, true);
@@ -240,11 +241,13 @@ public class PersonMergeItemsTest {
 
         final PersonInventory inventory = asSiteAdmin();
         final Finding chats = inventory.finding("CHAT_MEMBERSHIPS");
-        Assert.assertEquals(chats.getCount(), 5, "a guest's chat has two rows and is one chat");
+        Assert.assertEquals(chats.getCount(), 6, "a guest's chat has two rows and is one chat");
         Assert.assertEquals(chats.getItems().size(), chats.getCount());
         Assert.assertTrue(item(chats, "Joined chat").isBoth());
         Assert.assertTrue(item(chats, "Left chat").getKeeperHas().endsWith("not added back"));
         Assert.assertEquals(item(chats, "Fresh chat").getKeeperHas(), "Not in this chat yet");
+        Assert.assertEquals(item(chats, "Stale chat").getKeeperHas(), "Not in this chat, and not added",
+                "a plain row on a trip neither of them has any standing on: no choice can pass it on");
         Assert.assertNotNull(item(chats, "Support"));
         Assert.assertEquals(item(chats, "(unknown trip)").getDuplicateHas(), "No longer in this chat",
                 "a guest row outlives leaving the chat");

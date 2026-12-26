@@ -612,20 +612,20 @@ final class PersonMerge {
 
     /**
      * The keeper's row for one the duplicate holds, or null for none. A JOINED row gets the digest, {@code @all}
-     * and push whether or not its holder may open the chat, and a guest-marked one is what admits someone who is
-     * not on the trip, so for a trip's chat the row follows where the keeper stands on the roster as
-     * {@link #trips} left it:
+     * and push whether or not its holder may open the chat, and a guest-marked one is what admits someone who has
+     * no standing on the trip, so for a trip's chat the row follows the keeper's OWN standing there as the merge
+     * leaves it ({@link #belongs}):
      *
      * <ul>
-     *   <li>on the trip: a PLAIN row. From the duplicate's plain row, as it was; from a guest's, floored at the
+     *   <li>with standing: a PLAIN row. From the duplicate's plain row, as it was; from a guest's, floored at the
      *       channel's creation and no longer guest-marked, as an invite redeemed by a participant writes it
-     *       ({@code ChatJoin.admission}): a link must not become a grant that outlives the place on the trip;
-     *   <li>not on the trip, and the duplicate was a guest with no place there either: the guest row, as it was;
-     *   <li>not on the trip otherwise: none. That is a place the merge left with the duplicate, and also a plain
-     *       row held from off the roster (a family member or a {@code tripView} holder who posted). Whether the
-     *       keeper has that standing is not asked here, so they get no row rather than one that mails a chat to
-     *       someone who cannot open it. One who does have it still reads and posts ({@code isTripMember}), and
-     *       gets a row, without the duplicate's mute or preferences, by posting.
+     *       ({@code ChatJoin.admission}): a link must not become a grant that outlives the standing. Without the
+     *       row such a keeper would open a chat whose history is limited to an empty thread, since no row means
+     *       nothing is visible there, and a moderator's mute of the duplicate would end with the merge;
+     *   <li>without, and the duplicate was a guest with no place on the trip either: the guest row, as it was;
+     *   <li>without otherwise: none. That is a place the merge left with the duplicate, and a plain row whose
+     *       holder's standing (family, {@code tripView}) did not come to the keeper: a row there would mail a
+     *       chat to someone who cannot open it.
      * </ul>
      *
      * <p>A chat that is no trip's passes as it was. Since a read receipt writes a roster member's row
@@ -639,11 +639,22 @@ final class PersonMerge {
             return carried(theirs, channel, theirs.isGuest(), first);
         }
         final List<Person.Id> roster = trip == null || trip.getPeople() == null ? List.of() : trip.getPeople();
-        if (roster.contains(keep)) {
+        if (belongs(channel.tripIdOrNull(), roster)) {
             return carried(theirs, channel, false, theirs.isGuest()
                     ? ChatJoin.floor(dao().getChatChannel(channel, Cached.NO).orElse(null), now) : first);
         }
         return theirs.isGuest() && !roster.contains(dup) ? carried(theirs, channel, true, first) : null;
+    }
+
+    /**
+     * The keeper's own standing on a trip once the duplicate is gone ({@link ChatStanding#own}): judged on the
+     * roster as {@link #trips} left it WITHOUT the duplicate, who is still on it where the place was dropped and
+     * is about to be removed, so a keeper who joined the duplicate's family does not stand on the duplicate's own
+     * place; and on {@link #keeper} as this merge holds it, whose new family is not saved until the end. Never
+     * {@code ChatCommands.isTripMember}: the caller is an administrator, and it would say yes for anybody.
+     */
+    private boolean belongs(final String tripId, final List<Person.Id> roster) {
+        return ChatStanding.own(tripId, roster.stream().filter(id -> !dup.equals(id)).toList(), keep, keeper);
     }
 
     /**

@@ -66,5 +66,9 @@ paths:
   id (it is the client's string, on a row that authorizes). Only `ChatJoin.byReading` decides whether a read may
   CREATE a row (roster member and full history only): a row puts a reader in `@all` and the digest, and its
   `joinedAt` is a history floor.
+- `ChatCommands.isTripMember` answers for the person a request is made BY: it also says yes when whoever is signed
+  in is a site admin. To judge anybody else (a person merge's keeper) ask `ChatStanding.own`, the person-only part
+  both share: roster, `tripView`, family on the roster. A JOINED row gets the digest, `@all` and push with no
+  standing check, so never write one for someone `ChatStanding.own` refuses (`PersonMerge.keepersRow`).
 - `ChatNudgeRegistry.park` opens the channel AND adds the waiter inside ONE `channels.compute`; split them and a
   concurrent last leave orphans the new waiter for the full long-poll timeout.

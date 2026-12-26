@@ -34,7 +34,6 @@ import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.media.PhotoRejectedException;
 import org.paulsens.trip.model.AuditAction;
 import org.paulsens.trip.model.AuditOutcome;
-import org.paulsens.trip.model.Family;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Registration;
 import org.paulsens.trip.model.Trip;
@@ -258,6 +257,11 @@ public class ChatCommands {
         return !holders.isEmpty();
     }
 
+    /**
+     * Whether this person takes part in the trip's chat without needing a guest row: in their own right
+     * ({@link ChatStanding#own}), or because whoever is signed in is a site admin. That second half is about the
+     * CALLER, so this answers for the person a request is made by; to judge anybody else, ask ChatStanding.
+     */
     public boolean isTripMember(final String tripId, final Person.Id personId) {
         if (tripId == null || personId == null) {
             return false;
@@ -269,34 +273,9 @@ public class ChatCommands {
         if (trip.getPeople().contains(personId)) {
             return true;
         }
-        final PrivilegeCommands priv = new PrivilegeCommands();
         final PersonCommands people = PersonCommands.getPersonCommands();
-        if (people.hasRole("admin") || priv.check("tripView", tripId, personId)) {
-            return true;
-        }
-        // Full family membership: ANYONE in a family with someone on the trip participates in its chat as
-        // themselves (author stays the signed-in user -- the send contract is untouched). The family row is
-        // the source of truth; the managedUsers loop below stays only for legacy persons not yet migrated
-        // into a family.
-        final Person person = people.getPerson(personId);
-        if (familyMemberOnTrip(person, trip)) {
-            return true;
-        }
-        for (final Person.Id managedId : person.getManagedUsers()) {
-            if (trip.getPeople().contains(managedId)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** Whether anyone in this person's family (themselves included) is on the trip's roster. */
-    private boolean familyMemberOnTrip(final Person person, final Trip trip) {
-        if (person == null || person.getFamilyId() == null) {
-            return false;
-        }
-        final Family family = dao().getFamily(person.getFamilyId(), Cached.NO).orElse(null);
-        return family != null && family.getMemberIds().stream().anyMatch(trip.getPeople()::contains);
+        return people.hasRole("admin")
+                || ChatStanding.own(tripId, trip.getPeople(), personId, people.getPerson(personId));
     }
 
     /** The trips whose roster holds {@code personId}, in their own organizations ({@link OrgSet#ofPerson}). */

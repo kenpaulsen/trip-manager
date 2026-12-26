@@ -602,6 +602,94 @@ public class PersonMergeTest {
                 "floored where a member's row is, not at the day the duplicate clicked the link");
     }
 
+    /**
+     * A keeper who takes part in a trip's chat in their own right gets the duplicate's row though neither has a
+     * place on the trip: without it they would open a limited-history chat to an empty thread (no row, nothing
+     * visible) and a moderator's mute of the duplicate would end with the merge. Their own right, never the
+     * caller's: a site admin runs this merge, and the standing asked about is the keeper's.
+     */
+    @Test
+    public void aKeeperWithTheirOwnStandingGetsTheRowFromOffTheRoster() throws IOException {
+        final Person keeper = saved("Keeper");
+        final Person dup = saved("Dupe");
+        final Person traveler = saved("Traveler");
+        final Organization org = savedOrg("Standing", null, null);
+        join(keeper, org);
+        join(dup, org);
+        join(traveler, org);
+        final Family family = new Family(null, new ArrayList<>(List.of(dup.getId(), traveler.getId())),
+                new ArrayList<>(List.of(traveler.getId())), traveler.getId(), LocalDateTime.now(), 0L);
+        Assert.assertTrue(dao.saveFamily(family));
+        setFamily(dup, family);
+        setFamily(traveler, family);
+        final Trip familyTrip = savedTrip("Family on it", 30, 40, org, traveler);
+        final Trip viewed = savedTrip("Viewer of it", 50, 60, org);
+        final Trip guestOfFamily = savedTrip("Guest, family on it", 70, 80, org, traveler);
+        final Trip dupsOwn = savedTrip("Only the duplicate's place", 90, 100, org, dup);
+        Assert.assertTrue(dao.savePrivilege(new Privilege(Privilege.idFor(PrivilegeCommands.TRIP_VIEW, viewed.getId()),
+                "test", new ArrayList<>(List.of(dup.getId())))));
+        final java.time.Instant mutedUntil = java.time.Instant.now().plusSeconds(3600);
+        final Map<Trip, ChatChannel> chats = new HashMap<>();
+        for (final Trip trip : List.of(familyTrip, viewed, guestOfFamily, dupsOwn)) {
+            final ChatChannel channel = chat.ensureChannel(trip.getId(), actor(traveler));
+            chats.put(trip, channel);
+            final ChatMembership row = trip == guestOfFamily
+                    ? ChatMembership.guestJoining(channel.getId(), dup.getId(), FIRST_JOIN, "sel")
+                    : ChatMembership.joining(channel.getId(), dup.getId(), FIRST_JOIN).withProvenance(false, "sel");
+            Assert.assertTrue(dao.saveChatMembership(dressed(row, mutedUntil)));
+            Assert.assertTrue(dao.addGuestChatChannel(dup.getId(), channel.getId()));
+        }
+
+        final PersonInventory inventory = removal.mergeInventory(dup.getId(), keeper.getId());
+        Assert.assertEquals(inventory.finding("PRIVILEGES").getDefaultChoice(), PersonRemovalCommands.MOVE,
+                "test setup: a site admin's merge gives the privileges to the keeper");
+        final Outcome outcome = removal.merge(dup.getId(), keeper.getId(), RemovalFixtures.answered(inventory,
+                Map.of("TRIP:" + dupsOwn.getId(), PersonRemovalCommands.DROP), null), "merge", actor(keeper));
+        Assert.assertTrue(outcome.isOk(), outcome.getMessage());
+        Assert.assertEquals(dao.getPerson(keeper.getId(), Cached.NO).orElseThrow().getFamilyId(), family.getId(),
+                "test setup: the keeper took the duplicate's place in the family");
+
+        for (final Trip trip : List.of(familyTrip, viewed)) {
+            final ChatMembership row =
+                    dao.getChatMembership(chats.get(trip).getId(), keeper.getId(), Cached.NO).orElseThrow();
+            assertDressed(row, mutedUntil, trip.getTitle());
+            Assert.assertFalse(row.isGuest(), trip.getTitle());
+            Assert.assertEquals(row.getJoinedAt(), FIRST_JOIN, trip.getTitle() + ": the duplicate's floor");
+        }
+        final ChatMembership once = dao.getChatMembership(chats.get(guestOfFamily).getId(), keeper.getId(), Cached.NO)
+                .orElseThrow();
+        assertDressed(once, mutedUntil, "a guest's row, the keeper with family on the trip");
+        Assert.assertFalse(once.isGuest(), "family standing: the link must not become a grant that outlives it");
+        Assert.assertEquals(once.getJoinedAt(), chats.get(guestOfFamily).getCreated());
+        Assert.assertTrue(dao.getChatMembership(chats.get(dupsOwn).getId(), keeper.getId(), Cached.NO).isEmpty(),
+                "the duplicate's own dropped place is not family on the trip: they are leaving it");
+    }
+
+    /** The same duplicate with the privileges dropped: nothing came to the keeper, so neither does the row. */
+    @Test
+    public void aRowHeldByAPrivilegeDoesNotPassWhenThePrivilegeIsDropped() throws IOException {
+        final Person keeper = saved("Keeper");
+        final Person dup = saved("Dupe");
+        final Person friend = saved("Friend");
+        final Organization org = savedOrg("Dropped view", null, null);
+        join(keeper, org);
+        join(dup, org);
+        join(friend, org);
+        final Trip viewed = savedTrip("Viewer of it", 50, 60, org, friend);
+        Assert.assertTrue(dao.savePrivilege(new Privilege(Privilege.idFor(PrivilegeCommands.TRIP_VIEW, viewed.getId()),
+                "test", new ArrayList<>(List.of(dup.getId())))));
+        final ChatChannel channel = chat.ensureChannel(viewed.getId(), actor(friend));
+        Assert.assertTrue(dao.saveChatMembership(ChatMembership.joining(channel.getId(), dup.getId(), FIRST_JOIN)));
+
+        final Outcome outcome = removal.merge(dup.getId(), keeper.getId(),
+                RemovalFixtures.answered(removal.mergeInventory(dup.getId(), keeper.getId()),
+                        Map.of("PRIVILEGES", PersonRemovalCommands.DROP), null), "merge", actor(keeper));
+        Assert.assertTrue(outcome.isOk(), outcome.getMessage());
+
+        Assert.assertTrue(dao.getChatMembership(channel.getId(), keeper.getId(), Cached.NO).isEmpty(),
+                "no standing came to the keeper, though a site admin ran the merge");
+    }
+
     /** Someone else posts in the trip's chat and the reader marks it read, which is what writes the reader's row. */
     private ChatMessage readBy(final Person reader, final Trip trip, final Person author) {
         final ChatCommands.SendResult sent =

@@ -233,7 +233,11 @@ final class PersonMergeItems {
 
     // ------------------------------------------------------------------ conversations
 
-    /** A chat the duplicate is in. The keeper is added only where they have no row: one they left stands. */
+    /**
+     * A chat the duplicate is in. The keeper is added only where they have no row (one they left stands), and to a
+     * trip's chat only by the rule of {@code PersonMerge.keepersRow}; what is already certain of that rule is said
+     * here ({@link #neverAdded}).
+     */
     void chat(final ChatChannel.Id channel) {
         recordSiteOrOrg("CHAT_MEMBERSHIPS", orgOf(channel), () -> chatItem(channel));
     }
@@ -242,10 +246,25 @@ final class PersonMergeItems {
         final ChatMembership theirs = dao().getChatMembership(channel, keeper.getId(), Cached.NO).orElse(null);
         final boolean joined = theirs != null && theirs.isJoined();
         // A guest's chat is counted by its guest row, which outlives leaving it: the merge adds nobody there.
-        final boolean gone = dao().getChatMembership(channel, duplicate.getId(), Cached.NO)
-                .filter(ChatMembership::isJoined).isEmpty();
-        final String which = joined ? "chatIn" : theirs != null ? "chatLeft" : gone ? "chatNotAdded" : "chatNot";
+        final ChatMembership dups = dao().getChatMembership(channel, duplicate.getId(), Cached.NO)
+                .filter(ChatMembership::isJoined).orElse(null);
+        final boolean gone = dups == null;
+        final String which = joined ? "chatIn" : theirs != null ? "chatLeft"
+                : gone || neverAdded(channel, dups) ? "chatNotAdded" : "chatNot";
         return compared(nameOf(channel), null, text(which), text(gone ? "chatGone" : "chatIn"), joined);
+    }
+
+    /**
+     * Whether no choice on the sheet can add the keeper to this chat: a trip's chat, the duplicate's row not a
+     * guest's, and neither of the two with standing on the trip now ({@link ChatStanding#own}), so the merge has
+     * none to pass on. Where the duplicate has standing the answer waits on the trip's, the family's and the
+     * privileges' choices, and the choice's own note says so.
+     */
+    private boolean neverAdded(final ChatChannel.Id channel, final ChatMembership dups) {
+        final Trip trip = trips.get(channel.tripIdOrNull());
+        return trip != null && trip.getPeople() != null && !dups.isGuest()
+                && !ChatStanding.own(trip.getId(), trip.getPeople(), keeper.getId(), keeper)
+                && !ChatStanding.own(trip.getId(), trip.getPeople(), duplicate.getId(), duplicate);
     }
 
     /** How many messages and photo comments the duplicate wrote in one chat. */
