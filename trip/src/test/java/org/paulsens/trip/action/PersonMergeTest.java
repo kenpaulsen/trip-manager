@@ -27,10 +27,12 @@ import org.paulsens.trip.model.Reservation;
 import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripEvent;
+import org.paulsens.trip.model.chat.ChatAppearance;
 import org.paulsens.trip.model.chat.ChatAttachment;
 import org.paulsens.trip.model.chat.ChatChannel;
 import org.paulsens.trip.model.chat.ChatMembership;
 import org.paulsens.trip.model.chat.ChatMessage;
+import org.paulsens.trip.model.chat.ChatNotifyPref;
 import org.paulsens.trip.pay.LodgingBiller;
 import org.paulsens.trip.push.PushDevices;
 import org.paulsens.trip.security.TokenService;
@@ -418,6 +420,10 @@ public class PersonMergeTest {
                 .anyMatch(tx -> groupId.equals(tx.getGroupId()) && tx.getGroupPeople().size() == 2
                         && !tx.getGroupPeople().contains(dup.getId())), "the keeper's share, split as before");
         Assert.assertTrue(dao.getGuestChatChannelIds(keeper.getId(), Cached.NO).contains(guestChannel.getId()));
+        final ChatMembership guestRow =
+                dao.getChatMembership(guestChannel.getId(), keeper.getId(), Cached.NO).orElseThrow();
+        Assert.assertTrue(guestRow.isGuest() && guestRow.isJoined(), "a guest's row stays a guest's: it is the grant");
+        Assert.assertEquals(guestRow.getInvitedVia(), "sel");
         Assert.assertTrue(dao.getChatMembership(support, keeper.getId(), Cached.NO)
                 .filter(ChatMembership::isJoined).isPresent(), "the support seat moved");
         Assert.assertTrue(removal.uploadsOf(dao.getPerson(keeper.getId(), Cached.NO).orElseThrow()).stream()
@@ -476,6 +482,124 @@ public class PersonMergeTest {
                 "test setup: the keeper did not take that place");
         Assert.assertTrue(dao.getChatMembership(droppedChat.getId(), keeper.getId(), Cached.NO).isEmpty(),
                 "no row in the chat of a trip the keeper is not on");
+    }
+
+    private static final java.time.Instant FIRST_JOIN = java.time.Instant.parse("2026-03-01T00:00:00Z");
+    private static final ChatNotifyPref QUIET =
+            ChatNotifyPref.defaults().withEmail(false, false).withPushMode(ChatNotifyPref.PushMode.OFF);
+    private static final ChatAppearance BLUE = new ChatAppearance("#112233", null);
+
+    /** A duplicate's row carrying everything a merge has to pass on: an invite, a mute, preferences and a look. */
+    private ChatMembership dressed(final ChatMembership row, final java.time.Instant mutedUntil) {
+        return row.withMute(mutedUntil, "moderator", "cool off").withNotify(QUIET).withAppearance(BLUE);
+    }
+
+    private void assertDressed(final ChatMembership row, final java.time.Instant mutedUntil, final String why) {
+        Assert.assertTrue(row.isJoined(), why);
+        Assert.assertEquals(row.getInvitedVia(), "sel", why + ": the invite that let them in");
+        Assert.assertEquals(row.getMutedUntil(), mutedUntil, why + ": a moderator's mute stands");
+        Assert.assertEquals(row.getMutedBy(), "moderator", why);
+        Assert.assertEquals(row.getNotify(), QUIET, why + ": the digest and push they turned off stay off");
+        Assert.assertEquals(row.getAppearance(), BLUE, why + ": their own look");
+    }
+
+    /**
+     * The {@code person:} reverse index is not "guest": posting from off the roster and redeeming an invite as a
+     * participant both write it beside a PLAIN row. A merge that read the index gave the keeper a guest-marked row
+     * for each, floored at the merge and whatever became of the trip's place, and a guest row is what admits
+     * someone who is not on the trip. And a JOINED row gets the digest and push whether or not its holder may open
+     * the chat, so a plain row passes only where the keeper is on the trip (reviews of the merge fix, 2026-12-26).
+     */
+    @Test
+    public void aPlainRowPassesAsItWasAndOnlyWhereTheKeeperIsOnTheTrip() throws IOException {
+        final Person keeper = saved("Keeper");
+        final Person dup = saved("Dupe");
+        final Person friend = saved("Friend");
+        final Organization org = savedOrg("Linked", null, null);
+        join(keeper, org);
+        join(dup, org);
+        join(friend, org);
+        final Trip taken = savedTrip("Place taken", 30, 40, org, dup, friend);
+        final Trip dropped = savedTrip("Place dropped", 50, 60, org, dup, friend);
+        final Trip outside = savedTrip("Never on it", 70, 80, org, friend);
+        final java.time.Instant mutedUntil = java.time.Instant.now().plusSeconds(3600);
+        final Map<Trip, ChatChannel.Id> chats = new HashMap<>();
+        for (final Trip trip : List.of(taken, dropped, outside)) {
+            final ChatChannel.Id channel = chat.ensureChannel(trip.getId(), actor(friend)).getId();
+            chats.put(trip, channel);
+            Assert.assertTrue(dao.saveChatMembership(dressed(ChatMembership.joining(channel, dup.getId(), FIRST_JOIN)
+                    .withProvenance(false, "sel"), mutedUntil)));
+            Assert.assertTrue(dao.addGuestChatChannel(dup.getId(), channel));
+        }
+
+        final Outcome outcome = removal.merge(dup.getId(), keeper.getId(),
+                RemovalFixtures.answered(removal.mergeInventory(dup.getId(), keeper.getId()),
+                        Map.of("TRIP:" + dropped.getId(), PersonRemovalCommands.DROP), null), "merge", actor(keeper));
+        Assert.assertTrue(outcome.isOk(), outcome.getMessage());
+
+        final List<ChatChannel.Id> keepersIndex = dao.getGuestChatChannelIds(keeper.getId(), Cached.NO);
+        final ChatMembership row = dao.getChatMembership(chats.get(taken), keeper.getId(), Cached.NO).orElseThrow();
+        assertDressed(row, mutedUntil, "a place the keeper took");
+        Assert.assertFalse(row.isGuest(), "a plain row never becomes a grant");
+        Assert.assertEquals(row.getJoinedAt(), FIRST_JOIN, "the duplicate's floor, never the merge");
+        Assert.assertTrue(keepersIndex.contains(chats.get(taken)), "listed for the keeper as it was for the duplicate");
+        Assert.assertTrue(dao.getChatMembership(chats.get(dropped), keeper.getId(), Cached.NO).isEmpty(),
+                "a dropped place: no row, where the index used to make it a guest's");
+        Assert.assertTrue(dao.getChatMembership(chats.get(outside), keeper.getId(), Cached.NO).isEmpty(),
+                "a row held from off the roster: none, or the chat would be mailed to someone who cannot open it");
+        Assert.assertFalse(keepersIndex.contains(chats.get(dropped)) || keepersIndex.contains(chats.get(outside)),
+                "and neither is in the keeper's own chat list");
+    }
+
+    /**
+     * A guest-marked row is what admits someone who is not on the trip, so it passes as a guest's only to a keeper
+     * who is not on the trip either, from a duplicate who had no place there: never where the merge dropped the
+     * duplicate's place, and as a plain row where the keeper is on the trip in their own right.
+     */
+    @Test
+    public void aGuestsRowPassesByWhereTheKeeperStands() throws IOException {
+        final Person keeper = saved("Keeper");
+        final Person dup = saved("Dupe");
+        final Person friend = saved("Friend");
+        final Organization org = savedOrg("Guests", null, null);
+        join(keeper, org);
+        join(dup, org);
+        join(friend, org);
+        final Trip guestOnly = savedTrip("Guest only", 30, 40, org, friend);
+        final Trip laterRostered = savedTrip("Guest, then rostered", 50, 60, org, dup, friend);
+        final Trip keepersOwn = savedTrip("The keeper's own", 70, 80, org, keeper, friend);
+        final java.time.Instant mutedUntil = java.time.Instant.now().plusSeconds(3600);
+        final Map<Trip, ChatChannel> chats = new HashMap<>();
+        for (final Trip trip : List.of(guestOnly, laterRostered, keepersOwn)) {
+            final ChatChannel channel = chat.ensureChannel(trip.getId(), actor(friend));
+            chats.put(trip, channel);
+            Assert.assertTrue(dao.saveChatMembership(dressed(
+                    ChatMembership.guestJoining(channel.getId(), dup.getId(), FIRST_JOIN, "sel"), mutedUntil)));
+            Assert.assertTrue(dao.addGuestChatChannel(dup.getId(), channel.getId()));
+        }
+        final ChatMessage.Id read = ChatMessage.Id.of(1_780_000_000_000L);
+        Assert.assertTrue(dao.saveChatCursor(chats.get(guestOnly).getId(), dup.getId(), read, null));
+
+        final Outcome outcome = removal.merge(dup.getId(), keeper.getId(),
+                RemovalFixtures.answered(removal.mergeInventory(dup.getId(), keeper.getId()),
+                        Map.of("TRIP:" + laterRostered.getId(), PersonRemovalCommands.DROP), null), "merge",
+                actor(keeper));
+        Assert.assertTrue(outcome.isOk(), outcome.getMessage());
+
+        final ChatMembership guest =
+                dao.getChatMembership(chats.get(guestOnly).getId(), keeper.getId(), Cached.NO).orElseThrow();
+        assertDressed(guest, mutedUntil, "a guest with no place on the trip");
+        Assert.assertTrue(guest.isGuest(), "stays a guest's: the row is the grant");
+        Assert.assertEquals(guest.getJoinedAt(), FIRST_JOIN, "from the day they were let in, never the merge");
+        Assert.assertEquals(guest.getLastReadMessageId(), read, "and how far they had read");
+        Assert.assertTrue(dao.getChatMembership(chats.get(laterRostered).getId(), keeper.getId(), Cached.NO)
+                .isEmpty(), "a guest who was later given a place, and the place dropped: nothing admits the keeper");
+        final ChatMembership own =
+                dao.getChatMembership(chats.get(keepersOwn).getId(), keeper.getId(), Cached.NO).orElseThrow();
+        assertDressed(own, mutedUntil, "the keeper is on the trip");
+        Assert.assertFalse(own.isGuest(), "a link must not become a grant that outlives the keeper's own place");
+        Assert.assertEquals(own.getJoinedAt(), chats.get(keepersOwn).getCreated(),
+                "floored where a member's row is, not at the day the duplicate clicked the link");
     }
 
     /** Someone else posts in the trip's chat and the reader marks it read, which is what writes the reader's row. */
