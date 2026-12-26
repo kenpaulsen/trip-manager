@@ -220,8 +220,9 @@ public class ChatDigestSender {
             final ChatChannel channel, final ChatMembership member, final Instant now) {
         final ChatMessage.Id cursor = dao.getChatCursor(channel.getId(), member.getPersonId(), Cached.NO).orElse(null);
         final ChatMessage.Id watermark = watermark(channel, member.getPersonId());
-        // A hard floor, always applied. Both the cursor and the watermark live in the cache under a 7-day TTL, so
-        // "no floor at all" is not exotic -- it is what a quiet week, a cache flush or a brand-new member produces.
+        // A hard floor, always applied. The watermark lives in the cache under a 7-day TTL and a cursor exists only
+        // for someone who has read, so "no floor at all" is not exotic -- it is what a quiet week, a cache flush or
+        // a brand-new member produces.
         // And a null floor is not "since yesterday": the query is an ASCENDING range with no lower bound, so it
         // returns the OLDEST messages in the channel. Someone would have received a digest of the trip's opening
         // conversation, months late, presented as new.

@@ -58,5 +58,13 @@ paths:
 - `ChatNotifications`' default notifier lives in a class-init holder and a test override is a SEPARATE field:
   a lazily built shared notifier was clobbered by a late background dispatch from a previous test (the class
   failed as a class, passed alone). Never go back to read-null-then-build-and-store.
+- The read cursor is in Valkey for 90 days (`CHAT_CURSOR_TTL`, renewed on read) AND on the reader's `chat_members` row
+  (the fallback: `ChatDAO.saveCursor`/`getCursor`, 2026-12-26; under a week's TTL a quiet chat read "1 unread"). The row
+  write is a put CONDITIONAL on the stored text just read, never `saveMembership`, with the cached row written
+  BEFORE the table and the partition invalidated when the put is refused: a read receipt racing an admin's REMOVE or
+  mute would write JOINED back, to the table or to the cache the gates read. The cursor must be a canonical message
+  id (it is the client's string, on a row that authorizes). Only `ChatJoin.byReading` decides whether a read may
+  CREATE a row (roster member and full history only): a row puts a reader in `@all` and the digest, and its
+  `joinedAt` is a history floor.
 - `ChatNudgeRegistry.park` opens the channel AND adds the waiter inside ONE `channels.compute`; split them and a
   concurrent last leave orphans the new waiter for the full long-poll timeout.

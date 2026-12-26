@@ -12,6 +12,7 @@ import org.paulsens.trip.cache.InMemoryCacheClient;
 import org.paulsens.trip.chat.ChatRateLimiter;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.Person;
+import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.chat.ChatChannel;
 import org.paulsens.trip.model.chat.ChatMembership;
 import org.paulsens.trip.model.chat.ChatMessage;
@@ -76,7 +77,7 @@ public class ChatUnreadCountTest {
         send(reader, "mine does not count");
         final ChatMessage last = send(writer, "three");
 
-        Assert.assertEquals(unreadFor(reader), 1, "no cursor (never opened, or it expired after a week): the old dot");
+        Assert.assertEquals(unreadFor(reader), 1, "no cursor (never opened): the old dot");
         Assert.assertTrue(chat.markRead(tripId, reader, last.getId()));
         Assert.assertEquals(unreadFor(reader), 0, "caught up");
 
@@ -84,6 +85,74 @@ public class ChatUnreadCountTest {
         send(reader, "mine still does not count");
         send(writer, "five");
         Assert.assertEquals(unreadFor(reader), 2, "two new from someone else since the cursor");
+    }
+
+    /**
+     * The phantom badge (owner, 2026-12-26): the cursor lived in the cache alone and expired a week after the last
+     * read, the chat's last activity never expires, and a missing cursor counts as one. So every quiet chat showed
+     * "1 unread" a week after it was read, and again a week after that was cleared.
+     */
+    @Test
+    public void aCursorTheCacheLostDoesNotMakeAReadChatUnread() {
+        readerCaughtUp();
+        forgetCachedCursor();
+        Assert.assertEquals(unreadFor(reader), 0, "read, then quiet until the cache forgot: still read");
+
+        forgetCachedCursor();
+        send(writer, "one");
+        send(writer, "two");
+        Assert.assertEquals(unreadFor(reader), 2, "and what arrives later is counted from where they read, not as 1");
+    }
+
+    private void forgetCachedCursor() {
+        final String channelId = chat.getChannel(tripId).getId().getValue();
+        Assert.assertTrue(DAO.getInstance().getCacheClient()
+                .removeKey(CacheKeys.chatCursorKey(channelId, reader.getValue())));
+    }
+
+    @Test
+    public void readingGivesARosterMemberARowFlooredAtTheChannelsCreation() {
+        final ChatMessage read = send(writer, "read up to here");
+        final ChatChannel channel = chat.getChannel(tripId);
+        Assert.assertTrue(chat.membershipRow(channel.getId(), reader).isEmpty(), "test setup: an implicit member");
+        Assert.assertTrue(chat.markRead(tripId, reader, read.getId()));
+
+        final ChatMembership row = chat.membershipRow(channel.getId(), reader).orElseThrow();
+        Assert.assertEquals(row.getLastReadMessageId(), read.getId());
+        Assert.assertEquals(row.getJoinedAt(), channel.getCreated(),
+                "never the moment of the read: that would hide everything earlier once history is limited");
+        Assert.assertTrue(row.isJoined());
+        Assert.assertFalse(row.isGuest());
+    }
+
+    /** A row puts someone on the roster, in @all and in the digest: only posting does that for an outsider. */
+    @Test
+    public void readingCreatesNoRowForSomeoneOffTheRoster() {
+        send(writer, "the first message creates the channel");
+        final ChatChannel channel = chat.getChannel(tripId);
+        final Trip trip = DAO.getInstance().getTrip(tripId, Cached.NO).orElseThrow();
+        final Instant now = Instant.now();
+
+        Assert.assertEquals(ChatJoin.byReading(channel, trip, reader, now), channel.getCreated());
+        Assert.assertNull(ChatJoin.byReading(channel, trip, person("Relative"), now), "family, tripView, site admin");
+        Assert.assertNull(ChatJoin.byReading(channel, null, reader, now), "no trip, no roster");
+    }
+
+    /** With history limited, joinedAt is how far back a reader sees, and a read receipt must not set it. */
+    @Test
+    public void readingCreatesNoRowWhileHistoryIsLimited() {
+        final ChatMessage read = send(writer, "read up to here");
+        final ChatChannel open = chat.getChannel(tripId);
+        final ChatChannel limited = open.withSettings(
+                open.getSettings().toBuilder().fullHistoryForNewMembers(false).build());
+        Assert.assertTrue(DAO.getInstance().saveChatChannel(limited));
+        final Trip trip = DAO.getInstance().getTrip(tripId, Cached.NO).orElseThrow();
+        Assert.assertNull(ChatJoin.byReading(limited, trip, reader, Instant.now()));
+
+        chat.markRead(tripId, reader, read.getId());
+
+        Assert.assertTrue(chat.membershipRow(open.getId(), reader).isEmpty(),
+                "a row floored at the channel's creation would hand a newcomer the whole history");
     }
 
     @Test

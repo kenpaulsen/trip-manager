@@ -36,6 +36,7 @@ import org.paulsens.trip.model.chat.PhotoChatMeta;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
 import software.amazon.awssdk.services.dynamodb.model.GetItemResponse;
+import software.amazon.awssdk.services.dynamodb.model.PutItemRequest;
 import software.amazon.awssdk.services.dynamodb.model.QueryResponse;
 
 /**
@@ -201,26 +202,33 @@ public class ChatDAO {
     // --- membership ---
 
     protected Boolean saveMembership(final ChatMembership member) {
-        if (member == null || member.getChannelId() == null || member.getPersonId() == null) {
+        final Map<String, AttributeValue> item = memberItem(member);
+        if (item == null) {
             return false;
         }
-        final String channelId = member.getChannelId().getValue();
-        final String personId = member.getPersonId().getValue();
-        final Map<String, AttributeValue> item = new HashMap<>();
-        item.put(ATTR_CHANNEL_ID, persistence.toStrAttr(channelId));
-        item.put(ATTR_PERSON_ID, persistence.toStrAttr(personId));
-        final String json = rows.toJson(member);
-        if (json == null) {
-            return false;
-        }
-        item.put(ATTR_CONTENT, persistence.toStrAttr(json));
         final boolean saved = persistence.putItem(b -> b.tableName(MEMBERS_TABLE).item(item))
                 .sdkHttpResponse().isSuccessful();
         if (saved) {
             // The row is already durable; the cache write is best effort, so its result never fails the save.
-            memberCache.put(channelId, member);
+            memberCache.put(member.getChannelId().getValue(), member);
         }
         return saved;
+    }
+
+    /** The {@code chat_members} item for a row, or null when it names no channel or person or will not serialize. */
+    private Map<String, AttributeValue> memberItem(final ChatMembership member) {
+        if (member == null || member.getChannelId() == null || member.getPersonId() == null) {
+            return null;
+        }
+        final String json = rows.toJson(member);
+        if (json == null) {
+            return null;
+        }
+        final Map<String, AttributeValue> item = new HashMap<>();
+        item.put(ATTR_CHANNEL_ID, persistence.toStrAttr(member.getChannelId().getValue()));
+        item.put(ATTR_PERSON_ID, persistence.toStrAttr(member.getPersonId().getValue()));
+        item.put(ATTR_CONTENT, persistence.toStrAttr(json));
+        return item;
     }
 
     protected Optional<ChatMembership> getMembership(
@@ -791,25 +799,151 @@ public class ChatDAO {
         return Optional.of(changed);
     }
 
-    // --- read cursor (Valkey-authoritative; a lost cursor costs an unread dot, never a message) ---
+    // --- read cursor (the cache answers every read; the membership row keeps a copy for when the cache has none) ---
 
-    protected Boolean saveCursor(
-            final ChatChannel.Id channelId, final Person.Id personId, final ChatMessage.Id cursor) {
-        if (channelId == null || personId == null || cursor == null) {
+    /**
+     * Records how far someone has read. The cache copy is written every time, which renews its three months
+     * ({@link CacheKeys#CHAT_CURSOR_TTL}); the {@code chat_members} row only when it does not already hold this
+     * cursor, which the cached row answers, so a chat re-opened with nothing new costs no DynamoDB call (owner,
+     * 2026-12-26).
+     *
+     * <p>Only a cursor in a message id's own form is stored ({@link #isCanonical}). It is the client's string, and
+     * it now lands on a row that authorizes: one sized to fill the row would leave no room for the reason and date a
+     * mute or a removal adds, so that person could no longer be muted or removed (review of the durable cursor).
+     *
+     * @param rowFloor the {@code joinedAt} of the row to create for a reader who has none, or null to create none
+     *                 (their cursor then lives in the cache alone). The caller decides: a row puts someone on the
+     *                 roster, and its {@code joinedAt} is what they may read back to.
+     */
+    protected Boolean saveCursor(final ChatChannel.Id channelId, final Person.Id personId,
+            final ChatMessage.Id cursor, final Instant rowFloor) {
+        if (channelId == null || personId == null || cursor == null || !isCanonical(cursor)) {
             return false;
         }
-        return cacheClient.putValue(
+        final boolean cached = cacheClient.putValue(
                 CacheKeys.chatCursorKey(channelId.getValue(), personId.getValue()),
-                cursor.getValue(), CacheKeys.GC_TTL);
+                cursor.getValue(), CacheKeys.CHAT_CURSOR_TTL);
+        final boolean stored = storeCursor(channelId, personId, cursor, rowFloor);
+        return cached || stored;
     }
 
+    /** {@link #persistCursor}, which may never fail a read receipt the cache already holds. */
+    private boolean storeCursor(final ChatChannel.Id channelId, final Person.Id personId,
+            final ChatMessage.Id cursor, final Instant rowFloor) {
+        try {
+            return persistCursor(channelId, personId, cursor, rowFloor);
+        } catch (final RuntimeException ex) {
+            log.warn("ChatDAO: read cursor of {} in {} was not stored on the membership row",
+                    personId.getValue(), channelId.getValue(), ex);
+            return false;
+        }
+    }
+
+    /**
+     * Writes the cursor onto the membership row, and never anything else. The row authorizes (REMOVED, muted,
+     * guest), a read receipt is by far its most frequent write, and it arrives while a chat is busy, which is when
+     * an administrator removes or mutes somebody: a plain read-then-put would write JOINED back over that. So the
+     * put is conditional on the row still being exactly the one read here, strongly consistent, compared as the
+     * stored text (a row an older build wrote does not re-serialize byte for byte). A lost race drops the write:
+     * the cache still holds the cursor, and the next read receipt tries again. That guards the table; the cached
+     * row is {@link #putMembershipIfUnchanged}'s care.
+     */
+    private boolean persistCursor(final ChatChannel.Id channelId, final Person.Id personId,
+            final ChatMessage.Id cursor, final Instant rowFloor) {
+        final Optional<ChatMembership> known = getMembership(channelId, personId);
+        if (known.isPresent() && cursor.equals(known.get().getLastReadMessageId())) {
+            return true;
+        }
+        if (known.isEmpty() && rowFloor == null) {
+            return false;
+        }
+        final Map<String, AttributeValue> key = Map.of(
+                ATTR_CHANNEL_ID, persistence.toStrAttr(channelId.getValue()),
+                ATTR_PERSON_ID, persistence.toStrAttr(personId.getValue()));
+        final Map<String, AttributeValue> stored =
+                persistence.getItem(b -> b.tableName(MEMBERS_TABLE).key(key).consistentRead(true)).item();
+        final String read = stored == null || stored.get(ATTR_CONTENT) == null ? null : stored.get(ATTR_CONTENT).s();
+        // A row that is there but will not parse is left alone: creating one over it would be a blind overwrite.
+        final ChatMembership row = read != null ? parseMembership(read)
+                : rowFloor == null ? null : ChatMembership.joining(channelId, personId, rowFloor);
+        if (row == null) {
+            return false;
+        }
+        return cursor.equals(row.getLastReadMessageId()) || putMembershipIfUnchanged(row.withLastRead(cursor), read);
+    }
+
+    /**
+     * Stores {@code member} only while the table still holds {@code read}, the content it was built from; null
+     * means it was built from nothing, and is stored only while there is still no row.
+     *
+     * <p>The cached row is written BEFORE the table, the reverse of {@link #saveMembership}. Written after, it
+     * could land on top of a removal that reached the table and the cache in between, and the cache, which is what
+     * the read and post gates ask, would say JOINED until the partition's next reload, hours later. Written first,
+     * anything saved after this put is also cached after it. When the put does not go through, the cached row is
+     * not what the table holds, so the partition is dropped and the next read reloads it; never {@code remove},
+     * which in a loaded partition means "no row", an implicit member.
+     */
+    private boolean putMembershipIfUnchanged(final ChatMembership member, final String read) {
+        final Map<String, AttributeValue> item = memberItem(member);
+        if (item == null) {
+            return false;
+        }
+        final String channelId = member.getChannelId().getValue();
+        boolean stored = false;
+        memberCache.put(channelId, member);
+        try {
+            stored = persistence.putItem(b -> unchanged(b.tableName(MEMBERS_TABLE).item(item), read))
+                    .sdkHttpResponse().isSuccessful();
+            return stored;
+        } catch (final ConditionalCheckFailedException changed) {
+            log.debug("ChatDAO: membership {}/{} changed under a read cursor write, which is dropped",
+                    channelId, member.getPersonId().getValue());
+            return false;
+        } finally {
+            if (!stored) {
+                memberCache.invalidate(channelId);
+            }
+        }
+    }
+
+    private static PutItemRequest.Builder unchanged(final PutItemRequest.Builder put, final String read) {
+        if (read == null) {
+            return put.conditionExpression("attribute_not_exists(#personId)")
+                    .expressionAttributeNames(Map.of("#personId", ATTR_PERSON_ID));
+        }
+        return put.conditionExpression("#content = :read")
+                .expressionAttributeNames(Map.of("#content", ATTR_CONTENT))
+                .expressionAttributeValues(Map.of(":read", AttributeValue.builder().s(read).build()));
+    }
+
+    /**
+     * How far someone has read: the cache's answer, else the membership row's, which is then put back in the cache
+     * (a cursor that aged out of the cache, or a cache that lost it), but only into a key still empty: a read
+     * receipt that landed since the miss is newer than the row this read, and the cache outranks the row. Empty
+     * means they have never read this chat, or read it only as someone with no row and have not been seen for
+     * {@link CacheKeys#CHAT_CURSOR_TTL}.
+     *
+     * <p>A cache hit renews the key's time, whoever asks (the badge poll, the push badge, the digest, the
+     * person-removal scan). The badge poll reads every chat's cursor, so a cursor outlives its three months for as
+     * long as its reader keeps using the site or an app, which matters most for a reader with no row, whose only copy
+     * this is; and a key an older build wrote with a week to live is given its three months before that week ends,
+     * without waiting for a read receipt no client sends for a chat with nothing new in it.
+     */
     protected Optional<ChatMessage.Id> getCursor(
             final ChatChannel.Id channelId, final Person.Id personId) {
         if (channelId == null || personId == null) {
             return Optional.empty();
         }
-        return cacheClient.getValue(CacheKeys.chatCursorKey(channelId.getValue(), personId.getValue()))
-                .map(ChatMessage.Id::from);
+        final String key = CacheKeys.chatCursorKey(channelId.getValue(), personId.getValue());
+        final Optional<String> cached = cacheClient.getValue(key);
+        if (cached.isPresent()) {
+            cacheClient.expire(key, CacheKeys.CHAT_CURSOR_TTL);
+            return cached.map(ChatMessage.Id::from);
+        }
+        final Optional<ChatMessage.Id> stored =
+                getMembership(channelId, personId).map(ChatMembership::getLastReadMessageId);
+        stored.ifPresent(id -> cacheClient.putValueIfAbsent(key, id.getValue(), CacheKeys.CHAT_CURSOR_TTL));
+        return stored;
     }
 
     /** Last-activity millis per channel, for the unread indicator and the "My Chats" sort. */
@@ -817,7 +951,7 @@ public class ChatDAO {
         return cacheClient.getHash(CacheKeys.CHAT_LAST_ACTIVITY);
     }
 
-    // --- composer drafts (Valkey-authoritative, like the cursor; a lost draft costs re-typing, never a message) ---
+    // --- composer drafts (Valkey-authoritative; a lost draft costs re-typing, never a message) ---
 
     protected Boolean saveDraft(
             final ChatChannel.Id channelId, final Person.Id personId, final ChatDraft draft) {

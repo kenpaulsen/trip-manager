@@ -24,9 +24,11 @@ import org.paulsens.trip.model.chat.ChatVisibility;
  * before anything is reported, so {@link #CAP} (which the apps draw as "99+") means a full page in which every row
  * was unread; a full page with rows filtered out reports what it found, a lower bound.
  *
- * <p>No cursor counts as ONE, the old dot, with no read at all: the cursor lives only in Valkey and expires a week
- * after the last read ({@code CacheKeys.GC_TTL}), so "no cursor" usually means "read, then quiet for a week", and
- * counting from the start of the chat turned every such chat into "99+".
+ * <p>No cursor counts as ONE, the old dot, with no read at all, because counting from the start of the chat showed
+ * "99+". A cursor is missing for someone who never opened the chat, and for a reader with no membership row who has
+ * not read in three months ({@code CacheKeys.CHAT_CURSOR_TTL}); everyone else's is on their row
+ * ({@code ChatDAO.getCursor}). While it lived in the cache alone for a week, every quiet chat came back as "1 unread"
+ * a week after it was read (owner, 2026-12-26).
  */
 final class ChatUnreadCounter {
 
@@ -37,9 +39,8 @@ final class ChatUnreadCounter {
     }
 
     /**
-     * The unread rule the flag and the count share. No cursor means never opened (or quiet for a week): anything
-     * at all is unread, which is the correct first-time signal, and why an absent cursor must not read as
-     * "caught up".
+     * The unread rule the flag and the count share. No cursor means never opened: anything at all is unread, which
+     * is the correct first-time signal, and why an absent cursor must not read as "caught up".
      */
     static boolean isUnread(final long activity, final ChatMessage.Id cursor) {
         return activity > 0L && (cursor == null || cursor.getEpochMilli() < activity);

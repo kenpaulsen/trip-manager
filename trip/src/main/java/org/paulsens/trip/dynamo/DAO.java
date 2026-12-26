@@ -1199,9 +1199,10 @@ public final class DAO {
             final ChatChannel.Id channelId, final ChatMessage.Id msgId, final String newBody) {
         return chatDao.editMessage(channelId, msgId, newBody);
     }
-    public Boolean saveChatCursor(
-            final ChatChannel.Id channelId, final Person.Id personId, final ChatMessage.Id cursor) {
-        return chatDao.saveCursor(channelId, personId, cursor);
+    /** {@code rowFloor}: the joinedAt of the membership row to create for a reader with none; null creates none. */
+    public Boolean saveChatCursor(final ChatChannel.Id channelId, final Person.Id personId,
+            final ChatMessage.Id cursor, final Instant rowFloor) {
+        return chatDao.saveCursor(channelId, personId, cursor, rowFloor);
     }
     // Drafts deliberately bypass the near cache: a just-sent message must clear the draft indicator on the
     // very next render, and per-person keys would only pollute the shared heap anyway.

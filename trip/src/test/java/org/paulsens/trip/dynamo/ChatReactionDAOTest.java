@@ -329,7 +329,7 @@ public class ChatReactionDAOTest {
         Assert.assertTrue(dao.getCursor(channel.getId(), me).isEmpty(),
                 "no cursor means never opened -- which must NOT read as caught up");
 
-        Assert.assertTrue(dao.saveCursor(channel.getId(), me, msg.getId()));
+        Assert.assertTrue(dao.saveCursor(channel.getId(), me, msg.getId(), null));
         Assert.assertEquals(dao.getCursor(channel.getId(), me).orElseThrow(), msg.getId());
     }
 

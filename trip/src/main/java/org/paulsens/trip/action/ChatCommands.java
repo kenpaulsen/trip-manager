@@ -1547,7 +1547,8 @@ public class ChatCommands {
         if (channel == null || me == null || cursor == null || !canRead(channel, me)) {
             return false;
         }
-        return dao().saveChatCursor(channel.getId(), me, cursor);
+        final Instant rowFloor = ChatJoin.byReading(channel, tripOf(channel), me, Instant.now());
+        return dao().saveChatCursor(channel.getId(), me, cursor, rowFloor);
     }
 
     public boolean hasUnread(final String tripId, final Person.Id me) {

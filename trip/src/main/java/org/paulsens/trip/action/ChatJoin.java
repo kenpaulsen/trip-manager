@@ -59,6 +59,27 @@ final class ChatJoin {
     }
 
     /**
+     * The {@code joinedAt} of the membership row a READ may create, so the read cursor has a durable home
+     * ({@code ChatDAO.saveCursor}), or null when reading must create none and the cursor stays in the cache alone
+     * (owner, 2026-12-26). A row is written only where it changes nothing but the cursor, and the settings page's
+     * roster table, which lists stored rows, gaining a line for a roster member who has read:
+     *
+     * <ul>
+     *   <li>for someone on the trip's roster, the row {@code ChatCommands.backfillRoster} would write. A family
+     *       member, a {@code tripView} holder or a site admin who only READS gets none: a row puts them on the
+     *       roster, in {@code @all}, the digest and the mention list, which only posting does ({@link #byPosting});
+     *   <li>while the channel shows its full history. With that off, {@code joinedAt} is how far back a reader
+     *       sees and no row means nothing at all ({@code ChatVisibility}), so a row floored at the channel's
+     *       creation, written because a client posted a read receipt, would hand a newcomer the whole history.
+     * </ul>
+     */
+    static Instant byReading(final ChatChannel channel, final Trip trip, final Person.Id reader, final Instant now) {
+        final boolean onRoster = trip != null && reader != null && trip.getPeople().contains(reader);
+        final boolean fullHistory = channel.getSettings() == null || channel.getSettings().isFullHistoryForNewMembers();
+        return onRoster && fullHistory ? floor(channel, now) : null;
+    }
+
+    /**
      * The tail of {@code ChatCommands.redeemInvite}, after the token, expiry, archive and REMOVED refusals.
      *
      * @param participant whether this person already has standing without the link ({@code isTripMember}) -- if
@@ -107,8 +128,9 @@ final class ChatJoin {
 
     /**
      * A plain JOINED row for someone posting who has none, so the rosters can see them. Roster members are
-     * skipped: they are already in every one of those lists through the trip itself, and a row for them would
-     * be noise an administrator has to read past. Never throws and never reports failure -- the message it
+     * skipped: they are already in every one of those lists through the trip itself, and a row for them, with
+     * its audit record, would be noise an administrator has to read past (theirs comes unaudited, from a
+     * preference, an approval or {@link #byReading}). Never throws and never reports failure -- the message it
      * follows is already durable, and a lost row is repaired by their next post.
      */
     static void byPosting(final ChatChannel channel, final Person.Id author, final Trip trip,

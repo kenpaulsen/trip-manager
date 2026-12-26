@@ -251,6 +251,14 @@ public final class CacheKeys {
         return CHAT_FORMAT_VERSION + "cur:" + channelId + ":" + personId;
     }
 
+    /**
+     * How long a read cursor stays in the cache after the last read. Its own constant, far longer than
+     * {@link #GC_TTL}: under that week, a chat nobody posted in lit up as "1 unread" seven days after it was read,
+     * for good, because the last-activity hash never expires and an absent cursor has to read as unread (owner,
+     * 2026-12-26). The durable copy on the {@code chat_members} row covers what three months does not.
+     */
+    public static final Duration CHAT_CURSOR_TTL = Duration.ofDays(90);
+
     /** One unsent composer draft per (channel, person); expires {@link #CHAT_DRAFT_TTL} after the last save. */
     public static String chatDraftKey(final String channelId, final String personId) {
         return CHAT_FORMAT_VERSION + "draft:" + channelId + ":" + personId;
