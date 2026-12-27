@@ -181,9 +181,15 @@ public class TripCardCommands {
         String siteHost;
         /** The organization's logo, only when it is one it uploaded here ({@link #brandLogoOf}); else null. */
         String logoUrl;
-        /** Its first listed trip, whose picture leads the block; never null (a group has at least one trip). */
+        /**
+         * Its next departure, else its first listed trip ({@link #upcomingFirst}): the trip whose picture leads
+         * the block. Never null (a group has at least one trip).
+         */
         Card lead;
-        /** The trips the block lists, in listing order: the section's count of them, or all with no site to go to. */
+        /**
+         * The trips the block lists, the ones still to start in front ({@link #upcomingFirst}): the section's
+         * count of them, or all with no site to go to.
+         */
         List<Card> cards;
         /** How many more of its listed trips the block leaves to the organization's own site; 0 with no site. */
         int more;
