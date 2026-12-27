@@ -17,7 +17,8 @@ same structure with their own page key. Read this before touching `ContentComman
   attribute), frame `srcdoc`, reserved `data-` attribute and `noscript`/`noembed`/`noframes` element (jsoup and a
   browser read its inside differently); the template dialog asks "Go back and change it" / "Save without it"
   (`tplScriptDlg`, the content drawer's pattern), and only then cuts those exact source spans, leaving every other
-  character (tokens, tables, comments) as typed. Any other save path is refused with the list. Two things are refused
+  character (tokens, tables, comments) as typed. Any other save path is refused with the list. A `<base>` tag is
+  refused with them (it has no end tag to cut to; see "What the script check takes for a token"). Two things are refused
   outright, since no cut removes them: script left after the cuts (where jsoup's parse and a browser's differ, such as a
   bare `<tr onclick>` jsoup drops: every `<` and letter is read as the start of a tag, whatever came before it, with its
   attributes as the HTML tokenizer reads them, so a superset of what any browser sees, while a word in a quoted value or
@@ -1173,17 +1174,87 @@ answers null, and `TemplateCommands` blanks the body on save as before).
   is logged per such body).
 - **A word filled with markup is never drawn inside a tag** (`TripLayout.place`, 2026-12-27): `trip:cover`,
   `trip:countdown`, `trip:registerLink` (everything in `TripLayout.Data.html`) and the gallery slot. The script
-  check refuses them in a tag at save (`TemplateScript.MARKUP_CODE_TOKENS`), but it reads a token from the FIRST
-  `{{` to the first `}}` while every filler takes the INNERMOST pair, so `title="{{{trip:registerLink}}"` named a
-  word with a brace in it to the check and was the Register link to the fill. Two rules, one per side:
-  the SAVE reads a token as the fillers do (`TemplateScript.TOKEN`, the innermost pair), which covers
-  hand-written templates too (`title="{{{body}}"` with a rich text `body`; and a stray `{{` in one attribute
-  before `href="java{{link}}script:..."`, where the old token swallowed "java" and the address was never seen
-  joined); and the RENDER fills the escaped
-  words first, reads the tags of that text, and puts markup in (or cuts at the slot) only where the place is
-  between tags, dropping it otherwise. A tag the text never finishes has no end, so nothing after it is "between
-  tags". `TripLayoutTest` draws sixty thousand random bodies and looks for the link's words on any other tag.
-  `ContentRenderer` has no such render rule (its fillers are several); for it the save check is the gate.
+  check refuses them in a tag at save (`TemplateScript.MARKUP_CODE_TOKENS`), and the RENDER decides again for
+  itself: it fills the escaped words first, reads the tags of that text, and puts markup in (or cuts at the slot)
+  only where the place is between tags, dropping it otherwise. A tag the text never finishes has no end, so
+  nothing after it is "between tags". The render rule stays because a stored body is not checked again until it
+  is saved again, and because the check ONCE read a token from the first `{{` to the first `}}` while every
+  filler takes the innermost pair (`title="{{{trip:registerLink}}"` named a word with a brace in it to the check
+  and was the Register link to the fill). What the render would drop, the save refuses with a message
+  (`TripLayout.undrawnMarkup`: a plain `<` in the text before the Register link once made the link vanish with
+  no word to the author; it is written `&lt;`). `TripLayoutTest` draws sixty thousand random bodies and looks
+  for the link's words on any other tag. A word in a comment that ends is left alone: it was put out of the way
+  on purpose. `ContentRenderer` has no such render rule (its fillers are several); for it the save check is the
+  gate.
+- **What the script check takes for a token** (`TemplateScript`, 2026-12-27; four holes older than the trip
+  pages, each found by review). The body is read as typed and with its tokens empty, and "empty" has to be what
+  a page can really draw:
+  - a token is the INNERMOST pair of braces (`TOKEN`). Read from the first `{{`, a stray pair in one attribute
+    swallowed the "java" of `href="java{{link}}script:..."` and the address was never seen joined;
+  - the page's fillers fill only words (`WORD_TOKEN`: letters, digits, `_ . : - # /`), so the body is read with
+    those emptied AND with every pair emptied (an email fills any key it is handed). `{{ " b=' }}` is no word:
+    emptied by the check and drawn as typed by the page, its quotes moved the end of the tag for the check
+    alone. A pair holding a quote, `<`, `>`, `=` or a backtick is refused outright (`ODD_TOKEN`), which also keeps
+    `HtmlCheck`'s own token stripping honest;
+  - a token right after the start of a character reference is refused inside a tag (`OPEN_REFERENCE`): its
+    value can be the missing digits, so `&#` + a destination of 10 + `6;avascript:` spelled a letter neither
+    reading holds, and `j&#x6{{child:index}};` did it with a number the rules trust anywhere;
+  - a group's `{{children:start}}` and `{{children:end}}` are markup words (never in a tag): the body is cut at
+    each, and a group with no items draws the outer parts with the row gone;
+  - the prompts are judged as they will be STORED (`TemplateCommands.promptsAsStored`, then the check): names
+    trimmed, a length check kept only on plain text, no name used twice (the check trusted a name when any
+    prompt of it was a link; the page fills it from the first), and every name a placeholder's name
+    (`PlaceholderRows.isName`: a link prompt called `child:title` made a group's own word for an item's typed
+    title pass for a screened address). A live section is judged by its TYPE's properties and an email by none:
+    the rows the dialog still holds from before the Kind was switched are not stored, so they vouch for nothing;
+  - NO token goes unquoted, a length or a child's index included: both can be empty, and after an empty value
+    the next character decides what the attribute is (`a={{w}}"..."` opened a quoted value the check never read);
+  - no token stands in an SVG animation's `values`: it is a LIST of addresses, and a screened link holding a
+    semicolon (`#;javascript:...`) adds one of its own;
+  - a placeholder is ALLOWED in two places and refused everywhere else (`TemplateScript.placeNotes`,
+    2026-12-27). Naming the places it may not stand found one more each round (an end tag, a doctype, a
+    comment opening that an empty value completes), so the rule was turned around:
+    - inside a QUOTED attribute value of a complete, well-formed start tag, under the value rules above;
+    - in ordinary text between complete tags; a value that is markup (rich text, a group's `{{child}}` and
+      `{{container:title}}`, the words a layout fills with markup) not under `svg`, `math` or `select`;
+    - one exception, because authors comment a block out and an email titles itself: a value that is NOT
+      markup a person typed may stand in a comment that ends or in text-only content (a title, a textarea, a
+      style block). Such a value has no `>` or `<` to give, so in a comment it is refused only right before
+      `>`, `->`, `!>` or `-!>` (a value of dashes would end the comment there), and in text-only content only
+      beside a typed `<` (`</tex{{x}}tarea>`). Markup a person typed is refused in both: cleaning keeps a
+      comment and a style block as typed, so in `<!-- {{body}} -->` a rich text holding a style block whose
+      CSS says `-->` ended the comment and the rest of that CSS was read as tags;
+    - and a body that holds a placeholder is written strictly: every `<` starts a complete tag, end tag,
+      comment or doctype, each attribute after a space, each quote closed. `a < b` is written `a &lt; b`.
+      A browser repairs each of those its own way, and what a filled value does next to one depends on the
+      repair.
+    `MarkupScan` is the one reading behind it: the body in order, by the letters, as pieces (text, start tag
+    with its quoted values, end tag, comment, text-only content, doctype, BROKEN). A second opinion stays for
+    markup a person typed, by the parse (`strandedInTree`). `MarkupScan.everyOpening` is the over-reading a
+    layout's block marks are refused by (each opening counted wherever it stands); `MarkupScan.hidden` is the
+    in-order reading that EXCUSES a layout's commented-out Register link, where over-reading let a real
+    problem through. No shipped template is refused (the starters, the built-in emails and the seed files
+    under `medjugorje/scripts`, 238 bodies), and none stored in production (scanned 2026-12-27). Names are
+    compared as a browser compares them, ASCII capitals lowered and nothing else (`MarkupScan.lower`): Java's
+    folding took `</t&#305;tle>`, with a dotless i, for the end of a title;
+  - a group's row, and its wrapper without the row, are each whole alone (`TemplateScript.groupNotes`): the
+    body as typed is the page of a group with exactly ONE item. A group with none draws the wrapper alone and
+    one with two draws the row twice, so a comment opened in the wrapper and closed in the row held the
+    group's title once the row was gone. Both markers stand in ordinary text, and `HtmlCheck.templateProblem`
+    must pass the row and the wrapper separately. No cut mends that, so `strip` answers null for such a group
+    and "save without it" refuses (it once stored the body unchanged);
+  - a layout's blocks are each whole alone too (`TripLayout.partBlock`), and no block mark stands under
+    `svg`, `math` or `select`: a trip has any MIX of its blocks, and only "all" and "none" were judged, so one
+    block opened a select that another closed;
+  - a `<base>` tag is refused (`RAW_SCRIPT`): it moves every root-relative address after it, the framework's
+    scripts at the end of the page included, to the host it names, and the page's policy only reports it;
+  - the check costs about what the body is long: the patterns give nothing back (possessive runs, names
+    trimmed in code), the body is read in one pass with its placeholders walked alongside, an address's scheme
+    is decided once per token from what was typed since the last, and a layout's marks are looked up, never
+    read back from. One stray `{{` before a long body, thousands of openings that never end, of tokens in one
+    address, of comments each followed by a placeholder, or of block marks each once took the check from
+    milliseconds to many seconds on the request thread. `aStrayOpeningPairCostsNoMoreThanTheBodyIsLong` holds
+    twenty-one worst cases against an allowance it measures on the machine it runs on.
 - **A tag may name an attribute once** (`TemplateScript.repeatsAnAttribute`, 2026-12-27): the parser keeps the
   first of two attributes of one name and drops the second UNREAD, while a browser reads the second before
   dropping it, so `<div x="" x={{place}}>` filled in as new attributes with no rule ever asked. The raw pass

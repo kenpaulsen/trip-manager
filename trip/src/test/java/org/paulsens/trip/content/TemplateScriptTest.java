@@ -3,6 +3,7 @@ package org.paulsens.trip.content;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import org.jsoup.Jsoup;
@@ -320,6 +321,402 @@ public class TemplateScriptTest {
         }
         template.setBody("<a title=\"{{\" href=\"/go/{{link}}\">Click</a>");
         Assert.assertTrue(TemplateScript.find(template).isEmpty(), TemplateScript.find(template).toString());
+    }
+
+    /**
+     * A save runs on the request thread, and production is one task. One stray opening pair of braces made the
+     * token patterns try every way to read what followed: 2,000 spaces took 22 seconds, a 285 KB body with quotes
+     * 52 (review of eac01503, 2026-12-27); thousands of openings that never end, or of tokens in one address, took
+     * ten (review of dc1a8211). Each body here is a worst case of that size, and each has to cost about what an
+     * ordinary body of its length costs on the machine the test runs on: the allowance is measured first, from
+     * such a body, since a build server is many times slower than a laptop and a fixed limit would fail there
+     * or catch nothing here.
+     */
+    @Test(timeOut = 600_000)
+    public void aStrayOpeningPairCostsNoMoreThanTheBodyIsLong() {
+        final String ordinary = "<p class=\"a\">Dear {{label}}, <b>welcome</b> &amp; thank you. </p>".repeat(5_000);
+        checkedIn(ordinary);
+        final long allowance = 1_000 + 8 * Math.max(checkedIn(ordinary), checkedIn(ordinary));
+        for (final String body : List.of(
+                "<p>{{" + " ".repeat(300_000) + "</p>",
+                "<p>{{" + "\"a' = ".repeat(60_000) + "</p>",
+                "<p>" + "{{ ".repeat(100_000) + "</p>",
+                "<p>{{" + "a b ".repeat(80_000) + "</p>",
+                "<p>{{label" + " ".repeat(150_000) + "x" + " ".repeat(150_000) + "</p>",
+                "<p>" + "{{ \" ".repeat(60_000) + "}}</p>",
+                "<p title=\"{{" + " ".repeat(200_000) + "\">x</p>",
+                "<p>&" + "a".repeat(300_000) + "</p><a href=\"&" + "a".repeat(200_000) + "\">x</a>",
+                "<p>{{trip:registerLink}}</p><!--" + "<style </p> ".repeat(16_000) + "-->",
+                "<p>{{r}}</p>" + "<svg ".repeat(20_000) + "{{#trip:guide}}x{{/trip:guide}}" + "<!--".repeat(20_000),
+                "<a href=\"" + "{{label}}".repeat(16_000) + "\">x</a>",
+                "<img srcset=\"" + "/a.png 1x, {{label}}".repeat(8_000) + "\" alt=\"\">",
+                "<p>" + "<!-- {{r}} -->".repeat(8_000) + "</p>",
+                // A placeholder after each of thousands of comments or icons, once looked up in all of them
+                // (3.7 seconds), and thousands of block marks, each once read back to the start (2.9 seconds).
+                "<!---->{{r}}".repeat(50_000),
+                "<svg></svg>{{r}}".repeat(40_000),
+                "<svg ".repeat(60_000) + "{{#trip:guide}}x{{/trip:guide}}" + "<!--".repeat(60_000),
+                "<p>{{#trip:guide}}a{{/trip:guide}}</p>".repeat(20_000),
+                // Comments that each end the other way, once searched to the far end at every one (6.5 seconds).
+                "<!----!>{{label}}".repeat(40_000) + "<!-- x -->",
+                "<!-- a -->{{label}}".repeat(40_000) + "<!----!>",
+                "<a b=\"".repeat(40_000) + "{{label}}",
+                "<textarea>".repeat(30_000) + "{{label}}" + "</textarea ".repeat(30_000))) {
+            final long took = checkedIn(body);
+            Assert.assertTrue(took < allowance, took + " ms against an allowance of " + allowance + " ms for "
+                    + body.length() + " characters starting " + body.substring(0, 40));
+        }
+    }
+
+    /** How many milliseconds the save checks and the drawing take over one body. */
+    private static long checkedIn(final String body) {
+        final ContentTemplate template = new ContentTemplate("ts-slow", 0, "Slow", null, body,
+                List.of(new Placeholder("label", Placeholder.Type.TEXT, "Label", null, false),
+                        new Placeholder("r", Placeholder.Type.RICH_TEXT, "R", null, false)), null, null);
+        final long start = System.nanoTime();
+        Assert.assertNotNull(TemplateScript.find(template));
+        TripLayout.problem(body, new TripFactsType().layoutVocabulary());
+        Assert.assertNotNull(TripLayout.render(body, new TripLayout.Data(Map.of(), Map.of(), Set.of(), Map.of())));
+        return (System.nanoTime() - start) / 1_000_000;
+    }
+
+    /**
+     * Rich text, a group's item and its title are markup a person typed. Cleaning keeps their comments and style
+     * blocks as typed, so inside a comment a rich text holding a style block whose CSS says "-->" ended the
+     * comment early and the rest of the CSS was read as tags; a text-only element ends the same way, and svg,
+     * math and select read a style block's content as markup (review of dc1a8211, 2026-12-27).
+     */
+    @Test
+    public void typedMarkupStandsOnlyWhereABrowserReadsOrdinaryMarkup() {
+        final ContentTemplate section = new ContentTemplate("ts-typed", 0, "Typed", null, "",
+                List.of(new Placeholder("r", Placeholder.Type.RICH_TEXT, "R", null, false),
+                        new Placeholder("label", Placeholder.Type.TEXT, "Label", null, false)), null, null);
+        final ContentTemplate group = new ContentTemplate("ts-typed-group", 0, "Typed group", null, "", List.of(),
+                null, null);
+        group.setKind(TemplateKind.CONTAINER);
+        final List<String> around = List.of("<!-- %s -->", "<!-- old: %s", "<p>a</p><!-- a > b %s -->",
+                "<textarea>%s</textarea>", "<title>%s</title>", "<style>%s</style>", "<xmp>%s</xmp>",
+                "<iframe>%s</iframe>", "<svg><text>%s</text></svg>", "<SVG><desc>%s</desc></SVG>",
+                "<math><mi>%s</mi></math>", "<select><option>%s</option></select>", "<![CDATA[ %s ]]>",
+                "<svg><g><!-- </svg> --><text>%s</text></g></svg>", "<textarea><p>x</p>%s", "<svg><svg></svg>%s</svg>",
+                "<!-- <!-- --> <textarea> --> %s </textarea>", "<noscript>%s</noscript>");
+        for (final String place : around) {
+            section.setBody("<p>Hello</p>" + place.formatted("{{r}}"));
+            Assert.assertFalse(TemplateScript.find(section).isEmpty(), section.getBody());
+            section.setBody("<p>Hello</p>" + place.formatted("{{ r }}"));
+            Assert.assertFalse(TemplateScript.find(section).isEmpty(), section.getBody());
+            for (final String word : List.of("{{child}}", "{{container:title}}")) {
+                group.setBody("{{child}}" + place.formatted(word));
+                Assert.assertFalse(TemplateScript.find(group).isEmpty(), group.getBody());
+            }
+        }
+        for (final String body : List.of("<p>Hello</p><!-- a note -->{{r}}<!-- {{label}} -->",
+                "<svg><circle r=\"4\"/></svg><p>{{r}}</p><svg><circle r=\"2\"/></svg>",
+                "<style>.a > .b { color: red }</style><div class=\"a\">{{r}}</div><textarea>{{label}}</textarea>",
+                "<select><option>{{label}}</option></select>{{r}}",
+                // A comment or a value that only NAMES an element opens nothing, and an svg icon closes itself
+                // (review of 2355a8e9: each was refused as "inside a comment, a text-only element...").
+                "<!-- <style> moved to site.css --><div>{{r}}</div>",
+                "<!-- the <title> prompt goes first --><h2>{{label}}</h2>{{r}}",
+                "<svg class=\"i\"/><p>{{r}}</p>",
+                "<p title=\"<!-- <textarea>\">{{r}}</p>")) {
+            section.setBody(body);
+            Assert.assertTrue(TemplateScript.find(section).isEmpty(), body + ": " + TemplateScript.find(section));
+        }
+        group.setBody("<!-- the list --><h2>{{container:title}}</h2><ul>{{children:start}}<li>{{child}}</li>"
+                + "{{children:end}}</ul>");
+        Assert.assertTrue(TemplateScript.find(group).isEmpty(), TemplateScript.find(group).toString());
+    }
+
+    /**
+     * A placeholder may stand in two places: a quoted attribute value of a complete start tag, and ordinary text
+     * between complete tags. Naming the places it may NOT stand left one more each round: an end tag, a doctype,
+     * a comment opening an empty value completes (review of 2355a8e9, 2026-12-27). So everything else is refused,
+     * and a body that holds a placeholder is written strictly.
+     */
+    @Test
+    public void aPlaceholderStandsInAQuotedValueOrInOrdinaryTextAndNowhereElse() {
+        final ContentTemplate section = new ContentTemplate("ts-place", 0, "Place", null, "",
+                List.of(new Placeholder("r", Placeholder.Type.RICH_TEXT, "R", null, false),
+                        new Placeholder("label", Placeholder.Type.TEXT, "Label", null, false)), null, null);
+        for (final String body : List.of(
+                "<p class=\"{{label}}\" title='{{label}} and {{label}}'>{{label}}</p>{{r}}",
+                "<img src=\"/a.png\" alt=\"{{label}}\"/><br><hr />{{label}}",
+                "<table width=600 cellpadding=0><tr><td hidden>{{label}}</td></tr></table>",
+                "<!DOCTYPE html><html><head><title>{{label}} | Site</title></head><body>{{r}}</body></html>",
+                "<!-- <p class=\"x\">{{label}}</p> --><p>{{label}}</p><!--{{label}}--><!-- {{label}}-->",
+                "<textarea name=\"n\">{{label}}</textarea><style>.a > .b { color: {{label}} }</style>",
+                "<style>.a::before { content: \"<\" }</style><p>{{label}}</p>",
+                "<svg viewBox=\"0 0 1 1\"><title>Icon</title><text x=\"{{label}}\">{{label}}</text></svg>{{r}}",
+                "<p>1 &lt; 2 {{label}}</p>",
+                "<p>1 < 2, and no placeholder anywhere</p>")) {
+            section.setBody(body);
+            Assert.assertEquals(TemplateScript.find(section), List.of(), body);
+        }
+        final List<String> outside = List.of(
+                // An end tag, a doctype, a declaration, a processing instruction, a CDATA section.
+                "<p>a</p {{r}}>", "<p>a</p {{label}}>", "<p>a</p{{label}}>", "<!doctype html {{r}}><p>x</p>",
+                "<!doctype {{label}}><p>x</p>", "<p>a</p><!-{{label}}- > {{r}} -->",
+                "<p>a</p><!{{label}}-- > {{r}} -->",
+                "<p>a</p><!-{{nope}}- >{{r}}<!-- -->", "<?xml {{label}}?><p>x</p>", "<![CDATA[ {{label}} ]]>",
+                // Right after the <, in a name, between attributes, in a bare value.
+                "<{{label}}>", "</{{label}}>", "<p{{label}}>x</p>", "<p {{label}}>x</p>",
+                "<p a=\"b\" {{label}}=\"c\">x</p>",
+                "<p class={{label}}>x</p>", "<p class=a{{label}}>x</p>", "<p class=\"a\"{{label}}>x</p>",
+                // A body that holds a placeholder is written whole.
+                "<p>1 < 2 {{label}}</p>", "<p>{{label}}</p><b", "<a href=\"/x\"title=\"{{label}}\">x</a>",
+                "<p>{{label}}</p><!-- never closed", "<p>{{label}}</p><textarea>never closed",
+                "<p>{{label}}</p><a href=\"/x>y</a>", "<p>{{label}}</p></ p>", "<p>{{label}}</p><plaintext>",
+                // In a comment: markup a person typed never, anything else not where dashes would end it.
+                "<!-- {{r}} -->", "<!-- {{label}}> x -->", "<!--{{label}}-> x -->", "<!-- --{{label}}!> x -->",
+                "<!-- -{{label}}-!> x -->", "<!--{{label}}>x-->", "<!--!> {{r}} -->", "<!--{{label}}!> x -->",
+                // In text-only content: never beside a <, which could be put together into its end.
+                "<textarea>{{label}}</tex{{label}}tarea><b>x</b></textarea>", "<title>a < {{label}}</title>",
+                "<textarea>{{r}}</textarea>", "<style>{{label}}</sty{{label}}le>",
+                // Under svg, math, select: no markup value, and no text-only content with a < in it.
+                "<svg><text>{{r}}</text></svg>", "<select><option>{{r}}</option></select>",
+                "<svg><title>a<b</title></svg>{{label}}", "<math><style><!--</style>{{label}}--></math>");
+        for (final String body : outside) {
+            section.setBody(body);
+            Assert.assertFalse(TemplateScript.find(section).isEmpty(), body);
+            Assert.assertNull(TemplateScript.strip(section), "nothing a cut removes: " + body);
+        }
+        // Each note says what is wrong, and only that: a tag broken by a missing space is named once, with no
+        // word about quoting a value that is quoted; a lone < is shown with what follows it.
+        section.setBody("<a href=\"/x\"class=\"{{label}}\">x</a>");
+        Assert.assertEquals(TemplateScript.find(section).size(), 1, TemplateScript.find(section).toString());
+        section.setBody("<p>{{label}}</p><!-- never closed <b>{{label}}</b> {{label}}");
+        Assert.assertEquals(TemplateScript.find(section).size(), 1, TemplateScript.find(section).toString());
+        section.setBody("<p>fewer if x < 12, {{label}}</p>");
+        Assert.assertTrue(TemplateScript.find(section).get(0).contains("< 12, "), TemplateScript.find(section).get(0));
+        // An email fills any name it is handed, and titles itself.
+        final ContentTemplate mail = new ContentTemplate("ts-place-mail", 0, "Mail", null, "", List.of(), null, null);
+        mail.setKind(TemplateKind.MAIL);
+        mail.setBody("<!DOCTYPE html><html><head><title>{{subject}}</title><style>a { color: red }</style></head>"
+                + "<body><!--[if mso]><p>{{firstName}}</p><![endif]--><p>Dear {{firstName}},</p></body></html>");
+        Assert.assertEquals(TemplateScript.find(mail), List.of());
+        mail.setBody("<p>Dear {{firstName}}</p {{firstName}}>");
+        Assert.assertFalse(TemplateScript.find(mail).isEmpty());
+    }
+
+    /**
+     * Every check reads a group's body as typed, which is the page of a group with exactly one item. A group with
+     * none draws the wrapper alone, and one with two draws the row twice: a comment opened in the wrapper and
+     * closed in the row held the group's title once the row was gone, and one opened in the row and closed after
+     * it held the second item (review of 2355a8e9, 2026-12-27).
+     */
+    @Test
+    public void aGroupsRowAndItsWrapperAreEachWholeAlone() {
+        final ContentTemplate group = new ContentTemplate("ts-rows", 0, "Rows", null, "",
+                List.of(new Placeholder("r", Placeholder.Type.RICH_TEXT, "R", null, false),
+                        new Placeholder("t", Placeholder.Type.TEXT, "T", null, false)), null, null);
+        group.setKind(TemplateKind.CONTAINER);
+        for (final String body : List.of(
+                "<!-- {{children:start}}--><p>{{child}}</p>{{children:end}}{{container:title}}<!-- -->",
+                "<!-- {{children:start}}--><p>{{child}}</p>{{children:end}}{{r}}<!-- -->",
+                "{{children:start}}<p>{{child}}</p><!-- {{children:end}} -->",
+                "{{children:start}}<p>{{child}}</p><textarea>{{children:end}}</textarea>",
+                "{{children:start}}<p>{{child}}{{container:title}}</p><!-- {{children:end}} -->",
+                "<!-{{t}}- >{{child}}<!-- -->",
+                "<div>{{child}}</div {{container:title}}>", "<div>{{child}}</div {{r}}>", "<div>a</div {{child}}>",
+                "{{child}}<h2>a</h2 {{container:title}}>",
+                // Each marker in ordinary text, and still not whole alone.
+                "<ul>{{children:start}}<li>{{child}}{{children:end}}</li></ul>",
+                "<div>{{children:start}}<div>{{child}}</div></div>{{children:end}}<h2>{{container:title}}</h2>",
+                "<svg>{{children:start}}</svg><p>{{child}}</p>{{children:end}}<h2>{{container:title}}</h2>",
+                "<select>{{children:start}}<option>{{child}}</option>{{children:end}}</select>",
+                // A dotless i is no i to a browser: the title runs on to the real end tag, over the marker.
+                "{{children:start}}<p>{{child}}</p><title></t\u0131tle>{{children:end}}</title>")) {
+            group.setBody(body);
+            Assert.assertFalse(TemplateScript.find(group).isEmpty(), body);
+            Assert.assertNull(TemplateScript.strip(group), "no cut mends it, so nothing is handed back: " + body);
+        }
+        // Script a cut does remove, in a group that is whole: the strip still works.
+        group.setBody("<ul onclick=\"a()\">{{children:start}}<li>{{child}}</li>{{children:end}}</ul>");
+        Assert.assertEquals(TemplateScript.strip(group),
+                "<ul >{{children:start}}<li>{{child}}</li>{{children:end}}</ul>");
+        // And one whose script goes while its row stays unfinished is refused whole.
+        group.setBody("<ul onclick=\"a()\">{{children:start}}<li>{{child}}{{children:end}}</li></ul>");
+        Assert.assertNull(TemplateScript.strip(group));
+        for (final String body : List.of(
+                "<h2>{{container:title}}</h2><ul>{{children:start}}<li>{{child}}</li>{{children:end}}</ul>",
+                "<table>{{children:start}}<tr><td>{{child}}</td><td>{{child:title}}</td></tr>{{children:end}}</table>",
+                "<div class=\"grid\" title=\"{{t}}\">\n{{children:start}}\n<div id=\"c{{child:index}}\">{{child}}"
+                        + "</div>\n{{children:end}}\n</div>{{r}}",
+                "<!-- one card per item --><div class=\"card\"><h3>{{child:title}}</h3>{{child}}</div>")) {
+            group.setBody(body);
+            Assert.assertEquals(TemplateScript.find(group), List.of(), body);
+        }
+    }
+
+    /**
+     * A length and a child's index were allowed unquoted as "a word or a number, never a space or a quote". Both
+     * can be empty, and after an empty value the next character decides what the attribute is: the quote opened a
+     * quoted value the check never read, and the rich text inside it broke out of the tag.
+     */
+    @Test
+    public void noTokenAtAllGoesUnquoted() {
+        final Placeholder length = new Placeholder("w", Placeholder.Type.TEXT, "W", null, false, null, null,
+                Placeholder.FORMAT_CSS_LENGTH);
+        final ContentTemplate template = new ContentTemplate("ts-bare", 0, "Bare", null, "",
+                List.of(length, new Placeholder("r", Placeholder.Type.RICH_TEXT, "R", null, false),
+                        new Placeholder("u", Placeholder.Type.URL, "U", null, false)), null, null);
+        for (final String body : List.of("<div a={{w}}\"</a>{{r}}\" x>H</div>",
+                "<div a={{w}}{{w}}\"</a>{{r}}\" x>H</div>",
+                "<div style=height:{{w}}>H</div>", "<li data-n={{child:index}}>{{child}}</li>",
+                "<li id={{child:id}}\"</a>{{r}}\" x>{{child}}</li>", "<a href={{u}}>x</a>")) {
+            template.setBody(body);
+            Assert.assertFalse(TemplateScript.find(template).isEmpty(), body);
+        }
+        template.setBody("<li id=\"item-{{child:id}}\" data-n=\"{{child:index}}\" style=\"height:{{w}}\">{{child}}"
+                + "</li>");
+        Assert.assertTrue(TemplateScript.find(template).isEmpty(), TemplateScript.find(template).toString());
+    }
+
+    /**
+     * A prompt named like a built-in word fills nothing, so it may vouch for nothing: a link prompt called
+     * "child:title" made a group's own word for an item's typed title pass for a screened address.
+     */
+    @Test
+    public void aPromptNamedLikeABuiltInWordVouchesForNothing() {
+        final ContentTemplate group = new ContentTemplate("ts-named", 0, "Named", null,
+                "<a href=\"{{child:title}}\">C</a>{{child}}",
+                List.of(new Placeholder("child:title", Placeholder.Type.URL, "T", null, false)), null, null);
+        group.setKind(TemplateKind.CONTAINER);
+        Assert.assertFalse(TemplateScript.find(group).isEmpty(), "an item's title is typed text, not a link");
+        group.setBody("<a href=\"{{trip:destination}}\">C</a>{{child}}");
+        group.setPlaceholders(List.of(new Placeholder("trip:destination", Placeholder.Type.URL, "D", null, false),
+                new Placeholder("container:title", Placeholder.Type.URL, "C", null, false)));
+        Assert.assertFalse(TemplateScript.find(group).isEmpty());
+        group.setBody("<a href=\"{{container:title}}\">C</a>{{child}}");
+        Assert.assertFalse(TemplateScript.find(group).isEmpty());
+    }
+
+    /**
+     * A base tag runs nothing itself, and moves every root-relative address after it to the host it names: the
+     * framework's own scripts, loaded at the end of the page, among them. The page's policy only reports it.
+     */
+    @Test
+    public void aBaseTagIsRefused() {
+        final ContentTemplate template = new ContentTemplate("ts-base", 0, "Base", null, "", List.of(), null, null);
+        for (final String body : List.of("<base href=\"https://evil.example/\"><p>{{trip:destination}}</p>",
+                "<BASE HREF=//evil.example/><p>x</p>", "<p>x</p><base target=\"_top\"/>",
+                "<!-- <base href=\"https://evil.example/\"> -->", "<ba{{x}}se href=\"https://evil.example/\">")) {
+            template.setBody(body);
+            Assert.assertFalse(TemplateScript.find(template).isEmpty(), body);
+            Assert.assertNull(TemplateScript.strip(template), "it has no end tag to cut to: " + body);
+        }
+        template.setBody("<p>The basement and the <b>base</b> camp: <basefont>.</p>");
+        Assert.assertTrue(TemplateScript.find(template).isEmpty(), TemplateScript.find(template).toString());
+    }
+
+    /**
+     * SMIL's values is a list of addresses, one per semicolon: a screened link can hold one ("#;javascript:..."),
+     * and a text after any typed beginning can add its own item. No token belongs in it.
+     */
+    @Test
+    public void aValuesListTakesNoToken() {
+        final ContentTemplate template = new ContentTemplate("ts-values", 0, "Values", null, "",
+                List.of(new Placeholder("u", Placeholder.Type.URL, "U", null, false),
+                        new Placeholder("t", Placeholder.Type.TEXT, "T", null, false)), null, null);
+        for (final String body : List.of(
+                "<svg><a><animate attributeName=\"href\" values=\"{{u}}\"/><text>x</text></a></svg>",
+                "<svg><a><animate attributeName=\"href\" values=\"#a{{t}}\"/><text>x</text></a></svg>",
+                "<svg><a><animate attributeName=\"href\" VALUES=\"/x;{{u}}\"/><text>x</text></a></svg>",
+                "<svg><a><animate attributeName=\"href\" values=\"/{{trip:destination}}\"/><text>x</text></a></svg>",
+                "<svg><a><animate attributeName=\"href\" values=\"{{trip:flyerUrl}}0\"/><text>x</text></a></svg>",
+                "<svg><a><animate attributeName=\"href\" values=\"&amp;colon;{{trip:destination}};0\"/></a></svg>",
+                "<svg><a><animate attributeName=\"href\" values=\"{{child:index}}\"/><text>x</text></a></svg>")) {
+            template.setBody(body);
+            Assert.assertFalse(TemplateScript.find(template).isEmpty(), body);
+        }
+        template.setBody("<a href=\"&amp;colon;{{t}}\">x</a>");
+        Assert.assertFalse(TemplateScript.find(template).isEmpty(), "a typed &amp;colon; is no colon: nothing decided");
+        template.setBody("<a href=\"mailto&colon;{{t}}\">x</a>");
+        Assert.assertTrue(TemplateScript.find(template).isEmpty(), "a typed &colon; is one");
+        template.setBody("<svg><circle r=\"4\"><animate attributeName=\"r\" values=\"4;8;4\" dur=\"2s\"/></circle>"
+                + "</svg>");
+        Assert.assertTrue(TemplateScript.find(template).isEmpty(), TemplateScript.find(template).toString());
+    }
+
+    /**
+     * A pair of braces around quotes is a token to nothing that fills a page, so the page draws it as typed, while
+     * this check emptied it: its quotes moved the end of the tag for the check alone, and the address after it was
+     * read as text (review of 40b99441, 2026-12-27).
+     */
+    @Test
+    public void bracesAroundAQuoteHideNoAddress() {
+        final ContentTemplate template = new ContentTemplate("ts-odd", 0, "Odd", null, "",
+                List.of(new Placeholder("link", Placeholder.Type.URL, "Link", null, false)), null, null);
+        for (final String body : List.of(
+                "<a title=\"{{ \" b=' }}\" >' href=\"java{{trip:flyerUrl}}script:alert(1)\">Click</a>",
+                "<a title=\"{{ \" b=' }}\" >' href=\"java{{link}}script:alert(1)\">Click</a>",
+                "<a title='{{ ' b=\" }}' >\" href=\"java{{link}}script:alert(1)\">Click</a>",
+                "<a title=\"{{ a b }}\" href=\"java{{link}}script:alert(1)\">Click</a>",
+                "<p>{{ a = b }}</p>", "<p>{{ <b> }}</p>", "<p title=\"{{ ` }}\">x</p>")) {
+            template.setBody(body);
+            Assert.assertFalse(TemplateScript.find(template).isEmpty(), body);
+        }
+        template.setKind(TemplateKind.MAIL);
+        template.setBody("<a title=\"{{ \" b=' }}\" >' href=\"java{{tripUrl}}script:alert(1)\">Click</a>");
+        Assert.assertFalse(TemplateScript.find(template).isEmpty(), "an email body as well");
+        template.setKind(TemplateKind.STANDARD);
+        for (final String body : List.of("<p title=\"{{ link }}\">{{ a b }} { = } {{}}</p>",
+                "<a href=\"/go/{{link}}\" title=\"a = b\">x</a>")) {
+            template.setBody(body);
+            Assert.assertTrue(TemplateScript.find(template).isEmpty(), body + ": " + TemplateScript.find(template));
+        }
+    }
+
+    /**
+     * A word's value can be the missing digits of a character reference, so the filled address spells a letter
+     * neither reading of the body holds: 106 is j, x61 is a. A typed value does it (a trip's destination, a
+     * document's title, any text prompt), and so does a number the rules trust anywhere (a child's index, a length).
+     */
+    @Test
+    public void aWordDoesNotFinishACharacterReferenceInATag() {
+        final Placeholder length = new Placeholder("w", Placeholder.Type.TEXT, "W", null, false, null, null,
+                Placeholder.FORMAT_CSS_LENGTH);
+        final ContentTemplate template = new ContentTemplate("ts-ref", 0, "Ref", null, "",
+                List.of(new Placeholder("label", Placeholder.Type.TEXT, "Label", null, false), length), null, null);
+        for (final String body : List.of(
+                "<a href=\"&#{{trip:destination}}6;avascript:alert(1)\">C</a>",
+                "<a href=\"&#{{file:title}}6;avascript:alert(1)\">C</a>",
+                "<a href=\"&#{{label}}6;avascript:alert(1)\">C</a>",
+                "<a href=\"&#1{{w}}6;avascript:alert(1)\">C</a>",
+                "<a href=\"j&#x6{{child:index}};vascript:alert(1)\">C</a>",
+                "<a href=\"java&{{label}};script:alert(1)\">C</a>",
+                "<a href=\"java&Ta{{label}};script:alert(1)\">C</a>",
+                "<a href=\"&#X{{child:index}}A;avascript:alert(1)\">C</a>")) {
+            template.setBody(body);
+            Assert.assertFalse(TemplateScript.find(template).isEmpty(), body);
+            Assert.assertNull(TemplateScript.strip(template), "nothing to cut, so the save is refused: " + body);
+        }
+        for (final String body : List.of("<p title=\"Fish &amp; {{label}}\">R&D {{label}} &#{{label}};</p>",
+                "<a href=\"/go?a=1&amp;b={{label}}&c={{label}}\">x</a>")) {
+            template.setBody(body);
+            Assert.assertTrue(TemplateScript.find(template).isEmpty(), body + ": " + TemplateScript.find(template));
+        }
+    }
+
+    /**
+     * A group's body is cut at its two region markers, and a group with no items draws the outer parts with the row
+     * gone: a marker in one quoted value and its partner in another joined the first quote to the second's text.
+     */
+    @Test
+    public void aGroupsRegionMarkersAreRefusedInsideATag() {
+        final ContentTemplate group = new ContentTemplate("ts-region", 0, "Region", null, "", List.of(), null, null);
+        group.setKind(TemplateKind.CONTAINER);
+        for (final String body : List.of(
+                "<div title=\"{{children:start}}\">{{child}}</div>"
+                        + "<div data-x='{{children:end}}\" onmouseover=alert(1) '>z</div>",
+                "<div title=\"{{ children:start }}\">{{child}}</div>{{children:end}}",
+                "{{children:start}}{{child}}<div title='{{children:end}}'>z</div>")) {
+            group.setBody(body);
+            Assert.assertFalse(TemplateScript.find(group).isEmpty(), body);
+        }
+        group.setBody("<ul>{{children:start}}<li>{{child}}</li>{{children:end}}</ul>");
+        Assert.assertTrue(TemplateScript.find(group).isEmpty(), TemplateScript.find(group).toString());
     }
 
     /**

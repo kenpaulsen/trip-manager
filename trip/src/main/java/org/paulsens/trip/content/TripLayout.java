@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.regex.MatchResult;
@@ -65,21 +66,14 @@ public final class TripLayout {
 
     /** Enough rounds for blocks inside blocks of other names; a body needing more is refused at save. */
     private static final int MAX_DEPTH = 8;
-    /** Content a browser reads as plain text, so a tag typed inside is no tag: an element of these, or a comment. */
-    private static final List<String> TEXT_ELEMENTS = List.of("textarea", "title", "style", "script", "xmp", "iframe",
-            "noembed", "noframes", "noscript", "plaintext");
-    /** Where such content starts: a comment, a CDATA section, or one of {@link #TEXT_ELEMENTS} (group 1). */
-    private static final Pattern HIDING = Pattern.compile("<!--|<!\\[CDATA\\[|<(" + String.join("|", TEXT_ELEMENTS)
-            + ")(?![A-Za-z0-9-])", Pattern.CASE_INSENSITIVE);
-    private static final Pattern ANY_END_TAG = Pattern.compile("</([A-Za-z]+)");
-    /** Anything written whole between two braces' pairs: a value, a property or a block mark. */
-    private static final Pattern WHOLE_WORD = Pattern.compile("\\{\\{[^{}]*}}");
+    /** A word written whole between a pair of braces: a value, a property or a block mark, nothing a word lacks. */
+    private static final Pattern WHOLE_WORD = Pattern.compile("\\{\\{\\s*+" + TemplateScript.WORD_CHARS + "\\s*+}}");
     /** How many texts each cache below remembers before it starts over: a site has a handful of layouts. */
     private static final int CACHE_LIMIT = 256;
     /** A body's {@link #misplacedMark} verdict, by prefix and body. */
     private static final Map<String, Boolean> PLACED = new ConcurrentHashMap<>();
     /** A drawn text's start tags ({@link TemplateScript#startTagSpans}), by that text. */
-    private static final Map<String, List<int[]>> TAGS = new ConcurrentHashMap<>();
+    private static final Map<String, MarkupScan.Spans> TAGS = new ConcurrentHashMap<>();
 
     private TripLayout() {
     }
@@ -222,11 +216,20 @@ public final class TripLayout {
         if (misplaced != null) {
             return Text.get(misplaced.messageKey(), misplaced.mark());
         }
-        // The caller checked the body with every block kept; a trip with none of them draws this one.
+        final String undrawn = undrawnMarkup(words.prefix(), patterns, body);
+        if (undrawn != null) {
+            return Text.get("feedback.tripLayout.markupInTag", undrawn);
+        }
+        // The caller checked the body with every block kept; a trip with none of them draws this one. Each dropped
+        // block leaves its line breaks, so a problem is named on the line the author typed it on.
         final String bare = patterns.mark().matcher(body).find()
-                ? HtmlCheck.templateProblem(keepBlocks(patterns, body, Set.of())) : null;
+                ? HtmlCheck.templateProblem(keepAll(patterns, body, true)) : null;
         if (bare != null) {
             return Text.get("feedback.tripLayout.withoutBlocks", bare);
+        }
+        final String part = partBlock(patterns, body);
+        if (part != null) {
+            return part;
         }
         final Matcher property = PROPERTY.matcher(body);
         while (property.find()) {
@@ -238,6 +241,54 @@ public final class TripLayout {
             return Text.get("feedback.tripLayout.oneGallery", GALLERY_SLOT);
         }
         return null;
+    }
+
+    /**
+     * The first block whose own content is not whole (something opened in it and closed outside, or the other
+     * way round), in words, or null. The body is judged with every block kept (the caller) and with every block
+     * dropped; a trip has any mix of them, and each mix is whole only when each block is whole by itself. Read
+     * from the outermost blocks inwards, each round with the marks of the last taken out.
+     */
+    private static String partBlock(final Words patterns, final String body) {
+        String out = body;
+        for (int round = 0; round < MAX_DEPTH; round++) {
+            final Matcher block = patterns.block().matcher(out);
+            boolean any = false;
+            while (block.find()) {
+                any = true;
+                final String problem = HtmlCheck.templateProblem(block.group(2));
+                if (problem != null) {
+                    return Text.get("feedback.tripLayout.blockAlone", block.group(1), problem);
+                }
+            }
+            if (!any) {
+                return null;
+            }
+            out = patterns.block().matcher(out).replaceAll(match -> Matcher.quoteReplacement(match.group(2)));
+        }
+        return null;
+    }
+
+    /**
+     * The first word filled with markup (or the gallery slot) that {@link #place} would not draw, because it
+     * stands inside a tag or after a {@code <} no {@code >} closes, or null. Said at save, since the page says
+     * nothing: "Children < 12 travel free", then the Register link, drew no link. A word inside a closed comment
+     * is not one of these.
+     */
+    private static String undrawnMarkup(final String prefix, final Words patterns, final String body) {
+        final List<MatchResult> markup = patterns.value().matcher(body).results()
+                .filter(word -> TemplateScript.fillsMarkup(prefix + ":" + word.group(1))).toList();
+        if (markup.isEmpty()) {
+            return null;
+        }
+        final MarkupScan.Spans tags = tagSpans(body);
+        // A word in a comment that ends (or in a textarea, a style) was put out of the way on purpose: nothing of
+        // it was ever going to be drawn, so there is nothing to tell the author. Read in order, as a browser
+        // does: counting every opening excused a link after "<!-- <style> -->" that a later style block "held",
+        // and so did an opening typed inside a quoted attribute value.
+        final MarkupScan.Spans closed = MarkupScan.of(body).hidden();
+        return markup.stream().filter(word -> !closed.covers(word.start()) && inATag(body, tags, word.start()))
+                .map(MatchResult::group).findFirst().orElse(null);
     }
 
     /** A value the section fills, or the gallery slot of a section that has a gallery. */
@@ -263,17 +314,21 @@ public final class TripLayout {
                 return Text.get("feedback.tripLayout.unbalanced", each.getKey());
             }
         }
-        if (patterns.mark().matcher(keepAll(patterns, body)).find()) {
+        if (patterns.mark().matcher(keepAll(patterns, body, false)).find()) {
             return Text.get("feedback.tripLayout.tooDeep");
         }
         return null;
     }
 
-    /** The body with every block kept: what is left of a mark afterwards was nested too deep (or crossed). */
-    private static String keepAll(final Words patterns, final String body) {
+    /**
+     * The body with every block kept ({@code dropped} false: what is left of a mark afterwards was nested too deep
+     * or crossed), or with every block dropped down to the line breaks it held.
+     */
+    private static String keepAll(final Words patterns, final String body, final boolean dropped) {
         String out = body;
         for (int round = 0; round < MAX_DEPTH; round++) {
-            out = patterns.block().matcher(out).replaceAll(match -> Matcher.quoteReplacement(match.group(2)));
+            out = patterns.block().matcher(out).replaceAll(match -> Matcher.quoteReplacement(
+                    dropped ? match.group().replaceAll("[^\\n]", "") : match.group(2)));
         }
         return out;
     }
@@ -288,8 +343,9 @@ public final class TripLayout {
         final Misplaced misplaced = misplacedMark(patterns, body);
         if (misplaced != null) {
             // The mark is letters, a colon and braces by its pattern; none of the body's own text is logged.
-            log.warn("A stored layout is drawn blank: its block mark {} stands inside a tag or another word"
-                    + " (a body of {} characters)", misplaced.mark(), body.length());
+            log.warn("A stored layout is drawn blank: its block mark {} stands inside a tag, a comment, plain text"
+                    + " or another word ({}; a body of {} characters)", misplaced.mark(), misplaced.messageKey(),
+                    body.length());
         }
         return misplaced == null;
     }
@@ -335,18 +391,18 @@ public final class TripLayout {
      * drawn; inside a tag the markup, or the slot, is dropped. Markup carries its own quotes: inside a tag its first
      * one ends the attribute it was put in, and what follows is read as attributes (an external trip's address
      * {@code https://x.example/onmouseover=...} as a handler). The save's script check refuses such a word in a
-     * tag, but it reads words its own way (the Register link's word behind three opening braces was a word named
-     * with a brace to it, and the link to the fill), so the decision is made here, on the text the browser gets:
-     * its tags are read as that check reads them, from every {@code <}, and anything after a {@code <} no
-     * {@code >} has closed counts as inside one. Only the first slot between tags is one; a second draws nothing,
-     * as before.
+     * tag, but a stored body is not checked again until it is saved again, and that check once read words its own
+     * way (the Register link's word behind three opening braces was a word named with a brace to it, and the link
+     * to the fill). So the decision is made here as well, on the text the browser gets: its tags are read as that
+     * check reads them, from every {@code <}, and anything after a {@code <} no {@code >} has closed counts as
+     * inside one. Only the first slot between tags is one; a second draws nothing, as before.
      */
     private static Rendered place(final Draft draft) {
         final String text = draft.text();
         if (draft.inserts().isEmpty()) {
             return new Rendered(text, "", false);
         }
-        final List<int[]> tags = remembered(TAGS, text, TemplateScript::startTagSpans);
+        final MarkupScan.Spans tags = remembered(TAGS, text, TripLayout::tagSpans);
         final StringBuilder out = new StringBuilder(text.length());
         int from = 0;
         int cut = -1;
@@ -367,9 +423,13 @@ public final class TripLayout {
                 : new Rendered(out.substring(0, cut), out.substring(cut), true);
     }
 
+    private static MarkupScan.Spans tagSpans(final String text) {
+        return MarkupScan.Spans.of(TemplateScript.startTagSpans(text));
+    }
+
     /** Whether something put in before the character at {@code at} would land inside a tag of {@code text}. */
-    private static boolean inATag(final String text, final List<int[]> tags, final int at) {
-        return text.lastIndexOf('<', at - 1) > text.lastIndexOf('>', at - 1) || within(tags, at);
+    private static boolean inATag(final String text, final MarkupScan.Spans tags, final int at) {
+        return text.lastIndexOf('<', at - 1) > text.lastIndexOf('>', at - 1) || tags.covers(at);
     }
 
     /**
@@ -383,9 +443,13 @@ public final class TripLayout {
      *     b's attribute text becomes the div's attributes. A tag is read as the script check reads one
      *     ({@link TemplateScript#startTagSpans}), and anything after a {@code <} that no {@code >} has closed counts
      *     too ({@code <{{#trip:guide}} {{/trip:guide}}b onmouseover=...>} is text as typed and a tag once cut);</li>
-     * <li>never inside a comment, a CDATA section or an element whose content is text ({@link #TEXT_ELEMENTS}).
+     * <li>never inside a comment, a CDATA section or an element whose content is text
+     *     ({@link MarkupScan#TEXT_ELEMENTS}).
      *     With its opening in one block and its end in another, {@code <!-- >} hid a tag from the structure check
      *     as typed, and the trip with neither block got the tag;</li>
+     * <li>never under {@code svg}, {@code math} or {@code select}, and in ordinary text by the in-order reading
+     *     too ({@link MarkupScan}). One block opened a select and another closed it: a trip with a guide and no
+     *     flyer left the select open over the section after the layout;</li>
      * <li>never inside another word or against a stray brace.
      *     {@code {{trip:{{#trip:register}}{{/trip:register}}registerLink}}} is no word as typed and
      *     {@code {{trip:registerLink}}} once the empty block is gone.</li>
@@ -398,64 +462,38 @@ public final class TripLayout {
         if (marks.isEmpty()) {
             return null;
         }
-        final List<int[]> tags = TemplateScript.startTagSpans(body);
-        final List<int[]> hidden = hiddenSpans(body);
+        final MarkupScan.Spans tags = tagSpans(body);
+        final MarkupScan.Spans hidden = MarkupScan.everyOpening(body);
         final char[] loose = looseBraces(body);
+        // Where a loose pair opens and closes, found once: read back from each mark, 6,000 marks took 3 seconds.
+        final String looseText = new String(loose);
+        final TreeSet<Integer> opens = each("{{", looseText);
+        final TreeSet<Integer> closes = each("}}", looseText);
+        final List<MarkupScan.Piece> pieces = MarkupScan.of(body).pieces();
+        int piece = 0;
         for (final int[] mark : marks) {
             final String written = body.substring(mark[0], mark[1]);
-            if (within(hidden, mark[0])) {
+            if (hidden.covers(mark[0])) {
                 return new Misplaced("feedback.tripLayout.markInText", written);
             }
             if (inATag(body, tags, mark[0])) {
                 return new Misplaced("feedback.tripLayout.markInTag", written);
             }
-            if (inAWord(loose, mark)) {
+            if (inAWord(loose, mark, opens, closes)) {
                 return new Misplaced("feedback.tripLayout.markInWord", written);
+            }
+            while (pieces.get(piece).end() <= mark[0]) {
+                piece++;
+            }
+            final MarkupScan.Piece at = pieces.get(piece);
+            if (at.kind() != MarkupScan.Kind.TEXT || mark[1] > at.end()) {
+                return new Misplaced("feedback.tripLayout.markInTag", written);
+            }
+            if (at.foreign()) {
+                return new Misplaced("feedback.tripLayout.markInForeign", written);
             }
         }
         return null;
-    }
-
-    /**
-     * Every stretch of the body a browser may read as plain text ({@link #HIDING}), from its opening to its end, or
-     * to no end at all when the body never closes it. Read by the letters alone, wherever they stand (an opening
-     * inside an attribute's value counts): more than any one parse would find, which is the safe side.
-     */
-    private static List<int[]> hiddenSpans(final String body) {
-        final List<int[]> spans = new ArrayList<>();
-        final Matcher open = HIDING.matcher(body);
-        while (open.find()) {
-            spans.add(new int[] {open.start(), hiddenEnd(body, open)});
-        }
-        return spans;
-    }
-
-    private static int hiddenEnd(final String body, final MatchResult open) {
-        final String element = open.group(1);
-        if (element != null) {
-            return endTagAfter(body, element, open.end());
-        }
-        final boolean comment = body.startsWith("<!--", open.start());
-        // "<!-->" is a whole comment: its end may start inside the opening.
-        final int end = comment ? body.indexOf("-->", open.start() + 2) : body.indexOf("]]>", open.end());
-        return end < 0 ? Integer.MAX_VALUE : end + 3;
-    }
-
-    /** Where the first end tag of {@code element} after {@code from} starts, or no end when there is none. */
-    private static int endTagAfter(final String body, final String element, final int from) {
-        final Matcher end = ANY_END_TAG.matcher(body);
-        int at = from;
-        while (end.find(at)) {
-            if (end.group(1).equalsIgnoreCase(element)) {
-                return end.start();
-            }
-            at = end.end();
-        }
-        return Integer.MAX_VALUE;
-    }
-
-    private static boolean within(final List<int[]> spans, final int at) {
-        return spans.stream().anyMatch(span -> span[0] < at && at < span[1]);
     }
 
     /**
@@ -475,12 +513,23 @@ public final class TripLayout {
      * Whether a mark touches a loose brace on either side, or follows a loose opening pair that nothing has closed:
      * either way its going could finish a word that was not there when the body was read.
      */
-    private static boolean inAWord(final char[] loose, final int[] mark) {
+    private static boolean inAWord(final char[] loose, final int[] mark, final TreeSet<Integer> opens,
+            final TreeSet<Integer> closes) {
         if (isBrace(loose, mark[0] - 1) || isBrace(loose, mark[1])) {
             return true;
         }
-        final String before = new String(loose, 0, mark[0]);
-        return before.lastIndexOf("{{") > before.lastIndexOf("}}");
+        final Integer open = opens.floor(mark[0] - 2);
+        final Integer close = closes.floor(mark[0] - 2);
+        return open != null && (close == null || open > close);
+    }
+
+    /** Every place {@code pair} stands in {@code text}, overlapping ones too. */
+    private static TreeSet<Integer> each(final String pair, final String text) {
+        final TreeSet<Integer> found = new TreeSet<>();
+        for (int at = text.indexOf(pair); at >= 0; at = text.indexOf(pair, at + 1)) {
+            found.add(at);
+        }
+        return found;
     }
 
     private static boolean isBrace(final char[] text, final int at) {

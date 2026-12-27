@@ -818,6 +818,99 @@ public class TemplateCommandsTest {
         }
     }
 
+    /**
+     * The script check trusts a prompt's name, type and format, and the save then changed them: a length check on
+     * a menu was dropped after it had vouched for the menu's value, a padded name was trimmed after it had hidden a
+     * rich text prompt, and two prompts of one name were judged by the link and filled from the text. The check is
+     * given the prompts as they will be stored, and a name is used once (review of 40b99441, 2026-12-27).
+     */
+    @Test
+    public void theScriptCheckJudgesThePromptsAsTheyWillBeStored() {
+        final String acme = FakeData.ACME_ORG_ID;
+        final String id = "tc-script-prompts-" + System.nanoTime();
+        final TemplateCommands webDev = as(holding(PrivilegeCommands.WEBDEV, acme));
+        try {
+            final ContentTemplate template = kindOf(id, TemplateKind.STANDARD, acme, "<a href=\"{{x}}\">C</a>");
+            template.setPlaceholders(List.of(new Placeholder("x", Placeholder.Type.CHOICE, "X", null, false, null,
+                    List.of("javascript:alert(1)"), Placeholder.FORMAT_CSS_LENGTH)));
+            Assert.assertFalse(webDev.scriptNotes(template).isEmpty(), "a menu keeps no length check");
+            Assert.assertFalse(webDev.saveTemplate(template, webDev.scriptKey(template)));
+
+            template.setPlaceholders(List.of(new Placeholder("x", Placeholder.Type.TEXT, "X", null, false),
+                    new Placeholder("x", Placeholder.Type.URL, "X again", null, false)));
+            Assert.assertFalse(webDev.saveTemplate(template, webDev.scriptKey(template)), "one name, two prompts");
+            Assert.assertEquals(template.getPlaceholders().size(), 2, "a refused save changes no row");
+
+            final Placeholder padded = new Placeholder("x", Placeholder.Type.RICH_TEXT, "X", null, false);
+            padded.setName(" x");
+            template.setBody("<div title=\"{{x}}\">C</div>");
+            template.setPlaceholders(List.of(padded));
+            Assert.assertFalse(webDev.scriptNotes(template).isEmpty(), "rich text under its stored name");
+            Assert.assertFalse(webDev.saveTemplate(template, webDev.scriptKey(template)));
+            Assert.assertEquals(template.getPlaceholders().get(0).getName(), " x", "a refused save changes no row");
+            Assert.assertTrue(DAO.getInstance().getTemplate(id, Cached.NO).isEmpty(), "nothing written");
+
+            template.setBody("<a href=\"{{x}}\" title=\"{{y}}\">C</a>");
+            final Placeholder link = new Placeholder("x", Placeholder.Type.URL, "X", null, false);
+            link.setName("x ");
+            template.setPlaceholders(List.of(link, new Placeholder("y", Placeholder.Type.TEXT, "Y", null, false)));
+            Assert.assertTrue(webDev.saveTemplate(template, webDev.scriptKey(template)), "a clean one still saves");
+            Assert.assertEquals(DAO.getInstance().getTemplate(id, Cached.NO).orElseThrow().getPlaceholders().get(0)
+                    .getName(), "x");
+        } finally {
+            DAO.getInstance().deleteTemplate(id);
+        }
+    }
+
+    /**
+     * A prompt's name is a placeholder's name or the save refuses it: one named like a built-in word fills nothing
+     * and only misleads the check. A live section and an email are judged by the prompts THEY keep: the rows the
+     * dialog still holds from before the Kind was switched are neither read nor stored for a live section, so they
+     * vouch for nothing there, and two of them sharing a name stop no save.
+     */
+    @Test
+    public void onlyThePromptsATemplateKeepsAreJudged() {
+        final String acme = FakeData.ACME_ORG_ID;
+        final String id = "tc-kept-prompts-" + System.nanoTime();
+        final TemplateCommands webDev = as(holding(PrivilegeCommands.WEBDEV, acme));
+        final TemplateCommands admin = as(true);
+        final List<Placeholder> twice = List.of(new Placeholder("x", Placeholder.Type.TEXT, "X", null, false),
+                new Placeholder("x", Placeholder.Type.URL, "X again", null, false));
+        try {
+            final ContentTemplate group = kindOf(id, TemplateKind.CONTAINER, acme,
+                    "<a href=\"{{child:title}}\">C</a>{{child}}");
+            group.setPlaceholders(List.of(new Placeholder("child:title", Placeholder.Type.URL, "T", null, false)));
+            Assert.assertFalse(webDev.saveTemplate(group, webDev.scriptKey(group)), "no placeholder has that name");
+            Assert.assertFalse(admin.saveTemplate(group), "for a site admin as well");
+            Assert.assertTrue(DAO.getInstance().getTemplate(id, Cached.NO).isEmpty(), "nothing written");
+
+            // A group whose row is not whole alone holds nothing a cut removes: "save without it" with the
+            // list's own key must refuse, where it once stored the body unchanged (review of 1e121f85).
+            final ContentTemplate rows = kindOf(id, TemplateKind.CONTAINER, acme,
+                    "<ul>{{children:start}}<li>{{child}}{{children:end}}</li></ul>");
+            Assert.assertFalse(webDev.scriptNotes(rows).isEmpty(), "the row is not whole alone");
+            Assert.assertFalse(webDev.saveTemplate(rows, webDev.scriptKey(rows)), "nothing to remove, so no save");
+            Assert.assertTrue(DAO.getInstance().getTemplate(id, Cached.NO).isEmpty(), "nothing written");
+
+            final ContentTemplate facts = new ContentTemplate(id, 0, "Facts", null,
+                    "<a href=\"{{trip:destination}}\">C</a>",
+                    List.of(new Placeholder("trip:destination", Placeholder.Type.URL, "D", null, false)), null, null,
+                    TemplateKind.PROGRAMMATIC, null, null, StarterTemplates.TRIP_DETAILS_ID);
+            facts.setOrgId(acme);
+            Assert.assertFalse(webDev.scriptNotes(facts).isEmpty(), "a leftover link prompt vouches for nothing");
+            facts.setBody("<p>{{trip:destination}}</p>");
+            facts.setPlaceholders(twice);
+            Assert.assertTrue(admin.saveTemplate(facts), "leftover rows of one name stop no live section");
+            Assert.assertTrue(admin.deleteTemplate(id));
+
+            final ContentTemplate mail = new ContentTemplate(id, 0, "Mail", null, "<p>Dear {{firstName}},</p>", twice,
+                    null, null, TemplateKind.MAIL, null, null, null);
+            Assert.assertTrue(admin.saveTemplate(mail), "nor an email");
+        } finally {
+            DAO.getInstance().deleteTemplate(id);
+        }
+    }
+
     @Test
     public void aJsWebDevAndASiteAdminKeepTheirScript() {
         final String acme = FakeData.ACME_ORG_ID;

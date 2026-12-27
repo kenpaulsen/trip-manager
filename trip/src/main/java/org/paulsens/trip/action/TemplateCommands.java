@@ -173,7 +173,20 @@ public class TemplateCommands {
                     Text.get("feedback.templateCommands.authorOwnOrgOnly"));
             return false;
         }
-        if (!scriptCleared(caller, template, scriptOk)) {
+        // The script check trusts a prompt's name, type and format, so it is given the prompts as they will be
+        // stored: judged as typed, a rich text prompt named " x" was no markup word, and a length check that the
+        // save then dropped from a menu let the menu's "javascript:..." start an address.
+        final List<Placeholder> prompts = promptsAsStored(template);
+        final String twice = namedTwice(prompts);
+        final String odd = prompts.stream().map(Placeholder::getName).filter(name -> !PlaceholderRows.isName(name))
+                .findFirst().orElse(null);
+        if (twice != null || odd != null) {
+            PageFeedback.error(Text.get("feedback.shared.notSaved"), twice != null
+                    ? Text.get("feedback.templateCommands.promptNamedTwice", twice)
+                    : Text.get("feedback.templateCommands.promptBadName", odd));
+            return false;
+        }
+        if (!scriptCleared(caller, template, prompts, scriptOk)) {
             return false;
         }
         if (template.isOrgOwned() && findOrg(template.getOrgId()) == null) {
@@ -218,15 +231,16 @@ public class TemplateCommands {
      * silently): the dialog asks ({@code scriptAsk}) and saves again with the list's key; any other path is refused
      * with the list. A strip that cannot be placed exactly is refused rather than guessed.
      */
-    private static boolean scriptCleared(final Caller caller, final ContentTemplate template, final String scriptOk) {
+    private static boolean scriptCleared(final Caller caller, final ContentTemplate template,
+            final List<Placeholder> prompts, final String scriptOk) {
         if (caller.has(PrivilegeCommands.JS_WEB_DEV)) {
             return true;
         }
-        final List<String> found = TemplateScript.find(template);
+        final List<String> found = TemplateScript.find(template, prompts);
         if (found.isEmpty()) {
             return true;
         }
-        final String stripped = TemplateScript.strip(template);
+        final String stripped = TemplateScript.strip(template, prompts);
         if (stripped == null) {
             // Nothing a cut could remove: asking "Remove it and save" would only lead to this same refusal.
             PageFeedback.error(Text.get("feedback.shared.notSaved"),
@@ -249,7 +263,7 @@ public class TemplateCommands {
     /** What a save by the signed-in user would take out of this template's body: empty for a JS Web Dev. */
     public List<String> scriptNotes(final ContentTemplate template) {
         return template == null || callerSource.get().has(PrivilegeCommands.JS_WEB_DEV) ? List.of()
-                : TemplateScript.find(template);
+                : TemplateScript.find(template, promptsAsStored(template));
     }
 
     /** Names one exact list of removals, so that an author's OK covers that list and no other. */
@@ -1240,8 +1254,27 @@ public class TemplateCommands {
      * what the type does anyway).
      */
     private static void normalizePlaceholders(final ContentTemplate template) {
+        template.setPlaceholders(normalized(template.getPlaceholders()));
+    }
+
+    /**
+     * The prompts a save of {@code template} will leave it with, for the checks that run before the save changes
+     * them. A live section's are its type's own, whatever rows the dialog still holds from before its Kind was
+     * switched (the save replaces them, and the dialog no longer shows them); an email has none that any rule
+     * reads. Judging those leftover rows refused a save over two placeholders of one name that nobody could see.
+     */
+    private static List<Placeholder> promptsAsStored(final ContentTemplate template) {
+        if (template.getKind() == TemplateKind.MAIL) {
+            return List.of();
+        }
+        return template.getKind() == TemplateKind.PROGRAMMATIC ? ProgrammaticTypes.placeholdersOf(template)
+                : normalized(template.getPlaceholders());
+    }
+
+    /** {@link #normalizePlaceholders} as a new list, the typed rows untouched: a refused save changes no row. */
+    private static List<Placeholder> normalized(final List<Placeholder> typed) {
         final List<Placeholder> cleaned = new ArrayList<>();
-        for (final Placeholder ph : template.getPlaceholders()) {
+        for (final Placeholder ph : typed) {
             final Placeholder normalized = new Placeholder(ph.getName(), ph.getType(), ph.getLabel(), ph.getHint(),
                     ph.isRequired(), ph.getSample(), isMenu(ph.getType()) ? ph.getOptions() : null,
                     ph.getType() == Placeholder.Type.TEXT ? knownFormat(ph.getFormat()) : null, ph.getTranslate());
@@ -1250,7 +1283,17 @@ public class TemplateCommands {
                 cleaned.add(normalized);
             }
         }
-        template.setPlaceholders(cleaned);
+        return cleaned;
+    }
+
+    /**
+     * The first name two prompts share, or null. The script check trusts a name when ANY prompt of that name is a
+     * link, and the page fills it from the FIRST one: plain text first and a link second passed the check and drew
+     * the text's "javascript:..." as the address.
+     */
+    private static String namedTwice(final List<Placeholder> prompts) {
+        final Set<String> seen = new HashSet<>();
+        return prompts.stream().map(Placeholder::getName).filter(name -> !seen.add(name)).findFirst().orElse(null);
     }
 
     private static boolean isMenu(final Placeholder.Type type) {

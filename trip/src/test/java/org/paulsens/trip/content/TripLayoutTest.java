@@ -6,6 +6,9 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.stream.Stream;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.config.Configurator;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Attribute;
 import org.jsoup.nodes.Element;
@@ -181,6 +184,75 @@ public class TripLayoutTest {
         final String bare = TripLayout.problem("<b>{{#trip:guide}}</b>{{/trip:guide}}", FACTS);
         Assert.assertNotNull(bare, "fine with the block, an unclosed b without it");
         Assert.assertTrue(bare.contains("none of the blocks"), bare);
+        final String later = TripLayout.problem("<p>a</p>\n{{#trip:guide}}<i>b\nc</i>\n{{/trip:guide}}\n"
+                + "<b>{{#trip:price}}</b>{{/trip:price}}", FACTS);
+        Assert.assertTrue(later.contains("line 5"), "the line it was typed on, not the line left after the cut: "
+                + later);
+    }
+
+    /**
+     * A trip has any mix of a layout's blocks, and only "all" and "none" were judged: one block opened a select
+     * and another closed it, so a trip with a guide and no price left the select open over the section after
+     * the layout (review of 1e121f85, 2026-12-27). A mark stands in ordinary markup, never under svg, math or
+     * select, and each block's own content is whole by itself.
+     */
+    @Test
+    public void aBlockIsWholeByItselfAndItsMarksStandInOrdinaryMarkup() {
+        for (final String body : List.of(
+                "{{#trip:guide}}<select>{{/trip:guide}}{{#trip:price}}</select>{{/trip:price}}",
+                "<svg>{{#trip:guide}}<path d=\"M0 0\"/>{{/trip:guide}}</svg>",
+                "<math><mi>{{#trip:guide}}x{{/trip:guide}}</mi></math>",
+                "<select><option>a</option>{{#trip:guide}}<option>b</option>{{/trip:guide}}</select>")) {
+            assertRefusedAndBlank(body, "svg, math or select");
+        }
+        for (final String body : List.of(
+                "{{#trip:guide}}<div class=\"a\">{{/trip:guide}}x{{#trip:price}}</div>{{/trip:price}}",
+                "<p>a</p>{{#trip:guide}}<ul><li>b{{/trip:guide}}{{#trip:price}}</li></ul>{{/trip:price}}",
+                "{{#trip:guide}}<b>{{#trip:price}}</b>{{/trip:price}}<i>x</i>{{/trip:guide}}{{#trip:register}}"
+                        + "<b></b>{{/trip:register}}")) {
+            final String problem = TripLayout.problem(body, FACTS);
+            Assert.assertNotNull(problem, body);
+            Assert.assertTrue(problem.contains("complete by itself"), problem);
+        }
+        for (final String body : List.of(
+                "{{#trip:guide}}<svg viewBox=\"0 0 1 1\"><path d=\"M0 0\"/></svg> {{trip:guide}}{{/trip:guide}}",
+                "<ul>{{#trip:guide}}<li>{{trip:guide}}</li>{{/trip:guide}}{{#trip:price}}<li>{{trip:price}}</li>"
+                        + "{{/trip:price}}</ul>",
+                "{{#trip:guide}}<div>{{#trip:price}}<p>{{trip:price}}</p>{{/trip:price}}</div>{{/trip:guide}}")) {
+            Assert.assertNull(TripLayout.problem(body, FACTS), body);
+        }
+    }
+
+    /**
+     * The drawing drops a word filled with markup that stands inside a tag, or after a less-than sign nothing
+     * closes, and the page says nothing: the save has to. Before, "Children < 12" before the Register link saved
+     * cleanly and drew no link.
+     */
+    @Test
+    public void aMarkupWordTheDrawingWouldDropIsRefusedAtSave() {
+        for (final String body : List.of("<p>Children < 12 travel free. {{trip:registerLink}}</p>",
+                "<div title=\"{{trip:registerLink}}\">Hover</div>", "<p>1 < {{trip:countdown}}</p>",
+                "<div title=\"a>b {{trip:countdown}}\">x</div>")) {
+            final String problem = TripLayout.problem(body, FACTS);
+            Assert.assertNotNull(problem, body);
+            Assert.assertTrue(problem.contains("would not draw it") && problem.contains("&lt;"), problem);
+        }
+        Assert.assertNotNull(TripLayout.problem("<p>1 < {{trip:gallery}}</p>", PICTURES), "the slot as well");
+        Assert.assertNotNull(TripLayout.problem("<p>1 < {{trip:cover}}</p>", PICTURES));
+        Assert.assertNull(TripLayout.problem("<p>Children &lt; 12 travel free. {{trip:registerLink}}</p>", FACTS));
+        for (final String commented : List.of("<!-- {{trip:registerLink}} sits in the sidebar --><p>x</p>",
+                "<!-- <p>{{trip:registerLink}}</p> --><p>x</p>")) {
+            Assert.assertNull(TripLayout.problem(commented, FACTS), "put out of the way on purpose: " + commented);
+            Assert.assertTrue(Jsoup.parse(TripLayout.render(commented, hostile(Set.of())).before())
+                    .select("a.tripJoin").isEmpty(), "and the page shows no link: " + commented);
+        }
+        Assert.assertNotNull(TripLayout.problem("<p>x</p><!-- {{trip:registerLink}} never closed", FACTS));
+        Assert.assertNotNull(TripLayout.problem("<!-- <style> --><p>Children < 12 {{trip:registerLink}}</p>"
+                + "<style>.a{}</style>", FACTS), "a style opened inside a comment that ended excuses nothing");
+        Assert.assertNotNull(TripLayout.problem("<p title=\"<!--\">Children < 12 {{trip:registerLink}}</p><!-- x -->",
+                FACTS), "nor does a comment opening typed inside a quoted value");
+        Assert.assertNull(TripLayout.problem("<p>Children < 12: {{trip:destination}}</p><p>{{trip:registerLink}}</p>",
+                FACTS), "a typed value is escaped and drawn anywhere; the link after a closed tag is drawn");
     }
 
     /** Marks between tags are what a layout is made of: around whole tags, beside text, and inside one another. */
@@ -259,7 +331,8 @@ public class TripLayoutTest {
     private static final List<String> SPELLINGS = List.of("<div title=\"", "<b data-x='", "<i ", "<p>", "</p>", "<",
             ">", "\"", "'", "=", " ", "/", "{", "}", "{{", "}}", "a", "<!--", "-->", "{{trip:registerLink}}", "{{trip:",
             "registerLink}}", "{{trip:destination}}", "{{tone}}", "{{#trip:guide}}", "{{/trip:guide}}",
-            "{{#trip:price}}", "{{/trip:price}}");
+            "{{#trip:price}}", "{{/trip:price}}", "{{ \" b=' }}", "{{ ' }}", "<textarea>", "</textarea>", " x=\"\"",
+            " x=");
 
     /**
      * Sixty thousand bodies nobody checked, typed at random from {@link #SPELLINGS}, each drawn for a trip whose
@@ -269,6 +342,25 @@ public class TripLayoutTest {
      */
     @Test
     public void noSpellingPutsTheRegisterLinkInsideATag() {
+        withoutBlankLayoutWarnings(TripLayoutTest::drawRandomBodies);
+    }
+
+    /**
+     * Runs {@code work} with the layout's warnings off: each body drawn blank for a misplaced mark is warned
+     * about once, and these loops draw tens of thousands of them, which buried the rest of the build's output.
+     */
+    private static void withoutBlankLayoutWarnings(final Runnable work) {
+        final String logger = TripLayout.class.getName();
+        final Level before = LogManager.getLogger(logger).getLevel();
+        Configurator.setLevel(logger, Level.ERROR);
+        try {
+            work.run();
+        } finally {
+            Configurator.setLevel(logger, before);
+        }
+    }
+
+    private static void drawRandomBodies() {
         final Random random = new Random(20261227L);
         final TripLayout.Data[] trips = {hostileTrip(Set.of()), hostileTrip(Set.of("guide")),
             hostileTrip(Set.of("guide", "price"))};
@@ -334,6 +426,10 @@ public class TripLayoutTest {
     /** The verdict is remembered per body, and forgetting the lot when there are too many changes no answer. */
     @Test
     public void manyBodiesStillGetTheirOwnVerdict() {
+        withoutBlankLayoutWarnings(TripLayoutTest::drawSixHundredOfEach);
+    }
+
+    private static void drawSixHundredOfEach() {
         for (int each = 0; each < 600; each++) {
             Assert.assertEquals(TripLayout.render("<p>" + each + "{{#trip:guide}}x{{/trip:guide}}</p>",
                     data(Map.of(), Set.of("guide"))).before(), "<p>" + each + "x</p>");

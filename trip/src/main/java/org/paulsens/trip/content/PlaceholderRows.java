@@ -178,6 +178,11 @@ public final class PlaceholderRows {
         return missing;
     }
 
+    /** Whether a filler reads {@code name} as a placeholder's token: letters, digits, dots, dashes, underscores. */
+    public static boolean isName(final String name) {
+        return name != null && NAME.matcher(name).matches();
+    }
+
     /** What a summary line flags about one placeholder: a name problem first, then an empty menu. */
     public static List<Note> notes(final ContentTemplate template, final Placeholder placeholder) {
         if (template == null || placeholder == null) {
@@ -187,7 +192,7 @@ public final class PlaceholderRows {
         final String name = placeholder.getName() == null ? "" : placeholder.getName().trim();
         if (name.isEmpty()) {
             notes.add(new Note(true, "content.template.note.noName"));
-        } else if (!NAME.matcher(name).matches()) {
+        } else if (!isName(name)) {
             notes.add(new Note(true, "content.template.note.badName"));
         } else if (template.getPlaceholders().stream().filter(ph -> name.equals(ph.getName())).count() > 1) {
             notes.add(new Note(true, "content.template.note.twice"));
