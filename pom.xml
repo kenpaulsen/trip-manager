@@ -73,6 +73,16 @@
                 <artifactId>guava</artifactId>
                 <version>33.8.0-jre</version>
             </dependency>
+            <!-- OpenTelemetry reaches the runtime classpath only through anthropic-java, which asks for 1.62.0:
+                 inside CVE-2026-118259 (quadratic CPU time parsing a crafted W3C tracestate header, fixed in
+                 1.67.0). The BOM rather than the api alone, so api, context and common stay on one version. -->
+            <dependency>
+                <groupId>io.opentelemetry</groupId>
+                <artifactId>opentelemetry-bom</artifactId>
+                <version>1.67.0</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
             <!-- Log4j 2 (Apache-2.0) is the logging backend: the code logs through SLF4J, log4j-slf4j2-impl
                  routes that to log4j-core, and POI's own log4j-api calls land in the same place. It replaced
                  logback (EPL-2.0 / LGPL-2.1) on 2026-11-29 to keep copyleft out of what the WAR ships (owner).
@@ -115,6 +125,16 @@
                 <groupId>io.lettuce</groupId>
                 <artifactId>lettuce-core</artifactId>
                 <version>6.9.0.RELEASE</version>
+            </dependency>
+            <!-- Reactor reaches the runtime classpath only through Lettuce, whose newest 6.x asks for 3.6.6: inside
+                 CVE-2026-47857 and CVE-2026-47863 (windowTimeout / bufferTimeout with fair backpressure can hang a
+                 stream forever), which are fixed only in 3.8.7, not on the 3.6 or 3.7 lines. Neither Lettuce nor our
+                 code calls those operators. 3.8.7 is the version Lettuce 7.8+ itself moved to. Drop this pin when
+                 Lettuce can go to 7.x. -->
+            <dependency>
+                <groupId>io.projectreactor</groupId>
+                <artifactId>reactor-core</artifactId>
+                <version>3.8.7</version>
             </dependency>
             <!-- Password hashing (BCrypt). Self-contained, pure Java, no meaningful transitive dependencies;
                  bundles at.favre.lib:bytes. See org.paulsens.trip.security.PasswordHasher. -->
