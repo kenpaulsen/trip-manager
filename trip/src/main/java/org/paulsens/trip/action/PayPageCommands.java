@@ -126,9 +126,10 @@ public class PayPageCommands {
     /**
      * Where the payment page's "see your balance" links lead: the Balance page's statement of the TRIP'S
      * organization, for the payer themself, or for their whole family when they manage one. Never the Balance
-     * page's {@code ?trip=} form: that one is about the signed-in person ON that trip and sends anyone who is
-     * not on its roster home, which is where a family manager landed right after paying for a member who alone
-     * is on the trip. A trip this site does not serve (or one with no organization) answers the plain page.
+     * page's {@code ?trip=} form: that one is about the signed-in person ON that trip and turns away anyone who
+     * is not on its roster, so a family manager who had just paid for a member who alone is on the trip was sent
+     * off the page they had asked for (to the home page, when this was written).
+     * A trip this site does not serve (or one with no organization) answers the plain page.
      *
      * <p>{@code card} names the trip whose card the statement opens, scrolls to and briefly highlights (S6,
      * 2026-12): on a family with several trips the paid one was otherwise far down the page. Unlike {@code ?trip=}
