@@ -343,7 +343,7 @@ public class PayPageCommandsTest {
                 "/trip/transactions.jsf?scope=family&org=" + orgId + "&card=" + trip.getId(),
                 "a family manager gets the family's statement: whoever they paid for is on it");
         Assert.assertFalse(pay.balanceUrl(trip.getId(), true).contains("trip="),
-                "the ?trip= form sends a payer who is not on the roster home");
+                "the ?trip= form turns a payer who is not on the roster away");
         Assert.assertEquals(pay.balanceUrl(UUID.randomUUID().toString(), true), "/trip/transactions.jsf");
         Assert.assertEquals(pay.balanceUrl(null, false), "/trip/transactions.jsf");
     }

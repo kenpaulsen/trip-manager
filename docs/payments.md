@@ -917,7 +917,7 @@ under "Payment processing", with no way off the page. Every outcome now has word
 - **The way back to the balance** (2026-12-12): every result carries it. For a received payment it reads "See your
   trip balance" (it read "See your updated balance", which was wrong for a payer opening the result again later), for
   the rest "Back to your balance". On the website it is `PayPageCommands.balanceUrl`, the organization's statement
-  (never the `?trip=` form, which sends a payer who is not on the roster home) with `&card={tripId}`, which gates
+  (never the `?trip=` form, which turns a payer who is not on the roster away) with `&card={tripId}`, which gates
   nothing: the statement opens that trip's card, scrolls it to the top and outlines it for a moment (on a family
   with several trips the paid one was otherwise far down the page). The apps land the same way on the statement
   that opened the payment (iOS `OrgLedger.groupId(of:)`, Android its equivalent).

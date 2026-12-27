@@ -119,8 +119,8 @@ public final class TripFinanceGate {
     /**
      * Whether {@code person} belongs on the Balance page's {@code ?trip=} form: on the trip's roster, or with a row
      * on its books. A traveler who paid a deposit and then left the roster keeps their rows on the trip's books
-     * (the trip ledger lists them), so their name there must still open their page rather than send the viewer
-     * home. Read from the cache: this admits a READ, which the page then narrows to this trip's rows.
+     * (the trip ledger lists them), so their name there must still open their page rather than turn the viewer
+     * away. Read from the cache: this admits a READ, which the page then narrows to this trip's rows.
      */
     public static boolean onTripLedger(final Trip trip, final Person.Id person) {
         if (trip == null || person == null) {
