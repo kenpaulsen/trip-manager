@@ -277,6 +277,105 @@ public class TemplateScriptTest {
         Assert.assertFalse(TemplateScript.find(template).isEmpty(), "markup in a bare row the body's parse drops");
     }
 
+    /**
+     * The words a trip layout fills with markup (the cover picture, the countdown chip, the Register link) are
+     * refused anywhere in a tag: their first quote would end the attribute, and an external trip's address would
+     * then be read as attributes of the author's tag. As text between tags they are what the starters use.
+     */
+    @Test
+    public void aTripLayoutsMarkupWordsAreRefusedInsideATag() {
+        final ContentTemplate template = new ContentTemplate("ts-trip-markup", 0, "Trip markup", null, "",
+                List.of(), null, null);
+        for (final String word : List.of("trip:registerLink", "trip:countdown", "trip:cover", "trip:gallery")) {
+            final String token = "{{" + word + "}}";
+            for (final String body : List.of("<div title=\"" + token + "\">Hover</div>",
+                    "<div title='" + token + "'>Hover</div>", "<div title=" + token + ">Hover</div>",
+                    "<a href=\"/trips/" + token + "\">x</a>", "<tr data-x=\"" + token + "\"><td>y</td></tr>")) {
+                template.setBody(body);
+                Assert.assertFalse(TemplateScript.find(template).isEmpty(), body);
+                Assert.assertNull(TemplateScript.strip(template), "nothing to cut, so the save is refused: " + body);
+            }
+            template.setBody("<p class=\"tripFacts\">" + token + "</p>");
+            Assert.assertTrue(TemplateScript.find(template).isEmpty(), "as text between tags: " + word);
+        }
+    }
+
+    /**
+     * After a stray opening pair of braces this check read on to the next closing pair, "java" included, so the
+     * address was never seen joined; the fill empties only the real word (a trip with no flyer, an optional link
+     * left blank) and the page got a javascript: address (second review of 049a2dec, 2026-12-27).
+     */
+    @Test
+    public void aStrayPairOfBracesHidesNoAddress() {
+        final ContentTemplate template = new ContentTemplate("ts-stray", 0, "Stray", null, "",
+                List.of(new Placeholder("link", Placeholder.Type.URL, "Link", null, false)), null, null);
+        for (final String body : List.of(
+                "<a title=\"{{\" href=\"java{{trip:flyerUrl}}script:alert(1)\">Click</a>",
+                "<a title=\"{{\" href=\"java{{link}}script:alert(1)\">Click</a>",
+                "<iframe title=\"{{\" src=\"java{{link}}script:alert(1)\"></iframe>",
+                "<a title=\"{{ {\" href=\"jav{{link}}ascript:alert(1)\">Click</a>",
+                "<p>{{</p><a href=\"java{{link}}script:alert(1)\">Click</a>")) {
+            template.setBody(body);
+            Assert.assertFalse(TemplateScript.find(template).isEmpty(), body);
+        }
+        template.setBody("<a title=\"{{\" href=\"/go/{{link}}\">Click</a>");
+        Assert.assertTrue(TemplateScript.find(template).isEmpty(), TemplateScript.find(template).toString());
+    }
+
+    /**
+     * The parser keeps the first of two attributes of one name and drops the second unread; a browser reads the
+     * second before dropping it, so an unquoted token in it filled in as new attributes. Inside a comment or a
+     * textarea the structure check saw no tag at all, which is how the pair reached a save.
+     */
+    @Test
+    public void aTagNamingAnAttributeTwiceIsRefusedWhereverItSits() {
+        final ContentTemplate template = new ContentTemplate("ts-twice", 0, "Twice", null, "",
+                List.of(new Placeholder("place", Placeholder.Type.TEXT, "Place", null, false)), null, null);
+        final String twice = "<div x=\"\" x={{place}}>Hover</div>";
+        for (final String body : List.of(twice, "<!-- >" + twice + "-->", "<textarea>" + twice + "</textarea>",
+                "<div x x>Hover</div>", "<div x=\"1\" title=\"a\" x=\"2\">Hover</div>",
+                "<div x='' x = \"{{place}}\">Hover</div>", "<tr x x><td>y</td></tr>")) {
+            template.setBody(body);
+            Assert.assertFalse(TemplateScript.find(template).isEmpty(), body);
+            Assert.assertNull(TemplateScript.strip(template), "nothing to cut, so the save is refused: " + body);
+        }
+        for (final String body : List.of("<div class=\"a\" title=\"{{place}}\" hidden data-x = 'y'>Hover</div>",
+                "<input disabled value=\"x\"/><br/><img src=\"/a.png\" alt=\"\">",
+                "<div x=\"1\">a</div><div x=\"2\">b</div>")) {
+            template.setBody(body);
+            Assert.assertTrue(TemplateScript.find(template).isEmpty(), body + ": " + TemplateScript.find(template));
+        }
+    }
+
+    /**
+     * This check once read a token from the first opening braces to the first closing ones while the fillers took
+     * the innermost pair. Behind one more brace a word was named with a brace here, matched no rule, and was
+     * filled all the same (review of 049a2dec, 2026-12-27): a trip layout's Register link, a hand-written
+     * template's rich text, a typed value left unquoted.
+     */
+    @Test
+    public void aTokenBehindAnotherBraceIsRefusedInsideATag() {
+        final ContentTemplate template = new ContentTemplate("ts-brace", 0, "Brace", null, "",
+                List.of(new Placeholder("body", Placeholder.Type.RICH_TEXT, "Body", null, false),
+                        new Placeholder("label", Placeholder.Type.TEXT, "Label", null, false)), null, null);
+        for (final String body : List.of("<div title=\"{{{trip:registerLink}}\">Hover</div>",
+                "<div title=\"{{x {{trip:registerLink}}\">Hover</div>",
+                "<div title='{{{{trip:countdown}}'>Hover</div>",
+                "<p title=\"{{{body}}\">x</p>", "<p title=\"{{x {{ body }}\">x</p>",
+                "<p title={{{label}}>x</p>", "<p title=\"a\" {{{label}}>x</p>",
+                "<a href=\"{{{label}}\">x</a>", "<tr data-x=\"{{{body}}\"><td>y</td></tr>")) {
+            template.setBody(body);
+            Assert.assertFalse(TemplateScript.find(template).isEmpty(), body);
+            Assert.assertNull(TemplateScript.strip(template), "nothing to cut, so the save is refused: " + body);
+        }
+        for (final String body : List.of("<p title=\"{{label}}\">{{{body}}}</p>", "<p>{ {{body}} }</p>",
+                "<p title=\"{{label}} {{label}}\">{{body}}</p>")) {
+            template.setBody(body);
+            Assert.assertTrue(TemplateScript.find(template).isEmpty(),
+                    body + ": " + TemplateScript.find(template));
+        }
+    }
+
     /** An email's addresses are Java's; but a first name is the person's own, so it may not go unquoted. */
     @Test
     public void anEmailMayStartAnAddressWithAnyTokenButNotLeaveOneUnquoted() {

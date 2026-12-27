@@ -444,18 +444,19 @@ public class ChatCommands {
     /**
      * Where the chat page's back arrow goes for this person: the page they would most likely have come from.
      *
-     * <p>The chat page is a full-screen shell with no trip tabs, so this is the ONLY way off it, which is why
+     * <p>The chat page is a full-screen shell with no trip navigation, so this is the ONLY way off it, which is why
      * the three answers are chosen to be pages the person can definitely open:
      * <ul>
-     *   <li>not a trip member (an invite-link guest, say) → the trip's public details page;</li>
      *   <li>on the roster and the trip is running right now → the itinerary, the useful page mid-trip;</li>
-     *   <li>otherwise → trip contacts, the trip's home page before and after.</li>
+     *   <li>anyone else the Overview admits ({@link #opensOverview}) → the trip's Overview, its home page before
+     *       and after (it was Contacts until the Overview existed);</li>
+     *   <li>everybody else → the trip's public details page.</li>
      * </ul>
      *
-     * <p>The itinerary branch tests roster membership rather than {@link #isTripMember}: that method also
-     * answers true for admins, {@code tripView} holders and family members, and {@code tripTabs.xhtml} gates
-     * its own Itinerary entry on the roster. Sending someone to a page whose tab they do not have would land
-     * them on an itinerary for a trip they are not on.
+     * <p>The Overview is NOT asked of {@link #isTripMember}: the chat admits anyone in a family with someone on
+     * the trip, and an invite-link guest, and the Overview refuses both. A family member whose own registration
+     * was cancelled pressed Back and got "That trip is not available to you". The itinerary branch tests the
+     * roster for the same reason: the trip navigation ({@code TripNavCommands}) gates its Itinerary entry on it.
      */
     public String exitUrlForTrip(final String tripId, final Person.Id personId) {
         final Trip trip = tripId == null ? null : dao().getTrip(tripId, Cached.NO).orElse(null);
@@ -463,13 +464,23 @@ public class ChatCommands {
             return "/trip/tripContacts.jsf";
         }
         final String query = "?trip=" + trip.getId();
-        if (!isTripMember(tripId, personId)) {
-            return "/trip/tripDetails.jsf" + query;
-        }
-        if (trip.getPeople().contains(personId) && isUnderway(trip, LocalDateTime.now())) {
+        if (personId != null && trip.getPeople().contains(personId) && isUnderway(trip, LocalDateTime.now())) {
             return "/trip/itinerary.jsf" + query;
         }
-        return "/trip/tripContacts.jsf" + query;
+        return opensOverview(trip, personId) ? "/trip/overview.jsf" + query : "/trip/tripDetails.jsf" + query;
+    }
+
+    /**
+     * The Overview's own admission, as {@code TripNavCommands} lists its entry: a site admin, a holder of the
+     * trip's {@code tripView}, or someone the member pages admit (on the roster, or managing someone who is).
+     */
+    private static boolean opensOverview(final Trip trip, final Person.Id personId) {
+        if (personId == null) {
+            return false;
+        }
+        return PersonCommands.getPersonCommands().hasRole("admin")
+                || new PrivilegeCommands().check(PrivilegeCommands.TRIP_VIEW, trip.getId(), personId)
+                || new TripCommands().seesMemberPages(trip, personId);
     }
 
     /**
@@ -1545,19 +1556,14 @@ public class ChatCommands {
                 dao().getChatCursor(channel.getId(), me, Cached.NO).orElse(null));
     }
 
-    /** Unread state for the trip tab, addressed by trip id so the XHTML needs no person id. */
-    public boolean isUnreadForCurrentUser(final String tripId) {
-        return hasUnread(tripId, currentUserId());
-    }
-
     // --- composer drafts ---
 
     /**
      * Saves (or clears) this person's unsent composer state for a trip's channel. Lenient where the send is
      * strict — an autosave must never bounce what someone is still typing — so the body is clamped to the
      * channel's limit and attachment references that are not claimable are dropped rather than refused. An
-     * empty draft is a delete: "they erased everything" and "no draft" must converge or the tab indicator
-     * lies until the TTL clears it.
+     * empty draft is a delete: "they erased everything" and "no draft" must converge or the navigation's
+     * draft marker lies until the TTL clears it.
      */
     public DraftResult saveDraft(final String tripId, final Person.Id me, final String body,
             final List<ChatPhotos.AttachmentRef> refs) {
@@ -1650,24 +1656,6 @@ public class ChatCommands {
             return false;
         }
         return dao().getChatDraft(ChatChannel.Id.forTrip(tripId), me).isPresent();
-    }
-
-    /** Draft state for the trip tab, addressed by trip id so the XHTML needs no person id. */
-    public boolean hasDraftForCurrentUser(final String tripId) {
-        return hasDraft(tripId, currentUserId());
-    }
-
-    /**
-     * The trip tab's Chat label with its indicator baked in — computed here so the jsft script stays a flat
-     * call (its parser is not trusted with nested conditions). Unread outranks a draft: someone else's words
-     * beat a reminder about your own.
-     */
-    public String chatTabLabelForCurrentUser(final String tripId) {
-        if (isUnreadForCurrentUser(tripId)) {
-            return Text.get("feedback.chatCommands.tabUnread");
-        }
-        return hasDraftForCurrentUser(tripId) ? Text.get("feedback.chatCommands.tabDraft")
-                : Text.get("common.chat");
     }
 
     public boolean clearDraft(final String tripId, final Person.Id me) {

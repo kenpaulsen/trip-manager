@@ -259,9 +259,9 @@ empty: the health probe asks `trip.tripListsReady()`), and an `admin/` page that
 
 `registrationAdmin@trip` (display name "Registration Admin") opens the trip's Registrations tab and the
 whole `admin/tripRegistrations.jsf` page -- approve, move, rooms, approval mail -- for non-site-admins
-(user decision 2026-08-24: visibility means full page use). The tab gate (`tripTabs.xhtml`), the page's
+(user decision 2026-08-24: visibility means full page use). The navigation's entry (`TripNavCommands`), the page's
 `reqPriv` door, and the REST roster (`RegistrationsResource.isTripStaff`) all honor it; it deliberately
-does NOT light up the other trip tabs, the way an invited chat guest gets exactly the Chat tab.
+does NOT light up the other trip pages, the way an invited chat guest gets exactly Chat and Photos.
 Over REST the same pair (site admin, `registrationAdmin@trip`; `CheckoutCommands.canAdminister`) is the
 only one that WRITES registrations it does not own: status changes, another traveler's answers, a paid
 answer, a room (`RegistrationsResource.mayAdministerRegistrations`, 2026-11-12). `isTripStaff` there is a

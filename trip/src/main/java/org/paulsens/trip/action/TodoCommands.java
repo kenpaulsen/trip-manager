@@ -35,6 +35,53 @@ import org.primefaces.model.dashboard.DefaultDashboardWidget;
 @ApplicationScoped
 public class TodoCommands {
     static final String WIDGET_PREFIX = "status-";
+    /** The board's columns, left to right: a column's index is its status's place in this list. */
+    private static final List<Status.StatusValue> COLUMNS =
+            List.of(Status.StatusValue.TODO, Status.StatusValue.IN_PROGRESS, Status.StatusValue.DONE);
+
+    /**
+     * What a move on the board did, for the page to say: the outcome, and the row when the board has it. A class
+     * with getters, not a record: the page reads {@code moved}, {@code refused} and {@code gone}, and the
+     * expression language's record resolver answers only a record's own components (it refuses {@code isMoved()}
+     * with "property not found" on some servers instead of leaving it to the bean resolver).
+     */
+    public static final class CardMove {
+        public enum Outcome {
+            MOVED,
+            UNCHANGED,
+            REFUSED,
+            GONE,
+            FAILED
+        }
+
+        private final Outcome outcome;
+        private final TodoStatus row;
+
+        CardMove(final Outcome outcome, final TodoStatus row) {
+            this.outcome = outcome;
+            this.row = row;
+        }
+
+        public Outcome getOutcome() {
+            return outcome;
+        }
+
+        public TodoStatus getRow() {
+            return row;
+        }
+
+        public boolean isMoved() {
+            return outcome == Outcome.MOVED;
+        }
+
+        public boolean isRefused() {
+            return outcome == Outcome.REFUSED;
+        }
+
+        public boolean isGone() {
+            return outcome == Outcome.GONE;
+        }
+    }
 
     @Getter(lazy = true, value = AccessLevel.PRIVATE)
     private final TripCommands tripCommands = findTripCommands();
@@ -53,7 +100,6 @@ public class TodoCommands {
 // FIXME: Create a person page that lists all their todo's regardless of trip
 // FIXME: Add "public" tasks where I can show my tasks so others know what I'm doing
 // FIXME: Add deadlines
-// FIXME: When a user tries to move one that only and admin can edit, provide a facesmessage explaining why it failed
 
     public boolean saveTodo(final TodoItem todo) {
         // Typed HTML that the to-do page writes unescaped (medjugorje#158): every save path meets the allowlist.
@@ -256,6 +302,81 @@ public class TodoCommands {
     public boolean userCanEdit(final TodoStatus todoStatus, final Person.Id pid, final boolean isAdmin) {
         final Person.Id owner = todoStatus.getOwner();
         return isAdmin || ((owner != null) && owner.equals(pid));
+    }
+
+    /**
+     * The row a card stands for, looked up among the rows the page resolved from its frozen keys. A card id the
+     * page did not draw finds nothing, so a move can never reach a row that is not on this board.
+     */
+    public TodoStatus cardRow(final List<TodoStatus> rows, final String widgetId) {
+        if (rows == null || widgetId == null) {
+            return null;
+        }
+        for (final TodoStatus row : rows) {
+            if (widgetId.equals(getWidgetId(row.getDataId(), row.getUserId()))) {
+                return row;
+            }
+        }
+        return null;
+    }
+
+    /** The board's statuses in column order, for the page to draw a heading, a count and a menu entry for each. */
+    public List<Status.StatusValue> getBoardStatuses() {
+        return COLUMNS;
+    }
+
+    /** The status a board column stands for (the enum's name), or null for a column the board does not have. */
+    public String statusOfColumn(final Integer column) {
+        return (column == null || column < 0 || column >= COLUMNS.size()) ? null : COLUMNS.get(column).name();
+    }
+
+    /** How many of the rows are in the named status: the count beside a column's heading. */
+    public int countWithStatus(final List<TodoStatus> rows, final String status) {
+        final Status.StatusValue wanted = statusNamed(status);
+        if (rows == null || wanted == null) {
+            return 0;
+        }
+        return (int) rows.stream().filter(row -> row.getStatusValue() == wanted).count();
+    }
+
+    /**
+     * Moves a card of the board to another status, for a drag and for the card's status menu alike. Who may move
+     * it is {@link #userCanEdit}, asked again here: the page hides the menu and holds the card still for anyone
+     * else, but the request names the card, and a request can be written by hand.
+     *
+     * <p>The row changed is the one in {@code rows}, the list the page draws from, never a second copy: the page
+     * redraws after a move, and a read made right after the write may still answer the old status.
+     */
+    public CardMove moveCard(final List<TodoStatus> rows, final String widgetId, final String status,
+            final Person.Id subject, final boolean isAdmin) {
+        final TodoStatus row = cardRow(rows, widgetId);
+        final Status.StatusValue target = statusNamed(status);
+        if (row == null || target == null) {
+            return new CardMove(CardMove.Outcome.GONE, null);
+        }
+        if (!userCanEdit(row, subject, isAdmin)) {
+            return new CardMove(CardMove.Outcome.REFUSED, row);
+        }
+        final Status.StatusValue before = row.getStatusValue();
+        if (before == target) {
+            return new CardMove(CardMove.Outcome.UNCHANGED, row);
+        }
+        row.setStatusValue(target);
+        if (!saveTodoStatus(row)) {
+            // Not stored, so the board must not draw it moved.
+            row.setStatusValue(before);
+            return new CardMove(CardMove.Outcome.FAILED, row);
+        }
+        return new CardMove(CardMove.Outcome.MOVED, row);
+    }
+
+    private static Status.StatusValue statusNamed(final String status) {
+        for (final Status.StatusValue value : Status.StatusValue.values()) {
+            if (value.name().equals(status)) {
+                return value;
+            }
+        }
+        return null;
     }
 
     public DashboardModel getTodoDashboard(final List<TodoStatus> todos, final boolean showDone) {

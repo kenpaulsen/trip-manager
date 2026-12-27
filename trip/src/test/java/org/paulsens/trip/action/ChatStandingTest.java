@@ -52,6 +52,17 @@ public class ChatStandingTest {
         return person;
     }
 
+    /** Someone in the traveler's family, which the traveler manages: neither on the trip nor managing anyone. */
+    private Person relativeOfTheTraveler() throws IOException {
+        final Person relative = member("Relative");
+        final Family family = new Family(null, new ArrayList<>(List.of(relative.getId(), traveler.getId())),
+                new ArrayList<>(List.of(traveler.getId())), traveler.getId(), LocalDateTime.now(), 0L);
+        Assert.assertTrue(dao.saveFamily(family));
+        setFamily(relative, family);
+        setFamily(traveler, family);
+        return relative;
+    }
+
     private boolean own(final Person person) {
         return ChatStanding.own(trip.getId(), trip.getPeople(), person.getId(),
                 dao.getPerson(person.getId(), Cached.NO).orElseThrow());
@@ -80,18 +91,32 @@ public class ChatStandingTest {
 
     @Test
     public void familyOnTheRosterIsStanding() throws IOException {
-        final Person relative = member("Relative");
-        final Family family = new Family(null, new ArrayList<>(List.of(relative.getId(), traveler.getId())),
-                new ArrayList<>(List.of(traveler.getId())), traveler.getId(), LocalDateTime.now(), 0L);
-        Assert.assertTrue(dao.saveFamily(family));
-        setFamily(relative, family);
-        setFamily(traveler, family);
+        final Person relative = relativeOfTheTraveler();
 
         Assert.assertTrue(own(relative));
         Assert.assertTrue(chat.isTripMember(trip.getId(), relative.getId()));
         Assert.assertFalse(ChatStanding.own(trip.getId(), List.of(), relative.getId(),
                 dao.getPerson(relative.getId(), Cached.NO).orElseThrow()),
                 "judged on the roster GIVEN: with the traveler taken off it, the family has nobody on the trip");
+    }
+
+    /**
+     * Standing in the chat is wider than the member pages: a relative who neither travels nor manages a traveler
+     * chats, and the Overview refuses them. The chat's back arrow is the only way off that page, so it must not
+     * send them there (it did, and they landed on "That trip is not available to you").
+     */
+    @Test
+    public void theBackArrowSendsARelativeWithNoMemberPagesToTheDetailsPage() throws IOException {
+        final Person relative = relativeOfTheTraveler();
+        Assert.assertTrue(chat.isTripMember(trip.getId(), relative.getId()), "test setup: the chat admits them");
+        Assert.assertFalse(new TripCommands().seesMemberPages(trip, relative.getId()),
+                "test setup: the member pages do not");
+
+        Assert.assertEquals(chat.exitUrlForTrip(trip.getId(), relative.getId()),
+                "/trip/tripDetails.jsf?trip=" + trip.getId());
+        Assert.assertEquals(chat.exitUrlForTrip(trip.getId(), traveler.getId()),
+                "/trip/overview.jsf?trip=" + trip.getId(), "the traveler, a month before the trip");
+        Assert.assertEquals(chat.exitUrlForTrip(trip.getId(), null), "/trip/tripDetails.jsf?trip=" + trip.getId());
     }
 
     /** Someone not yet moved into a family: the people they manage still count. */

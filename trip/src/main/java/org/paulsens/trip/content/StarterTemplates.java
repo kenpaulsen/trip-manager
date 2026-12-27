@@ -32,7 +32,7 @@ public final class StarterTemplates {
     public static final String TRIP_REGISTRATION_ID = "trip-registration";
     /** A trip page's pictures (cover, gallery): the trip's own, offered on trip pages only. */
     public static final String TRIP_PICTURES_ID = TripPicturesType.TYPE_ID;
-    /** A trip page's facts line (dates, destination, staff, price, flyer), offered on trip pages only. */
+    /** A trip page's facts block (dates, destination, staff, price, flyer), offered on trip pages only. */
     public static final String TRIP_DETAILS_ID = TripFactsType.TYPE_ID;
     /** One graph of the app's own metrics (docs/metrics.md); the metrics dashboard is built from these. */
     public static final String METRIC_GRAPH_ID = MetricGraphType.TYPE_ID;
@@ -790,27 +790,58 @@ public final class StarterTemplates {
             """;
 
     /**
-     * The Trip Details layout: the built-in facts line of {@code WEB-INF/tripTopFacts.xhtml}, token for token. Each
-     * fact is a block, kept when the trip has it and the section shows it; the labels are the reader's language.
-     * The line is a flex row, so the line breaks between facts draw nothing.
+     * The Trip Details layout: the built-in facts block of {@code WEB-INF/tripTopFacts.xhtml}, element for element.
+     * One card of three zones: the trip (its dates with the days to go, its destination), its people, and the
+     * price with the Register link and the flyer. Each fact is a block, kept when the trip has it and the section
+     * shows it; the labels are the reader's language. A layout cannot ask "any of these", so a zone holding no fact
+     * is hidden by the stylesheet ({@code tripCards.css}), which is also why every line break here sits between two
+     * elements of a flex or grid box, where it draws nothing.
+     *
+     * <p>Two of its words are whole elements the server builds ({@code TripLayoutCommands}), as the pictures
+     * layout's {@code {{trip:cover}}} is, because a starter must be something any page editor may save
+     * ({@code TemplateScriptTest}): {@code {{trip:countdown}}}, the "days to go" chip, whose {@code data-}
+     * attributes are the countdown script's own and so not an author's to type; and {@code {{trip:registerLink}}},
+     * the Register link, whose address would otherwise be a placeholder at the start of an {@code href}.
+     *
+     * <p>The classes an organization's stylesheet may hook ({@code tripFacts}, {@code tripFact},
+     * {@code tripFactDates}, {@code tripFactPrice}, {@code tripFactNote}, {@code flyerLink}) are on the elements
+     * they were always on. {@code tripFactsPanel} is what the stylesheet's rules for this look key on, so a stored
+     * copy of the earlier one-line layout, which lacks it, still draws as a line.
      */
     public static final String TRIP_DETAILS_LAYOUT = """
-            <div class="tripFacts">
-                {{#trip:dates}}<span class="tripFact tripFactDates">\
-            <i class="pi pi-calendar" aria-hidden="true"></i> {{trip:dates}}</span>{{/trip:dates}}
-                {{#trip:destination}}<span class="tripFact">\
-            <i class="pi pi-map-marker" aria-hidden="true"></i> {{trip:destination}}</span>{{/trip:destination}}
-                {{#trip:director}}<span class="tripFact">\
-            <b>{{trip:directorLabel}}:</b>&#160;{{trip:director}}</span>{{/trip:director}}
-                {{#trip:guide}}<span class="tripFact">\
-            <b>{{trip:guideLabel}}:</b>&#160;{{trip:guide}}</span>{{/trip:guide}}
-                {{#trip:coordinators}}<span class="tripFact">\
-            <b>{{trip:coordinatorsLabel}}:</b>&#160;{{trip:coordinators}}</span>{{/trip:coordinators}}
-                {{#trip:price}}<span class="tripFact tripFactPrice"><b>{{trip:priceLabel}}:</b>&#160;{{trip:price}}\
-            <span class="tripFactNote textMuted"> {{trip:priceTerms}}</span></span>{{/trip:price}}
-                {{#trip:flyer}}<a href="{{trip:flyerUrl}}" target="_blank" rel="nofollow noopener" \
-            class="tripFact flyerLink"><i class="pi pi-file" aria-hidden="true"></i> {{trip:flyerLabel}}</a>\
-            {{/trip:flyer}}
+            <div class="tripFacts tripFactsPanel">
+                <div class="tripFactsZone tripFactsZone-trip">
+                    {{#trip:dates}}<p class="tripFact tripFactDates">
+                        <i class="pi pi-calendar" aria-hidden="true"></i><span>{{trip:dates}}</span>
+                        {{trip:countdown}}
+                    </p>{{/trip:dates}}
+                    {{#trip:destination}}<p class="tripFact tripFactPlace">
+                        <i class="pi pi-map-marker" aria-hidden="true"></i><span>{{trip:destination}}</span>
+                    </p>{{/trip:destination}}
+                </div>
+                <div class="tripFactsZone tripFactsZone-staff">
+                    {{#trip:director}}<p class="tripFact tripFactStaff">
+                        <b>{{trip:directorLabel}}</b><span>{{trip:director}}</span>
+                    </p>{{/trip:director}}
+                    {{#trip:guide}}<p class="tripFact tripFactStaff">
+                        <b>{{trip:guideLabel}}</b><span>{{trip:guide}}</span>
+                    </p>{{/trip:guide}}
+                    {{#trip:coordinators}}<p class="tripFact tripFactStaff">
+                        <b>{{trip:coordinatorsLabel}}</b><span>{{trip:coordinators}}</span>
+                    </p>{{/trip:coordinators}}
+                </div>
+                <div class="tripFactsZone tripFactsZone-cost">
+                    {{#trip:price}}<p class="tripFact tripFactPrice">
+                        <b>{{trip:priceLabel}}</b><span class="tripFactAmount">{{trip:price}}</span>
+                        <span class="tripFactNote textMuted">{{trip:priceTerms}}</span>
+                    </p>{{/trip:price}}
+                    <div class="tripFactsActions">
+                        {{#trip:register}}{{trip:registerLink}}{{/trip:register}}
+                        {{#trip:flyer}}<a href="{{trip:flyerUrl}}" target="_blank" rel="nofollow noopener"
+                                class="tripFact flyerLink"><i class="pi pi-file" aria-hidden="true"></i>
+                            <span>{{trip:flyerLabel}}</span></a>{{/trip:flyer}}
+                    </div>
+                </div>
             </div>
             """;
 
@@ -822,7 +853,8 @@ public final class StarterTemplates {
 
     private static ContentTemplate tripDetails() {
         return programmatic(TRIP_DETAILS_ID, "Trip Details",
-                "The trip's facts line (dates, destination, staff, price, flyer), read from the trip.",
+                "The trip's facts (dates, destination, staff, price, flyer) and its Register button, read from "
+                        + "the trip.",
                 TRIP_DETAILS_LAYOUT);
     }
 

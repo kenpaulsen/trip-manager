@@ -9,11 +9,11 @@ import org.paulsens.trip.model.Placeholder;
 import org.paulsens.trip.model.Trip;
 
 /**
- * The trip page's facts line as a section (docs/trip-pictures.md, "On the trip page"): the dates, the destination,
+ * The trip page's facts block as a section (docs/trip-pictures.md, "On the trip page"): the dates, the destination,
  * the spiritual director, the guide, the coordinators, the estimated price with its note and the flyer, each only
- * when the trip has one. Read from the trip at render time, so the trip editor stays where they are typed; the
- * section only chooses WHICH of them show ({@link TripPageCommands#FACTS}; blank shows the line as it always was,
- * every fact but the dates, which the opening banner carries). Offered on a trip's own page only.
+ * when the trip has one, with the page's Register call to action. Read from the trip at render time, so the trip
+ * editor stays where they are typed; the section only chooses WHICH of them show ({@link TripPageCommands#FACTS};
+ * blank shows every fact). Offered on a trip's own page only.
  */
 final class TripFactsType implements ProgrammaticContentTemplate {
 
@@ -39,9 +39,16 @@ final class TripFactsType implements ProgrammaticContentTemplate {
         return Text.get("server.types.tripFacts.description");
     }
 
-    /** The value tokens a layout may use: the facts, the flyer's link, and the labels in the reader's language. */
+    /**
+     * The value tokens a layout may use: the facts, the flyer's link, the labels in the reader's language, and two
+     * whole elements the server builds ({@code TripLayoutCommands}): the "days to go" chip and this viewer's
+     * Register link. Elements and not values, because neither is something an author may type: the chip's
+     * {@code data-} attributes are the countdown script's own, and a placeholder may not start an address
+     * ({@link TemplateScript}).
+     */
     static final List<String> VALUES = List.of("dates", "destination", "director", "guide", "coordinators", "price",
-            "flyerUrl", "directorLabel", "guideLabel", "coordinatorsLabel", "priceLabel", "priceTerms", "flyerLabel");
+            "flyerUrl", "directorLabel", "guideLabel", "coordinatorsLabel", "priceLabel", "priceTerms", "flyerLabel",
+            "countdown", "registerLink");
 
     @Override
     public List<Placeholder> getProperties() {
@@ -51,12 +58,16 @@ final class TripFactsType implements ProgrammaticContentTemplate {
                         Text.get("server.types.toneHint"), false));
     }
 
-    /** A block per fact (kept when the trip has it and the section shows it), values, and the Tone property. */
+    /**
+     * A block per fact (kept when the trip has it and the section shows it) and the {@link TripLayout#REGISTER}
+     * block, values, and the Tone property.
+     */
     @Override
     public TripLayout.Vocabulary layoutVocabulary() {
-        return new TripLayout.Vocabulary(VALUES,
-                TripPageCommands.FACTS.stream().map(TripPageCommands.Fact::value).toList(),
-                List.of(TripLayout.PROP_TONE));
+        final List<String> blocks = new ArrayList<>();
+        TripPageCommands.FACTS.forEach(fact -> blocks.add(fact.value()));
+        blocks.add(TripLayout.REGISTER);
+        return new TripLayout.Vocabulary(VALUES, List.copyOf(blocks), List.of(TripLayout.PROP_TONE));
     }
 
     @Override
@@ -71,10 +82,13 @@ final class TripFactsType implements ProgrammaticContentTemplate {
 
     @Override
     public String getSampleHtml() {
-        return "<div class=\"tripTop\"><div class=\"tripFacts\">"
-                + "<span class=\"tripFact\"><i class=\"pi pi-map-marker\" aria-hidden=\"true\"></i> Rome, Italy</span>"
-                + "<span class=\"tripFact\"><b>Guide:</b>&#160;Maria Sample</span>"
-                + "<span class=\"tripFact tripFactPrice\"><b>Estimated price:</b>&#160;$2,400</span>"
+        return "<div class=\"tripTop tripTopFacts\"><div class=\"tripFacts tripFactsPanel\">"
+                + "<div class=\"tripFactsZone tripFactsZone-trip\"><p class=\"tripFact tripFactPlace\">"
+                + "<i class=\"pi pi-map-marker\" aria-hidden=\"true\"></i><span>Rome, Italy</span></p></div>"
+                + "<div class=\"tripFactsZone tripFactsZone-staff\"><p class=\"tripFact tripFactStaff\">"
+                + "<b>Guide</b><span>Maria Sample</span></p></div>"
+                + "<div class=\"tripFactsZone tripFactsZone-cost\"><p class=\"tripFact tripFactPrice\">"
+                + "<b>Estimated price</b><span class=\"tripFactAmount\">$2,400</span></p></div>"
                 + "</div></div>";
     }
 

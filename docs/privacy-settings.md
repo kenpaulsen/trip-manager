@@ -28,8 +28,8 @@ Everything else is fixed policy, no knob:
 
 - **Always private**: birthdate, passport, TSA, emergency contacts, notes.
 - **Always visible to signed-in users**: name, sex. (Sex was deliberately WIDENED out of
-  `seesTravelDocuments()`, user-confirmed. `tripContacts.xhtml` still renders it only in the admin
-  columns, but that is a space/clutter choice, not privacy.)
+  `seesTravelDocuments()`, user-confirmed. `tripContacts.xhtml` still renders it only with the admin's
+  travel documents, but that is a space/clutter choice, not privacy.)
 
 "Visible" always means **any authenticated user** (the user anticipates a future profile page; names are
 discoverable through chat). Nothing here publishes anything to anonymous visitors.
@@ -120,8 +120,10 @@ the person. The roster and the REST `roster` endpoint stay member-only.
 ## Surfaces touched
 
 `account/person.xhtml` (Privacy fieldset + per-fieldset visibility notes + masked inplaces; notes row
-hidden from non-admin managers), `trip/tripContacts.xhtml` (knob-aware cells; an opted-in street now shows
-to co-travelers where it used to be tripAdmin-only), `admin/people.xhtml`, `admin/person.xhtml`.
+hidden from non-admin managers), `trip/tripContacts.xhtml` (the People page since 2026-12-26: a card holds a
+name, picture and role only; the knob-aware fields are in the person's panel, read when it is opened and
+removed when it closes, and in the staff's check sheet; an opted-in street shows to co-travelers where it
+used to be tripAdmin-only), `admin/people.xhtml`, `admin/person.xhtml`.
 
 Webtest: `PrivacyPwIT` (hide → peer loses it and it is not in the page, admin gets it masked and a click
 shows it with no request, "Show private values" reveals a fieldset, street knob locks to city, View As from

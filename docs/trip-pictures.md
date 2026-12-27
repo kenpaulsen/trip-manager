@@ -168,10 +168,47 @@ which keeps a picture's fade-in (opacity is not movement) and swaps a gallery pi
 
 One picture is a hero image, two or more are a `p:galleria` that moves only when a visitor moves it, unless its
 section asks for auto-play (below). Its thumbnail strip is the swipe surface on a phone (medjugorje's
-`pfPatches.js` makes a tap open the tapped thumbnail). A facts line under it shows the
-destination, spiritual director, guide, coordinators, estimated price and flyer, each only when set. The two halves
-are `WEB-INF/tripTopPictures.xhtml` and `WEB-INF/tripTopFacts.xhtml`; nothing of them renders on the app embed, which
-draws its own from the API.
+`pfPatches.js` makes a tap open the tapped thumbnail). The trip's facts are one card joined to it (below): the dates,
+destination, spiritual director, guide, coordinators, estimated price and flyer, each only when set, and the page's
+Register link. The two halves are `WEB-INF/tripTopPictures.xhtml` and `WEB-INF/tripTopFacts.xhtml`; nothing of them
+renders on the app embed, which draws its own from the API.
+
+**The facts card** (2026-12-26; the owner's pick, replacing the one wrapping line of facts). Three zones in one
+card: the trip (its dates with a "days to go" chip, its destination), its people (a small label over each name) and
+the price (large, with its note) beside the Register link and the flyer.
+
+- **Joined to the picture, in CSS only** (`medjugorje/webapp/resources/css/tripCards.css`), when the pictures come
+  right before the facts (as two sections, or as the two halves of the fixed block). Over ONE picture the card
+  rises 56px over its lower edge (30px in a window up to 700px wide), inset 24px (10px) from its sides:
+  `--tf-overlap` and `--tf-side` on `.tripTopFacts`, which a trip's own stylesheet may change. Under a GALLERY it
+  docks flush beneath the thumbnail strip and the two square their shared edge; it never covers the strip (a
+  phone's only way to swipe the gallery) or the arrows. With no pictures, with another section between them, or in
+  edit mode (an "Add section here" bar sits between the sections) it is a plain card. The picture is never narrowed,
+  so its `sizes` attribute stays true.
+- **The Register link** is the trip page's one rule (`TripLayoutCommands.join`, asked by both sources of the
+  markup; in a layout it is the word `{{trip:registerLink}}`, the whole link built by the server): someone already
+  on the roster goes to our own `joinTrip` page under "View Registration", always; everyone
+  else gets `TripPageCommands.registerUrl` (an external trip's screened provider URL, never `joinTrip`) under the
+  kind's own label, and only while registration is open (`Phase.OPEN`, the Registration section's own test). The
+  viewer's id is handed in by the page (`userId`, read by its bare name as `tripDetails.xhtml`'s `joinUrl` reads
+  it), so nothing here reads or creates a session and a visitor's view stays stateless. It is not a fact: a section
+  with no fact to show still draws nothing.
+- **Days to go** is the site's own `.tripCountdown`, filled in the browser by medjugorje's `countdown.js` from
+  `Trip.getStartDateIso()` (in a layout it is the word `{{trip:countdown}}`, built by the server: its `data-`
+  attributes are script hooks a page editor may not type). The two spans are empty as served and the chip is
+  not drawn until the script fills them, so the card never reads "days to go" with no number. The chip also
+  wears `regStatus-countdown`, the one wrapper that script hides once a trip has started (and on its first day);
+  without it the script hides the nearest card, which on a classic page is the whole content.
+- **A zone with nothing in it is hidden in CSS** (`:has()`), since a layout cannot ask "any of these"; a rule is
+  drawn only between two zones that are there. The card's width is asked of its wrapper (a container query), so it
+  lays out the same beside the trip navigation, in the classic card and on a phone: three zones in a row, then the
+  price on its own row (860px), then one zone a row with the button as wide as the card (540px).
+- **Tone.** The card takes the section's Tone and the wrapper stays clear, so a tone never paints a slab behind it.
+- **The stylesheet hooks an organization may have used are unchanged**: `.tripFacts`, `.tripFact`,
+  `.tripFactDates`, `.tripFactPrice`, `.tripFactNote`, `.flyerLink` and the wrapper `.tripTopFacts` are on the
+  elements they were always on. Every rule of the new look is keyed on the added `.tripFactsPanel`, so markup
+  without it (a stored copy of the earlier layout, a layout an editor wrote) still draws as the wrapping line.
+  `resources/css/trip-page-starter.css` lists the new classes.
 
 ### On the trip page (2026-11-25)
 
@@ -194,9 +231,11 @@ The top block is two of the page's own sections, so an editor can move, hide, cl
   a thumbnail, the picture, its caption), or Enter or Space with the focus in it, ends it for good; and it never
   starts for a visitor who asked for less motion. The patch has to remember the ending, because PrimeFaces' own
   stop runs only while the show is active, and under a pointer or the focus it is already waiting.
-- **Trip Details** (`TripFactsType`, `trip-details`, `ptypes/tripFacts.xhtml`): the facts line, with a pick of which
-  facts show (`TripPageCommands.FACTS`: dates, destination, spiritual director, guide, coordinators, price, flyer;
-  blank is the line as it always was, every fact but the dates, which the opening banner carries).
+- **Trip Details** (`TripFactsType`, `trip-details`, `ptypes/tripFacts.xhtml`): the facts card, with a pick of which
+  facts show (`TripPageCommands.FACTS`: dates, destination, spiritual director, guide, coordinators, price, flyer).
+  Blank is EVERY fact since 2026-12-26 (the owner: the dates on by default; until then the default left them to the
+  opening banner). A section that made a pick keeps exactly its pick, so one that picked its facts without the
+  dates still shows none; the fixed top block, which has no section to ask, shows the default.
 
 Both are offered on a trip's own page only (`ProgrammaticContentTemplate.onlyTripPage`), read the trip the page key
 names (`tripPage.tripFor`), and in edit mode say so when they have nothing to show; visitors then see nothing.

@@ -20,6 +20,9 @@ public final class TripEvent implements Serializable {
     @Serial
     private static final long serialVersionUID = 1L; // Pinned: SerializationCompatibilityTest says when to bump.
 
+    /** Hours after its start that an event is given as its end when nobody set one. */
+    public static final int FILLER_END_HOURS = 3;
+
     private final String id;                    // TripEvent ID
     private Type type;                          // TripEvent.Type
     private String title;                       // Event title
@@ -58,13 +61,24 @@ public final class TripEvent implements Serializable {
         this.title = (title == null) ? "Title" : title;
         this.notes = (notes == null) ? "" : notes;
         this.start = (start == null) ? LocalDateTime.now().plusDays(30) : start;
-        this.end = (end == null) ? this.start.plusHours(3) : end;
+        this.end = (end == null) ? this.start.plusHours(FILLER_END_HOURS) : end;
         this.participants = (participants == null) ? new ArrayList<>() : new ArrayList<>(participants);
         this.privNotes = (privNotes == null) ? new ConcurrentHashMap<>() : new ConcurrentHashMap<>(privNotes);
     }
 
     public TripEvent() {
         this(UUID.randomUUID().toString(), null, "", null, null, null, null, null);
+    }
+
+    /**
+     * Whether {@code end} is only the filler an event gets when nobody gave it an end. An event always stores an
+     * end (the constructor above, and the editor's departure calendar, fill one in), so "no end was given" is not
+     * recorded anywhere: this is the closest a row can say. A page that shows end times asks it, so a filled-in end
+     * is never shown as if somebody had chosen it (owner, 2026-12-26). An event that really runs exactly that long
+     * reads as open-ended too.
+     */
+    public static boolean isFillerEnd(final LocalDateTime start, final LocalDateTime end) {
+        return start != null && end != null && end.equals(start.plusHours(FILLER_END_HOURS));
     }
 
     /*

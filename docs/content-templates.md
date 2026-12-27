@@ -1133,20 +1133,62 @@ answers null, and `TemplateCommands` blanks the body on save as before).
   - values `{{trip:dates}}`, `{{trip:destination}}`, `{{trip:director}}`, `{{trip:guide}}`, `{{trip:coordinators}}`,
     `{{trip:price}}`, `{{trip:flyerUrl}}` (screened, `TripCommands.flyerUrlOf`), and the labels in the READER's
     language, `{{trip:directorLabel}}`, `{{trip:guideLabel}}`, `{{trip:coordinatorsLabel}}`, `{{trip:priceLabel}}`,
-    `{{trip:priceTerms}}`, `{{trip:flyerLabel}}`; for pictures `{{trip:cover}}` (the cover `<img>` exactly as the
+    `{{trip:priceTerms}}`, `{{trip:flyerLabel}}`; since 2026-12-26 two whole ELEMENTS the server builds, as
+    `{{trip:cover}}` is: `{{trip:countdown}}` (the "days to go" chip; nothing for a trip with no first day) and
+    `{{trip:registerLink}}` (this viewer's Register link, by `TripLayoutCommands.join`, the trip page's one rule
+    for a Register call to action; nothing when that rule shows none; `docs/trip-pictures.md`, "The facts card").
+    They are words and not markup in the layout because a starter must be something any page editor may save
+    (`TemplateScriptTest.everyStarterTemplateIsFreeOfScript`): the chip's `data-start` and `data-trip-key` are
+    attributes the site's scripts act on, which only a JS Web Dev may type, and a placeholder may not start an
+    `href` unless it is declared a screened address (`TemplateScript.SAFE_CODE_TOKENS`, where `trip:flyerUrl`
+    is). For pictures `{{trip:cover}}` (the cover `<img>` exactly as the
     built-in hero draws it, srcset, sizes, width and height), `{{trip:coverUrl}}`, `{{trip:coverAlt}}` and
     `{{trip:coverColor}}` (the placeholder color, only when it is a hex color). Every value is HTML-escaped; a
     missing one draws nothing;
   - blocks `{{#trip:x}} ... {{/trip:x}}`, kept only when `x` holds: one per fact (`TripPageCommands.FACTS`: the trip
-    has it AND the section's "Facts shown" picks it), and for pictures `single` (one picture, or Show: cover only)
-    and `gallery` (two or more, not cover only). Blocks nest, eight deep;
+    has it AND the section's "Facts shown" picks it), `register` (`TripLayout.REGISTER`: this viewer has a
+    Register link to follow; not a fact, so it is not in "Facts shown" and does not by itself make the section
+    draw), and for pictures `single` (one picture, or Show: cover only) and `gallery` (two or more, not cover only).
+    Blocks nest, eight deep;
   - `{{trip:gallery}}`, pictures only: a COMPONENT SLOT. The fragment cuts the filled body there and draws the real
     `p:galleria` (`WEB-INF/tripTopGallery.xhtml`) between the halves, the way a group's row is cut at `{{child}}`;
     it is drawn only when the `gallery` block holds, so a stray slot never makes a one-picture gallery;
   - `{{tone}}`, the section's own Tone property (below), escaped and screened to the tones.
   A save refuses an unknown word, an unknown or unbalanced block, blocks nested too deep, a second gallery slot, a
   gallery slot in the facts layout, and (as for every body) markup a browser would repair (`HtmlCheck.templateProblem`).
-  A typed trip value is never read again as a word: the section's properties are filled first, then the values.
+  Nothing filled in is ever read again as a word: the properties and the values are filled in one pass, so a typed
+  trip value holding `{{tone}}`, or a stored Tone holding `{{trip:registerLink}}`, stays that text.
+- **A block mark stands between tags, whole** (`TripLayout.misplacedMark`, 2026-12-27). The save's script check
+  (`TemplateScript`) reads the body AS TYPED; the render then cuts out every mark and every block the trip has
+  nothing for. So a mark inside a tag is refused (a dropped block took the tag's closing quote with it, and the
+  harmless attribute text after it became the tag's own attributes), and so is a mark inside another word or
+  against a stray brace (`{{trip:` + an empty block + `registerLink}}` was no word when checked and the Register
+  link's markup when drawn), and a mark inside a comment, a CDATA section or an element whose content is text
+  (`TripLayout.TEXT_ELEMENTS`: with its opening in one block and its end in another, a comment hid a tag from
+  the structure check as typed, and the trip with neither block got the tag). The save also reads the body with
+  every block dropped (`HtmlCheck.templateProblem` again). A tag is read the way the script check reads one,
+  from every `<` (`TemplateScript.startTagSpans`). The render applies the SAME rule and draws nothing for a body
+  that fails it:
+  a stored layout is rechecked only when it is saved again, so the drawing never relies on the save (one warning
+  is logged per such body).
+- **A word filled with markup is never drawn inside a tag** (`TripLayout.place`, 2026-12-27): `trip:cover`,
+  `trip:countdown`, `trip:registerLink` (everything in `TripLayout.Data.html`) and the gallery slot. The script
+  check refuses them in a tag at save (`TemplateScript.MARKUP_CODE_TOKENS`), but it reads a token from the FIRST
+  `{{` to the first `}}` while every filler takes the INNERMOST pair, so `title="{{{trip:registerLink}}"` named a
+  word with a brace in it to the check and was the Register link to the fill. Two rules, one per side:
+  the SAVE reads a token as the fillers do (`TemplateScript.TOKEN`, the innermost pair), which covers
+  hand-written templates too (`title="{{{body}}"` with a rich text `body`; and a stray `{{` in one attribute
+  before `href="java{{link}}script:..."`, where the old token swallowed "java" and the address was never seen
+  joined); and the RENDER fills the escaped
+  words first, reads the tags of that text, and puts markup in (or cuts at the slot) only where the place is
+  between tags, dropping it otherwise. A tag the text never finishes has no end, so nothing after it is "between
+  tags". `TripLayoutTest` draws sixty thousand random bodies and looks for the link's words on any other tag.
+  `ContentRenderer` has no such render rule (its fillers are several); for it the save check is the gate.
+- **A tag may name an attribute once** (`TemplateScript.repeatsAnAttribute`, 2026-12-27): the parser keeps the
+  first of two attributes of one name and drops the second UNREAD, while a browser reads the second before
+  dropping it, so `<div x="" x={{place}}>` filled in as new attributes with no rule ever asked. The raw pass
+  refuses the tag wherever it sits (a comment and a textarea included, since a layout's blocks can take those
+  away).
 - **The layout follows the template's newest version** (`ContentCommands.layoutBody`): the row is resolved as if it
   were Stay on Latest, through the same organization guard (`mayFollow`), so a layout edit reaches every trip page
   with no row touched. The row's own pin still decides its properties, as before. Cached reads only: one versioned
@@ -1161,6 +1203,14 @@ answers null, and `TemplateCommands` blanks the body on save as before).
 - **Installing.** `install-starter-templates.sh` ships the starter layouts and the toned Spacer for a new
   environment; `refresh-starter-templates.py` (rule 5) gives a stored blank layout the starter one, every version,
   and moves a Spacer still holding its shipped body to the toned one. Until it runs, nothing on any page changes.
+- **The Trip Details starter was REPLACED 2026-12-26** (the owner's explicit approval): the one wrapping line of
+  facts became a card (`docs/trip-pictures.md`, "The facts card"). A stored row keeps the layout it has, so after
+  the release a production page whose template still holds the one-line layout draws that line exactly as before
+  (the stylesheet keys the card on a class the old layout lacks), while a page drawing the built-in fragment (a
+  blank body, the fixed top block) shows the card at once. `refresh-starter-templates.py` rule 6 moves a stored
+  version that is still exactly the shipped one-line layout to the card; an edited layout is reported and left
+  alone. Run it AFTER the release is live: the card's layout uses words an older build refuses at save, and its
+  look is in the new `tripCards.css`.
 - **A File's layout** (2026-11-26; the owner: "A file is a file (not an item in a list w/ it's own bullet)", and its
   name, size and description should be laid out by a template like Trip Details). The `file` type draws no bullet:
   blank, it is the document's name as a link and its size, nothing around them, and the LIST that holds it owns the

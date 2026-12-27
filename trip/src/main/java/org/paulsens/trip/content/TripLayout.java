@@ -1,14 +1,17 @@
 package org.paulsens.trip.content;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.util.Html;
 
@@ -34,12 +37,21 @@ import org.paulsens.trip.util.Html;
  * The colon form never collides with a hand-written template's {@code {{name}}} tokens (ContentRenderer's token
  * pattern has no colon), as {@code {{container:title}}} does not.
  */
+@Slf4j
 public final class TripLayout {
 
     /** Where the gallery component goes; the body is cut there. */
     public static final String GALLERY_SLOT = "{{trip:gallery}}";
     /** The slot's own name, which is also a block ({@code {{#trip:gallery}}}): two or more pictures, not cover only. */
     public static final String GALLERY = "gallery";
+
+    /**
+     * The Trip Details block around the Register link ({@code {{#trip:register}}}): kept while this viewer has
+     * somewhere to go ({@code TripLayoutCommands.join}). A block and not a fact ({@code TripPageCommands.FACTS}): a
+     * fact is something the section's "Facts shown" picks, and one alone makes the section worth drawing; the
+     * button is neither.
+     */
+    public static final String REGISTER = "register";
 
     /** The trip page sections' prefix ({@code {{trip:dates}}}). */
     public static final String TRIP = "trip";
@@ -53,6 +65,21 @@ public final class TripLayout {
 
     /** Enough rounds for blocks inside blocks of other names; a body needing more is refused at save. */
     private static final int MAX_DEPTH = 8;
+    /** Content a browser reads as plain text, so a tag typed inside is no tag: an element of these, or a comment. */
+    private static final List<String> TEXT_ELEMENTS = List.of("textarea", "title", "style", "script", "xmp", "iframe",
+            "noembed", "noframes", "noscript", "plaintext");
+    /** Where such content starts: a comment, a CDATA section, or one of {@link #TEXT_ELEMENTS} (group 1). */
+    private static final Pattern HIDING = Pattern.compile("<!--|<!\\[CDATA\\[|<(" + String.join("|", TEXT_ELEMENTS)
+            + ")(?![A-Za-z0-9-])", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ANY_END_TAG = Pattern.compile("</([A-Za-z]+)");
+    /** Anything written whole between two braces' pairs: a value, a property or a block mark. */
+    private static final Pattern WHOLE_WORD = Pattern.compile("\\{\\{[^{}]*}}");
+    /** How many texts each cache below remembers before it starts over: a site has a handful of layouts. */
+    private static final int CACHE_LIMIT = 256;
+    /** A body's {@link #misplacedMark} verdict, by prefix and body. */
+    private static final Map<String, Boolean> PLACED = new ConcurrentHashMap<>();
+    /** A drawn text's start tags ({@link TemplateScript#startTagSpans}), by that text. */
+    private static final Map<String, List<int[]>> TAGS = new ConcurrentHashMap<>();
 
     private TripLayout() {
     }
@@ -68,16 +95,32 @@ public final class TripLayout {
         }
     }
 
-    /** One prefix's three patterns, built once per prefix (there are two). */
-    private record Words(Pattern value, Pattern block, Pattern mark) {
+    /**
+     * One prefix's patterns, built once per prefix (there are two). {@code filled} is every word a fill replaces,
+     * a value (group 1) or one of the section's properties (group 2).
+     */
+    private record Words(Pattern value, Pattern block, Pattern mark, Pattern filled) {
         private static final Map<String, Words> BY_PREFIX = new ConcurrentHashMap<>();
 
         static Words of(final String prefix) {
             return BY_PREFIX.computeIfAbsent(prefix, p -> new Words(
                     Pattern.compile("\\{\\{" + p + ":([A-Za-z]+)}}"),
                     Pattern.compile("\\{\\{#" + p + ":([A-Za-z]+)}}(.*?)\\{\\{/" + p + ":\\1}}", Pattern.DOTALL),
-                    Pattern.compile("\\{\\{([#/])" + p + ":([A-Za-z]*)}}")));
+                    Pattern.compile("\\{\\{([#/])" + p + ":([A-Za-z]*)}}"),
+                    Pattern.compile("\\{\\{(?:" + p + ":([A-Za-z]+)|([A-Za-z0-9_]+))}}")));
         }
+    }
+
+    /** A block mark where none may be: the message to show for it, and the mark as written. */
+    private record Misplaced(String messageKey, String mark) {
+    }
+
+    /** Markup waiting to go into a drawn text at {@code at}; null markup is the gallery slot, where the text is cut. */
+    private record Insert(int at, String markup) {
+    }
+
+    /** A body with its escaped words filled in, and what is still to be placed in it, in order. */
+    private record Draft(String text, List<Insert> inserts) {
     }
 
     /**
@@ -130,19 +173,22 @@ public final class TripLayout {
     /**
      * Fills {@code body}, whose words carry {@code prefix}, with {@code data}; a blank body renders nothing. Only a
      * trip section has a gallery slot.
+     *
+     * <p>A body with a block mark where a save refuses one ({@link #misplacedMark}) renders nothing either. A save
+     * checks the body as typed, and cutting blocks out of it could draw something else than was checked; a body
+     * stored before that check existed is rechecked only when it is saved again, so the drawing must not rely on
+     * the save. For the same reason a word filled with markup, and the gallery slot, is placed only between tags
+     * of the text actually drawn ({@link #place}), however the body spelled it.
      */
     public static Rendered render(final String prefix, final String body, final Data data) {
         if (body == null || body.isBlank()) {
             return new Rendered("", "", false);
         }
         final Words words = Words.of(prefix);
-        final String kept = keepBlocks(words, body, data.blocks());
-        final int at = TRIP.equals(prefix) ? kept.indexOf(GALLERY_SLOT) : -1;
-        if (at < 0) {
-            return new Rendered(fill(words, kept, data), "", false);
+        if (!marksPlaced(prefix, words, body)) {
+            return new Rendered("", "", false);
         }
-        return new Rendered(fill(words, kept.substring(0, at), data),
-                fill(words, kept.substring(at + GALLERY_SLOT.length()), data), true);
+        return place(draft(words, keepBlocks(words, body, data.blocks()), data, TRIP.equals(prefix)));
     }
 
     /**
@@ -171,6 +217,16 @@ public final class TripLayout {
         final String marks = marksProblem(patterns, body, words);
         if (marks != null) {
             return marks;
+        }
+        final Misplaced misplaced = misplacedMark(patterns, body);
+        if (misplaced != null) {
+            return Text.get(misplaced.messageKey(), misplaced.mark());
+        }
+        // The caller checked the body with every block kept; a trip with none of them draws this one.
+        final String bare = patterns.mark().matcher(body).find()
+                ? HtmlCheck.templateProblem(keepBlocks(patterns, body, Set.of())) : null;
+        if (bare != null) {
+            return Text.get("feedback.tripLayout.withoutBlocks", bare);
         }
         final Matcher property = PROPERTY.matcher(body);
         while (property.find()) {
@@ -222,6 +278,215 @@ public final class TripLayout {
         return out;
     }
 
+    /** {@link #misplacedMark} as yes or no, remembered per body: a page draws its layout on every view. */
+    private static boolean marksPlaced(final String prefix, final Words patterns, final String body) {
+        return remembered(PLACED, prefix + ':' + body, key -> marksPlacedOrSaid(patterns, body));
+    }
+
+    /** Says once per remembered body that a stored layout is drawn blank: nothing on the page would. */
+    private static boolean marksPlacedOrSaid(final Words patterns, final String body) {
+        final Misplaced misplaced = misplacedMark(patterns, body);
+        if (misplaced != null) {
+            // The mark is letters, a colon and braces by its pattern; none of the body's own text is logged.
+            log.warn("A stored layout is drawn blank: its block mark {} stands inside a tag or another word"
+                    + " (a body of {} characters)", misplaced.mark(), body.length());
+        }
+        return misplaced == null;
+    }
+
+    /** {@code read} of {@code key}, remembered; a cache that has grown past its limit starts over. */
+    private static <V> V remembered(final Map<String, V> cache, final String key, final Function<String, V> read) {
+        if (cache.size() > CACHE_LIMIT) {
+            cache.clear();
+        }
+        return cache.computeIfAbsent(key, read);
+    }
+
+    /**
+     * The words of {@code kept} in ONE pass, so nothing filled in is ever read again as a word: a trip's typed value
+     * (its destination, say) holding "{{tone}}" stays that text, and so does a property holding
+     * "{{trip:registerLink}}" (a section's Tone is whatever was stored for it, and a layout writes it inside a
+     * class attribute). Values and properties go in escaped; a word filled with markup, and the gallery slot of a
+     * trip section, is only noted with where it falls in the text so far, for {@link #place} to decide.
+     */
+    private static Draft draft(final Words patterns, final String kept, final Data data, final boolean slot) {
+        final StringBuilder text = new StringBuilder(kept.length());
+        final List<Insert> inserts = new ArrayList<>();
+        final Matcher word = patterns.filled().matcher(kept);
+        while (word.find()) {
+            word.appendReplacement(text, "");
+            final String name = word.group(1);
+            if (name == null) {
+                text.append(property(word.group(2), data));
+            } else if (slot && GALLERY.equals(name)) {
+                inserts.add(new Insert(text.length(), null));
+            } else if (data.html().containsKey(name)) {
+                inserts.add(new Insert(text.length(), data.html().get(name)));
+            } else {
+                text.append(value(name, data));
+            }
+        }
+        word.appendTail(text);
+        return new Draft(text.toString(), inserts);
+    }
+
+    /**
+     * Puts a draft's markup in, and cuts it at the gallery slot, wherever that falls BETWEEN tags of the text really
+     * drawn; inside a tag the markup, or the slot, is dropped. Markup carries its own quotes: inside a tag its first
+     * one ends the attribute it was put in, and what follows is read as attributes (an external trip's address
+     * {@code https://x.example/onmouseover=...} as a handler). The save's script check refuses such a word in a
+     * tag, but it reads words its own way (the Register link's word behind three opening braces was a word named
+     * with a brace to it, and the link to the fill), so the decision is made here, on the text the browser gets:
+     * its tags are read as that check reads them, from every {@code <}, and anything after a {@code <} no
+     * {@code >} has closed counts as inside one. Only the first slot between tags is one; a second draws nothing,
+     * as before.
+     */
+    private static Rendered place(final Draft draft) {
+        final String text = draft.text();
+        if (draft.inserts().isEmpty()) {
+            return new Rendered(text, "", false);
+        }
+        final List<int[]> tags = remembered(TAGS, text, TemplateScript::startTagSpans);
+        final StringBuilder out = new StringBuilder(text.length());
+        int from = 0;
+        int cut = -1;
+        for (final Insert insert : draft.inserts()) {
+            out.append(text, from, insert.at());
+            from = insert.at();
+            if (inATag(text, tags, insert.at())) {
+                continue;
+            }
+            if (insert.markup() != null) {
+                out.append(insert.markup());
+            } else if (cut < 0) {
+                cut = out.length();
+            }
+        }
+        out.append(text, from, text.length());
+        return cut < 0 ? new Rendered(out.toString(), "", false)
+                : new Rendered(out.substring(0, cut), out.substring(cut), true);
+    }
+
+    /** Whether something put in before the character at {@code at} would land inside a tag of {@code text}. */
+    private static boolean inATag(final String text, final List<int[]> tags, final int at) {
+        return text.lastIndexOf('<', at - 1) > text.lastIndexOf('>', at - 1) || within(tags, at);
+    }
+
+    /**
+     * The first block mark that sits where cutting it, or its block, out of the body would change what the rest
+     * means, or null. The save's other checks ({@code TemplateScript}, {@code HtmlCheck}) read the body AS TYPED,
+     * and {@link #keepBlocks} then removes every mark and every block the trip has nothing for, so each mark must
+     * stand where its going leaves the markup and the words around it exactly as they were read:
+     * <ul>
+     * <li>never inside a tag. {@code <div title="{{#trip:guide}}">{{/trip:guide}}<b data-x=" onmouseover=... ">}
+     *     reads as a div and a harmless b; with no guide the block takes the div's closing quote with it, and the
+     *     b's attribute text becomes the div's attributes. A tag is read as the script check reads one
+     *     ({@link TemplateScript#startTagSpans}), and anything after a {@code <} that no {@code >} has closed counts
+     *     too ({@code <{{#trip:guide}} {{/trip:guide}}b onmouseover=...>} is text as typed and a tag once cut);</li>
+     * <li>never inside a comment, a CDATA section or an element whose content is text ({@link #TEXT_ELEMENTS}).
+     *     With its opening in one block and its end in another, {@code <!-- >} hid a tag from the structure check
+     *     as typed, and the trip with neither block got the tag;</li>
+     * <li>never inside another word or against a stray brace.
+     *     {@code {{trip:{{#trip:register}}{{/trip:register}}registerLink}}} is no word as typed and
+     *     {@code {{trip:registerLink}}} once the empty block is gone.</li>
+     * </ul>
+     * The starters keep every mark between tags, and so did every layout stored in production (scanned 2026-12-27).
+     */
+    private static Misplaced misplacedMark(final Words patterns, final String body) {
+        final List<int[]> marks = patterns.mark().matcher(body).results()
+                .map(found -> new int[] {found.start(), found.end()}).toList();
+        if (marks.isEmpty()) {
+            return null;
+        }
+        final List<int[]> tags = TemplateScript.startTagSpans(body);
+        final List<int[]> hidden = hiddenSpans(body);
+        final char[] loose = looseBraces(body);
+        for (final int[] mark : marks) {
+            final String written = body.substring(mark[0], mark[1]);
+            if (within(hidden, mark[0])) {
+                return new Misplaced("feedback.tripLayout.markInText", written);
+            }
+            if (inATag(body, tags, mark[0])) {
+                return new Misplaced("feedback.tripLayout.markInTag", written);
+            }
+            if (inAWord(loose, mark)) {
+                return new Misplaced("feedback.tripLayout.markInWord", written);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Every stretch of the body a browser may read as plain text ({@link #HIDING}), from its opening to its end, or
+     * to no end at all when the body never closes it. Read by the letters alone, wherever they stand (an opening
+     * inside an attribute's value counts): more than any one parse would find, which is the safe side.
+     */
+    private static List<int[]> hiddenSpans(final String body) {
+        final List<int[]> spans = new ArrayList<>();
+        final Matcher open = HIDING.matcher(body);
+        while (open.find()) {
+            spans.add(new int[] {open.start(), hiddenEnd(body, open)});
+        }
+        return spans;
+    }
+
+    private static int hiddenEnd(final String body, final MatchResult open) {
+        final String element = open.group(1);
+        if (element != null) {
+            return endTagAfter(body, element, open.end());
+        }
+        final boolean comment = body.startsWith("<!--", open.start());
+        // "<!-->" is a whole comment: its end may start inside the opening.
+        final int end = comment ? body.indexOf("-->", open.start() + 2) : body.indexOf("]]>", open.end());
+        return end < 0 ? Integer.MAX_VALUE : end + 3;
+    }
+
+    /** Where the first end tag of {@code element} after {@code from} starts, or no end when there is none. */
+    private static int endTagAfter(final String body, final String element, final int from) {
+        final Matcher end = ANY_END_TAG.matcher(body);
+        int at = from;
+        while (end.find(at)) {
+            if (end.group(1).equalsIgnoreCase(element)) {
+                return end.start();
+            }
+            at = end.end();
+        }
+        return Integer.MAX_VALUE;
+    }
+
+    private static boolean within(final List<int[]> spans, final int at) {
+        return spans.stream().anyMatch(span -> span[0] < at && at < span[1]);
+    }
+
+    /**
+     * The body with every whole word ({@link #WHOLE_WORD}: values, properties, block marks) blanked out, so the
+     * only braces left are loose ones: pieces of a word that is not whole as typed.
+     */
+    private static char[] looseBraces(final String body) {
+        final char[] loose = body.toCharArray();
+        final Matcher whole = WHOLE_WORD.matcher(body);
+        while (whole.find()) {
+            Arrays.fill(loose, whole.start(), whole.end(), ' ');
+        }
+        return loose;
+    }
+
+    /**
+     * Whether a mark touches a loose brace on either side, or follows a loose opening pair that nothing has closed:
+     * either way its going could finish a word that was not there when the body was read.
+     */
+    private static boolean inAWord(final char[] loose, final int[] mark) {
+        if (isBrace(loose, mark[0] - 1) || isBrace(loose, mark[1])) {
+            return true;
+        }
+        final String before = new String(loose, 0, mark[0]);
+        return before.lastIndexOf("{{") > before.lastIndexOf("}}");
+    }
+
+    private static boolean isBrace(final char[] text, final int at) {
+        return at >= 0 && at < text.length && (text[at] == '{' || text[at] == '}');
+    }
+
     private static String keepBlocks(final Words patterns, final String body, final Set<String> blocks) {
         String out = body;
         for (int round = 0; round < MAX_DEPTH && patterns.block().matcher(out).find(); round++) {
@@ -235,27 +500,13 @@ public final class TripLayout {
         return blocks.contains(match.group(1)) ? match.group(2) : "";
     }
 
-    /**
-     * The section's properties first, then the trip's values: a trip's typed value (its destination, say) is never
-     * read again as a token, so one holding "{{tone}}" stays that text.
-     */
-    private static String fill(final Words patterns, final String part, final Data data) {
-        final String props = PROPERTY.matcher(part)
-                .replaceAll(match -> Matcher.quoteReplacement(property(match, data)));
-        return patterns.value().matcher(props).replaceAll(match -> Matcher.quoteReplacement(value(match, data)));
-    }
-
-    private static String value(final MatchResult match, final Data data) {
-        final String name = match.group(1);
-        if (data.html().containsKey(name)) {
-            return data.html().get(name);
-        }
+    private static String value(final String name, final Data data) {
         final String text = data.text().get(name);
         return text == null ? "" : Html.escape(text);
     }
 
-    private static String property(final MatchResult match, final Data data) {
-        final String value = data.properties().get(match.group(1));
+    private static String property(final String name, final Data data) {
+        final String value = data.properties().get(name);
         return value == null ? "" : Html.escape(value);
     }
 }

@@ -27,6 +27,18 @@ public class TripEventTest {
         Assert.assertEquals(te1, restoredTE1);
     }
 
+    /** An event always stores an end, so the filler is told apart only by its length. */
+    @Test
+    void aFilledInEndIsToldFromOneSomebodyGave() {
+        final LocalDateTime start = LocalDateTime.of(2027, 5, 14, 9, 0);
+        final TripEvent open = new TripEvent("evt-open", TripEvent.Type.EVENT, "Talk", null, start, null, null, null);
+        Assert.assertEquals(open.getEnd(), start.plusHours(TripEvent.FILLER_END_HOURS));
+        Assert.assertTrue(TripEvent.isFillerEnd(open.getStart(), open.getEnd()));
+        Assert.assertFalse(TripEvent.isFillerEnd(start, start.plusHours(2)));
+        Assert.assertFalse(TripEvent.isFillerEnd(start, null));
+        Assert.assertFalse(TripEvent.isFillerEnd(null, start));
+    }
+
     /** The typed components ride the row as a map; a row written before they existed reads back with none. */
     @Test
     void detailsRoundTripAndAreOmittedWhenEmpty() throws IOException {

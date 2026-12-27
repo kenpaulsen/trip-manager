@@ -2,6 +2,7 @@ package org.paulsens.trip.action;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import org.mockito.Mockito;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.model.Person;
@@ -59,6 +60,69 @@ public class SharedItineraryCommandsTest {
         Assert.assertEquals(rows.get(1).getNotes(), "St. James", "the EVENT's notes, never the private one");
     }
 
+    /** An overnight flight the subject is on, with the parts the flight editor stores and a note of his own. */
+    private TripEvent overnightFlight() {
+        final TripEvent flight = new TripEvent("evt-flight", TripEvent.Type.FLIGHT, "PDX -> FCO", "On time",
+                LocalDateTime.of(2027, 5, 5, 18, 0), LocalDateTime.of(2027, 5, 6, 13, 5), null, null);
+        flight.setDetails(Map.of("from", "PDX", "to", "FCO", "flightNumber", " Alaska Airlines AS 123",
+                "duration", "9h 10m", "fromZone", "America/Los_Angeles"));
+        flight.getParticipants().add(subject.getId());
+        flight.getPrivNotes().put(subject.getId(), "Seat 21C");
+        trip.getTripEvents().add(flight);
+        return flight;
+    }
+
+    private SharedItineraryCommands.SharedItineraryRow sharedRow(final String eventId) {
+        return commands.rows(trip, subject.getId()).stream().filter(row -> eventId.equals(row.getId())).findFirst()
+                .orElseThrow();
+    }
+
+    @Test
+    public void aFlightCarriesTheRouteItsEventRecordsAndNothingOfThePersonsOwn() {
+        overnightFlight();
+        final SharedItineraryCommands.SharedItineraryRow flight = sharedRow("evt-flight");
+        Assert.assertTrue(flight.isRouted());
+        Assert.assertEquals(flight.getFrom(), "PDX");
+        Assert.assertEquals(flight.getTo(), "FCO");
+        Assert.assertEquals(flight.getFlightNumber(), "Alaska Airlines AS 123");
+        Assert.assertEquals(flight.getDuration(), "9h 10m");
+        Assert.assertEquals(flight.getMark(), "");
+        Assert.assertFalse(flight.toString().contains("Seat 21C"), "his own note has no field to ride in");
+        Assert.assertFalse(flight.toString().contains("Los_Angeles"), "the zone is the sweep's, not the page's");
+    }
+
+    @Test
+    public void onlyAFlightHasARoute() {
+        final TripEvent bus = new TripEvent("evt-bus", TripEvent.Type.GROUND, "Split -> Medjugorje", "Globtour",
+                LocalDateTime.of(2027, 5, 6, 15, 0), LocalDateTime.of(2027, 5, 6, 17, 30), null, null);
+        bus.setDetails(Map.of("from", "Split", "to", "Medjugorje", "carrier", "Globtour"));
+        bus.getParticipants().add(subject.getId());
+        trip.getTripEvents().add(bus);
+        final TripEvent typed = new TripEvent("evt-typed", TripEvent.Type.FLIGHT, "Flight home", "typed by hand",
+                LocalDateTime.of(2027, 5, 9, 6, 0), LocalDateTime.of(2027, 5, 9, 9, 0), null, null);
+        typed.getParticipants().add(subject.getId());
+        trip.getTripEvents().add(typed);
+        Assert.assertFalse(sharedRow("evt-bus").isRouted(), "a ground leg's route stays in its title and notes");
+        Assert.assertEquals(sharedRow("evt-bus").getFrom(), "");
+        Assert.assertFalse(sharedRow("evt-typed").isRouted(), "a flight typed as free text recorded no route");
+        Assert.assertFalse(sharedRow("evt-late").isRouted());
+    }
+
+    @Test
+    public void theDaysRunFromTheFirstEventToTheLastAndAnOvernightFlightMarksWhereItLands() {
+        overnightFlight();
+        final List<ItineraryDays.Day<SharedItineraryCommands.SharedItineraryRow>> days =
+                commands.days(trip, subject.getId());
+        Assert.assertEquals(days.stream().map(ItineraryDays.Day::getKey).toList(),
+                List.of("2027-05-03", "2027-05-04", "2027-05-05", "2027-05-06"));
+        Assert.assertEquals(days.get(2).getLines().get(0).getId(), "evt-flight");
+        final SharedItineraryCommands.SharedItineraryRow landing = days.get(3).getLines().get(0);
+        Assert.assertEquals(landing.getMark(), ItineraryDays.ARRIVE);
+        Assert.assertEquals(landing.getTo(), "FCO");
+        Assert.assertEquals(landing.getTime(), "1:05 PM");
+        Assert.assertNull(days.get(2).getNight(), "a shared day never names where the person sleeps");
+    }
+
     @Test
     public void yourOwnItineraryLinksToTheFullPage() {
         Assert.assertEquals(commands.itineraryUrl(trip, viewer.getId()),
@@ -70,6 +134,7 @@ public class SharedItineraryCommandsTest {
         subject.getPrivacy().setItineraryShared(false);
         Assert.assertNull(commands.itineraryUrl(trip, subject.getId()));
         Assert.assertTrue(commands.rows(trip, subject.getId()).isEmpty());
+        Assert.assertTrue(commands.days(trip, subject.getId()).isEmpty(), "and no days to draw");
     }
 
     @Test
@@ -88,6 +153,7 @@ public class SharedItineraryCommandsTest {
         Assert.assertEquals(commands.access(trip, ghost), "NONE");
         Assert.assertEquals(commands.access(null, subject.getId()), "NONE");
         Assert.assertEquals(commands.access(trip, null), "NONE");
+        Assert.assertTrue(commands.days(null, subject.getId()).isEmpty());
     }
 
     @Test

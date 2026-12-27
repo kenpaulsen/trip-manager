@@ -106,8 +106,10 @@ Both on `ChatResource`, the channel path, so they share `tripIdOf`/CSRF/auth wit
   trip you can see" for a REFUSED `?trip=`, which showed a non-member somebody else's chat; an explicit id
   is now that trip or null everywhere, and `chat.xhtml` redirects to the profile page with
   `TripCommands.NO_TRIP_ACCESS_MESSAGE` as a growl.)
-- tripTabs: the strip's outer gate is `canParticipate`, but Details/Itinerary/Contacts/To-do's are gated on
-  the narrower `isTripMember` -- a guest sees exactly the Chat tab.
+- The trip navigation (`TripNavCommands`): Chat follows `canParticipate`, but Overview, Details and Itinerary
+  follow the member pages' own rule (`trip.seesMemberPages`), and People, To-do's and My balance each ask the
+  narrower rule their own page admits by -- a guest gets exactly Chat and Photos (the album page admits a reader
+  of the trip's chat). The chat's back arrow (`exitUrlForTrip`) follows the Overview's rule, not the chat's.
 
 ## Storage
 

@@ -202,10 +202,8 @@ public class ChatDraftTest {
     }
 
     @Test
-    public void withoutASessionTheTabLabelIsPlainAndJsonIsNull() {
-        // No FacesContext in unit tests, so "current user" is null: every indicator must fail closed.
-        Assert.assertEquals(chat.chatTabLabelForCurrentUser(tripId), "Chat");
-        Assert.assertFalse(chat.hasDraftForCurrentUser(tripId));
+    public void withoutASessionTheDraftJsonIsNull() {
+        // No FacesContext in unit tests, so "current user" is null: the restore script must get nothing.
         Assert.assertEquals(chat.draftJsonForTrip(tripId), "null");
     }
 

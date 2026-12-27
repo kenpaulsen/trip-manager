@@ -145,20 +145,22 @@ public class TripPageCommands {
     static final double AUTOPLAY_MIN_SECONDS = 1;
     /** The longest: past an hour the number is a typing slip, and the timer's int of milliseconds stays small. */
     static final double AUTOPLAY_MAX_SECONDS = 3600;
-    /** The Trip Details section's pick of facts: comma-separated {@link Fact#value}s; blank is the default line. */
+    /** The Trip Details section's pick of facts: comma-separated {@link Fact#value}s; blank is every fact. */
     public static final String PROP_FACTS_SHOWN = "shown";
 
     /**
-     * One fact the Trip Details section may show: its stored value, its label's message key, whether the line
-     * shows it when the section picks nothing (every fact but the dates, which the opening banner carries), and
-     * whether a trip has it. The test travels with the fact, so a new fact cannot be offered without one.
+     * One fact the Trip Details section may show: its stored value, its label's message key, whether the block
+     * shows it when the section picks nothing, and whether a trip has it. The test travels with the fact, so a new
+     * fact cannot be offered without one. Every fact is shown by default since 2026-12-26 (the owner: the dates
+     * too, which until then were left to the opening banner); a section that made a pick keeps exactly its pick,
+     * so one that left the dates out still does.
      */
     public record Fact(String value, String labelKey, boolean byDefault, Predicate<Trip> has) {
     }
 
-    /** Every fact, in the order the line shows them. */
+    /** Every fact, in the order the block shows them. */
     public static final List<Fact> FACTS = List.of(
-            new Fact("dates", "common.dates", false, trip -> trip.getStartDate() != null),
+            new Fact("dates", "common.dates", true, trip -> trip.getStartDate() != null),
             new Fact("destination", "tripedit.edit.destination", true,
                     trip -> Util.trimToNull(trip.getDestination()) != null),
             new Fact("director", "common.spiritualDirector", true,
@@ -203,8 +205,8 @@ public class TripPageCommands {
 
     /**
      * Whether a Trip Details section shows {@code fact} (a {@link Fact#value}): the section's pick when it made
-     * one, else the default line. A null instance asks about the default line. Says nothing about whether the trip
-     * HAS the fact ({@link #hasFacts} and the fragment ask that).
+     * one, else the default ({@link Fact#byDefault}). A null instance asks about the default. Says nothing about
+     * whether the trip HAS the fact ({@link #hasFacts} and the fragment ask that).
      */
     public boolean showsFact(final ContentInstance instance, final String fact) {
         final String picked = instance == null ? null : Util.trimToNull(instance.getValues().get(PROP_FACTS_SHOWN));
@@ -230,7 +232,7 @@ public class TripPageCommands {
         return trip != null && FACTS.stream().anyMatch(each -> each.value().equals(fact) && each.has().test(trip));
     }
 
-    /** The trip's dates for the facts line, in the reader's language ("March 1, 2027 to March 9, 2027"). */
+    /** The trip's dates for the facts block, in the reader's language ("March 1, 2027 to March 9, 2027"). */
     public String factDates(final Trip trip) {
         if (trip == null || trip.getStartDate() == null) {
             return "";

@@ -25,7 +25,14 @@ its per-section updates; see `docs/i18n.md`, "Automatic translation") and `conte
 the template manager; see `docs/content-templates.md` before touching either -- MAIL-kind templates are
 runtime-editable email copy rendered by `MailCommands.sendManagedTemplate`, tokens filled by Java only),
 `mailJourney` (MailJourney -- the templates page's emails along a trip, read from `mail/MailCatalog`; see
-`docs/content-templates.md`, "The email journey"), `family`
+`docs/content-templates.md`, "The email journey"), `tripNav` (TripNavCommands -- the trip navigation: every page
+of one trip the signed-in person may open, in a Trip and a Manage group, each entry on the rule its own page
+admits by through `TripNavReach`; drawn by the pages repo's `WEB-INF/tripShell.xhtml` as a side rail, and on a
+phone a bottom bar), `tripOverview` (TripOverviewCommands -- the trip Overview page's tiles, `trip/overview.xhtml`:
+what is next, to-dos, balance, chat, photos, lodging, staff; it reads every fact through the bean that owns it),
+`itineraryPage` (ItineraryPageCommands -- a person's itinerary as days, on `ItineraryDays`, which the shared
+itinerary uses too), `tripPeople` (TripPeopleCommands -- the trip People page, `trip/tripContacts.xhtml`: the
+cards, the one person whose panel is open, the leaders kept listed over the roster cap), `family`
 (FamilyCommands -- family accounts; the create-and-link security boundary, see `docs/family-accounts.md`), `support`
 (SupportChatCommands -- the support:main channel; requests post without membership), `myEmail` (MyEmailCommands --
 the My email page, `account/email.xhtml`: gathers each trip chat's email and alert choices and writes them through

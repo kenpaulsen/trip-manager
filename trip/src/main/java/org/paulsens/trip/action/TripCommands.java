@@ -957,7 +957,8 @@ public class TripCommands {
             return;
         }
         if (form.getEnd() == null || !form.getEnd().isAfter(form.getStart())) {
-            form.setEnd(form.getStart().plusHours(3));
+            // The model's own filler, so a page can tell this end from one somebody chose (TripEvent.isFillerEnd).
+            form.setEnd(form.getStart().plusHours(TripEvent.FILLER_END_HOURS));
         }
     }
 
@@ -2655,12 +2656,13 @@ public class TripCommands {
     }
 
     /**
-     * Whether this person may open the trip's member pages (contacts, to-do's): on the roster, or managing
-     * someone who is. The SAME rule those pages refuse by ({@link #getTripForUser}), exposed so the trip tab
-     * strip offers exactly the tabs that will open. The strip used to ask the chat's wider question
-     * ({@code ChatCommands.isTripMember}: anyone in a family with someone on the trip), so a family member
-     * whose own registration was cancelled still saw Contacts and To do's, and both answered "That trip is
-     * not available to you" (2026-10-28). Privilege holders are the caller's to add, as the pages do.
+     * Whether this person may open the trip's member pages (the Overview, To-dos): on the roster, or managing
+     * someone who is. The SAME rule those pages refuse by ({@link #getTripForUser}), exposed so the trip
+     * navigation ({@code TripNavCommands}) offers exactly the pages that will open. The old tab strip once asked
+     * the chat's wider question ({@code ChatCommands.isTripMember}: anyone in a family with someone on the trip),
+     * so a family member whose own registration was cancelled still saw Contacts and To do's, and both answered
+     * "That trip is not available to you" (2026-10-28). Privilege holders are the caller's to add, as the pages
+     * do.
      */
     public boolean seesMemberPages(final Trip trip, final Person.Id userId) {
         return canSeeTrip(trip, userId, false);

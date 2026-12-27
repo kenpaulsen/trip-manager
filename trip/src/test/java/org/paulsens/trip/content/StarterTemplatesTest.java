@@ -355,7 +355,8 @@ public class StarterTemplatesTest {
     /**
      * The two live sections ship their layout (docs/content-templates.md, "Live sections with a layout"), and it
      * draws what the built-in fragments draw ({@code WEB-INF/tripTopFacts.xhtml}, {@code tripTopPictures.xhtml}):
-     * the same elements, classes and text, in the same order.
+     * the same elements, classes and text, in the same order. The facts are one card of three zones; the classes
+     * an organization's stylesheet may hook are pinned here on the elements they were always on.
      */
     @Test
     public void theLiveSectionsShipALayoutThatDrawsTheBuiltInMarkup() {
@@ -366,22 +367,62 @@ public class StarterTemplatesTest {
                 "flyerUrl", "/flyer.pdf", "directorLabel", "Spiritual Director", "guideLabel", "Guide",
                 "coordinatorsLabel", "Coordinators"));
         text.putAll(Map.of("priceLabel", "Estimated price", "priceTerms", "(terms)", "flyerLabel", "Flyer"));
-        final TripLayout.Data all = new TripLayout.Data(text, Map.of(), Set.of("dates", "destination",
-                "director", "guide", "coordinators", "price", "flyer"), Map.of());
-        Assert.assertEquals(TripLayout.render(StarterTemplates.TRIP_DETAILS_LAYOUT, all).before(), """
-                <div class="tripFacts">
-                    <span class="tripFact tripFactDates"><i class="pi pi-calendar" aria-hidden="true"></i> \
-                March 1 to 9, 2027</span>
-                    <span class="tripFact"><i class="pi pi-map-marker" aria-hidden="true"></i> Rome</span>
-                    <span class="tripFact"><b>Spiritual Director:</b>&#160;Fr. A</span>
-                    <span class="tripFact"><b>Guide:</b>&#160;Mira</span>
-                    <span class="tripFact"><b>Coordinators:</b>&#160;Ann and Bo</span>
-                    <span class="tripFact tripFactPrice"><b>Estimated price:</b>&#160;$2,000\
-                <span class="tripFactNote textMuted"> (terms)</span></span>
-                    <a href="/flyer.pdf" target="_blank" rel="nofollow noopener" class="tripFact flyerLink">\
-                <i class="pi pi-file" aria-hidden="true"></i> Flyer</a>
+        // The chip and the Register link are whole elements the server builds (TripLayoutCommandsTest pins them);
+        // here two stand-ins show where the layout puts them.
+        final Map<String, String> built = Map.of("countdown", "<span class=\"tripFactCount\">chip</span>",
+                "registerLink", "<a class=\"tripFactsCta\">Register</a>");
+        final TripLayout.Data all = new TripLayout.Data(text, built, Set.of("dates", "destination",
+                "director", "guide", "coordinators", "price", "flyer", TripLayout.REGISTER), Map.of());
+        final String card = TripLayout.render(StarterTemplates.TRIP_DETAILS_LAYOUT, all).before();
+        Assert.assertEquals(card, """
+                <div class="tripFacts tripFactsPanel">
+                    <div class="tripFactsZone tripFactsZone-trip">
+                        <p class="tripFact tripFactDates">
+                            <i class="pi pi-calendar" aria-hidden="true"></i><span>March 1 to 9, 2027</span>
+                            <span class="tripFactCount">chip</span>
+                        </p>
+                        <p class="tripFact tripFactPlace">
+                            <i class="pi pi-map-marker" aria-hidden="true"></i><span>Rome</span>
+                        </p>
+                    </div>
+                    <div class="tripFactsZone tripFactsZone-staff">
+                        <p class="tripFact tripFactStaff">
+                            <b>Spiritual Director</b><span>Fr. A</span>
+                        </p>
+                        <p class="tripFact tripFactStaff">
+                            <b>Guide</b><span>Mira</span>
+                        </p>
+                        <p class="tripFact tripFactStaff">
+                            <b>Coordinators</b><span>Ann and Bo</span>
+                        </p>
+                    </div>
+                    <div class="tripFactsZone tripFactsZone-cost">
+                        <p class="tripFact tripFactPrice">
+                            <b>Estimated price</b><span class="tripFactAmount">$2,000</span>
+                            <span class="tripFactNote textMuted">(terms)</span>
+                        </p>
+                        <div class="tripFactsActions">
+                            <a class="tripFactsCta">Register</a>
+                            <a href="/flyer.pdf" target="_blank" rel="nofollow noopener"
+                                    class="tripFact flyerLink"><i class="pi pi-file" aria-hidden="true"></i>
+                                <span>Flyer</span></a>
+                        </div>
+                    </div>
                 </div>
                 """);
+        // What is left when the trip has none of them and nobody may register: the three zones, each holding no
+        // fact (the stylesheet hides such a zone), and not one label, link or countdown.
+        final String bare = TripLayout.render(StarterTemplates.TRIP_DETAILS_LAYOUT,
+                new TripLayout.Data(text, built, Set.of(), Map.of())).before();
+        Assert.assertEquals(bare.replaceAll("\\s+", ""), "<divclass=\"tripFactstripFactsPanel\">"
+                + "<divclass=\"tripFactsZonetripFactsZone-trip\"></div>"
+                + "<divclass=\"tripFactsZonetripFactsZone-staff\"></div>"
+                + "<divclass=\"tripFactsZonetripFactsZone-cost\"><divclass=\"tripFactsActions\"></div></div>"
+                + "</div>");
+        // A starter is something any page editor may save: nothing in it that only a JS Web Dev may type.
+        Assert.assertEquals(TemplateScript.find(byId(StarterTemplates.TRIP_DETAILS_ID)), List.of());
+        Assert.assertFalse(StarterTemplates.TRIP_DETAILS_LAYOUT.contains("data-"),
+                "the countdown's script hooks are the server's to write, never the layout's");
         final TripLayout.Data single = new TripLayout.Data(Map.of("coverColor", "#123456"),
                 Map.of("cover", "<img />"), Set.of("single"), Map.of());
         Assert.assertEquals(TripLayout.render(StarterTemplates.TRIP_PICTURES_LAYOUT, single).before(), """

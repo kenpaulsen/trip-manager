@@ -706,8 +706,8 @@ same reason, hides its "Full registration" link (that page would bounce them), a
 room mid-stay" stays, because a split changes neither the option nor the total nights. `cancelPreview` is
 gated too: what was billed and what comes back is the trip's business, not the hotel's. The "Hotel invoice"
 link renders for internal callers and operators alike, and for both it gives way to the `hotelInvoiceBlocked`
-button while an option in their scope has no hotel cost ("Price vs cost"). The tab STRIP renders for them as
-well, carrying
+button while an option in their scope has no hotel cost ("Price vs cost"). The trip navigation (`TripNavCommands`)
+renders for them as well, carrying
 Lodging alone, the way `registrationAdmin` carries Registrations alone. The operator's own door onto all of
 this is the hotel page's Trips tab, not the trip menu.
 

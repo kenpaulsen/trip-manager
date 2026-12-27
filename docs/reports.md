@@ -3,14 +3,20 @@
 Every report about one trip is reached from one place: the **Reports dashboard**,
 `admin/reports/index.jsf?trip=<tripId>`. Before 2026-09 four report buttons sat in the Contacts page's table
 header (Finances, Rooms, Events, Reports) and the "Reports" one opened a link table that did not list Events,
-did not name the trip, carried no tab strip and had no way back. The header now carries Photos and Edit only.
+did not name the trip, carried no tab strip and had no way back. Since 2026-12-26 the page (People) has no header
+buttons at all: Photos, Edit and Reports are entries of the trip navigation.
+
+Since 2026-12-26 the dashboard groups its reports **under the question each answers** ("The groups" below),
+instead of one grid of cards in file order. Nothing left the page and nothing was added to it but three plain
+links to things the report pages already had.
 
 ## Navigation
 
-- **In:** the trip tab strip (`WEB-INF/tripTabs.xhtml`) has a **Reports** tab, value `"reports"`. The strip
-  renders on every trip page, so the dashboard is one click from anywhere in the trip. Trip-scoped admin
-  deliberately stays out of the site-wide Admin menu (`WEB-INF/menu.xhtml`); that menu is for site-wide
-  functions, and a trip's own pages are reached from the trip.
+- **In:** the trip navigation (`WEB-INF/tripShell.xhtml`, entries from `TripNavCommands`) has a **Reports**
+  entry, id `reports`, in its Manage group. The navigation is drawn on every trip page, so the dashboard is one
+  click from anywhere in the trip. (Until 2026-12-26 it was a tab of the trip tab strip, `tripTabs.xhtml`.)
+  Trip-scoped admin deliberately stays out of the site-wide Admin menu (`WEB-INF/menu.xhtml`); that menu is for
+  site-wide functions, and a trip's own pages are reached from the trip.
 - **Out:** each report carries exactly ONE control back, a `p:linkButton id="reportsDone"` labelled "Reports"
   with a `pi pi-arrow-left` icon, a plain GET, never a postback. It is the org hub's `orgDone` idiom.
   `admin/tripEvents.xhtml` used to carry two "Back to Trip Contacts" buttons; both are gone.
@@ -19,9 +25,8 @@ did not name the trip, carried no tab strip and had no way back. The header now 
   `lodgingDone` ("Lodging", the trip's Lodging page) for a trip lodging admin, else `hotelDone` ("Hotel",
   `LodgingAccess.hotelTripsUrl(?acc=)`: the operator's hotel Trips tab on this trip). Before 2026-10-26 an
   operator's "Reports" click ended on "needs the Viewer role".
-- A report page that includes `tripTabs` sets `requestScope.activeTab = "reports";` so the strip highlights
-  where the reader is. (`exportTrip` used to set `"9"`, a value the strip never defined, and `tripAges` and
-  `tsv-passport-info` set `"4"`, which lit up Registrations.)
+- A report page drawn inside the trip frame passes `tripNavActive="reports"` to it, so the navigation marks
+  where the reader is (the dashboard and `exportTrip` do).
 - The back link carries `styleClass="noPrint"` (`resources/css/trip.css`) rather than a `rendered` gate: three
   cards open a `?print=true` view, and that view is read on screen before it is printed, so the link has to be
   there and has to vanish from the paper.
@@ -37,38 +42,87 @@ Admitted: `showAll` (site admin), `tripView@trip`, the finance viewers (`txCmds.
 or `viewFinances` in the trip's OWN organization; it was a global grant until 2026-11), or (since
 the budget, 2026-10-26) `tripMgr@trip` or `tripFinAdmin@trip`, who edit the Budget and may hold nothing else on
 the trip. The page reads that last pair through `budget.canViewBudget` (`seeBudget`). That is the same union
-that shows the tab, so navigation and enforcement cannot disagree. Opening the dashboard
-grants nothing: every card is separately `rendered=` on the gate of the page it opens.
+that shows the navigation's Reports entry (`TripNavCommands.managePages`), so navigation and enforcement cannot
+disagree. Opening the dashboard grants nothing: every link is separately `rendered=` on the gate of the page it
+opens.
 
 Since 2026-11 the union also admits whoever passes `reminder.canManage` (the Communications card): a facilitator
-named on the trip or an admin of its organization may hold no trip privilege at all, and the tab follows.
+named on the trip or an admin of its organization may hold no trip privilege at all, and the entry follows.
 
-| Card | Opens | Gate |
-|------|-------|------|
-| Roster | `admin/reports/tripPilgrims.jsf?print=true&trip=` | `tripViewer` |
-| Rooms: Room List | `admin/reports/tripRooms.jsf?print=true&trip=` | `tripViewer` |
-| Rooms: Room Invoice | `admin/reports/roomInvoice.jsf?trip=` | `seeFinances` (the page itself also admits a Hotel Operator of a hotel in play, for their hotel's part) |
-| Rooms: Billed vs Cost | `admin/reports/billedVsCost.jsf?trip=` | `seeFinances` |
-| Events | `admin/tripEvents.jsf?id=` (that page reads `?id=`, not `?trip=`) | `tripViewer` |
-| Ground Transportation | `admin/reports/groundTransport.jsf?trip=` | `tripViewer` |
-| Export | `admin/reports/exportTrip.jsf?trip=` | `tripViewer` |
-| Finances | `trip/tripTransactions.jsf?trip=` | `seeFinances` |
-| Payments | `admin/reports/tripPayments.jsf?print=true&trip=` | `seeFinances` |
-| Budget | `admin/reports/budget.jsf?trip=` (number: the overall surplus, or "No budget yet") | `seeBudget` = `budget.canViewBudget` (see `docs/budget.md`) |
-| Expense Report | `admin/reports/expenses.jsf?trip=` (number: "$55,560.95 spent", or "No expenses yet") | `seeExpenses` = `expenses.canViewExpenses`, the same `TripFinanceGate` as the budget (see `docs/expense-report.md`) |
-| Communications | `admin/reports/communications.jsf?trip=` (number: "2 need approval", "Next: Wed, Mar 3, 2027", or "No messages yet") | `seeCommunications` = `reminder.canManage`: site admin, the trip organization's admins, `tripMgr@trip`, or a facilitator named on the trip (see `docs/reminders.md`) |
-| Check-in (conferences) | `admin/checkin.jsf?trip=` (number: "37 of 120 checked in") | `seeCheckin` = `checkin.canViewCounts` (see `docs/checkin.md`) |
-| Badges (conferences) | `trip/itinerary-badge.jsf?all=true[&unprinted=true]&trip=` (number: "N not yet printed") | `seeBadges` = `checkin.canPrintBadges` |
+## The groups
+
+The page (owner's pick of the prototype, "By question", 2026-12-26) is a heading, a row of **chips**, and one
+**group** per question. A group's heading is its question, with a short name above it; the same name is on its
+chip. Related reports share a card: the roster with its spreadsheet export, the budget with the expense report,
+the room invoice with Billed vs Cost.
+
+| Group (`id`) | Question | Cards | Group shows on |
+|--------------|----------|-------|----------------|
+| People and rooms (`rpPeople`) | Who is coming, and where do they sleep? | Roster (with Export); Rooms | `tripViewer` |
+| Schedule and transport (`rpSchedule`) | What happens when, and how do we get there? | Events; Ground Transportation | `tripViewer` |
+| Money in (`rpMoneyIn`) | Who has paid, and who still owes? | Trip balance; Payments | `seeFinances` |
+| Money out (`rpMoneyOut`) | What does the trip cost, and is it on budget? | Budget and spending; Hotel costs | `seeBudget or seeExpenses or seeFinances` |
+| At the door (`rpDoor`, conferences) | Who has arrived, and who still needs a badge? | Check-in; Badges | `seeCheckin or seeBadges` |
+| Messages (`rpMessages`) | What do the travelers hear from us, and when? | Communications | `seeCommunications` |
+
+The rules, which are the point of the page:
+
+- **Every link keeps the gate of the page it opens** (the table below). The page lifts the `requestScope`
+  flags `initPage` computes and writes no rule of its own. `ReportsDashboardPwIT` holds each role's set.
+- **A group shows only when one of its cards does**, a card only when one of its reports does, and inside a
+  shared card each report's row or button is on that report's own flag. So a trip's finance admin, who passes
+  the budget's gate and not the money rule, gets Money out with the Budget and spending card and no Hotel costs
+  card; a finance viewer gets both.
+- **A chip's number is the number of cards this viewer sees in its group**, written from the same flags. A
+  viewer with one group gets no chips (the stylesheet hides a lone one).
+- **Trip balance, Communications and (on a conference) Check-in also have entries in the trip navigation**
+  (`ledger`, `communications`, `checkin`). Their cards stay here too (owner, 2026-12-26): nothing leaves this
+  page. Communications is a group of its own because its viewer may hold nothing else on the trip.
+- **The numbers are the ones the page always showed**, each called once inside its gated card: the roster size
+  and the event count off the trip, `reports.groundLegCount`, `budget.budgetHeadline`,
+  `expenses.expenseHeadline`, the Communications card's two lines (`reminder.card`, one read),
+  `checkin.counts(..).headline()` and `checkin.unprintedBadges`. The prototype also showed the amount still
+  due, the total received and a room count; each would cost a read on every load of the dashboard, the owner
+  did not ask for them, and they were left out.
+- **Three buttons are new, and each is a plain link to something the report page already offers**: the Budget's
+  and the Expense Report's "Download PDF" (`GET /reports/budget`, `/reports/expense-report`, on the report's
+  own flag; "PDF with receipts" stays on the report's page) and the Ground Transportation report's print view
+  (`?print=true`, where its Print button leads). The **room invoice's PDF is deliberately not here**: its
+  servlet answers 409 while a lodging option has no hotel cost, and only the invoice page builds the invoice
+  and so knows; a button here would have to build it on every load of the dashboard.
+
+A group folds from its heading (a button with `aria-expanded`), and a chip, or the Rooms card's pointer to
+Money out, opens the group it names and moves focus to its heading: `resources/trip-js/tripReports.js`. Nothing
+is remembered; every group is open on each load, and without script the chips are plain links to groups that
+are simply open. The look is `resources/css/tripReports.css` (classes `rp-*`; widths by container query,
+because the navigation's rail takes part of the window). Until 2026-12-26 the cards used the `.hub-*`
+vocabulary in `trip.css`, which the organization Dashboard and the store's admin pages still use; of it,
+`.hub-stack` (the old Rooms card's stacked buttons) has no user left.
+
+| Card: link (`id`) | Opens | Gate |
+|-------------------|-------|------|
+| Roster: Open Roster (`toRoster`) | `admin/reports/tripPilgrims.jsf?print=true&trip=` (number: "16 people") | `tripViewer` |
+| Roster: Open Export (`toExport`) | `admin/reports/exportTrip.jsf?trip=` | `tripViewer` |
+| Rooms: Open Room List (`toRooms`) | `admin/reports/tripRooms.jsf?print=true&trip=` | `tripViewer` (the card's pointer to Money out: `seeFinances` as well) |
+| Events (`toEvents`) | `admin/tripEvents.jsf?id=` (that page reads `?id=`, not `?trip=`; number: "20 events") | `tripViewer` |
+| Ground Transportation (`toGround`, `groundPrint`) | `admin/reports/groundTransport.jsf?trip=`, and the same with `print=true` (number: "3 legs") | `tripViewer` |
+| Trip balance (`toFinances`) | `trip/tripTransactions.jsf?trip=` | `seeFinances` |
+| Payments (`toPayments`) | `admin/reports/tripPayments.jsf?print=true&trip=` | `seeFinances` |
+| Budget and spending: Budget (`toBudget`, `budgetPdf`) | `admin/reports/budget.jsf?trip=`, `/reports/budget?trip=` (number: the overall surplus, or "No budget yet") | `seeBudget` = `budget.canViewBudget` (see `docs/budget.md`) |
+| Budget and spending: Expense Report (`toExpenses`, `expensesPdf`) | `admin/reports/expenses.jsf?trip=`, `/reports/expense-report?trip=` (number: "$55,560.95 spent", or "No expenses yet") | `seeExpenses` = `expenses.canViewExpenses`, the same `TripFinanceGate` as the budget (see `docs/expense-report.md`) |
+| Hotel costs: Room Invoice (`toRoomInvoice`) | `admin/reports/roomInvoice.jsf?trip=` | `seeFinances` (the page itself also admits a Hotel Operator of a hotel in play, for their hotel's part) |
+| Hotel costs: Billed vs Cost (`toBilledVsCost`) | `admin/reports/billedVsCost.jsf?trip=` | `seeFinances` |
+| Check-in (conferences; `toCheckin`) | `admin/checkin.jsf?trip=` (number: "37 of 120 checked in") | `seeCheckin` = `checkin.canViewCounts` (see `docs/checkin.md`) |
+| Badges (conferences; `toBadgesUnprinted`, `toBadges`) | `trip/itinerary-badge.jsf?all=true[&unprinted=true]&trip=` (number: "N not yet printed") | `seeBadges` = `checkin.canPrintBadges` |
+| Communications (`toCommunications`) | `admin/reports/communications.jsf?trip=` (number, `commHeadline`: "2 need approval", "Next: Wed, Mar 3, 2027", or "No messages yet") | `seeCommunications` = `reminder.canManage`: site admin, the trip organization's admins, `tripMgr@trip`, or a facilitator named on the trip (see `docs/reminders.md`) |
 
 `tripViewer` is `showAll || tripView@trip`; `seeFinances` is `txCmds.seesMoney(tripId)`, THE money rule
 (`TripFinanceGate.seesMoney`: site admin, `tripFinView@trip`, or `viewFinances` scoped to the organization that
 owns the trip; `docs/org-admin.md`, "Finance viewers"). Never spell that union out on a page again: the old
-copies asked `priv.check('viewFinances', null, ...)`, a GLOBAL row, which opened every tenant's trips. Both are
-computed into `requestScope` every request, so a grant made while the page is open takes effect on the next
-load. The **Rooms** card carries three buttons stacked (`.hub-stack`), each gated like its own page, and renders
-for either holder. The cards use the shared `.hub-grid` / `.hub-head` / `.hub-num` / `.hub-sub` vocabulary in
-`resources/css/trip.css`, which the organization Dashboard (`admin/orgSettings.xhtml`) uses as well; it lives
-there so the two hubs cannot drift apart.
+copies asked `priv.check('viewFinances', null, ...)`, a GLOBAL row, which opened every tenant's trips. All the
+flags are computed into `requestScope` every request, so a grant made while the page is open takes effect on
+the next load. The link ids are the ones the cards always had, which is what the browser tests find them by; a
+new id must not END with an existing one (the tests match ids by suffix).
 
 ## The rooming report
 
@@ -283,7 +337,7 @@ Rows come from `ReportCommands.billedVsCost(tripId)`: the PRICE build and the CO
 
 Money on both sides, so the page is internal only (`seeFinances`, the dashboard's gate, checked in `initPage`
 like the invoice); a Hotel Operator has no door here. It carries the usual `reportsDone` link, a "Room
-Invoice" link and Print; no PDF this round (the page prints). The dashboard's Rooms card opens it with
+Invoice" link and Print; no PDF this round (the page prints). The dashboard's Hotel costs card opens it with
 `toBilledVsCost`.
 
 ## The Ground Transportation report
@@ -336,17 +390,20 @@ Two behaviors worth knowing:
 - `BilledVsCostReportTest` (unit): the difference per option and per person, extras in the cost column only,
   an option without a cost reading "not set" and counting nothing, each concession on its own side, a
   one-sided row showing zero, hotels as sections, the empty and unknown trip.
-- `AdminReportsPwIT`: the dashboard's cards and their hrefs, the room invoice over the fixture
+- `AdminReportsPwIT`: the dashboard's groups, links and their hrefs, the room invoice over the fixture
   (`theRoomInvoiceRendersAtTheSeededCost`, $720.00 at the seeded $60 cost), Billed vs Cost beside the bill,
   the PDF download, the ground report's rendered rows, and the one-way-back rule on every report.
   `LodgingCostPwIT.anOptionWithoutAHotelCostBlocksTheInvoice` and
   `OperatorTripsPwIT.anOperatorIsToldTheInvoiceWaitsOnTheirCost` cover the refusal end to end: the trip
   page's button and dialog, the report page with no total and no PDF link, the servlet's 409, and the
   internal vs operator wording.
-- `ReportsDashboardPwIT`: the per-privilege card sets (admin, finance viewer, trip viewer), the bounce for
-  someone holding nothing, the active tab, the back link, and the empty state.
-- `TripContactsPagePwIT`: the Contacts header carries Photos and Edit only, and the Reports tab reaches the
-  dashboard carrying the trip id.
+- `ReportsDashboardPwIT`: per privilege (admin, finance viewer, trip viewer, trip finance admin) the links
+  offered, the groups drawn and each chip's count; the bounce for someone holding nothing; the navigation's
+  marked entry; a group folding and its chip opening it again; the added PDF and print-view links; the back
+  link, and the empty state. `CommunicationsPwIT` holds the Communications-only viewer to one group, and
+  `BadgesPwIT` the conference's door group.
+- `TripContactsPagePwIT`: Photos and Edit are entries of the trip navigation, and its Reports entry reaches
+  the dashboard carrying the trip id.
 - `AuthGatePwIT`: both new URLs bounce an anonymous visitor with a 302, never a 500.
 
 `FakeData` seeds FAKE_TRIP with three ground legs: one editor-composed (Split to Medjugorje, Globtour bus,

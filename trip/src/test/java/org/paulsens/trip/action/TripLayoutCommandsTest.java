@@ -1,7 +1,9 @@
 package org.paulsens.trip.action;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.mockito.ArgumentMatchers;
@@ -10,6 +12,7 @@ import org.mockito.Mockito;
 import org.paulsens.trip.api.Beans;
 import org.paulsens.trip.content.StarterTemplates;
 import org.paulsens.trip.model.ContentInstance;
+import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripPicture;
 import org.testng.Assert;
@@ -18,7 +21,8 @@ import org.testng.annotations.Test;
 
 /**
  * The trip page's live sections through their template's layout body (docs/content-templates.md, "Live sections
- * with a layout"): the trip's values, the facts the section shows, the cover or the gallery, and the Tone.
+ * with a layout"): the trip's values, the facts the section shows, the Register link for the viewer, the cover or
+ * the gallery, and the Tone.
  */
 public class TripLayoutCommandsTest {
 
@@ -74,12 +78,12 @@ public class TripLayoutCommandsTest {
     @Test
     public void aBlankBodyLeavesTheBuiltInMarkup() {
         final ContentInstance facts = section("f", StarterTemplates.TRIP_DETAILS_ID, Map.of());
-        Assert.assertFalse(layouts.facts(facts, trip()).set(), "no body at all");
+        Assert.assertFalse(layouts.facts(facts, trip(), null).set(), "no body at all");
         bodies.put(StarterTemplates.TRIP_DETAILS_ID, "  ");
         requestMap.clear();
-        Assert.assertFalse(layouts.facts(facts, trip()).set(), "a blank body");
-        Assert.assertFalse(layouts.facts(null, trip()).set());
-        Assert.assertFalse(layouts.facts(facts, null).set());
+        Assert.assertFalse(layouts.facts(facts, trip(), null).set(), "a blank body");
+        Assert.assertFalse(layouts.facts(null, trip(), null).set());
+        Assert.assertFalse(layouts.facts(facts, null, null).set());
         Assert.assertFalse(layouts.pictures(null, trip(), SIZES).set());
         Assert.assertFalse(layouts.pictures(facts, null, SIZES).set());
     }
@@ -87,32 +91,115 @@ public class TripLayoutCommandsTest {
     @Test
     public void theFactsAreTheTripsInTheReadersLabels() {
         bodies.put(StarterTemplates.TRIP_DETAILS_ID, StarterTemplates.TRIP_DETAILS_LAYOUT);
+        final Trip trip = trip();
         final TripLayoutCommands.Layout out = layouts.facts(section("f", StarterTemplates.TRIP_DETAILS_ID,
-                Map.of()), trip());
+                Map.of()), trip, null);
         Assert.assertTrue(out.set());
         Assert.assertFalse(out.gallery());
         Assert.assertEquals(out.after(), "");
         final String html = out.before();
-        Assert.assertTrue(html.contains("<i class=\"pi pi-map-marker\" aria-hidden=\"true\"></i> "
-                + "Medjugorje &lt;&amp;&gt;"), html);
-        Assert.assertTrue(html.contains("<b>[common.spiritualDirector]:</b>&#160;Fr. Ivan</span>"), html);
-        Assert.assertTrue(html.contains("&#160;$1,999<span class=\"tripFactNote textMuted\"> "
-                + "[trip.page.priceTerms]"), html);
+        Assert.assertTrue(html.contains("<i class=\"pi pi-map-marker\" aria-hidden=\"true\"></i>"
+                + "<span>Medjugorje &lt;&amp;&gt;</span>"), html);
+        Assert.assertTrue(html.contains("<b>[common.spiritualDirector]</b><span>Fr. Ivan</span>"), html);
+        Assert.assertTrue(html.contains("<b>[trip.page.estimatedPrice]</b>"
+                + "<span class=\"tripFactAmount\">$1,999</span>"), html);
+        Assert.assertTrue(html.contains("<span class=\"tripFactNote textMuted\">[trip.page.priceTerms]</span>"),
+                html);
         Assert.assertTrue(html.contains("<a href=\"https://example.org/flyer.pdf\" target=\"_blank\""), html);
-        Assert.assertTrue(html.contains("</i> [trip.page.flyer]</a>"), html);
-        Assert.assertFalse(html.contains("tripFactDates"), "the default line leaves the dates to the banner");
+        Assert.assertTrue(html.contains("<span>[trip.page.flyer]</span></a>"), html);
+        Assert.assertTrue(html.contains("<p class=\"tripFact tripFactDates\">"),
+                "a section that picked nothing shows every fact, the dates among them: " + html);
+        final String start = trip.getStartDateIso();
+        Assert.assertTrue(html.contains("<span class=\"tripFactCount regStatus-countdown\">"
+                + "<span class=\"tripCountdown\" data-start=\"" + start + "\"></span> "
+                + "<span class=\"tripCountdownLabel\" data-start=\"" + start + "\" "
+                + "data-trip-key=\"js.countdown.daysToGo\"></span></span>\n        </p>"),
+                "the chip is the server's, inside the dates, left EMPTY for the page's script: " + html);
+        final Trip undated = trip();
+        undated.setStartDate(null);
+        Assert.assertEquals(TripLayoutCommands.countdownChip(undated), "", "no first day: nothing to count to");
         Assert.assertFalse(html.contains("[trip.page.guide]"), "a fact the trip lacks leaves no label: " + html);
         Assert.assertFalse(html.contains("{{"), "every word is filled: " + html);
+    }
+
+    /**
+     * The card's Register link is the trip page's one rule: a visitor (and anyone not on the roster) goes where
+     * {@code tripPage.registerUrl} says under the kind's own label, and only while registration is open.
+     */
+    @Test
+    public void aVisitorRegistersWhileRegistrationIsOpen() {
+        bodies.put(StarterTemplates.TRIP_DETAILS_ID, StarterTemplates.TRIP_DETAILS_LAYOUT);
+        final Trip trip = trip();
+        final TripLayoutCommands.Join join = layouts.join(trip, null);
+        Assert.assertTrue(join.shown(), "the trip has not started and has no limit: registration is open");
+        Assert.assertEquals(join.url(), TripPageCommands.JOIN_URL + trip.getId());
+        Assert.assertEquals(join.label(), trip.getKind().getRegisterLabel());
+        Assert.assertSame(layouts.join(trip, null), join, "asked three times a render, answered once");
+        final String html = layouts.facts(section("f", StarterTemplates.TRIP_DETAILS_ID, Map.of()), trip, null)
+                .before();
+        Assert.assertTrue(html.contains("<a href=\"/trip/joinTrip.jsf?trip=layout-trip\" rel=\"nofollow\" "
+                + "class=\"tripFactsCta\">" + trip.getKind().getRegisterLabel() + "</a>"), html);
+
+        requestMap.clear();
+        final Trip stranger = trip();
+        stranger.setPeople(new ArrayList<>(List.of(Person.Id.from("someone-else"))));
+        Assert.assertEquals(layouts.join(stranger, Person.Id.from("me")).label(),
+                stranger.getKind().getRegisterLabel(), "signed in, not on the roster: a visitor's link");
+
+        requestMap.clear();
+        final Trip external = trip();
+        external.setNonHostedTripUrl("https://example.org/register?a=1&b=2");
+        Assert.assertEquals(layouts.join(external, null).url(), "https://example.org/register?a=1&b=2",
+                "an external trip registers with its provider, never with us");
+        Assert.assertTrue(layouts.facts(section("f", StarterTemplates.TRIP_DETAILS_ID, Map.of()), external, null)
+                .before().contains("<a href=\"https://example.org/register?a=1&amp;b=2\" rel=\"nofollow\""),
+                "escaped into its attribute like every value");
+
+        Assert.assertEquals(layouts.join(null, null), new TripLayoutCommands.Join(false, "", ""));
+    }
+
+    @Test
+    public void aClosedRegistrationDrawsNoButtonExceptForSomeoneOnTheRoster() {
+        bodies.put(StarterTemplates.TRIP_DETAILS_ID, StarterTemplates.TRIP_DETAILS_LAYOUT);
+        final Person.Id me = Person.Id.from("me");
+        final Trip started = Trip.builder().id("layout-started").title("2026 Aug: Under Way")
+                .startDate(NOW.minusDays(1)).endDate(NOW.plusDays(5)).build();
+        started.setEstimatedPrice("$900");
+        started.setPeople(new ArrayList<>(List.of(me)));
+        final TripLayoutCommands.Join visitor = layouts.join(started, null);
+        Assert.assertFalse(visitor.shown(), "under way: nothing to register for");
+        final String html = layouts.facts(section("f", StarterTemplates.TRIP_DETAILS_ID, Map.of()), started, null)
+                .before();
+        Assert.assertFalse(html.contains("tripFactsCta"), "the block goes, button and all: " + html);
+        Assert.assertTrue(html.contains("$900"), "the facts stay: " + html);
+        Assert.assertEquals(TripLayoutCommands.registerLink(visitor), "",
+                "and the word draws nothing by itself, wherever a layout puts it");
+        bodies.put("bare-link", "<p>{{trip:registerLink}}</p>");
+        Assert.assertEquals(layouts.facts(section("b", "bare-link", Map.of()), started, null).before(), "<p></p>");
+
+        requestMap.clear();
+        final TripLayoutCommands.Join mine = layouts.join(started, me);
+        Assert.assertTrue(mine.shown(), "their registration lives on our page, whatever the window says");
+        Assert.assertEquals(mine.url(), TripPageCommands.JOIN_URL + "layout-started");
+        Assert.assertEquals(mine.label(), "[trip.shared.viewRegistration]");
+        final Trip external = trip();
+        external.setNonHostedTripUrl("https://example.org/register");
+        external.setPeople(new ArrayList<>(List.of(me)));
+        Assert.assertEquals(layouts.join(external, me).url(), TripPageCommands.JOIN_URL + external.getId(),
+                "someone already on an external trip's roster keeps our own link");
     }
 
     @Test
     public void theSectionsPickDecidesWhichFactsShow() {
         bodies.put("my-facts", StarterTemplates.TRIP_DETAILS_LAYOUT);
-        final String html = layouts.facts(section("f", "my-facts", Map.of("shown", "dates,price")), trip())
+        final String html = layouts.facts(section("f", "my-facts", Map.of("shown", "dates,price")), trip(), null)
                 .before();
         Assert.assertTrue(html.contains("tripFactDates"), html);
         Assert.assertTrue(html.contains("$1,999"), html);
         Assert.assertFalse(html.contains("Medjugorje"), "a template of this type under another id draws too");
+        requestMap.clear();
+        Assert.assertFalse(layouts.facts(section("g", "my-facts", Map.of("shown", "destination,price")), trip(),
+                null).before().contains("tripFactDates"), "a pick without the dates keeps them off");
     }
 
     @Test
@@ -120,8 +207,8 @@ public class TripLayoutCommandsTest {
         bodies.put(StarterTemplates.TRIP_DETAILS_ID, "<a href=\"{{trip:flyerUrl}}\">x</a>|{{trip:flyerUrl}}");
         final Trip trip = trip();
         trip.setFlyerUrl("javascript:alert(1)");
-        Assert.assertEquals(layouts.facts(section("f", StarterTemplates.TRIP_DETAILS_ID, Map.of()), trip).before(),
-                "<a href=\"\">x</a>|");
+        Assert.assertEquals(layouts.facts(section("f", StarterTemplates.TRIP_DETAILS_ID, Map.of()), trip, null)
+                .before(), "<a href=\"\">x</a>|");
     }
 
     @Test
@@ -191,11 +278,12 @@ public class TripLayoutCommandsTest {
     public void theToneIsAPropertyAndTheWrappersClass() {
         bodies.put(StarterTemplates.TRIP_DETAILS_ID, "<div class=\"{{tone}}\">{{trip:destination}}</div>");
         final ContentInstance dark = section("t", StarterTemplates.TRIP_DETAILS_ID, Map.of("tone", "dark"));
-        Assert.assertEquals(layouts.facts(dark, trip()).before(),
+        Assert.assertEquals(layouts.facts(dark, trip(), null).before(),
                 "<div class=\"dark\">Medjugorje &lt;&amp;&gt;</div>");
         Assert.assertEquals(layouts.withTone("tripTop tripTopFacts", dark), "tripTop tripTopFacts tone-dark");
         final ContentInstance odd = section("o", StarterTemplates.TRIP_DETAILS_ID, Map.of("tone", "Dark"));
-        Assert.assertEquals(layouts.facts(odd, trip()).before(), "<div class=\"\">Medjugorje &lt;&amp;&gt;</div>",
+        Assert.assertEquals(layouts.facts(odd, trip(), null).before(),
+                "<div class=\"\">Medjugorje &lt;&amp;&gt;</div>",
                 "only one of the tones reaches the body");
         Assert.assertEquals(layouts.withTone("tripTop", odd), "tripTop");
         Assert.assertEquals(layouts.withTone("tripTop", section("b", "x", Map.of())), "tripTop", "blank: as before");
@@ -207,8 +295,8 @@ public class TripLayoutCommandsTest {
         bodies.put(StarterTemplates.TRIP_DETAILS_ID, StarterTemplates.TRIP_DETAILS_LAYOUT);
         final ContentInstance facts = section("f", StarterTemplates.TRIP_DETAILS_ID, Map.of());
         final Trip trip = trip();
-        final TripLayoutCommands.Layout first = layouts.facts(facts, trip);
-        Assert.assertSame(layouts.facts(facts, trip), first);
+        final TripLayoutCommands.Layout first = layouts.facts(facts, trip, null);
+        Assert.assertSame(layouts.facts(facts, trip, null), first);
         Assert.assertEquals(reads.get(), 1, "the fragment asks for it several times; the layout is read once");
     }
 
@@ -223,7 +311,7 @@ public class TripLayoutCommandsTest {
             beans.when(() -> Beans.get(TripPictureCommands.class)).thenReturn(pictures);
             beans.when(() -> Beans.get(TripCommands.class)).thenReturn(new TripCommands());
             final TripLayoutCommands wired = new TripLayoutCommands();
-            Assert.assertEquals(wired.facts(section("f", StarterTemplates.TRIP_DETAILS_ID, Map.of()), trip())
+            Assert.assertEquals(wired.facts(section("f", StarterTemplates.TRIP_DETAILS_ID, Map.of()), trip(), null)
                     .before(), "<p>Medjugorje &lt;&amp;&gt;</p>");
         }
     }

@@ -547,25 +547,25 @@ public class ChatCommandsTest {
     }
 
     @Test
-    public void exitUrlSendsARosterMemberToContactsBeforeAndAfterTheTrip() throws IOException {
+    public void exitUrlSendsARosterMemberToTheOverviewBeforeAndAfterTheTrip() throws IOException {
         final Person.Id traveller = Person.Id.from("exit-dated-" + System.nanoTime());
         final String future = seedDatedTrip(traveller, LocalDateTime.now().plusDays(30),
                 LocalDateTime.now().plusDays(40));
-        Assert.assertEquals(chat.exitUrlForTrip(future, traveller), "/trip/tripContacts.jsf?trip=" + future);
+        Assert.assertEquals(chat.exitUrlForTrip(future, traveller), "/trip/overview.jsf?trip=" + future);
 
         final String past = seedDatedTrip(traveller, LocalDateTime.now().minusDays(40),
                 LocalDateTime.now().minusDays(30));
-        Assert.assertEquals(chat.exitUrlForTrip(past, traveller), "/trip/tripContacts.jsf?trip=" + past);
+        Assert.assertEquals(chat.exitUrlForTrip(past, traveller), "/trip/overview.jsf?trip=" + past);
     }
 
     @Test
     public void exitUrlKeepsANonRosterMemberOffTheItinerary() {
         // A tripView holder (admin, family manager) is a trip member for chat purposes but has no itinerary
-        // of their own -- tripTabs.xhtml gates its Itinerary entry the same way, on the roster.
+        // of their own -- the trip navigation gates its Itinerary entry the same way, on the roster.
         final Person.Id viewer = Person.Id.from("exit-viewer-" + System.nanoTime());
         grantTripView(List.of(viewer));
         Assert.assertTrue(chat.isTripMember(TRIP, viewer), "test setup: tripView must make them a member");
-        Assert.assertEquals(chat.exitUrlForTrip(TRIP, viewer), "/trip/tripContacts.jsf?trip=" + TRIP);
+        Assert.assertEquals(chat.exitUrlForTrip(TRIP, viewer), "/trip/overview.jsf?trip=" + TRIP);
     }
 
     @Test

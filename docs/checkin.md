@@ -22,7 +22,7 @@ person's answers to anyone holding their person id, and a "Paid" column that sum
 | `canPrintBadges` | `canCheckIn` or `tripView@trip` | the batch badges and "Mark printed" |
 
 Every gate answers false for a caller who is not signed in BEFORE it reads anything (no trip read, no session
-touch), so the anonymous ticket page and the tab strip's anonymous build may ask them freely. All are false for an
+touch), so the anonymous ticket page and the trip navigation may ask them freely. All are false for an
 unknown trip or one this site does not serve (`TripCommands.getTrip`'s rule).
 
 `checkinStaff` is a trip role (the editor's role picker, on a conference only; an org with an allow-list must tick
@@ -160,9 +160,9 @@ attestations, blank for a registration no checkout priced.
 
 ## Navigation
 
-- The trip tab strip's **Check-in** tab (after Reports) for a CONFERENCE and `canViewCounts`. Like Registrations it
-  does not set `fullTabs`: Check-in Staff with no other role get exactly this tab. A pilgrimage gets no tab (the
-  page works for any trip; the tab is where conferences need it).
+- The trip navigation's **Check-in** entry (Manage group, `TripNavCommands`) for a CONFERENCE and
+  `canViewCounts`. Check-in Staff with no other role get exactly this entry. A pilgrimage gets none (the
+  page works for any trip; the entry is where conferences need it).
 - The Reports dashboard's **Check-in** card (the headline) and **Badges** card, conferences only.
 - The Admin menu's "Check-in: {title}" entries (above).
 

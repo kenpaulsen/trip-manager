@@ -13,8 +13,10 @@ import org.primefaces.model.dashboard.DashboardWidget;
 import org.testng.annotations.Test;
 
 import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNotNull;
 import static org.testng.Assert.assertNull;
+import static org.testng.Assert.assertSame;
 import static org.testng.Assert.assertTrue;
 
 public class TodoCommandsTest {
@@ -181,6 +183,99 @@ public class TodoCommandsTest {
         assertEquals(col2.getWidgetCount(), 3);
         assertEquals(col2.getWidgets().get(col2.getWidgets().indexOf(todoCommands.getWidgetId(todo.getDataId(), pid))),
                 TodoCommands.WIDGET_PREFIX + todo.getDataId().getValue() + '-' + pid.getValue());
+    }
+
+    /** A card moves by its id, and what the page draws from is the row that moved. */
+    @Test
+    public void aCardMovesTheRowThePageDrawsFrom() {
+        final String tripId = RandomData.genAlpha(14);
+        final Person.Id pid = Person.Id.newInstance();
+        final TodoItem todo = ownedTodo(tripId, pid, pid);
+        final TodoItem other = ownedTodo(tripId, pid, pid);
+        final List<TodoStatus> rows = todoCommands.getTodosForUser(tripId, pid, false);
+        final String card = todoCommands.getWidgetId(todo.getDataId(), pid);
+
+        final TodoCommands.CardMove move = todoCommands.moveCard(rows, card, "DONE", pid, false);
+        assertTrue(move.isMoved());
+        assertFalse(move.isRefused());
+        assertFalse(move.isGone());
+        assertSame(move.getRow(), todoCommands.cardRow(rows, card), "the page's own row, not a second copy");
+        assertEquals(move.getRow().getStatusValue(), Status.StatusValue.DONE);
+        assertEquals(todoCommands.getTodoStatus(todo, pid).getStatusValue(), Status.StatusValue.DONE, "stored");
+        assertEquals(todoCommands.getTodoStatus(other, pid).getStatusValue(), Status.StatusValue.TODO,
+                "the other card stays where it was");
+        assertEquals(todoCommands.countWithStatus(rows, "DONE"), 1);
+        assertEquals(todoCommands.countWithStatus(rows, "TODO"), 1);
+        assertEquals(todoCommands.countWithStatus(rows, "IN_PROGRESS"), 0);
+
+        final TodoCommands.CardMove again = todoCommands.moveCard(rows, card, "DONE", pid, false);
+        assertEquals(again.getOutcome(), TodoCommands.CardMove.Outcome.UNCHANGED, "already there: nothing to save");
+        assertFalse(again.isMoved());
+    }
+
+    /** A to-do the office owns is the office's to move: the traveler is refused and nothing is stored. */
+    @Test
+    public void anOfficeCardIsRefusedToTheTravelerAndMovesForAnAdmin() {
+        final String tripId = RandomData.genAlpha(14);
+        final Person.Id pid = Person.Id.newInstance();
+        final TodoItem todo = ownedTodo(tripId, pid, null);
+        final List<TodoStatus> rows = todoCommands.getTodosForUser(tripId, pid, false);
+        final String card = todoCommands.getWidgetId(todo.getDataId(), pid);
+
+        final TodoCommands.CardMove refused = todoCommands.moveCard(rows, card, "IN_PROGRESS", pid, false);
+        assertTrue(refused.isRefused());
+        assertFalse(refused.isMoved());
+        assertEquals(refused.getRow().getStatusValue(), Status.StatusValue.TODO, "the page's row is untouched");
+        assertEquals(todoCommands.getTodoStatus(todo, pid).getStatusValue(), Status.StatusValue.TODO);
+
+        assertTrue(todoCommands.moveCard(rows, card, "IN_PROGRESS", pid, true).isMoved());
+        assertEquals(todoCommands.getTodoStatus(todo, pid).getStatusValue(), Status.StatusValue.IN_PROGRESS);
+    }
+
+    /** A card the page did not draw, and a status that does not exist, move nothing. */
+    @Test
+    public void aCardOffTheBoardOrAnUnknownStatusIsGone() {
+        final String tripId = RandomData.genAlpha(14);
+        final Person.Id pid = Person.Id.newInstance();
+        final Person.Id stranger = Person.Id.newInstance();
+        final TodoItem todo = ownedTodo(tripId, pid, pid);
+        ownedTodo(tripId, stranger, stranger);
+        final List<TodoStatus> rows = todoCommands.getTodosForUser(tripId, pid, false);
+        final String card = todoCommands.getWidgetId(todo.getDataId(), pid);
+        final String notDrawn = todoCommands.getWidgetId(todo.getDataId(), stranger);
+
+        assertTrue(todoCommands.moveCard(rows, notDrawn, "DONE", pid, true).isGone());
+        assertNull(todoCommands.moveCard(rows, notDrawn, "DONE", pid, true).getRow());
+        assertTrue(todoCommands.moveCard(rows, card, "BLOCKED", pid, false).isGone());
+        assertTrue(todoCommands.moveCard(rows, card, null, pid, false).isGone());
+        assertTrue(todoCommands.moveCard(rows, null, "DONE", pid, false).isGone());
+        assertTrue(todoCommands.moveCard(null, card, "DONE", pid, false).isGone());
+        assertEquals(todoCommands.getTodoStatus(todo, pid).getStatusValue(), Status.StatusValue.TODO);
+        assertEquals(todoCommands.countWithStatus(null, "TODO"), 0);
+        assertEquals(todoCommands.countWithStatus(rows, "BLOCKED"), 0);
+    }
+
+    /** The board's columns, left to right, and nothing for a column it does not have. */
+    @Test
+    public void aColumnStandsForItsStatus() {
+        assertEquals(todoCommands.statusOfColumn(0), "TODO");
+        assertEquals(todoCommands.statusOfColumn(1), "IN_PROGRESS");
+        assertEquals(todoCommands.statusOfColumn(2), "DONE");
+        assertNull(todoCommands.statusOfColumn(3));
+        assertNull(todoCommands.statusOfColumn(-1));
+        assertNull(todoCommands.statusOfColumn(null));
+        assertEquals(todoCommands.getBoardStatuses(),
+                List.of(Status.StatusValue.TODO, Status.StatusValue.IN_PROGRESS, Status.StatusValue.DONE));
+    }
+
+    /** A saved to-do given to one person; a null owner is a to-do the office moves. */
+    private TodoItem ownedTodo(final String tripId, final Person.Id pid, final Person.Id owner) {
+        final TodoItem todo = todoCommands.createTodo(tripId);
+        assertTrue(todoCommands.saveTodo(todo));
+        final TodoStatus status = todoCommands.getOrCreateTodoStatus(todo, pid);
+        status.setOwner(owner);
+        assertTrue(todoCommands.saveTodoStatus(status));
+        return todo;
     }
 
     private void setTodoStatusForUser(

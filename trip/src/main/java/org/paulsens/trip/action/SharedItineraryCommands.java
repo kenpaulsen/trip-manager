@@ -8,7 +8,10 @@ import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.List;
 import java.util.function.Supplier;
+import lombok.AccessLevel;
+import lombok.EqualsAndHashCode;
 import lombok.Value;
+import lombok.With;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripEvent;
@@ -72,6 +75,19 @@ public class SharedItineraryCommands {
                 .toList();
     }
 
+    /**
+     * {@link #rows} as the page draws them, day by day: an overnight flight or ground leg also leaves a mark on
+     * the day it lands. Nothing but the trip's own events goes in, so nothing of the person's can come out.
+     */
+    public List<ItineraryDays.Day<SharedItineraryRow>> days(final Trip trip, final Person.Id subjectId) {
+        return ItineraryDays.group(rows(trip, subjectId), SharedItineraryCommands::arrivalOf,
+                trip == null ? null : trip.getStartDate());
+    }
+
+    private static SharedItineraryRow arrivalOf(final SharedItineraryRow row) {
+        return row.isTravel() && row.endsLater() ? row.withMark(ItineraryDays.ARRIVE) : null;
+    }
+
     private ItineraryAccess.Level level(final Trip trip, final Person.Id subjectId) {
         if (trip == null || subjectId == null) {
             return ItineraryAccess.Level.NONE;
@@ -88,9 +104,16 @@ public class SharedItineraryCommands {
                 () -> orgSource.get().canManageOrg(trip.getOrgId()));
     }
 
-    /** One event of a shared itinerary, holding only what the trip says about it. */
+    /**
+     * One event of a shared itinerary, holding only what the trip says about it. A flight carries the route its
+     * event records (owner decision 2026-12-26): its airports, its airline and number, its duration. Those are
+     * the event's own fields, the same for everyone on the flight; a seat or a reservation is not among them
+     * and has no field here. The REST endpoint does not serialize this type (it answers {@code TripEventDto}),
+     * so a field added here changes no wire shape.
+     */
     @Value
-    public static class SharedItineraryRow implements Serializable {
+    @EqualsAndHashCode(callSuper = false)
+    public static class SharedItineraryRow extends ItineraryDays.Line implements Serializable {
         @Serial
         private static final long serialVersionUID = 1L;
 
@@ -100,10 +123,34 @@ public class SharedItineraryCommands {
         String notes;
         LocalDateTime start;
         LocalDateTime end;
+        /** A flight's departure and arrival airport codes; blank on everything else. */
+        String from;
+        String to;
+        /** A flight's airline and number, one typed field ("Alaska Airlines AS 123"). */
+        String flightNumber;
+        String duration;
+        /** Blank on the event's own line; {@code ARRIVE} on the mark where an overnight leg lands. */
+        @With(AccessLevel.PACKAGE)
+        String mark;
 
         static SharedItineraryRow of(final TripEvent event) {
+            final boolean flight = event.getType() == TripEvent.Type.FLIGHT;
             return new SharedItineraryRow(event.getId(), event.getType() == null ? "EVENT" : event.getType().name(),
-                    event.getTitle(), RichTextHtml.cleanEventNote(event.getNotes()), event.getStart(), event.getEnd());
+                    event.getTitle(), RichTextHtml.cleanEventNote(event.getNotes()), event.getStart(), event.getEnd(),
+                    flight ? detail(event, TripEvent.Detail.FROM) : "",
+                    flight ? detail(event, TripEvent.Detail.TO) : "",
+                    flight ? detail(event, TripEvent.Detail.FLIGHT_NUMBER) : "",
+                    flight ? detail(event, TripEvent.Detail.DURATION) : "", "");
+        }
+
+        /** Whether the flight recorded any part of its route; one typed as free text draws no route line. */
+        public boolean isRouted() {
+            return !(from + to + flightNumber + duration).isEmpty();
+        }
+
+        private static String detail(final TripEvent event, final TripEvent.Detail which) {
+            final String value = event.detail(which);
+            return value == null ? "" : value.trim();
         }
     }
 }

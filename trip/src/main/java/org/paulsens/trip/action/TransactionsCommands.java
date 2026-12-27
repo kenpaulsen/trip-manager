@@ -398,7 +398,7 @@ public class TransactionsCommands {
      * for the signed-in user (a site admin, {@code tripFinView@trip}, or {@code viewFinances} in the organization
      * that owns the trip). The pages used to spell this out with {@code priv.check}, and their copy asked for
      * {@code viewFinances} as a GLOBAL row, which opened every organization's trips to one holder. Answers false
-     * for an anonymous visitor before reading anything, so the trip tab strip may ask on a public page. One
+     * for an anonymous visitor before reading anything, so the trip navigation may ask on a public page. One
      * arity only: EL cannot choose between same-arity overloads.
      */
     public boolean seesMoney(final String tripId) {

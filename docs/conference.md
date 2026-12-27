@@ -195,23 +195,23 @@ stylesheet `<link>` in `pageextrahead`) read `tripPage.lookFor(param.trip)` from
 per request), and the body carries a plain hidden `trip` field outside every branch so a postback (which posts without
 the query string) rebuilds the same branch. `lookFor` is null for a trip this host does not reach, which EL reads as
 false/empty: that page stays classic, byte for byte. By default a trip page renders NO `<h1>` title (the hero band
-carries it, as on the named content pages); the trip tab strip stays for the members it renders for.
+carries it, as on the named content pages); the trip navigation's rail stays for the members it renders for.
 
-**Legacy pages.** A trip never stamped with a page (`pageSeededAt == null`) and with no content row under its key
-yet renders the OLD page: the title, the tab strip, the "Register Now!" card, the stored description (if any), the Join
-link (`TripPageCommands.isLegacyPage`, cached reads, memoized per request; a page someone authored by hand first wins
-over the description). The apps show the same through the embed. It stays that way until one of the page's editors
-(`ContentCommands.canEditPage`) clicks **Edit page** on it and confirms: `TripPageCommands.convertLegacyPage` gives
-the trip its page and stamps it. A trip WITH a description gets that description, verbatim, as ONE untitled text-only
-section (`OrgPageBootstrap.legacyRows`; neither a placeholder nor normalized, so the page reads as the old one did;
-`RichTextRules.normalize` may tidy a lone `<p>` on the section's first save) and the description field is kept but
-never edited again; a trip without one gets its kind's starters. The button then redirects into edit mode. Converting
-saves the trip through the DAO, like seeding, never through `TripCommands.saveTrip`: a details-page button must not run
-the editor's kind, pricing and provider rules.
+**Legacy pages.** A trip never stamped with a page (`pageSeededAt == null`) and with no content row under its key yet
+renders the OLD page: the title, the trip navigation, the "Register Now!" card, the stored description (if any), the
+Join link (`TripPageCommands.isLegacyPage`, cached reads, memoized per request; a page someone authored by hand first
+wins over the description). The apps show the same through the embed. It stays that way until one of the page's
+editors (`ContentCommands.canEditPage`) clicks **Edit page** on it and confirms: `TripPageCommands.convertLegacyPage`
+gives the trip its page and stamps it. A trip WITH a description gets that description, verbatim, as ONE untitled
+text-only section (`OrgPageBootstrap.legacyRows`; neither a placeholder nor normalized, so the page reads as the old
+one did; `RichTextRules.normalize` may tidy a lone `<p>` on the section's first save) and the description field is
+kept but never edited again; a trip without one gets its kind's starters. The button then redirects into edit mode.
+Converting saves the trip through the DAO, like seeding, never through `TripCommands.saveTrip`: a details-page button
+must not run the editor's kind, pricing and provider rules.
 
 **The embed.** `trip/tripPage.jsf?trip={id}` is what the iOS and Android apps fetch through `TripDto.detailsUrl`
 (`api-contract.md`, "Trips"), cache, and show in a web view: the same body with NO chrome (no template, topbar, menu,
-footer, tab strip, section strip, edit toolbar or scripts), no registration controls (the app owns registration:
+footer, trip navigation, section strip, edit toolbar or scripts), no registration controls (the app owns registration:
 `EmbedStyles.overrides` hides the hero and call-to-action buttons and the registration block's button; a tap would
 land on an anonymous sign-in page in the system browser), and everything it needs to look right in ONE inline
 `<style>` (`TripPageCommands.embedCss`: the current theme's `:root` block alone, found by index in the 200 KB theme,

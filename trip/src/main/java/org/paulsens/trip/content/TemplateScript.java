@@ -1,6 +1,7 @@
 package org.paulsens.trip.content;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -45,8 +46,15 @@ import org.paulsens.trip.model.TemplateKind;
  */
 public final class TemplateScript {
 
-    /** A placeholder token as {@code ContentRenderer} fills it: an empty or unknown one renders as nothing. */
-    private static final Pattern TOKEN = Pattern.compile("\\{\\{\\s*(.*?)\\s*\\}\\}", Pattern.DOTALL);
+    /**
+     * A placeholder token as every filler finds one ({@code ContentRenderer}, {@code TripLayout}): the INNERMOST
+     * pair of braces, no brace inside; an empty or unknown one renders as nothing. Read from the first opening
+     * pair to the first closing one instead, this check and the fill disagreed about where a word is: after a
+     * stray opening pair in an earlier attribute, an address typed as "java", a word, "script:..." was one long
+     * token here ("java" included), and joined to {@code javascript:} once the real word was filled with nothing;
+     * and behind one more brace a markup word in a tag had a name no rule knew (review of 049a2dec, 2026-12-27).
+     */
+    private static final Pattern TOKEN = Pattern.compile("\\{\\{\\s*([^{}]*?)\\s*\\}\\}");
 
     /** Elements cut whole: their inside is script, or is read as markup by jsoup and as text by a browser. */
     private static final Set<String> SCRIPT_ELEMENTS = Set.of("script", "noscript", "noembed", "noframes");
@@ -65,8 +73,16 @@ public final class TemplateScript {
             "trip:coverUrl", "file:url");
     /** Tokens whose value is a word or a number, never a space or a quote: the only ones that may go unquoted. */
     private static final Set<String> PLAIN_CODE_TOKENS = Set.of("child:id", "child:index");
-    /** Tokens a container fills with MARKUP (cleaned, but with quotes left in its text): never inside a tag. */
-    private static final Set<String> MARKUP_CODE_TOKENS = Set.of("child", "container:title");
+    /**
+     * Tokens code fills with MARKUP, quotes and all: never inside a tag. A container's child and title (cleaned,
+     * but with quotes left in the text), and every word a trip page layout fills from {@code TripLayout.Data.html}
+     * (the cover picture, the countdown chip, the Register link). The first quote of such a value ends the
+     * attribute it was typed in, and what follows is read as attributes: an external trip's address
+     * {@code https://x.example/onmouseover=...} would become a handler. A new {@code html} word belongs here too.
+     * The gallery slot is one of them: the body is cut there and the page draws a whole component in the gap.
+     */
+    private static final Set<String> MARKUP_CODE_TOKENS = Set.of("child", "container:title", "trip:cover",
+            "trip:countdown", "trip:registerLink", "trip:gallery");
     /** Characters that, once in an address before a token, have already decided its scheme. */
     private static final Pattern SCHEME_DECIDED = Pattern.compile("[/?#:]");
 
@@ -74,6 +90,8 @@ public final class TemplateScript {
     private static final List<Pattern> RAW_SCRIPT = List.of(
             Pattern.compile("(?i)<(?:script|noscript|noembed|noframes)(?![a-z0-9-])"),
             Pattern.compile("</?\\s*\\{\\{"));
+    /** What separates attributes inside a tag. */
+    private static final String HTML_SPACES = " \t\n\f\r";
     private static final Pattern RAW_ADDRESS = Pattern.compile("(?:java|vb)script:");
     /** Where a browser may start reading a start tag: a {@code <} and an ASCII letter. */
     private static final Pattern TAG_OPEN = Pattern.compile("<[a-zA-Z]");
@@ -327,6 +345,9 @@ public final class TemplateScript {
                     break;
                 }
                 found.addAll(rawNotes(read.tag()));
+                if (repeatsAnAttribute(read)) {
+                    found.add(Text.get("server.templateScript.repeated", read.tag().tagName()));
+                }
                 if (asTyped) {
                     read.tag().attributes().forEach(attribute ->
                             found.addAll(tokenNotes(read.tag(), attribute, read.source(), tokens)));
@@ -362,6 +383,90 @@ public final class TemplateScript {
 
     /** A start tag read on its own, and the text it was read from (its source positions count from there). */
     private record ReadTag(Element tag, String source) {
+    }
+
+    /**
+     * Whether the tag names an attribute twice. The parser keeps the first and silently drops the rest, so nothing
+     * here ever judged a repeat, while a browser still READS it before dropping it: an unquoted token in one
+     * ({@code <div x="" x={{place}}>}) fills in as new attributes. With every attribute the parser kept blanked
+     * out of the tag's text, the same tokenizer must find none left; one whose place in the text is unknown
+     * counts as a repeat, since nobody can tell.
+     */
+    private static boolean repeatsAnAttribute(final ReadTag read) {
+        final char[] rest = read.source().toCharArray();
+        for (final Attribute attribute : read.tag().attributes()) {
+            final Range.AttributeRange range = attribute.sourceRange();
+            final int from = range.nameRange().isTracked() ? range.nameRange().startPos() : -1;
+            final int to = from < 0 ? -1 : typedEnd(read.source(), range.nameRange().endPos());
+            if (from < 0 || to < from || to > rest.length) {
+                return true;
+            }
+            Arrays.fill(rest, from, to, ' ');
+        }
+        final Document again = Jsoup.parse(new String(rest), "", Parser.xmlParser());
+        return again.children().isEmpty() || !again.child(0).attributes().isEmpty();
+    }
+
+    /**
+     * Where the attribute whose name ends at {@code nameEnd} ends as typed, by the tokenizer's own steps after a
+     * name: spaces, an equals sign, spaces, then a quoted value to its closing quote or a bare one to the next
+     * space or {@code >}. The parser's value range cannot say: it is empty for {@code x=""} and for {@code x}.
+     */
+    private static int typedEnd(final String source, final int nameEnd) {
+        final int equals = afterSpaces(source, nameEnd);
+        if (equals >= source.length() || source.charAt(equals) != '=') {
+            return nameEnd;
+        }
+        final int value = afterSpaces(source, equals + 1);
+        if (value >= source.length() || source.charAt(value) == '>') {
+            return value;
+        }
+        final char first = source.charAt(value);
+        if (first == '"' || first == '\'') {
+            final int close = source.indexOf(first, value + 1);
+            return close < 0 ? source.length() : close + 1;
+        }
+        int end = value;
+        while (end < source.length() && source.charAt(end) != '>' && HTML_SPACES.indexOf(source.charAt(end)) < 0) {
+            end++;
+        }
+        return end;
+    }
+
+    private static int afterSpaces(final String source, final int from) {
+        int at = from;
+        while (at < source.length() && HTML_SPACES.indexOf(source.charAt(at)) >= 0) {
+            at++;
+        }
+        return at;
+    }
+
+    /**
+     * Where each start tag of {@code text} begins and ends ({@code [from, to)}), tags read as {@link #rawNotes} reads
+     * them: from EVERY {@code <} that could open one, wherever a parse of the whole text would put it (a comment,
+     * another tag's attribute value), since a renderer that cuts pieces out of the text can move it anywhere. A tag
+     * that cannot be read (the text ends inside it, or the reading budget ran out) has no end at all
+     * ({@link Integer#MAX_VALUE}), so the very end of the text is inside it too: whatever is put there, or comes
+     * after on the page, is what finishes it. A caller asking "is this inside a tag" must hear yes when nobody can
+     * tell.
+     */
+    static List<int[]> startTagSpans(final String text) {
+        final List<int[]> spans = new ArrayList<>();
+        final int[] budget = {RAW_BUDGET_FLOOR + RAW_BUDGET_PER_CHAR * text.length()};
+        final Matcher open = TAG_OPEN.matcher(text);
+        while (open.find()) {
+            final ReadTag read = startTagAt(text, open.start(), budget);
+            if (read == null) {
+                spans.add(new int[] {open.start(), Integer.MAX_VALUE});
+                break;
+            }
+            final Range range = read.tag().sourceRange();
+            final int end = open.start() + (range.isTracked() ? Math.min(range.endPos(), read.source().length())
+                    : read.source().length());
+            // A tag the tokenizer gave up on at the end of the text is as unfinished as one it could not read.
+            spans.add(new int[] {open.start(), text.charAt(end - 1) == '>' ? end : Integer.MAX_VALUE});
+        }
+        return spans;
     }
 
     /** The index of the {@code n}th {@code ch} from {@code from}, or -1 when there are fewer. */

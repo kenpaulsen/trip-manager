@@ -77,10 +77,13 @@ public class TripPageCloneTest {
         assertTrue(dao.saveTrip(trip));
         final ContentInstance none = factsRow(trip, null);
         assertTrue(pages.showsFact(none, "destination") && pages.showsFact(null, "price"));
-        assertFalse(pages.showsFact(none, "dates"), "the banner carries the dates by default");
+        assertTrue(pages.showsFact(none, "dates") && pages.showsFact(null, "dates"),
+                "no pick shows every fact, the dates among them");
         final ContentInstance picked = factsRow(trip, "dates, price");
         assertTrue(pages.showsFact(picked, "dates") && pages.showsFact(picked, "price"));
         assertFalse(pages.showsFact(picked, "destination"));
+        assertFalse(pages.showsFact(factsRow(trip, "destination,price"), "dates"),
+                "a section that picked its facts without the dates keeps them off");
         assertTrue(pages.hasFact(trip, "dates") && pages.hasFact(trip, "destination"));
         assertFalse(pages.hasFact(trip, "guide") || pages.hasFact(trip, "flyer") || pages.hasFact(trip, "nope"));
         assertFalse(pages.hasFact(null, "dates") || pages.hasFact(trip, null));

@@ -78,16 +78,53 @@ public class TripLayoutCommands {
     }
 
     /**
-     * A Trip Details section's layout for {@code trip} (the fragment is {@code ptypes/tripFacts.xhtml}, whatever the
-     * template's own id: a template of this type made under another id draws through it too). Not set for a missing
-     * section or trip, or a blank body.
+     * The facts block's Register call to action for one viewer: whether it is drawn, where it goes and what it
+     * says. Asked by both sources of the block's markup (the layout's {@code {{#trip:register}}} words below, and
+     * {@code WEB-INF/tripTopFacts.xhtml}), so the two cannot differ.
      */
-    public Layout facts(final ContentInstance instance, final Trip trip) {
+    public record Join(boolean shown, String url, String label) {
+        /** No trip: nothing to draw. */
+        static final Join NONE = new Join(false, "", "");
+    }
+
+    /**
+     * The trip page's ONE rule for a Register call to action ({@code trip/tripDetails.xhtml}'s {@code joinUrl} and
+     * the section strip's label), for {@code viewer} (the signed-in person's id as the page's EL holds it, null
+     * for a visitor; handed in by the page, so nothing here reads a session). Someone already on the roster goes
+     * to our own registration page, where their registration lives, under "View Registration", and always: it is
+     * their way back to it, whatever the registration window says. Everyone else gets
+     * {@link TripPageCommands#registerUrl} (an external trip registers with its provider, never with us) under
+     * the kind's own label, and only while registration is open ({@link TripPageCommands.Phase#OPEN}, the
+     * Registration section's own test for its button): a button that led to a refusal would sit beside the price.
+     */
+    public Join join(final Trip trip, final Object viewer) {
+        if (trip == null) {
+            return Join.NONE;
+        }
+        return RequestMemo.get(requestMap.get(), "tripLayout:join:" + trip.getId(), () -> joinOf(trip, viewer));
+    }
+
+    private Join joinOf(final Trip trip, final Object viewer) {
+        if (viewer != null && trip.getPeople().contains(viewer)) {
+            return new Join(true, TripPageCommands.JOIN_URL + trip.getId(),
+                    labels.apply("trip.shared.viewRegistration"));
+        }
+        final TripPageCommands page = pages.get();
+        return new Join(page.registrationInfo(trip).phase() == TripPageCommands.Phase.OPEN, page.registerUrl(trip),
+                trip.getKind().getRegisterLabel());
+    }
+
+    /**
+     * A Trip Details section's layout for {@code trip} as {@code viewer} sees it ({@link #join}; the fragment is
+     * {@code ptypes/tripFacts.xhtml}, whatever the template's own id: a template of this type made under another
+     * id draws through it too). Not set for a missing section or trip, or a blank body.
+     */
+    public Layout facts(final ContentInstance instance, final Trip trip, final Object viewer) {
         if (instance == null || trip == null) {
             return Layout.NONE;
         }
         return RequestMemo.get(requestMap.get(), "tripLayout:facts:" + instance.getId() + ":" + trip.getId(),
-                () -> build(instance, () -> factsData(instance, trip)));
+                () -> build(instance, () -> factsData(instance, trip, viewer)));
     }
 
     /**
@@ -120,7 +157,7 @@ public class TripLayoutCommands {
                 rendered.slot() && data.blocks().contains(TripLayout.GALLERY));
     }
 
-    private TripLayout.Data factsData(final ContentInstance instance, final Trip trip) {
+    private TripLayout.Data factsData(final ContentInstance instance, final Trip trip, final Object viewer) {
         final TripPageCommands page = pages.get();
         final Map<String, String> text = new HashMap<>();
         text.put("dates", page.factDates(trip));
@@ -136,13 +173,52 @@ public class TripLayoutCommands {
         text.put("priceLabel", labels.apply("trip.page.estimatedPrice"));
         text.put("priceTerms", labels.apply("trip.page.priceTerms"));
         text.put("flyerLabel", labels.apply("trip.page.flyer"));
+        final Join join = join(trip, viewer);
+        final Map<String, String> html = new HashMap<>();
+        html.put("countdown", countdownChip(trip));
+        html.put("registerLink", registerLink(join));
         final Set<String> blocks = new LinkedHashSet<>();
+        if (join.shown()) {
+            blocks.add(TripLayout.REGISTER);
+        }
         for (final TripPageCommands.Fact fact : TripPageCommands.FACTS) {
             if (page.showsFact(instance, fact.value()) && page.hasFact(trip, fact.value())) {
                 blocks.add(fact.value());
             }
         }
-        return new TripLayout.Data(text, Map.of(), blocks, properties(instance));
+        return new TripLayout.Data(text, html, blocks, properties(instance));
+    }
+
+    /**
+     * The "days to go" chip as the built-in facts block draws it ({@code WEB-INF/tripTopFacts.xhtml}), or "" for a
+     * trip with no first day. Built here and not written in a layout: its {@code data-} attributes are what the
+     * site's countdown script acts on, which a page editor may not type. The two inner spans are EMPTY: the
+     * script fills them in the viewer's browser (its today, not the server's), and the stylesheet does not draw
+     * the chip until it has. The chip wears {@code regStatus-countdown} because that is the one wrapper the script
+     * hides once the trip has started; without it the script hides the nearest card, which on a classic page is
+     * the whole content.
+     */
+    static String countdownChip(final Trip trip) {
+        final String start = Html.escape(trip.getStartDateIso());
+        if (start.isEmpty()) {
+            return "";
+        }
+        return "<span class=\"tripFactCount regStatus-countdown\"><span class=\"tripCountdown\" data-start=\""
+                + start + "\"></span> <span class=\"tripCountdownLabel\" data-start=\"" + start
+                + "\" data-trip-key=\"js.countdown.daysToGo\"></span></span>";
+    }
+
+    /**
+     * The Register link as the built-in facts block draws it, or "" when {@code join} is not shown, so the word
+     * obeys the rule wherever a layout puts it. Built here because its address is a value: {@link #join}'s, which
+     * is our own page or an external trip's screened web address, escaped into the attribute like the label.
+     */
+    static String registerLink(final Join join) {
+        if (!join.shown()) {
+            return "";
+        }
+        return "<a href=\"" + Html.escape(join.url()) + "\" rel=\"nofollow\" class=\"tripFactsCta\">"
+                + Html.escape(join.label()) + "</a>";
     }
 
     private TripLayout.Data picturesData(final ContentInstance instance, final Trip trip, final String sizes) {
