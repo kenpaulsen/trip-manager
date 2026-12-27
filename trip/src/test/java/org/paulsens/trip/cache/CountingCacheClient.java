@@ -1,5 +1,6 @@
 package org.paulsens.trip.cache;
 
+import java.time.Duration;
 import java.util.Collection;
 import java.util.Map;
 import java.util.Optional;
@@ -32,6 +33,13 @@ public class CountingCacheClient extends ForwardingCacheClient {
         reads.incrementAndGet();
         readLog.add("getValue " + key);
         return super.getValue(key);
+    }
+
+    @Override
+    public Optional<String> getValueAndRenew(final String key, final Duration ttl) {
+        reads.incrementAndGet();
+        readLog.add("getValueAndRenew " + key);
+        return super.getValueAndRenew(key, ttl);
     }
 
     @Override

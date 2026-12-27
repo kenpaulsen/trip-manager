@@ -164,6 +164,20 @@ public class ValkeyCacheClientIntegrationTest {
         assertTrue(client.removeSortedSetEntries(key, List.of()));
     }
 
+    /** GETEX against the real server: the value comes back, the key outlives the time it had, a miss makes nothing. */
+    @Test
+    public void getValueAndRenewExtendsTheKeysTime() throws InterruptedException {
+        final String key = NS + "renew1";
+        assertTrue(client.putValue(key, "v", Duration.ofSeconds(1)));
+
+        assertEquals(client.getValueAndRenew(key, Duration.ofSeconds(100)), Optional.of("v"));
+        Thread.sleep(1_500);
+
+        assertEquals(client.getValue(key), Optional.of("v"), "its one second is over; the renewal is what holds it");
+        assertEquals(client.getValueAndRenew(NS + "renew-none", Duration.ofSeconds(100)), Optional.empty());
+        assertEquals(client.getValue(NS + "renew-none"), Optional.empty());
+    }
+
     @Test
     public void expireAppliesGcTtl() {
         final String key = NS + "e1";

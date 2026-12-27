@@ -927,7 +927,9 @@ public class ChatDAO {
      * person-removal scan). The badge poll reads every chat's cursor, so a cursor outlives its three months for as
      * long as its reader keeps using the site or an app, which matters most for a reader with no row, whose only copy
      * this is; and a key an older build wrote with a week to live is given its three months before that week ends,
-     * without waiting for a read receipt no client sends for a chat with nothing new in it.
+     * without waiting for a read receipt no client sends for a chat with nothing new in it. The read and the
+     * renewal are ONE command ({@code getValueAndRenew}): as a get and then an expire, that same poll paid two
+     * awaited round trips for every chat.
      */
     protected Optional<ChatMessage.Id> getCursor(
             final ChatChannel.Id channelId, final Person.Id personId) {
@@ -935,9 +937,8 @@ public class ChatDAO {
             return Optional.empty();
         }
         final String key = CacheKeys.chatCursorKey(channelId.getValue(), personId.getValue());
-        final Optional<String> cached = cacheClient.getValue(key);
+        final Optional<String> cached = cacheClient.getValueAndRenew(key, CacheKeys.CHAT_CURSOR_TTL);
         if (cached.isPresent()) {
-            cacheClient.expire(key, CacheKeys.CHAT_CURSOR_TTL);
             return cached.map(ChatMessage.Id::from);
         }
         final Optional<ChatMessage.Id> stored =

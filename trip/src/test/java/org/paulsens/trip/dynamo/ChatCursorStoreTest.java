@@ -77,9 +77,13 @@ public class ChatCursorStoreTest {
         }
     }
 
-    /** Records each renewal of a key's time, and can run something right after the next read that finds no value. */
+    /**
+     * Records each read that renews a key's time and each separate renewal, and can run something right after the
+     * next read that finds no value.
+     */
     private static final class ObservedCache extends ForwardingCacheClient {
         private final List<Object> renewed = new ArrayList<>();
+        private final List<String> expired = new ArrayList<>();
         private Runnable afterNextMiss;
 
         ObservedCache(final InMemoryCacheClient delegate) {
@@ -87,8 +91,10 @@ public class ChatCursorStoreTest {
         }
 
         @Override
-        public Optional<String> getValue(final String key) {
-            final Optional<String> value = super.getValue(key);
+        public Optional<String> getValueAndRenew(final String key, final Duration ttl) {
+            final Optional<String> value = super.getValueAndRenew(key, ttl);
+            renewed.add(key);
+            renewed.add(ttl);
             final Runnable racing = afterNextMiss;
             if (value.isEmpty() && racing != null) {
                 afterNextMiss = null;
@@ -99,8 +105,7 @@ public class ChatCursorStoreTest {
 
         @Override
         public boolean expire(final String key, final Duration ttl) {
-            renewed.add(key);
-            renewed.add(ttl);
+            expired.add(key);
             return super.expire(key, ttl);
         }
     }
@@ -287,11 +292,15 @@ public class ChatCursorStoreTest {
         final ChatDAO observedDao = new ChatDAO(mapper, persistence, observed);
         Assert.assertTrue(observedDao.saveCursor(CHANNEL, ME, FIRST, null));
         observed.renewed.clear();
+        observed.expired.clear();
 
         Assert.assertEquals(observedDao.getCursor(CHANNEL, ME).orElse(null), FIRST);
 
         Assert.assertEquals(observed.renewed, List.of(
                 CacheKeys.chatCursorKey(CHANNEL.getValue(), ME.getValue()), CacheKeys.CHAT_CURSOR_TTL));
+        Assert.assertEquals(observed.expired, List.of(),
+                "in the read's own command: the badge poll reads every chat's cursor, and a second round trip for "
+                        + "each would double it");
     }
 
     @Test

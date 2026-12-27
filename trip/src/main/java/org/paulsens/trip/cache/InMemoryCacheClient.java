@@ -35,6 +35,12 @@ public final class InMemoryCacheClient implements CacheClient {
     }
 
     @Override
+    public Optional<String> getValueAndRenew(final String key, final Duration ttl) {
+        // TTLs are ignored here, as in every write: nothing to renew.
+        return getValue(key);
+    }
+
+    @Override
     public boolean putValue(final String key, final String value, final Duration ttl) {
         store.put(key, value);
         return true;

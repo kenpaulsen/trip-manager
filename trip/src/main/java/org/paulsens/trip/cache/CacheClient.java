@@ -20,6 +20,14 @@ public interface CacheClient {
     Optional<String> getValue(String key);
 
     /**
+     * Gets a single string value and, when it is there, gives its key {@code ttl} to live from now, in ONE
+     * command ({@code GETEX}): for a value whose READERS keep it alive, where a {@link #getValue} followed by an
+     * {@link #expire} would make every read two awaited round trips. Empty on miss or cache error, and a miss
+     * creates nothing. A {@code ttl} that is null or not positive leaves the key's time as it is.
+     */
+    Optional<String> getValueAndRenew(String key, Duration ttl);
+
+    /**
      * Sets a single string value. When {@code ttl} is non-null and positive, the key expires after that duration;
      * when {@code ttl} is null, the key has no hard expiry.
      */

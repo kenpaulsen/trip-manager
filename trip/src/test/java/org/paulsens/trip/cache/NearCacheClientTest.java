@@ -111,6 +111,26 @@ public class NearCacheClientTest {
         assertEquals(counting.reads.get(), 3);
     }
 
+    /**
+     * A read that renews its key's time does that at the server, so it is never answered from the heap; and the
+     * value is as it was, so the heap's copy still serves a plain read afterwards.
+     */
+    @Test
+    public void aRenewingReadAlwaysReachesTheDelegateAndLeavesTheHeapAlone() {
+        final CountingCacheClient counting = new CountingCacheClient();
+        final NearCacheClient near = near(counting, new AtomicLong(START));
+        near.putValue(KEY, "v", null);
+        assertEquals(yes(() -> near.getValue(KEY)).orElse(null), "v");
+        counting.reads.set(0);
+
+        assertEquals(yes(() -> near.getValueAndRenew(KEY, Duration.ofMinutes(1))).orElse(null), "v");
+        assertEquals(yes(() -> near.getValueAndRenew(KEY, Duration.ofMinutes(1))).orElse(null), "v");
+        assertEquals(counting.reads.get(), 2, "each one renewed at the delegate");
+
+        assertEquals(yes(() -> near.getValue(KEY)).orElse(null), "v");
+        assertEquals(counting.reads.get(), 2, "the plain read is still the heap's");
+    }
+
     // ------------------------------------------------------------------------ write invalidation
 
     @Test

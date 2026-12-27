@@ -23,6 +23,7 @@ public class NoopCacheClientTest {
     @Test
     public void everyReadIsAMiss() {
         Assert.assertEquals(noop.getValue("k"), Optional.empty());
+        Assert.assertEquals(noop.getValueAndRenew("k", Duration.ofMinutes(1)), Optional.empty());
         Assert.assertEquals(noop.getHash("k"), Map.of());
         Assert.assertEquals(noop.getHashFields("k", List.of("f")), Map.of());
         Assert.assertEquals(noop.getSortedSetByPrefix("k", "p", 10), List.of());

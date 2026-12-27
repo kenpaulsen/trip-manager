@@ -112,6 +112,15 @@ public final class NearCacheClient implements CacheClient {
         return unwrapValue(cachedResult(key, OP_VALUE, () -> wrapValue(delegate.getValue(key))));
     }
 
+    /**
+     * Never from the heap: the renewal is the point, and it happens only at the delegate. The value does not
+     * change, so unlike {@link #expire} nothing held here goes stale.
+     */
+    @Override
+    public Optional<String> getValueAndRenew(final String key, final Duration ttl) {
+        return delegate.getValueAndRenew(key, ttl);
+    }
+
     @Override
     public Map<String, String> getHash(final String key) {
         if (!cacheable(key)) {

@@ -25,6 +25,11 @@ public abstract class ForwardingCacheClient implements CacheClient {
     }
 
     @Override
+    public Optional<String> getValueAndRenew(final String key, final Duration ttl) {
+        return delegate.getValueAndRenew(key, ttl);
+    }
+
+    @Override
     public boolean putValue(final String key, final String value, final Duration ttl) {
         return delegate.putValue(key, value, ttl);
     }

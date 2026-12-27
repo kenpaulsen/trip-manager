@@ -58,7 +58,8 @@ paths:
 - `ChatNotifications`' default notifier lives in a class-init holder and a test override is a SEPARATE field:
   a lazily built shared notifier was clobbered by a late background dispatch from a previous test (the class
   failed as a class, passed alone). Never go back to read-null-then-build-and-store.
-- The read cursor is in Valkey for 90 days (`CHAT_CURSOR_TTL`, renewed on read) AND on the reader's `chat_members` row
+- The read cursor is in Valkey for 90 days (`CHAT_CURSOR_TTL`, renewed by the read itself:
+  `CacheClient.getValueAndRenew`, one GETEX) AND on the reader's `chat_members` row
   (the fallback: `ChatDAO.saveCursor`/`getCursor`, 2026-12-26; under a week's TTL a quiet chat read "1 unread"). The row
   write is a put CONDITIONAL on the stored text just read, never `saveMembership`, with the cached row written
   BEFORE the table and the partition invalidated when the put is refused: a read receipt racing an admin's REMOVE or

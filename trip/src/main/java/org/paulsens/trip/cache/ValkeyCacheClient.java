@@ -1,6 +1,7 @@
 package org.paulsens.trip.cache;
 
 import io.lettuce.core.ClientOptions;
+import io.lettuce.core.GetExArgs;
 import io.lettuce.core.KeyScanCursor;
 import io.lettuce.core.KeyValue;
 import io.lettuce.core.Limit;
@@ -171,6 +172,15 @@ public final class ValkeyCacheClient implements CacheClient {
     @Override
     public Optional<String> getValue(final String key) {
         return await("GET " + key, commands().get(key), Optional::ofNullable, Optional.empty());
+    }
+
+    @Override
+    public Optional<String> getValueAndRenew(final String key, final Duration ttl) {
+        if (ttl == null || ttl.isZero() || ttl.isNegative()) {
+            return getValue(key);
+        }
+        return await("GETEX " + key, commands().getex(key, GetExArgs.Builder.ex(Math.max(1L, ttl.toSeconds()))),
+                Optional::ofNullable, Optional.empty());
     }
 
     @Override

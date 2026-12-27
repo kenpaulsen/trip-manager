@@ -21,6 +21,11 @@ public final class NoopCacheClient implements CacheClient {
     }
 
     @Override
+    public Optional<String> getValueAndRenew(final String key, final Duration ttl) {
+        return Optional.empty();
+    }
+
+    @Override
     public boolean putValue(final String key, final String value, final Duration ttl) {
         return true;
     }
