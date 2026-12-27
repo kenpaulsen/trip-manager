@@ -145,6 +145,17 @@ public final class HtmlCheck {
     }
 
     /**
+     * {@link #templateProblem} of a PART of a body, with the line numbers the author sees: the part is read
+     * behind as many line breaks as stand in {@code before}, the text in front of it. Asked only once a problem
+     * is known (the line breaks cost a read of their own), and never null then: should the line breaks change
+     * what is found, the part's own answer stands.
+     */
+    public static String problemOnItsLines(final String before, final String part) {
+        final String placed = templateProblem(before.replaceAll("[^\\n]", "") + part);
+        return placed != null ? placed : templateProblem(part);
+    }
+
+    /**
      * Each distinct problem once, in the page's language, with a count when it repeats; at most
      * {@link #MAX_PROBLEMS} lines and one saying how many more. Empty when there is nothing to fix.
      */

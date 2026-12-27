@@ -214,6 +214,10 @@ public class TripLayoutTest {
             Assert.assertNotNull(problem, body);
             Assert.assertTrue(problem.contains("complete by itself"), problem);
         }
+        // Named on the line the author typed it on, not counted from the block's opening mark.
+        final String late = TripLayout.problem("<p>a</p>\n<p>b</p>\n{{#trip:guide}}<i>x</i>\n<div class=\"a\">"
+                + "{{/trip:guide}}x{{#trip:price}}</div>{{/trip:price}}", FACTS);
+        Assert.assertTrue(late.contains("line 4"), late);
         for (final String body : List.of(
                 "{{#trip:guide}}<svg viewBox=\"0 0 1 1\"><path d=\"M0 0\"/></svg> {{trip:guide}}{{/trip:guide}}",
                 "<ul>{{#trip:guide}}<li>{{trip:guide}}</li>{{/trip:guide}}{{#trip:price}}<li>{{trip:price}}</li>"

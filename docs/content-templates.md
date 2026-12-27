@@ -1245,7 +1245,9 @@ answers null, and `TemplateCommands` blanks the body on save as before).
     and "save without it" refuses (it once stored the body unchanged);
   - a layout's blocks are each whole alone too (`TripLayout.partBlock`), and no block mark stands under
     `svg`, `math` or `select`: a trip has any MIX of its blocks, and only "all" and "none" were judged, so one
-    block opened a select that another closed;
+    block opened a select that another closed. The rule refuses more than it must (a block holding
+    `</div><div>` is whole in every mix); telling those apart would mean judging every mix. A block's or a
+    row's problem names the line the author typed it on (`HtmlCheck.problemOnItsLines`);
   - a `<base>` tag is refused (`RAW_SCRIPT`): it moves every root-relative address after it, the framework's
     scripts at the end of the page included, to the host it names, and the page's policy only reports it;
   - the check costs about what the body is long: the patterns give nothing back (possessive runs, names

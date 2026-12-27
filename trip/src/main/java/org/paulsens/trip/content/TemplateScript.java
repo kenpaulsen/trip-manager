@@ -231,8 +231,12 @@ public final class TemplateScript {
             return List.of();
         }
         final ContentRenderer.ContainerBody parts = ContentRenderer.containerBody(body);
-        final String row = HtmlCheck.templateProblem(parts.row());
-        final String wrapper = HtmlCheck.templateProblem(parts.beforeAll() + parts.afterAll());
+        // Each named on the line the author typed it on: the row behind the wrapper's line breaks, and what
+        // stands after the row behind the row's.
+        final String row = HtmlCheck.templateProblem(parts.row()) == null ? null
+                : HtmlCheck.problemOnItsLines(parts.beforeAll(), parts.row());
+        final String wrapper = HtmlCheck.templateProblem(
+                parts.beforeAll() + parts.row().replaceAll("[^\\n]", "") + parts.afterAll());
         return Stream.of(row == null ? null : Text.get("server.templateScript.rowAlone", row),
                 wrapper == null ? null : Text.get("server.templateScript.wrapperAlone", wrapper))
                 .filter(Objects::nonNull).toList();

@@ -531,6 +531,13 @@ public class TemplateScriptTest {
             Assert.assertFalse(TemplateScript.find(group).isEmpty(), body);
             Assert.assertNull(TemplateScript.strip(group), "no cut mends it, so nothing is handed back: " + body);
         }
+        // Each part's problem is named on the line the author typed it on.
+        group.setBody("<ul>\n{{children:start}}\n<li>{{child}}\n<b>{{children:end}}</b></li>\n</ul>");
+        Assert.assertTrue(TemplateScript.find(group).stream().anyMatch(note -> note.contains("<b>")
+                && note.contains("line 4")), TemplateScript.find(group).toString());
+        group.setBody("<ul>\n{{children:start}}<li>\n{{child}}</li>{{children:end}}</ul>\n<b>");
+        Assert.assertTrue(TemplateScript.find(group).stream().anyMatch(note -> note.contains("line 4")),
+                TemplateScript.find(group).toString());
         // Script a cut does remove, in a group that is whole: the strip still works.
         group.setBody("<ul onclick=\"a()\">{{children:start}}<li>{{child}}</li>{{children:end}}</ul>");
         Assert.assertEquals(TemplateScript.strip(group),

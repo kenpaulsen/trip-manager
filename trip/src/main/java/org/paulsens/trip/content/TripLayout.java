@@ -246,8 +246,11 @@ public final class TripLayout {
     /**
      * The first block whose own content is not whole (something opened in it and closed outside, or the other
      * way round), in words, or null. The body is judged with every block kept (the caller) and with every block
-     * dropped; a trip has any mix of them, and each mix is whole only when each block is whole by itself. Read
-     * from the outermost blocks inwards, each round with the marks of the last taken out.
+     * dropped; a trip has any mix of them, and every mix is whole when each block is whole by itself. The rule
+     * refuses more than it must: a block holding an end tag and then a start tag of the same element is whole
+     * in every mix and refused all the same, because telling those apart would mean judging every mix. Read from
+     * the outermost blocks inwards, each round with the marks of the last taken out. The problem names the line
+     * the author typed it on: the content is read again behind the line breaks that stand before it.
      */
     private static String partBlock(final Words patterns, final String body) {
         String out = body;
@@ -256,9 +259,9 @@ public final class TripLayout {
             boolean any = false;
             while (block.find()) {
                 any = true;
-                final String problem = HtmlCheck.templateProblem(block.group(2));
-                if (problem != null) {
-                    return Text.get("feedback.tripLayout.blockAlone", block.group(1), problem);
+                if (HtmlCheck.templateProblem(block.group(2)) != null) {
+                    return Text.get("feedback.tripLayout.blockAlone", block.group(1),
+                            HtmlCheck.problemOnItsLines(out.substring(0, block.start(2)), block.group(2)));
                 }
             }
             if (!any) {
