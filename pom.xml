@@ -129,8 +129,8 @@
             <!-- Reactor reaches the runtime classpath only through Lettuce, whose newest 6.x asks for 3.6.6: inside
                  CVE-2026-47857 and CVE-2026-47863 (windowTimeout / bufferTimeout with fair backpressure can hang a
                  stream forever), which are fixed only in 3.8.7, not on the 3.6 or 3.7 lines. Neither Lettuce nor our
-                 code calls those operators. 3.8.7 is the version Lettuce 7.8+ itself moved to. Drop this pin when
-                 Lettuce can go to 7.x. -->
+                 code calls those operators. 3.8.7 is the version Lettuce 7.8 itself moved to. Drop this pin only
+                 when Lettuce can go to 7.8 or later: 7.0 to 7.7 still ask for 3.6.6. -->
             <dependency>
                 <groupId>io.projectreactor</groupId>
                 <artifactId>reactor-core</artifactId>
