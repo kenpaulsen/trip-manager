@@ -67,8 +67,17 @@ its route and its notes. `action/ItineraryDays` is that shape, for both pages:
   and the names of the people on it): they carry the note, the room and the stay, a reserved stay leaves a
   `CHECKOUT` mark on its last day, and each night of it is named under its day. The shared page's lines are
   `SharedItineraryRow` (`#{sharedItinerary.days(theTrip, person.id)}`), so its days can name none of that.
-- The two pages have their own markup and share only the stylesheet and the script. A fragment drawn for both
-  would read the full page's lines, which is the leak the separate row type exists to prevent.
+- Both pages draw the schedule from one template, `WEB-INF/tripDays.xhtml` (pages repo), since 2026-12-27. Until
+  then each had its own copy, for fear that a fragment drawn for both would read the full page's lines; the
+  copies drifted instead, and the separate ROW TYPE is what prevents the leak, not separate markup. The rules
+  that keep it so:
+  - `tripDays.xhtml` may read only what `SharedItineraryRow` has. The one thing the full page's line has more
+    of there, the carrier, is behind the template's `showCarrier` param, which the shared page passes false.
+  - Anything about the PERSON (their stay, the people on an event, the private note, where they sleep) is
+    written in `itinerary.xhtml`, in its `lineMore`, `lineSide` or `dayFoot` define. The shared page defines
+    only `lineMore`, for the event's notes.
+  - A field is never added to `SharedItineraryRow` to satisfy the template. If the template wants something
+    the shared row lacks, it goes behind a param or into a define.
 - The repeat variable is `plan` on both pages and the notes are written as `#{plan.notes}` and `#{plan.privNote}`
   on purpose: the pages repo's `UnescapedOutputPolicyIT` knows a cleaned note by that expression. Both values are
   cleaned where the rows are built (`LodgingItinerary.plainRow`, `SharedItineraryRow.of`).

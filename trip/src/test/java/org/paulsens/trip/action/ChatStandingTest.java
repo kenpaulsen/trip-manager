@@ -102,8 +102,8 @@ public class ChatStandingTest {
 
     /**
      * Standing in the chat is wider than the member pages: a relative who neither travels nor manages a traveler
-     * chats, and the Overview refuses them. The chat's back arrow is the only way off that page, so it must not
-     * send them there (it did, and they landed on "That trip is not available to you").
+     * chats, and the Overview refuses them. The chat's back arrow must not send them there (it did, when it was
+     * the only way off that page, and they landed on "That trip is not available to you").
      */
     @Test
     public void theBackArrowSendsARelativeWithNoMemberPagesToTheDetailsPage() throws IOException {

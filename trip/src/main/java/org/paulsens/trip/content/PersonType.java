@@ -1,7 +1,6 @@
 package org.paulsens.trip.content;
 
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.Person;
@@ -163,15 +162,9 @@ public final class PersonType implements ProgrammaticContentTemplate {
         return PersonNames.displayOr(person, null);
     }
 
-    /** One or two letters for an avatar with no picture: first and last word's initials. */
+    /** One or two letters for an avatar with no picture ({@link PersonNames#initials}). */
     static String initials(final String name) {
-        if (name == null) {
-            return "";
-        }
-        final String[] words = name.trim().split("\\s+");
-        final String first = words[0].isEmpty() ? "" : words[0].substring(0, 1);
-        final String last = words.length > 1 ? words[words.length - 1].substring(0, 1) : "";
-        return (first + last).toUpperCase(Locale.ROOT);
+        return PersonNames.initials(name);
     }
 
     private static String value(final Map<String, String> values, final String name) {

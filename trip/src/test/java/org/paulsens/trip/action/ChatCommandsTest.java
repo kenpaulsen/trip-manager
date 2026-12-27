@@ -517,8 +517,8 @@ public class ChatCommandsTest {
     }
 
     /*
-     * exitUrlForTrip -- the chat page's back arrow. The full-screen chat has no trip tabs, so a wrong answer
-     * here is a dead end: it must always name a page the person can actually open.
+     * exitUrlForTrip -- the chat page's back arrow. A wrong answer here sends the person to a page that
+     * refuses them: it must always name a page the person can actually open.
      */
 
     @Test
@@ -533,7 +533,8 @@ public class ChatCommandsTest {
         final Person.Id traveller = Person.Id.from("exit-underway-" + System.nanoTime());
         final String tripId = seedDatedTrip(traveller, LocalDateTime.now().minusDays(2),
                 LocalDateTime.now().plusDays(2));
-        Assert.assertEquals(chat.exitUrlForTrip(tripId, traveller), "/trip/itinerary.jsf?trip=" + tripId);
+        Assert.assertEquals(chat.exitUrlForTrip(tripId, traveller),
+                "/trip/itinerary.jsf?trip=" + tripId + "&id=" + traveller.getValue());
     }
 
     @Test
@@ -543,7 +544,8 @@ public class ChatCommandsTest {
         final Person.Id traveller = Person.Id.from("exit-lastday-" + System.nanoTime());
         final String tripId = seedDatedTrip(traveller, LocalDateTime.now().minusDays(3),
                 LocalDateTime.now().toLocalDate().atStartOfDay());
-        Assert.assertEquals(chat.exitUrlForTrip(tripId, traveller), "/trip/itinerary.jsf?trip=" + tripId);
+        Assert.assertEquals(chat.exitUrlForTrip(tripId, traveller),
+                "/trip/itinerary.jsf?trip=" + tripId + "&id=" + traveller.getValue());
     }
 
     @Test

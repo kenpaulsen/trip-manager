@@ -499,9 +499,10 @@ public class TripIndexTest {
                 "the read that noticed staleness still answers from the (old) index");
 
         now.addAndGet(-Duration.ofHours(25).toMillis());
-        awaitTrue(() -> !index.allTripIds(A, 50).contains("past"), "the deleted trip must leave the date index");
-        Assert.assertFalse(index.tripIdsForUser(A, "alice").contains("past"),
-                "the person index must be reconciled too, or alice's listing keeps a deleted trip");
+        // Both awaited (the same gap as in the move below): the date index is written before the person index.
+        awaitTrue(() -> !index.allTripIds(A, 50).contains("past")
+                && !index.tripIdsForUser(A, "alice").contains("past"),
+                "the deleted trip must leave the date index, and the person index too, or alice's listing keeps it");
     }
 
     /** A move made behind the cache's back is found by the rebuild: out of A, into B. */
@@ -518,11 +519,13 @@ public class TripIndexTest {
         index.allTripIds(A, 50);
         now.addAndGet(-Duration.ofHours(25).toMillis());
 
-        // Both halves together: the rebuild writes one org's keys after the other's.
-        awaitTrue(() -> index.allTripIds(B, 0).contains("future") && !index.allTripIds(A, 0).contains("future"),
-                "the moved trip must join B and leave A");
-        Assert.assertEquals(Set.copyOf(index.tripIdsForUser(B, "bob")), Set.of("future"));
-        Assert.assertFalse(index.tripIdsForUser(A, "bob").contains("future"));
+        // All four together: the rebuild writes one org's keys after the other's, and within an org the date
+        // index before the person index. Awaiting the dates alone and then reading the travelers could land
+        // between an org's two writes (it did, once in a loaded build, 2026-12-27: bob still listed in A).
+        awaitTrue(() -> index.allTripIds(B, 0).contains("future") && !index.allTripIds(A, 0).contains("future")
+                && Set.copyOf(index.tripIdsForUser(B, "bob")).equals(Set.of("future"))
+                && !index.tripIdsForUser(A, "bob").contains("future"),
+                "the moved trip must join B and leave A, in the date index and in bob's own");
     }
 
     /**

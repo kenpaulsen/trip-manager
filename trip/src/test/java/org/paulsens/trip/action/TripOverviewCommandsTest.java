@@ -151,6 +151,8 @@ public class TripOverviewCommandsTest {
         Assert.assertEquals(new Event("e", "EVENT", "Mass", null, null, NOW, NOW, true, false).getIcon(),
                 "pi-calendar");
         Assert.assertEquals(new Event("e", null, "Mass", null, null, NOW, NOW, true, false).getIcon(), "pi-calendar");
+        Assert.assertEquals(new Event("e", "LODGING", "Hotel", null, null, NOW, NOW, true, false).getIcon(),
+                "pi-home", "the Itinerary's own icon for a stay");
         final Event undated = new Event("e", "EVENT", "Mass", null, null, null, null, true, false);
         Assert.assertEquals(undated.getStartIso(), "");
         Assert.assertEquals(undated.getEndIso(), "");

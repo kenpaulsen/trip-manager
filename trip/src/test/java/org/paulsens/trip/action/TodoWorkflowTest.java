@@ -100,8 +100,13 @@ public class TodoWorkflowTest {
         Assert.assertNull(todos.getTodo("no-such-trip", DataId.from("no-such-todo")));
     }
 
+    /**
+     * A card's id names its to-do and its person, and the board finds the row by it among the rows it drew
+     * ({@code cardRow}). The id is never read back into a to-do on its own: that lookup took any to-do the id
+     * named, drawn on the board or not, and went with the old dashboard drag.
+     */
     @Test
-    public void widgetIdsRoundTripBackToTheStatus() {
+    public void aCardsIdNamesItsTodoAndItsPerson() {
         final Trip trip = savedTrip(alice);
         final TodoItem todo = todos.createTodo(trip.getId());
         todo.setDescription("Widget round trip");
@@ -112,8 +117,10 @@ public class TodoWorkflowTest {
         final String widgetId = todos.getWidgetId(todo.getDataId(), alice);
         Assert.assertNotNull(widgetId);
 
-        final TodoStatus found = todos.getTodoStatusUsingWidgetId(trip.getId(), widgetId);
-        Assert.assertNotNull(found, "The dashboard resolves statuses by widget id; the round trip must hold");
+        Assert.assertEquals(widgetId, TodoCommands.WIDGET_PREFIX + todo.getDataId().getValue() + '-'
+                + alice.getValue());
+        final TodoStatus found = todos.cardRow(List.of(status), widgetId);
+        Assert.assertSame(found, status, "the board resolves a card among the rows it drew");
         Assert.assertEquals(found.getUserId(), alice);
     }
 

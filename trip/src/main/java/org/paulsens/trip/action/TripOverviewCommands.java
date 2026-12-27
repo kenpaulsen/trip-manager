@@ -4,7 +4,6 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Named;
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
@@ -60,7 +59,6 @@ public class TripOverviewCommands {
      */
     static final Duration CLOCK_SLACK = Duration.ofDays(2);
 
-    private static final DateTimeFormatter LOCAL_MINUTE = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm");
     private static final Agenda NO_AGENDA = new Agenda(List.of(), null);
     private static final Todos NO_TODOS = new Todos(List.of(), 0, 0);
 
@@ -166,20 +164,14 @@ public class TripOverviewCommands {
      * A stay's end is its check-out and always counts.
      */
     private static LocalDateTime endOf(final ItineraryRow row) {
-        final LocalDateTime end = row.getEffectiveEnd();
-        final boolean none = end == null
-                || !"LODGING".equals(row.getType()) && TripEvent.isFillerEnd(row.getEffectiveStart(), end);
-        return none ? row.getEffectiveStart() : end;
+        final LocalDateTime given =
+                ItineraryDays.givenEnd(row.getType(), row.getEffectiveStart(), row.getEffectiveEnd());
+        return given == null ? row.getEffectiveStart() : given;
     }
 
     private static Event eventOf(final ItineraryRow row, final boolean listed, final boolean lead) {
         return new Event(row.getId(), row.getType(), row.getTitle(), row.getNotes(), row.getPrivNote(),
                 row.getEffectiveStart(), endOf(row), listed, lead);
-    }
-
-    /** A date and time as the script reads it: local to the event, with no zone, to the minute. */
-    static String localMinute(final LocalDateTime when) {
-        return when == null ? "" : LOCAL_MINUTE.format(when);
     }
 
     /** A trip's day as the countdown script reads it ({@code YYYY-MM-DD}); blank for none. */
@@ -348,20 +340,16 @@ public class TripOverviewCommands {
         boolean lead;
 
         public String getStartIso() {
-            return localMinute(start);
+            return ItineraryDays.stamp(start);
         }
 
         public String getEndIso() {
-            return localMinute(end);
+            return ItineraryDays.stamp(end);
         }
 
-        /** The icon for the kind of event, as the trip pages draw them. */
+        /** The icon for the kind of event, the Itinerary's own. */
         public String getIcon() {
-            return switch (type == null ? "" : type) {
-                case "FLIGHT" -> "pi-send";
-                case "GROUND" -> "pi-car";
-                default -> "pi-calendar";
-            };
+            return ItineraryDays.icon(type);
         }
     }
 
@@ -401,18 +389,12 @@ public class TripOverviewCommands {
         boolean office;
 
         /**
-         * The priority chip's severity, the To-dos page's own for each priority (TodoCommands
-         * priorityToTagSeverity), so a to-do wears the same color on both pages; blank for a normal one, which
-         * gets no chip here.
+         * The priority chip's severity, the To-dos page's own for each priority
+         * ({@link TodoCommands#severityOf}), so a to-do wears the same color on both pages; blank for a normal
+         * one, which gets no chip here.
          */
         public String getTone() {
-            return switch (priority == null ? Status.Priority.NORMAL : priority) {
-                case CRITICAL -> "danger";
-                case HIGH -> "warning";
-                case LOW -> "info";
-                case OPTIONAL -> "success";
-                default -> "";
-            };
+            return priority == null || priority == Status.Priority.NORMAL ? "" : TodoCommands.severityOf(priority);
         }
     }
 

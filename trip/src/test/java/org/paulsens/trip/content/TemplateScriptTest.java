@@ -525,6 +525,10 @@ public class TemplateScriptTest {
                 "<div>{{children:start}}<div>{{child}}</div></div>{{children:end}}<h2>{{container:title}}</h2>",
                 "<svg>{{children:start}}</svg><p>{{child}}</p>{{children:end}}<h2>{{container:title}}</h2>",
                 "<select>{{children:start}}<option>{{child}}</option>{{children:end}}</select>",
+                // The wrapper is judged as a group with no items draws it, its two halves JOINED: these make a
+                // character reference that no reading with the row's line breaks between them shows.
+                "<div>a &{{children:start}}\n<p>{{child}}</p>\n{{children:end}}foo; b</div>",
+                "<div><b>{{{children:start}}\n<p>{{child}}</p>\n{{children:end}}{</b>}}</div>",
                 // A dotless i is no i to a browser: the title runs on to the real end tag, over the marker.
                 "{{children:start}}<p>{{child}}</p><title></t\u0131tle>{{children:end}}</title>")) {
             group.setBody(body);

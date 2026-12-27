@@ -213,6 +213,38 @@ public class TodoCommandsTest {
         assertFalse(again.isMoved());
     }
 
+    /**
+     * A move changes the page's own row first. When the save is refused the row goes back, so the board, which
+     * is redrawn from that same row, never shows a card moved that was not stored, and the page is told so
+     * (it audits and says "saved" only for a move).
+     */
+    @Test
+    public void aCardWhoseSaveFailsGoesBackToItsOldStatus() {
+        final String tripId = RandomData.genAlpha(14);
+        final Person.Id pid = Person.Id.newInstance();
+        final TodoItem todo = ownedTodo(tripId, pid, pid);
+        final List<TodoStatus> rows = todoCommands.getTodosForUser(tripId, pid, false);
+        final String card = todoCommands.getWidgetId(todo.getDataId(), pid);
+
+        final TodoCommands.CardMove failed = new UnsavedTodoCommands().moveCard(rows, card, "DONE", pid, false);
+        assertEquals(failed.getOutcome(), TodoCommands.CardMove.Outcome.FAILED);
+        assertFalse(failed.isMoved());
+        assertFalse(failed.isRefused());
+        assertFalse(failed.isGone());
+        assertSame(failed.getRow(), todoCommands.cardRow(rows, card));
+        assertEquals(failed.getRow().getStatusValue(), Status.StatusValue.TODO, "the page's row is put back");
+        assertEquals(todoCommands.countWithStatus(rows, "DONE"), 0);
+        assertEquals(todoCommands.getTodoStatus(todo, pid).getStatusValue(), Status.StatusValue.TODO, "not stored");
+    }
+
+    /** A board whose saves the store refuses. */
+    private static final class UnsavedTodoCommands extends TodoCommands {
+        @Override
+        public boolean saveTodoStatus(final TodoStatus todoStatus) {
+            return false;
+        }
+    }
+
     /** A to-do the office owns is the office's to move: the traveler is refused and nothing is stored. */
     @Test
     public void anOfficeCardIsRefusedToTheTravelerAndMovesForAnAdmin() {

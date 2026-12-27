@@ -52,6 +52,27 @@ public final class ItineraryDays {
     }
 
     /**
+     * The end somebody gave an event, or null when it has only the filler every event is stored with
+     * ({@link TripEvent#isFillerEnd}): nobody chose that hour. A stay's end is its check-out and is always a
+     * real one. The ONE rule for every page that shows an event's end or calls an event "now": the Itinerary's
+     * lines and the Overview's next-up tile each had a copy.
+     */
+    public static LocalDateTime givenEnd(final String type, final LocalDateTime start, final LocalDateTime end) {
+        final boolean filler = !"LODGING".equals(type) && TripEvent.isFillerEnd(start, end);
+        return filler ? null : end;
+    }
+
+    /** The PrimeIcons class for a kind of event, as every trip page draws it. */
+    public static String icon(final String type) {
+        return switch (Line.typeOf(type)) {
+            case FLIGHT -> "pi-send";
+            case GROUND -> "pi-car";
+            case LODGING -> "pi-home";
+            case EVENT -> "pi-calendar";
+        };
+    }
+
+    /**
      * The days of {@code rows}: every date from the first line to the last, in order, the dates with nothing on
      * them included (a free day is part of the program), then one undated day for rows with no start.
      *
@@ -129,8 +150,7 @@ public final class ItineraryDays {
          * is always a real one.
          */
         public LocalDateTime getGivenEnd() {
-            final boolean filler = !"LODGING".equals(getType()) && TripEvent.isFillerEnd(getStart(), getEnd());
-            return filler ? null : getEnd();
+            return givenEnd(getType(), getStart(), getEnd());
         }
 
         /** Whether the line's event ends on a later date than it starts: the case that leaves a mark. */
@@ -168,9 +188,12 @@ public final class ItineraryDays {
             if (isMarker() || getStart() == null || getGivenEnd() == null || !getGivenEnd().isAfter(getStart())) {
                 return "";
             }
-            final String skeleton = "LODGING".equals(getType()) ? "MMMd" : endsLater() ? "EEEjm" : "jm";
-            // The words a range's open start already uses ("until Mar 5"): one key for one meaning.
-            return Text.get("feedback.ratePlanCommands.datesUntil",
+            final boolean stay = "LODGING".equals(getType());
+            final String skeleton = stay ? "MMMd" : endsLater() ? "EEEjm" : "jm";
+            // A stay ends on a DATE, in the words a range's open start already uses ("until Mar 5"). An hour is
+            // another meaning with a key of its own: Spanish puts an article before a clock time ("hasta las
+            // 19:00", "hasta la 1:00"), so the date's "hasta {0}" read as clipped there.
+            return Text.get(stay ? "feedback.ratePlanCommands.datesUntil" : "feedback.itineraryDays.untilTime",
                     Formats.format(getGivenEnd(), skeleton, RequestContext.currentLocale()));
         }
 
@@ -179,12 +202,7 @@ public final class ItineraryDays {
             if (isMarker()) {
                 return ARRIVE.equals(getMark()) ? "pi-map-marker" : "pi-sign-out";
             }
-            return switch (typeOf(getType())) {
-                case FLIGHT -> "pi-send";
-                case GROUND -> "pi-car";
-                case LODGING -> "pi-home";
-                case EVENT -> "pi-calendar";
-            };
+            return icon(getType());
         }
 
         /** The type in words, for a reader who cannot see the icon: "Flight". */

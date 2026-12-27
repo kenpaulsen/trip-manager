@@ -231,15 +231,24 @@ public final class TemplateScript {
             return List.of();
         }
         final ContentRenderer.ContainerBody parts = ContentRenderer.containerBody(body);
-        // Each named on the line the author typed it on: the row behind the wrapper's line breaks, and what
-        // stands after the row behind the row's.
+        // Each is DECIDED on exactly what is drawn (the row; the wrapper's two halves joined, as a group with no
+        // items draws them). Only the words of a problem already found are read with line breaks added, so it
+        // names the line the author typed it on: deciding the wrapper with the row's line breaks in the middle
+        // accepted "a &" + "foo; b", which joined is a character reference.
         final String row = HtmlCheck.templateProblem(parts.row()) == null ? null
                 : HtmlCheck.problemOnItsLines(parts.beforeAll(), parts.row());
-        final String wrapper = HtmlCheck.templateProblem(
-                parts.beforeAll() + parts.row().replaceAll("[^\\n]", "") + parts.afterAll());
+        final String wrapper = HtmlCheck.templateProblem(parts.beforeAll() + parts.afterAll()) == null ? null
+                : wrapperOnItsLines(parts);
         return Stream.of(row == null ? null : Text.get("server.templateScript.rowAlone", row),
                 wrapper == null ? null : Text.get("server.templateScript.wrapperAlone", wrapper))
                 .filter(Objects::nonNull).toList();
+    }
+
+    /** The wrapper's problem with the row's line breaks kept between its halves; the bare answer if that hides it. */
+    private static String wrapperOnItsLines(final ContentRenderer.ContainerBody parts) {
+        final String placed = HtmlCheck.templateProblem(
+                parts.beforeAll() + parts.row().replaceAll("[^\\n]", "") + parts.afterAll());
+        return placed != null ? placed : HtmlCheck.templateProblem(parts.beforeAll() + parts.afterAll());
     }
 
     /**

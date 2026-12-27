@@ -156,6 +156,10 @@ public class TripPeopleCommandsTest {
         Assert.assertEquals(commands.initials(person("Cher", null, null)), "C");
         Assert.assertEquals(commands.initials(person(" ", " ", null)), "");
         Assert.assertEquals(commands.initials(null), "");
+        Assert.assertEquals(commands.initials(person("Mary", "Van Dyke", null)), "MD",
+                "the first and the last word, as a person card on the trip's own page reads");
+        Assert.assertEquals(commands.initials(person("\uD83D\uDE00ana", "\uD83D\uDE00b", null)),
+                "\uD83D\uDE00\uD83D\uDE00", "a letter is a whole code point");
     }
 
     // ------------------------------------------------------------------ leaders

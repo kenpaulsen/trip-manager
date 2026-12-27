@@ -2,8 +2,10 @@ package org.paulsens.trip.action;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Locale;
 import org.paulsens.trip.action.ItineraryDays.Day;
 import org.paulsens.trip.action.SharedItineraryCommands.SharedItineraryRow;
+import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.model.TripEvent;
 import org.testng.Assert;
 import org.testng.annotations.Test;
@@ -135,6 +137,12 @@ public class ItineraryDaysTest {
         Assert.assertEquals(shortStay.getGivenEnd(), DEPARTS.plusHours(3), "a stay's end is always its check-out");
     }
 
+    /** The line's "until" as a Spanish reader's request draws it. */
+    private static String inSpanish(final SharedItineraryRow line) {
+        return ScopedValue.where(RequestContext.SCOPE,
+                RequestContext.system().withLocale(Locale.forLanguageTag("es"))).call(line::getUntil);
+    }
+
     @Test
     public void aLineSaysWhenItEndsInTheWordsItsKindNeeds() {
         final SharedItineraryRow mass = row(TripEvent.Type.EVENT, "Mass", DEPARTS, DEPARTS.plusHours(1));
@@ -144,6 +152,11 @@ public class ItineraryDaysTest {
         Assert.assertEquals(flight.getUntil(), "until Sat 1:05 PM", "another day names its weekday");
         final SharedItineraryRow hotel = row(TripEvent.Type.LODGING, "Hotel", LANDS, LANDS.plusDays(8));
         Assert.assertEquals(hotel.getUntil(), "until May 23", "a stay ends on a date");
+        // An hour and a date are two meanings, asked of the lines themselves so the two keys cannot be swapped:
+        // Spanish has its own words for the hour ("fin: 19:00"), with no bare "hasta", and keeps "hasta" for a date.
+        Assert.assertTrue(inSpanish(mass).startsWith("fin: "), inSpanish(mass));
+        Assert.assertTrue(inSpanish(flight).startsWith("fin: "), inSpanish(flight));
+        Assert.assertTrue(inSpanish(hotel).startsWith("hasta "), inSpanish(hotel));
         final SharedItineraryRow mark = flight.withMark(ItineraryDays.ARRIVE);
         Assert.assertEquals(mark.getUntil(), "", "a mark is one moment");
         Assert.assertEquals(mark.getTime(), "1:05 PM");

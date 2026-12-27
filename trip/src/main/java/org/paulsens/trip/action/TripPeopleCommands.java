@@ -5,7 +5,6 @@ import jakarta.inject.Named;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Locale;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
@@ -147,17 +146,9 @@ public class TripPeopleCommands {
         return PrivacyView.of(viewer, person, adminView).getEmail() == PrivacyView.State.SHOW ? email : null;
     }
 
-    /** One or two letters for a face with no picture: the preferred and the last name's first letters. */
+    /** One or two letters for a face with no picture, by the rule every page uses ({@link PersonNames#initials}). */
     public String initials(final Person person) {
-        if (person == null) {
-            return "";
-        }
-        return (firstLetter(person.getPreferredName()) + firstLetter(person.getLast())).toUpperCase(Locale.ROOT);
-    }
-
-    private static String firstLetter(final String name) {
-        final String trimmed = part(name);
-        return trimmed.isEmpty() ? "" : trimmed.substring(0, trimmed.offsetByCodePoints(0, 1));
+        return PersonNames.initials(PersonNames.display(person));
     }
 
     private static String part(final String value) {

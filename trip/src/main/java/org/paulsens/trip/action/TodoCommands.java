@@ -203,20 +203,6 @@ public class TodoCommands {
         return WIDGET_PREFIX + dataId.getValue() + '-' + pid.getValue();
     }
 
-    public TodoStatus getTodoStatusUsingWidgetId(final String trip, final String widgetId) {
-        final TodoItem todo = getTodo(trip, dataIdFromWidgetId(widgetId));
-        return getTodoStatus(todo, personIdFromWidgetId(widgetId));
-    }
-
-    private DataId dataIdFromWidgetId(final String widgetId) {
-        final String dataIdAndUserId = widgetId.substring(WIDGET_PREFIX.length());
-        return DataId.from(dataIdAndUserId.substring(0, dataIdAndUserId.indexOf('-')));
-    }
-
-    private Person.Id personIdFromWidgetId(final String widgetId) {
-        return Person.Id.from(widgetId.substring(widgetId.indexOf('-', WIDGET_PREFIX.length() + 1) + 1));
-    }
-
     public boolean saveTodoStatus(final TodoStatus todoStatus) {
         return PersonDataValueCommands.savePersonDataValue(todoStatus.getPersonDataValue());
     }
@@ -403,7 +389,12 @@ public class TodoCommands {
     }
 
     public String priorityToTagSeverity(final TodoStatus status) {
-        return switch (status.getPriority()) {
+        return severityOf(status.getPriority());
+    }
+
+    /** The tag severity a priority wears on every page that shows one. */
+    public static String severityOf(final Status.Priority priority) {
+        return switch (priority) {
             case OPTIONAL -> "success";
             case LOW -> "info";
             case NORMAL -> "primary";

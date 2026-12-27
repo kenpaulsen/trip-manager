@@ -32,4 +32,22 @@ public class PFAjaxBehaviorEventListener extends AjaxBehaviorListenerImpl {
     public void processAjaxBehavior(AjaxBehaviorEvent event) throws AbortProcessingException {
         delegate.processAjaxBehavior(event);
     }
+
+    /**
+     *  <p> Two listeners for the same ajax event type are the same listener, as two
+     *      <code>AjaxBehaviorEventListener</code>s are. <code>EventHandler</code> adds one per
+     *      <code>&lt;jsft:event type="ajax"&gt;</code> tag and relies on "remove, then re-add" to keep a
+     *      single one on the behavior. Without this, a component with two such tags kept two, each firing the
+     *      <code>AjaxEvent</code> that runs BOTH tags' commands, so every command ran twice per request.</p>
+     */
+    @Override
+    public boolean equals(Object obj) {
+        return obj == this || (obj != null && obj.getClass().equals(getClass())
+                && delegate.equals(((PFAjaxBehaviorEventListener) obj).delegate));
+    }
+
+    @Override
+    public int hashCode() {
+        return delegate.hashCode();
+    }
 }

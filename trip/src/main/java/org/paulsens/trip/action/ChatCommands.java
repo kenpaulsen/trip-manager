@@ -444,8 +444,9 @@ public class ChatCommands {
     /**
      * Where the chat page's back arrow goes for this person: the page they would most likely have come from.
      *
-     * <p>The chat page is a full-screen shell with no trip navigation, so this is the ONLY way off it, which is why
-     * the three answers are chosen to be pages the person can definitely open:
+     * <p>The chat page's back arrow. Until 2026-12-27 the page had no trip navigation and this was the ONLY way
+     * off it; it now sits in the navigation too, and the arrow stays the one step "back to the trip". The three
+     * answers are chosen to be pages the person can definitely open:
      * <ul>
      *   <li>on the roster and the trip is running right now → the itinerary, the useful page mid-trip;</li>
      *   <li>anyone else the Overview admits ({@link #opensOverview}) → the trip's Overview, its home page before
@@ -457,6 +458,10 @@ public class ChatCommands {
      * the trip, and an invite-link guest, and the Overview refuses both. A family member whose own registration
      * was cancelled pressed Back and got "That trip is not available to you". The itinerary branch tests the
      * roster for the same reason: the trip navigation ({@code TripNavCommands}) gates its Itinerary entry on it.
+     *
+     * <p>The itinerary link NAMES the person. With no id that page shows the family switcher's selection, so a
+     * parent on a running trip, with the switcher on a child who is not on it, pressed Back and was refused: the
+     * roster was asked about the reader and the page then showed someone else.
      */
     public String exitUrlForTrip(final String tripId, final Person.Id personId) {
         final Trip trip = tripId == null ? null : dao().getTrip(tripId, Cached.NO).orElse(null);
@@ -465,7 +470,7 @@ public class ChatCommands {
         }
         final String query = "?trip=" + trip.getId();
         if (personId != null && trip.getPeople().contains(personId) && isUnderway(trip, LocalDateTime.now())) {
-            return "/trip/itinerary.jsf" + query;
+            return "/trip/itinerary.jsf" + query + "&id=" + personId.getValue();
         }
         return opensOverview(trip, personId) ? "/trip/overview.jsf" + query : "/trip/tripDetails.jsf" + query;
     }
