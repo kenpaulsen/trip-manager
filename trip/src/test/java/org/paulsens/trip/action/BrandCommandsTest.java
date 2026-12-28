@@ -156,7 +156,7 @@ public class BrandCommandsTest {
         Assert.assertEquals(brand.getFaviconHref(), "https://cdn.acme.example/favicon.ico");
         Assert.assertEquals(brand.getOgImage(), "https://cdn.acme.example/og.png");
         Assert.assertEquals(brand.getRootStyle(),
-                "--site-bg:url(https://cdn.acme.example/bg.jpg);--layout-full-bg:transparent");
+                "--site-bg:url(https://cdn.acme.example/bg.jpg);--layout-full-bg:transparent;--layout-full-veil:80%");
         Assert.assertEquals(brand.getFooterTitle(), "Acme Pilgrimages");
         Assert.assertEquals(brand.getFooterText(), "A registered charity");
         Assert.assertEquals(brand.getContactName(), "Wile E.");
@@ -209,11 +209,18 @@ public class BrandCommandsTest {
     @Test
     public void theRootStyleRuleIsSharedWithConferencePages() {
         Assert.assertEquals(BrandCommands.rootStyleOf("https://cdn.example/bg(1).jpg", "#fff"),
-                "--site-bg:url(https://cdn.example/bg%281%29.jpg);--layout-full-bg:transparent",
-                "the image wins, escaped for url(), and the full-width ground goes transparent");
+                "--site-bg:url(https://cdn.example/bg%281%29.jpg);--layout-full-bg:transparent;--layout-full-veil:80%",
+                "the image wins, escaped for url(); the full-width ground goes transparent, with its veil");
         Assert.assertEquals(BrandCommands.rootStyleOf("/org/x/bg.jpg", null),
-                "--site-bg:url(/org/x/bg.jpg);--layout-full-bg:transparent", "a site-relative library URL");
-        Assert.assertEquals(BrandCommands.rootStyleOf(null, " #AABBCC "), "--site-bg:none;--site-bg-color:#aabbcc");
+                "--site-bg:url(/org/x/bg.jpg);--layout-full-bg:transparent;--layout-full-veil:80%",
+                "a site-relative library URL");
+        Assert.assertEquals(BrandCommands.ownRootStyleOf("https://cdn.example/bg(1).jpg", "#fff"),
+                "--site-bg:url(https://cdn.example/bg%281%29.jpg);--layout-full-bg:transparent",
+                "a trip page's own picture: the same screening and escaping, and no veil over it");
+        Assert.assertEquals(BrandCommands.ownRootStyleOf(null, " #AABBCC "), "--site-bg:none;--site-bg-color:#aabbcc",
+                "and its own color is the organization's rule exactly");
+        Assert.assertEquals(BrandCommands.rootStyleOf(null, " #AABBCC "), "--site-bg:none;--site-bg-color:#aabbcc",
+                "no image, no veil: the full-width layout paints its own ground");
         Assert.assertEquals(BrandCommands.rootStyleOf(null, "red"),
                 "--site-bg:none;--site-bg-color:" + BrandCommands.PALETTE_BACKGROUND, "not a hex value: the palette");
         Assert.assertEquals(BrandCommands.rootStyleOf("//evil.example/bg.jpg", "#fff"),

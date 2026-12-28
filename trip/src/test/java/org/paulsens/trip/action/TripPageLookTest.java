@@ -97,7 +97,8 @@ public class TripPageLookTest {
         TripPageCommands.PageLook look = views.lookFor(trip.getId());
         assertFalse(look.fullWidth(), "classic of its own while the org is full width");
         assertEquals(look.rootStyle(), "--site-bg:url(https://cdn.example/bg%281%29.jpg);--layout-full-bg:transparent",
-                "the org setting's own escaping, plus the full-width ground made transparent");
+                "the org setting's own escaping, plus the full-width ground made transparent; and no veil, which is"
+                        + " for an organization's picture: a page that brings its own was laid out on it");
         assertTrue(look.titleShown());
         assertFalse(look.navShown());
         assertEquals(look.stylesheetUrl(), "https://cdn.example/page.css");

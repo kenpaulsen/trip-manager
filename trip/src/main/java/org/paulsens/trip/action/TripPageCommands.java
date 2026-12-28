@@ -518,7 +518,8 @@ public class TripPageCommands {
         final TripPageOptions options = trip.pageOrNull() == null ? new TripPageOptions() : trip.pageOrNull();
         final boolean ownBackground = options.getBackgroundUrl() != null || options.getBackgroundColor() != null;
         return new PageLook(options.fullWidth(orgFullWidth.get()),
-                ownBackground ? BrandCommands.rootStyleOf(options.getBackgroundUrl(), options.getBackgroundColor())
+                ownBackground
+                        ? BrandCommands.ownRootStyleOf(options.getBackgroundUrl(), options.getBackgroundColor())
                         : null,
                 options.isTitleShown(), options.isNavShown(), stylesheetLink(trip, options.getStylesheetUrl()));
     }

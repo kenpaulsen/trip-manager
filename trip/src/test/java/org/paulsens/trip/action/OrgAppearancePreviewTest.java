@@ -80,7 +80,7 @@ public class OrgAppearancePreviewTest {
     public void anImageWinsOverAColorAndAColorAloneIsPainted() throws IOException {
         stored(Map.of(BG_URL, IMAGE, BG_COLOR, "#abcdef"));
         runOnSite(orgSite, () -> Assert.assertEquals(brand.getRootStyle(),
-                "--site-bg:url(" + IMAGE + ");--layout-full-bg:transparent",
+                "--site-bg:url(" + IMAGE + ");--layout-full-bg:transparent;--layout-full-veil:80%",
                 "an image covers the page, so the color under it must not be painted as well"));
 
         stored(Map.of(BG_COLOR, "#ABCDEF"));
@@ -114,7 +114,7 @@ public class OrgAppearancePreviewTest {
                 "a chosen color still wins over the palette's tint"));
         stored(Map.of(BG_COLOR, "#00ff00", BG_URL, IMAGE));
         runOnSite(orgSite, () -> Assert.assertEquals(brand.getRootStyle(),
-                "--site-bg:url(" + IMAGE + ");--layout-full-bg:transparent",
+                "--site-bg:url(" + IMAGE + ");--layout-full-bg:transparent;--layout-full-veil:80%",
                 "and an image still beats both"));
     }
 
@@ -462,7 +462,8 @@ public class OrgAppearancePreviewTest {
 
         vals.put(BrandCommands.BG_MODE_KEY, BrandCommands.BG_MODE_IMAGE);
         brand.preview(org.getId().getValue(), vals, "abc");
-        Assert.assertEquals(brand.getRootStyle(), "--site-bg:url(" + IMAGE + ");--layout-full-bg:transparent");
+        Assert.assertEquals(brand.getRootStyle(),
+                "--site-bg:url(" + IMAGE + ");--layout-full-bg:transparent;--layout-full-veil:80%");
     }
 
     // --- fixture plumbing ---

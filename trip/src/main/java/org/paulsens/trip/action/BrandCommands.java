@@ -78,6 +78,15 @@ public class BrandCommands {
     static final String NO_FAVICON = "data:,";
     private static final String PAYPAL_HOST = "paypal.com";
     private static final String BG_NONE = "--site-bg:none";
+    /**
+     * Set with an organization's background image, and only then: how much of the full-width layout's ground a
+     * page of plain text paints back over the image. The trip pages read it ({@code tripNav.css}); with no image
+     * the property is unset and they paint nothing of their own. 80% is the classic content card's own strength,
+     * which is what kept text readable over an image until trip pages could be full width (owner, 2026-12-28:
+     * every page of a full-width trip had its words lying on the picture). A band and the home page's sections
+     * ignore it.
+     */
+    static final String FULL_VEIL = "--layout-full-veil:80%";
     /** The custom property {@code site.css} paints when there is no background image. */
     private static final String BG_COLOR_PROPERTY = "--site-bg-color:";
     /** The color the palette fallback below falls back to, and what the page's color picker opens on. */
@@ -487,16 +496,32 @@ public class BrandCommands {
     }
 
     /**
-     * The root element's background declarations for a stored image URL and color: the one rule for the org's
-     * settings and for a conference page's own options ({@code TripPageCommands.lookFor}), so the two cannot
-     * screen or escape differently. An image also makes the full-width layout's own surface transparent
-     * ({@code --layout-full-bg}, read by {@code site.css}): that layout paints an opaque ground of its own, which
-     * would otherwise hide the very image chosen to show behind the page.
+     * The root element's background declarations for an organization's stored image URL and color. An image also
+     * makes the full-width layout's own surface transparent ({@code --layout-full-bg}, read by {@code site.css}):
+     * that layout paints an opaque ground of its own, which would otherwise hide the very image chosen to show
+     * behind the page. With it goes {@link #FULL_VEIL}, for a page that still needs a ground under its words
+     * there. One screening and escaping rule with {@link #ownRootStyleOf}.
      */
     static String rootStyleOf(final String backgroundUrl, final String backgroundColor) {
+        return rootStyleOf(backgroundUrl, backgroundColor, true);
+    }
+
+    /**
+     * {@link #rootStyleOf} for a conference or trip page's OWN background ({@code TripPageCommands.lookFor}),
+     * without {@link #FULL_VEIL}: a page that brings its own picture was laid out on it (its bands, its
+     * stylesheet, sometimes light words on a dark picture), and a ground painted between the two would change a
+     * page somebody designed. The live Summer Fest pages are such pages.
+     */
+    static String ownRootStyleOf(final String backgroundUrl, final String backgroundColor) {
+        return rootStyleOf(backgroundUrl, backgroundColor, false);
+    }
+
+    private static String rootStyleOf(final String backgroundUrl, final String backgroundColor,
+            final boolean veiled) {
         final String background = safeLinkUrl(backgroundUrl);
         if (background != null) {
-            return "--site-bg:url(" + cssUrl(background) + ");--layout-full-bg:transparent";
+            return "--site-bg:url(" + cssUrl(background) + ");--layout-full-bg:transparent"
+                    + (veiled ? ";" + FULL_VEIL : "");
         }
         return BG_NONE + ";" + BG_COLOR_PROPERTY + backgroundColorOf(backgroundColor);
     }
