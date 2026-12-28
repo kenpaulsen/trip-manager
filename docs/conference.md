@@ -333,11 +333,11 @@ organization's"):
 - `backgroundUrl` / `backgroundColor`: an image (wins) or a hex color behind this page alone. Rendered through the
   SAME rule as the org's (`BrandCommands.rootStyleOf`, which `getRootStyle` also uses), passed to `template.xhtml` as
   the `rootStyle` ui:param. An image also sets `--layout-full-bg:transparent`, so the full-width layout's own ground
-  (`.layoutFull` in `site.css`) no longer hides a background image, the org's or the trip's. With the ORG's image
+  (`.layoutFull` in `site.css`) no longer hides a background image, the org's or the trip's. With either image
   goes `--layout-full-veil:80%` (`BrandCommands.FULL_VEIL`): the trip pages' frame paints that much of the ground
   back behind its content (`tripNav.css`), so text outside a band stays readable over the image, as it was in the
-  classic layout's card. A page's OWN image brings no veil (`BrandCommands.ownRootStyleOf`): that page was laid
-  out on its picture, and its stylesheet decides (`.layoutFull .tripMain`). With no image nothing more is painted.
+  classic layout's card. A page that wants its words straight on its picture says so in its stylesheet
+  (`.layoutFull .tripMain { background: none; }`). With no image nothing more is painted.
 - `showTitle` (null = no: the hero carries it) and `showNav` (null = yes: the strip of section links). The strip
   lists each of the page's own titled sections whose `ContentInstance.isShownInLinks()` holds: the editor's
   "Section links" box in the content drawer (`inLinks`, written only once chosen), else in for every template but

@@ -214,11 +214,6 @@ public class BrandCommandsTest {
         Assert.assertEquals(BrandCommands.rootStyleOf("/org/x/bg.jpg", null),
                 "--site-bg:url(/org/x/bg.jpg);--layout-full-bg:transparent;--layout-full-veil:80%",
                 "a site-relative library URL");
-        Assert.assertEquals(BrandCommands.ownRootStyleOf("https://cdn.example/bg(1).jpg", "#fff"),
-                "--site-bg:url(https://cdn.example/bg%281%29.jpg);--layout-full-bg:transparent",
-                "a trip page's own picture: the same screening and escaping, and no veil over it");
-        Assert.assertEquals(BrandCommands.ownRootStyleOf(null, " #AABBCC "), "--site-bg:none;--site-bg-color:#aabbcc",
-                "and its own color is the organization's rule exactly");
         Assert.assertEquals(BrandCommands.rootStyleOf(null, " #AABBCC "), "--site-bg:none;--site-bg-color:#aabbcc",
                 "no image, no veil: the full-width layout paints its own ground");
         Assert.assertEquals(BrandCommands.rootStyleOf(null, "red"),

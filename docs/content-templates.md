@@ -1327,9 +1327,9 @@ and the old words (hero, testimonial, stats, faq) are tags:
 `tone` is a menu (since 2026-11-25; a TEXT prompt before) whose value becomes a class (`band-plain`,
 `band-tint`, `band-dark`, `band-transparent`; blank = plain), escaped like any text. Transparent paints no ground
 of its own, so the page's ground or background picture shows through and the text keeps the theme's color. One
-exception: on a full-width TRIP page over the organization's background picture, the page's column paints 80%
-of the layout's ground under everything (`--layout-full-veil`, `docs/conference.md` "Look and feel"), so a
-Transparent section and a Spacer there show about a fifth of the picture, not all of it. A
+exception: on a full-width TRIP page over a background picture (the organization's or its own), the page's
+column paints 80% of the layout's ground under everything (`--layout-full-veil`, `docs/conference.md` "Look and
+feel"), so a Transparent section and a Spacer there show about a fifth of the picture, not all of it. A
 tone typed by hand before the menu existed keeps rendering as typed and is offered in the menu as it is ("Fixed
 choices and lengths", below). The banner's typed width is written as the picture's `flex-basis`, so a percentage
 is a share of the banner; a blank width leaves exactly `style="flex-basis:"`, which `site.css` reads as "no width
