@@ -14,6 +14,7 @@ import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertNotEquals;
 import static org.testng.Assert.assertNotNull;
 import static org.testng.Assert.assertNull;
+import static org.testng.Assert.assertSame;
 
 public class TodoStatusTest {
     final ObjectMapper mapper = DAO.getInstance().getMapper();
@@ -95,6 +96,49 @@ public class TodoStatusTest {
                                 "visibility", status.getVisibility()))
                         .build());
         assertEquals(todoStatusWithObjectMap, todoStatus);
+    }
+
+    @Test
+    public void contentChangesOwnerInEveryStoredShape() throws IOException {
+        final Person.Id from = Person.Id.newInstance();
+        final Person.Id to = Person.Id.newInstance();
+
+        final Object text = TodoStatus.contentWithOwner(Map.of("value", "TODO", "owner", from.getValue()), from, to);
+        assertEquals(((Map<?, ?>) text).get("owner"), to.getValue(), "an id read from the table is text");
+        assertEquals(((Map<?, ?>) text).get("value"), "TODO", "the rest is carried");
+        final Object typed = TodoStatus.contentWithOwner(Map.of("value", "TODO", "owner", from), from, to);
+        assertEquals(((Map<?, ?>) typed).get("owner"), to);
+
+        final Status status = Status.builder().owner(from).notes("pack light").build();
+        final Object json = TodoStatus.contentWithOwner(mapper.writeValueAsString(status), from, to);
+        final Status read = mapper.readValue((String) json, Status.class);
+        assertEquals(read.getOwner(), to);
+        assertEquals(read.getNotes(), "pack light");
+
+        assertSame(TodoStatus.contentWithOwner(status, from, to), status);
+        assertEquals(status.getOwner(), to);
+    }
+
+    @Test
+    public void contentNamingAnotherOwnerOrNoStatusIsLeftAlone() throws IOException {
+        final Person.Id from = Person.Id.newInstance();
+        final Person.Id to = Person.Id.newInstance();
+        final Person.Id other = Person.Id.newInstance();
+
+        final Map<String, Object> theirs = Map.of("value", "TODO", "owner", other.getValue());
+        assertSame(TodoStatus.contentWithOwner(theirs, from, to), theirs);
+        final Map<String, Object> nobodys = Map.of("value", "TODO");
+        assertSame(TodoStatus.contentWithOwner(nobodys, from, to), nobodys);
+
+        final Status status = Status.builder().owner(other).build();
+        assertSame(TodoStatus.contentWithOwner(status, from, to), status);
+        assertEquals(status.getOwner(), other);
+        final String json = mapper.writeValueAsString(status);
+        assertSame(TodoStatus.contentWithOwner(json, from, to), json);
+
+        assertSame(TodoStatus.contentWithOwner("secret words", from, to), "secret words", "not a status at all");
+        assertEquals(TodoStatus.contentWithOwner(7, from, to), 7);
+        assertNull(TodoStatus.contentWithOwner(null, from, to));
     }
 
     private TodoStatus getTestTodoStatus(

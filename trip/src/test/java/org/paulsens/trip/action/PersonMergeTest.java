@@ -24,6 +24,9 @@ import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.PersonDataValue;
 import org.paulsens.trip.model.Privilege;
 import org.paulsens.trip.model.Reservation;
+import org.paulsens.trip.model.Status;
+import org.paulsens.trip.model.TodoItem;
+import org.paulsens.trip.model.TodoStatus;
 import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripEvent;
@@ -143,6 +146,44 @@ public class PersonMergeTest {
         Assert.assertTrue(new BlockListCommands().isBlocked(keeper.getId(), neighbor.getId()), "lists combined");
         Assert.assertTrue(dao.getPersonDataValues(keeper.getId(), Cached.NO).values().stream()
                 .anyMatch(row -> "bring a hat".equals(row.getContent())), "person data copied");
+    }
+
+    /** Only a to-do's owner or an admin may change it: copied as it was, the keeper's new to-do named the duplicate. */
+    @Test
+    public void aToDoTheDuplicateOwnedIsTheKeepersToChange() throws IOException {
+        final Person keeper = saved("Keeper");
+        final Person dup = saved("Dupe");
+        final Person organizer = saved("Organizer");
+        final Organization shared = savedOrg("Shared", null, null);
+        join(keeper, shared);
+        join(dup, shared);
+        final DataId own = savedTodo(dup, dup);
+        final DataId assigned = savedTodo(dup, organizer);
+        final DataId unowned = savedTodo(dup, null);
+
+        final Outcome outcome = removal.merge(dup.getId(), keeper.getId(),
+                RemovalFixtures.answered(removal.mergeInventory(dup.getId(), keeper.getId()), Map.of(), null), "merge",
+                actor(keeper));
+        Assert.assertTrue(outcome.isOk(), outcome.getMessage());
+
+        final Map<DataId, PersonDataValue> kept = dao.getPersonDataValues(keeper.getId(), Cached.NO);
+        Assert.assertEquals(ownerOf(kept.get(own)), keeper.getId(), "the duplicate's own to-do is the keeper's");
+        Assert.assertEquals(ownerOf(kept.get(assigned)), organizer.getId(), "one another person owns stays theirs");
+        Assert.assertNull(ownerOf(kept.get(unowned)), "one with no owner (the trip's organizers') gains none");
+    }
+
+    private DataId savedTodo(final Person holder, final Person owner) throws IOException {
+        final DataId id = DataId.newInstance();
+        Assert.assertTrue(dao.savePersonDataValue(PersonDataValue.builder().userId(holder.getId()).dataId(id)
+                .type(TodoStatus.TODO_PERSON_DATA_VALUE_TYPE)
+                .content(Status.builder().owner(owner == null ? null : owner.getId()).build()).build()));
+        return id;
+    }
+
+    /** Read the way the to-do page reads it, so the stored shape (an object here, a map from the table) is moot. */
+    private static Person.Id ownerOf(final PersonDataValue row) {
+        final TodoItem todo = TodoItem.builder().tripId("trip").dataId(row.getDataId()).description("To do").build();
+        return new TodoStatus(todo, row).getOwner();
     }
 
     @Test

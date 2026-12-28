@@ -28,6 +28,7 @@ import org.paulsens.trip.model.PersonDataValue;
 import org.paulsens.trip.model.Privilege;
 import org.paulsens.trip.model.Registration;
 import org.paulsens.trip.model.Reservation;
+import org.paulsens.trip.model.TodoStatus;
 import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripEvent;
@@ -750,9 +751,18 @@ final class PersonMerge {
                 continue;
             } else if (!mine.containsKey(theirs.getDataId())) {
                 require(dao().savePersonDataValue(PersonDataValue.builder().userId(keep).dataId(theirs.getDataId())
-                        .type(theirs.getType()).content(theirs.getContent()).build()),
+                        .type(theirs.getType()).content(keepersContent(theirs)).build()),
                         "person data " + theirs.getDataId());
             }
         }
+    }
+
+    /**
+     * What a copied row holds: a to-do the duplicate owned is the keeper's to change, since a to-do's status
+     * answers only to its owner or an admin. Everything else is copied as it is.
+     */
+    private Object keepersContent(final PersonDataValue theirs) {
+        return TodoStatus.TODO_PERSON_DATA_VALUE_TYPE.equals(theirs.getType())
+                ? TodoStatus.contentWithOwner(theirs.getContent(), dup, keep) : theirs.getContent();
     }
 }

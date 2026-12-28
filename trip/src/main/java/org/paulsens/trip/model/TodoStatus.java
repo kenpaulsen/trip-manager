@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.Serial;
 import java.io.Serializable;
 import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import lombok.EqualsAndHashCode;
 import lombok.NonNull;
@@ -146,6 +147,58 @@ public final class TodoStatus implements Serializable {
 
     public PersonDataValue getPersonDataValue() {
         return pdv;
+    }
+
+    /**
+     * A to-do row's content with its owner changed from one person to another, in whichever of the three shapes a
+     * row is stored in (the constructor reads the same three). Content that names another owner, or none, or that
+     * reads as no status at all comes back as it was; a {@link Status} is changed in place.
+     *
+     * <p>For a merge, which copies the duplicate's rows without the {@link TodoItem} a {@code TodoStatus} needs.
+     * Copied as they were, a to-do the duplicate owned still named the duplicate, and only a status's owner or an
+     * admin may change it, so the person who stays could not edit a to-do that had become their own.
+     */
+    public static Object contentWithOwner(final Object content, final Person.Id from, final Person.Id to) {
+        if (content instanceof Status status) {
+            ownerMoved(status, from, to);
+            return content;
+        }
+        if (content instanceof Map<?, ?> map) {
+            return mapWithOwner(map, from, to);
+        }
+        if (content instanceof String json) {
+            return jsonWithOwner(json, from, to);
+        }
+        return content;
+    }
+
+    private static boolean ownerMoved(final Status status, final Person.Id from, final Person.Id to) {
+        if (!from.equals(status.getOwner())) {
+            return false;
+        }
+        status.setOwner(to);
+        return true;
+    }
+
+    /** The owner is put back in the form it was read in: an id as stored JSON gives it (text), or a typed one. */
+    private static Object mapWithOwner(final Map<?, ?> map, final Person.Id from, final Person.Id to) {
+        final Object owner = map.get("owner");
+        if (owner == null || !from.getValue().equals(owner instanceof Person.Id id ? id.getValue() : owner)) {
+            return map;
+        }
+        final Map<Object, Object> moved = new LinkedHashMap<>(map);
+        moved.put("owner", owner instanceof Person.Id ? to : to.getValue());
+        return moved;
+    }
+
+    private static Object jsonWithOwner(final String json, final Person.Id from, final Person.Id to) {
+        try {
+            final Status status = DAO.getInstance().getMapper().readValue(json, Status.class);
+            return ownerMoved(status, from, to) ? DAO.getInstance().getMapper().writeValueAsString(status) : json;
+        } catch (final IOException ex) {
+            // Not a status this class wrote: the merge copies it untouched, as it always did.
+            return json;
+        }
     }
 
     private static PersonDataValue createNewTodoPDV(final TodoItem todo, final Person.Id userId) {

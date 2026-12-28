@@ -106,7 +106,7 @@ move: the merge walks every trip's chat unless the plan keeps the chat as a reco
 | Privileges | Give to the keeper; Drop (a site admin only: for anyone else they go with the duplicate) |
 | Pictures and reservations created (chat-album photos are the chat choice's) | Credit to the keeper; Keep as record |
 | Named on block lists | Block the keeper instead; Take off the list |
-| To-dos, notes, block list | Combine with the keeper's (never the duplicate's push devices); Drop |
+| To-dos, notes, block list | Combine with the keeper's (never the duplicate's push devices; a to-do the duplicate owned names the keeper as its owner, since only its owner or an admin may change it); Drop |
 | Family manager, organization admin seats, memberships, past rooms | Fixed: the keeper takes the place (an organization admin is merged away only by someone who manages each organization they administer, so the seat always passes) |
 | Login, devices, picture, mail problem, profile, waivers, message history | Fixed: as for a removal |
 
