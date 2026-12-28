@@ -83,8 +83,9 @@ public class BrandCommands {
      * page of plain text paints back over the image. The trip pages read it ({@code tripNav.css}); with no image
      * the property is unset and they paint nothing of their own. 80% is the classic content card's own strength,
      * which is what kept text readable over an image until trip pages could be full width (owner, 2026-12-28:
-     * every page of a full-width trip had its words lying on the picture). A band and the home page's sections
-     * ignore it.
+     * every page of a full-width trip had its words lying on the picture). Only the trip pages' column paints it:
+     * a band with a ground of its own covers it, a transparent band and a spacer on a trip page sit on it, and
+     * the home page and the Editable Pages, which have no such column, never see it.
      */
     static final String FULL_VEIL = "--layout-full-veil:80%";
     /** The custom property {@code site.css} paints when there is no background image. */
