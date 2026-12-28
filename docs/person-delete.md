@@ -97,7 +97,7 @@ move: the merge walks every trip's chat unless the plan keeps the chat as a reco
 | Upcoming trip both are registered for (marked Both) | Drop the duplicate's, keep the keeper's; Use the duplicate's instead (the keeper's registration is deleted first) |
 | Upcoming trip both are on, only the duplicate registered (marked Both) | Move to the keeper; Cancel it |
 | Upcoming trip both are on, the duplicate not registered (marked Both) | Drop the duplicate's place; Move to the keeper (roster place and event sign-ups; the keeper's registration stays) |
-| Past trips | Move to the keeper; Drop |
+| Past trips | Move to the keeper; Do not move. Asked only when a move would give the keeper something on an ended trip (`keeperGains`: a registration, a roster place, an event sign-up or note they lack); otherwise one fixed line says nothing moves. The keeper's own registration always stays, and a second one for the same trip is deleted, never moved |
 | Upcoming room | Give the bed to the keeper; Free the bed (the only choice when each of the duplicate's stays there shares a night with one of the keeper's; when only some do, both choices stand and those beds are freed either way) |
 | Payments and charges | Re-file under the keeper; Leave under "Deleted Account" |
 | Store orders | Move to the keeper; Leave |
@@ -128,10 +128,34 @@ duplicate's organizations before any trip moves, since a roster takes members on
 passes to the keeper (one with a working address, below), whether the keeper joins the family or was in it already;
 managers' `managedUsers` follow the family row, as `FamilyCommands` keeps them (Make manager does the same).
 
-The person who stays comes first in the two cards, the Values columns and the tables behind a line. The two buttons that
-name the duplicate (Keep ... instead, Merge and remove ...) use their email: two records of one person often share a
-first name, and no two share an email. One that is blank or not an address falls back to the full name
-(`PersonRemovalPage.identity`).
+The person who stays comes first in the two cards, the Values columns and the tables behind a line. Whatever names one
+of the two (a button, a column heading, a note under a choice) uses their email: two records of one person often carry
+the same name, or names a letter apart (owner, 2026-12-23 for the two buttons that name the duplicate, 2026-12-28 for
+the rest). It falls back to the full name when the address is blank, is not an address, or is held by BOTH: no two live
+people share one, but a record the old trash icon deleted keeps its address, and the same person may have signed up
+with it again (`PersonRemovalCommands.sheetName`). So a column heading leads with the role (Stays, Goes away), which
+tells the two apart whatever follows.
+
+**Past trips ask only where there is something to decide** (owner, 2026-12-28). On an ended trip the keeper's own
+registration always stays; the duplicate's is moved only where the keeper has none, and is otherwise deleted with the
+duplicate. Where the keeper already has everything the duplicate has on every ended trip, Move and Drop ended the same
+way, and asked about a trip marked Both the owner could not tell whether the registration that stays was at stake. So
+the line is then fixed and says nothing moves; when it does ask, each answer carries a note saying what happens to each
+person, and the row behind it marks each registration ("stays as it is", "deleted, not moved") and counts a
+person's private event notes, never showing them: a note the keeper lacks is deleted unless the place moves. A
+director or facilitator seat is not part of the answer: it passes to the keeper either way (for a caller who manages
+the trip's organization), and the line says so. A past place in an
+organization out of the caller's reach always keeps the question: it then refuses as every such decision does (next
+section), and reads the same whether or not the keeper is on that trip too. So does a private event note there that
+no line lists (`PersonMergeItems.decides`): a move would write it into that organization. A canceled or never finished
+registration is not a reason to ask, though a move carries it along: no line shows it. On an ended trip out of the
+caller's reach it is left where it is (`PersonMerge.trips`), since nothing else can be there once the line has not
+refused. Reach is asked again as the merge runs and answers no on any doubt, so an ended trip the move leaves out is
+checked: if the keeper was to gain something there, the merge stops before the duplicate is removed and can be run
+again (`movesEnded`). A private event note that was cleared is stored empty and is no note (`eventNote`).
+
+A director or facilitator seat passes whatever is chosen, so on a line that asks the sentence says "Whatever you
+choose"; where one seat passes and another goes with the duplicate, a single sentence says both (`seatNotes`).
 
 The sheet masks nothing (owner decision 2026-12-23), whatever either person's privacy settings say: choosing between two
 records means reading both. It opens only for an admin of both people, who could reveal each value anyway.

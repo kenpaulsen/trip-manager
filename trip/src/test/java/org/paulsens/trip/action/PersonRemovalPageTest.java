@@ -25,14 +25,35 @@ public class PersonRemovalPageTest {
     @Test
     public void aButtonNamesAPersonByEmailElseByFullName() {
         final Person person = empty();
-        Assert.assertEquals(page.identity(person, "Dana Duplicate"), "Dana Duplicate", "no email");
+        final Person other = empty();
+        Assert.assertEquals(page.identity(person, other, "Dana Duplicate"), "Dana Duplicate", "no email");
         person.setEmail("dana");
-        Assert.assertEquals(page.identity(person, "Dana Duplicate"), "Dana Duplicate", "not an address");
-        person.setEmail("dana@example.com");
-        Assert.assertEquals(page.identity(person, "Dana Duplicate"), "dana@example.com");
+        Assert.assertEquals(page.identity(person, other, "Dana Duplicate"), "Dana Duplicate", "not an address");
+        person.setEmail(" dana@example.com ");
+        Assert.assertEquals(page.identity(person, other, "Dana Duplicate"), "dana@example.com");
+        Assert.assertEquals(page.identity(person, null, "Dana Duplicate"), "dana@example.com", "nobody to confuse");
+        Assert.assertEquals(page.identity(null, other, "Dana Duplicate"), "Dana Duplicate", "no record to read");
         person.getPrivacy().setEmail(PrivacySettings.Visibility.PRIVATE);
-        Assert.assertEquals(page.identity(person, "Dana Duplicate"), "dana@example.com",
+        Assert.assertEquals(page.identity(person, other, "Dana Duplicate"), "dana@example.com",
                 "a merge hides nothing from the admin doing it");
+    }
+
+    /**
+     * A record the old trash icon deleted keeps its address, and the same person may have signed up with it again:
+     * an address both hold says nothing about which of the two a button means.
+     */
+    @Test
+    public void anAddressBothHoldNamesNeither() {
+        final Person person = empty();
+        person.setFirst("Dana");
+        person.setLast("Duplicate");
+        person.setEmail("dana@example.com");
+        final Person other = empty();
+        other.setEmail("DANA@example.com");
+        Assert.assertEquals(page.identity(person, other, "Dana Duplicate"), "Dana Duplicate");
+        Assert.assertEquals(PersonRemovalCommands.sheetName(person, other), "Dana Duplicate");
+        other.setEmail("daniel@example.com");
+        Assert.assertEquals(PersonRemovalCommands.sheetName(person, other), "dana@example.com");
     }
 
     private static Person empty() {

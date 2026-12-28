@@ -279,13 +279,14 @@ public class PersonMergeTest {
         Assert.assertEquals(inventory.finding("PRIVILEGES").getFate(), Fate.DELETE, "no choice to take them");
         Assert.assertFalse(inventory.finding("PRIVILEGES").isHasChoices());
         // Their lines say the coordinator seats stay behind, on a past trip and an upcoming one (F7).
-        final String seatsStay = Text.get("feedback.personRemoval.coordinatorStays", admin.getFirst() + " "
-                + admin.getLast());
+        final String seatsStay = Text.get("feedback.personRemoval.coordinatorStays",
+                PersonRemovalCommands.sheetName(admin, ann));
         Assert.assertEquals(inventory.finding("TRIPS_PAST").getWhy(), seatsStay);
         Assert.assertEquals(inventory.finding("TRIP:" + next.getId()).getWhy(), seatsStay);
         final MergePlan defaults = RemovalFixtures.answered(inventory, Map.of(), null);
-        Assert.assertNull(removal.mergeInventory(ann.getId(), admin.getId()).finding("TRIPS_PAST").getWhy(),
-                "a site admin passes the seats on, so nothing to say");
+        Assert.assertEquals(removal.mergeInventory(ann.getId(), admin.getId()).finding("TRIPS_PAST").getWhy(),
+                Text.get("feedback.personRemoval.coordinatorPassesEither", PersonRemovalCommands.sheetName(admin, ann)),
+                "a site admin passes the seats on, and the line says so");
         final Outcome outcome = scoped.merge(ann.getId(), admin.getId(), defaults, "merge", actor(admin));
         Assert.assertTrue(outcome.isOk(), outcome.getMessage());
         Assert.assertFalse(dao.getPrivilege(privilegeId, Cached.NO).map(row -> row.getPeople().contains(admin.getId()))

@@ -119,7 +119,8 @@ final class PersonScan {
     private PersonInventory answer(final List<Finding> listed, final List<FieldDiff> diffs,
             final Map<String, String> bills) {
         return new PersonInventory(subject.getId(), merging() ? keeper.getId() : null,
-                displayName(subject), merging() ? k() : null, listed, diffs, chatCount, bills, oldRecord());
+                displayName(subject), merging() ? displayName(keeper) : null, listed, diffs, chatCount, bills,
+                oldRecord());
     }
 
     /** Whether the one leaving is a record the old trash icon deleted: its names are kept, marked. */
@@ -150,8 +151,9 @@ final class PersonScan {
         return uploads;
     }
 
+    /** What a button or a note calls the person who stays ({@link PersonRemovalCommands#sheetName}). */
     private String k() {
-        return keeper == null ? "" : displayName(keeper);
+        return keeper == null ? "" : PersonRemovalCommands.sheetName(keeper, subject);
     }
 
     private void add(final String key, final Group group, final int count, final String label,
@@ -209,6 +211,7 @@ final class PersonScan {
 
     private void trips() {
         int seatsPast = 0;
+        boolean movablePast = false;
         int roomsPast = 0;
         int roomsFreed = 0;
         int waivers = 0;
@@ -216,10 +219,19 @@ final class PersonScan {
         // A set: a guest has a guest row and a membership row for the same chat.
         final Set<ChatChannel.Id> chats = new LinkedHashSet<>();
         int seatsStay = 0;
+        boolean seatPasses = false;
         for (final Trip trip : cascade().everyTrip()) {
             items.walked(trip);
             final boolean ended = PersonCascade.ended(trip, now);
             final boolean told = told(trip.getOrgId());
+            // Every ended trip, listed on the line or not: a move takes what the duplicate has on all of them. One
+            // is enough to ask, so the rest are read only where the answer would reach into an organization the
+            // caller cannot: there the line must refuse, even for a trip it does not list.
+            if (ended && merging() && (!movablePast || !told) && removal.keeperGains(trip, me, keeper.getId())) {
+                movablePast = true;
+                items.decides("TRIPS_PAST", trip.getOrgId());
+            }
+            seatPasses |= ended && coordinatorPasses(trip);
             // A title names another organization's trip as an item does, so it follows the items' rule.
             final String title = told
                     ? Util.orDefault(trip.getTitle(), trip.getId()) : t("feedback.personRemoval.tripWithheld");
@@ -234,6 +246,9 @@ final class PersonScan {
                 } else {
                     seatsPast++;
                     seatsStay += coordinatorStays(trip) ? 1 : 0;
+                    // Out of the caller's reach the line stays a question, so it refuses as every such decision
+                    // does, and reads the same whether or not the keeper is on that trip too.
+                    movablePast |= !told;
                 }
             }
             final List<Reservation> tripStays = dao().getReservations(trip.getId(), Cached.NO);
@@ -291,15 +306,7 @@ final class PersonScan {
             }
         }
         if (seatsPast > 0) {
-            if (merging()) {
-                addChoices("TRIPS_PAST", Group.TRIPS, seatsPast, t("feedback.personRemoval.tripsPast"), null,
-                        false, List.of(choice(MOVE, "feedback.personRemoval.choice.moveTo", null, Fate.MOVE),
-                                choice(DROP, "feedback.personRemoval.choice.drop", null, Fate.DELETE)),
-                        seatsStay > 0 ? t("feedback.personRemoval.coordinatorStays", k()) : null);
-            } else {
-                add("TRIPS_PAST", Group.TRIPS, seatsPast, t("feedback.personRemoval.tripsPast"), null,
-                        Fate.DELETE, null, null);
-            }
+            pastTrips(seatsPast, seatNotes(seatsStay > 0, seatPasses, movablePast), movablePast);
         }
         if (roomsPast > 0) {
             add("ROOMS_PAST", Group.TRIPS, roomsPast, t("feedback.personRemoval.roomsPast"), null,
@@ -379,6 +386,30 @@ final class PersonScan {
     }
 
     /**
+     * The past trips' line. A merge asks only when a move would give the keeper something on an ended trip (owner,
+     * 2026-12-28): where the keeper already has all of it, both answers ended the same way, and a question about a
+     * trip "both" are registered for read as if the keeper's own registration were at stake. Each answer says what
+     * it does to each person, for the same reason. {@code seatNote} says what becomes of a coordinator seat, which
+     * no answer here decides.
+     */
+    private void pastTrips(final int seats, final String seatNote, final boolean movable) {
+        final String label = t("feedback.personRemoval.tripsPast");
+        if (!merging()) {
+            add("TRIPS_PAST", Group.TRIPS, seats, label, null, Fate.DELETE, null, null);
+        } else if (movable) {
+            addChoices("TRIPS_PAST", Group.TRIPS, seats, label, null, false,
+                    List.of(choice(MOVE, "feedback.personRemoval.choice.moveTo",
+                                    "feedback.personRemoval.choice.pastMoveNote", Fate.MOVE),
+                            choice(DROP, "feedback.personRemoval.choice.dontMove",
+                                    "feedback.personRemoval.choice.pastDropNote", Fate.DELETE)), seatNote);
+        } else {
+            final String nothing = t("feedback.personRemoval.tripsPastNothing", k());
+            addFixed("TRIPS_PAST", Group.TRIPS, seats, label, Fate.DELETE,
+                    seatNote == null ? nothing : nothing + " " + seatNote);
+        }
+    }
+
+    /**
      * What an upcoming trip offers, the default first. The only live registration of the two is never dropped by
      * default, and never replaced: "use this one" is offered only when both are registered. A move into a
      * keeper who is registered brings the roster place and event sign-ups; their registration stays.
@@ -403,6 +434,38 @@ final class PersonScan {
         final boolean coordinator = (trip.getDirectorIds() != null && trip.getDirectorIds().contains(me))
                 || (trip.getFacilitatorIds() != null && trip.getFacilitatorIds().contains(me));
         return merging() && coordinator && !removal.callerManagesTrip(trip);
+    }
+
+    /**
+     * Whether the keeper takes a director or facilitator seat on this trip that they do not hold: the merge passes
+     * it on whatever is chosen for the trip ({@code PersonMerge.takeSeats}), so a line that says nothing of the
+     * keeper's changes would be wrong about it.
+     */
+    private boolean coordinatorPasses(final Trip trip) {
+        final Person.Id keep = keeper == null ? null : keeper.getId();
+        final boolean director = trip.getDirectorIds() != null && trip.getDirectorIds().contains(me)
+                && !trip.getDirectorIds().contains(keep);
+        final boolean facilitator = trip.getFacilitatorIds() != null && trip.getFacilitatorIds().contains(me)
+                && !trip.getFacilitatorIds().contains(keep);
+        return merging() && (director || facilitator) && removal.callerManagesTrip(trip);
+    }
+
+    /**
+     * What the past trips' line says of coordinator seats: one that goes with the duplicate, one that passes. On a
+     * line that {@code asks}, the second says it holds whatever is chosen: an admin who picked "Do not move" to keep
+     * a seat from passing would otherwise give it away unawares.
+     */
+    private String seatNotes(final boolean stays, final boolean passes, final boolean asks) {
+        if (stays && passes) {
+            // One sentence: side by side, "goes with this person" and "takes this person's seat" read as a
+            // contradiction, though each is true of a different trip.
+            return t("feedback.personRemoval.coordinatorMixed", k());
+        }
+        if (stays) {
+            return t("feedback.personRemoval.coordinatorStays", k());
+        }
+        return passes ? t(asks ? "feedback.personRemoval.coordinatorPassesEither"
+                : "feedback.personRemoval.coordinatorPasses", k()) : null;
     }
 
     /** The beds on one trip: one line, however many stays, since one choice (or one refusal) covers them. */

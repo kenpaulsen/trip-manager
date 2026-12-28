@@ -141,6 +141,16 @@ final class PersonMergeItems {
 
     // ------------------------------------------------------------------ trips
 
+    /**
+     * A choice that would also decide something on a trip the duplicate has no listed place on (a private event note
+     * and nothing else): out of the caller's reach it refuses like every other, though no item names the trip.
+     */
+    void decides(final String key, final String orgId) {
+        if (keeper != null && !reaches(orgId)) {
+            outOfReach.add(key);
+        }
+    }
+
     /** A trip the scan walked, whether or not the duplicate is on it. */
     void walked(final Trip trip) {
         trips.put(trip.getId(), trip);
@@ -155,30 +165,41 @@ final class PersonMergeItems {
         final Optional<Registration> theirs = removal.liveRegistration(trip.getId(), keeper.getId());
         final boolean both = theirs.isPresent() || PersonRemovalCommands.seated(trip, keeper.getId());
         // On an ended trip the keeper's own registration stays whatever is chosen; on an upcoming one the choice says.
+        // And there the duplicate's is never moved, so each side of the row says its own registration's end.
+        final boolean extra = ended && theirs.isPresent();
         return compared(titleOf(trip), Formats.dateSpan(trip.getStartDate(), trip.getEndDate(), locale),
-                both ? standing(trip, keeper.getId(), theirs, ended) : text("tripNot"),
-                standing(trip, duplicate.getId(), registration, false), both);
+                both ? standing(trip, keeper.getId(), theirs, ended ? "registrationStays" : null) : text("tripNot"),
+                standing(trip, duplicate.getId(), registration, extra ? "registrationExtra" : null), both);
     }
 
-    /** A person's place on a trip in one line: registration, roster and staff seats, event sign-ups. */
+    /**
+     * A person's place on a trip in one line: registration, roster and staff seats, event sign-ups. {@code mark}
+     * is the text that says what becomes of the registration, where that is already decided; null for none.
+     */
     private String standing(final Trip trip, final Person.Id who, final Optional<Registration> registration,
-            final boolean stays) {
+            final String mark) {
         final List<String> parts = new ArrayList<>();
         registration.map(reg -> reg.getStatus().getLabel())
-                .ifPresent(status -> parts.add(stays ? text("registrationStays", status) : status));
-        if (names(trip.getPeople(), who)) {
+                .ifPresent(status -> parts.add(mark == null ? status : text(mark, status)));
+        if (PersonRemovalCommands.names(trip.getPeople(), who)) {
             parts.add(Text.get("feedback.personRemoval.onRoster"));
         }
-        if (names(trip.getDirectorIds(), who)) {
+        if (PersonRemovalCommands.names(trip.getDirectorIds(), who)) {
             parts.add(Text.get("common.spiritualDirector"));
         }
-        if (names(trip.getFacilitatorIds(), who)) {
+        if (PersonRemovalCommands.names(trip.getFacilitatorIds(), who)) {
             parts.add(text("coordinator"));
         }
         final int events = (int) trip.getTripEvents().stream().map(TripEvent::getParticipants)
-                .filter(people -> names(people, who)).count();
+                .filter(people -> PersonRemovalCommands.names(people, who)).count();
         if (events > 0) {
             parts.add(text("events", events));
+        }
+        // How many, never what they say: a note the keeper lacks is deleted unless the place moves.
+        final int notes = (int) trip.getTripEvents().stream()
+                .filter(event -> PersonRemovalCommands.eventNote(event, who) != null).count();
+        if (notes > 0) {
+            parts.add(text("eventNotes", notes));
         }
         return joined(parts);
     }
@@ -454,10 +475,6 @@ final class PersonMergeItems {
 
     private static String joined(final List<String> parts) {
         return String.join(BETWEEN, parts.stream().filter(part -> !part.isBlank()).toList());
-    }
-
-    private static boolean names(final List<Person.Id> people, final Person.Id who) {
-        return people != null && people.contains(who);
     }
 
     private static String titleOf(final Trip trip) {

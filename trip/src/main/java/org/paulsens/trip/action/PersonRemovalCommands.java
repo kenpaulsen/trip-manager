@@ -587,6 +587,56 @@ public class PersonRemovalCommands {
                 .filter(reg -> reg.getStatus() != Registration.Status.NOT_REGISTERED);
     }
 
+    /**
+     * Whether the keeper takes the duplicate's registration on this trip when its place moves: when they have none,
+     * or when theirs is a canceled or never finished one (a stored row with no registration in it) and the
+     * duplicate's is live.
+     */
+    boolean keeperTakesRegistration(final String tripId, final Person.Id dup, final Person.Id keep) {
+        return liveRegistration(tripId, dup).isPresent()
+                ? liveRegistration(tripId, keep).isEmpty()
+                : dao().getRegistration(tripId, keep, Cached.NO).isEmpty();
+    }
+
+    /**
+     * Whether moving the duplicate's place on a trip would give the keeper anything worth asking about: a roster
+     * place, an event sign-up, a private event note, or a live registration where they have none. The sheet asks
+     * about past trips only when this is true of one of them: where the keeper already has all of it, moving and
+     * not moving end the same way. A canceled or never finished registration (a stored row with no registration in
+     * it) is not counted, though a move carries it along: it is on no line of the sheet, and a question it alone
+     * raised would be about nothing the admin can see.
+     */
+    boolean keeperGains(final Trip trip, final Person.Id dup, final Person.Id keep) {
+        if (names(trip.getPeople(), dup) && !names(trip.getPeople(), keep)) {
+            return true;
+        }
+        for (final TripEvent event : trip.getTripEvents()) {
+            final String note = eventNote(event, dup);
+            if ((names(event.getParticipants(), dup) && !names(event.getParticipants(), keep))
+                    || (note != null && !carriesNote(eventNote(event, keep), note))) {
+                return true;
+            }
+        }
+        return liveRegistration(trip.getId(), dup).isPresent() && liveRegistration(trip.getId(), keep).isEmpty();
+    }
+
+    /**
+     * A person's private note on an event, null for none. The page stores a note that was cleared as an empty text,
+     * and that is none: counted, it showed "1 event note" and raised a question over nothing.
+     */
+    static String eventNote(final TripEvent event, final Person.Id who) {
+        return Util.blankToNull(event.getPrivNotes().get(who));
+    }
+
+    /** Whether the keeper's note on an event already holds the duplicate's: the same text, or ending with it. */
+    static boolean carriesNote(final String mine, final String theirs) {
+        return mine != null && (mine.equals(theirs) || mine.endsWith("\n" + theirs));
+    }
+
+    static boolean names(final List<Person.Id> people, final Person.Id who) {
+        return people != null && people.contains(who);
+    }
+
     /** On the roster, on the staff, or signed up for one of the trip's events. */
     static boolean seated(final Trip trip, final Person.Id who) {
         if ((trip.getPeople() != null && trip.getPeople().contains(who))
@@ -669,6 +719,24 @@ public class PersonRemovalCommands {
 
     static String displayName(final Person person) {
         return (Util.orDefault(person.getFirst(), "") + " " + Util.orDefault(person.getLast(), "")).strip();
+    }
+
+    /**
+     * What the merge sheet calls one of its two people in a button, a column heading or a note: their email, since
+     * two records of one person often carry the same name, or names one letter apart (owner, 2026-12-28). An address
+     * says which of the two is meant only when it is theirs alone: a blank one, a placeholder that is no address
+     * ("joe.smith"), and one {@code other} holds too (a record the old trash icon deleted keeps its address, and
+     * the same person may have signed up with it again since) fall back to the full name.
+     */
+    static String sheetName(final Person person, final Person other) {
+        return namedByEmail(person, other) ? person.getEmail().strip() : displayName(person);
+    }
+
+    /** Whether {@code person}'s email is an address and theirs alone of the two. */
+    static boolean namedByEmail(final Person person, final Person other) {
+        final String email = Util.orDefault(person.getEmail(), "").strip();
+        return EmailAddresses.isValid(email)
+                && (other == null || !email.equalsIgnoreCase(Util.orDefault(other.getEmail(), "").strip()));
     }
 
     static String money(final long cents) {

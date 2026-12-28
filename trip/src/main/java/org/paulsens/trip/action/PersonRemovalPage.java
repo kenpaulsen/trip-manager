@@ -19,7 +19,6 @@ import org.paulsens.trip.action.PersonRemovalCommands.MergePlan;
 import org.paulsens.trip.action.PersonRemovalCommands.Outcome;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.model.Person;
-import org.paulsens.trip.util.EmailAddresses;
 import org.paulsens.trip.util.Util;
 
 /**
@@ -138,11 +137,12 @@ public class PersonRemovalPage {
     }
 
     /**
-     * What a merge button calls a person: their email, which no two people share (duplicates often share a first
-     * name), or {@code fullName} when it is blank or a placeholder that is not an address ("joe.smith").
+     * What a merge button or column heading calls {@code person}, the other of the two being {@code other}: their
+     * email where it is theirs alone, else {@code fullName} ({@link PersonRemovalCommands#sheetName}).
      */
-    public String identity(final Person person, final String fullName) {
-        return person != null && EmailAddresses.isValid(person.getEmail()) ? person.getEmail() : fullName;
+    public String identity(final Person person, final Person other, final String fullName) {
+        return person != null && PersonRemovalCommands.namedByEmail(person, other)
+                ? person.getEmail().strip() : fullName;
     }
 
     /** The keeper's balance per organization after the posted money choice. */

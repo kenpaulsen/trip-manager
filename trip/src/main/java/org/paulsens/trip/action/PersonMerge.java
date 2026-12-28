@@ -166,7 +166,11 @@ final class PersonMerge {
         final LocalDateTime now = LocalDateTime.now();
         for (final Trip trip : removal.cascade().everyTrip()) {
             final boolean ended = PersonCascade.ended(trip, now);
-            final String tripCode = ended ? (movePast ? PersonRemovalCommands.MOVE : null)
+            // An ended trip of an organization out of the caller's reach is left as it is. The line refuses when a
+            // move would bring the keeper anything there (PersonScan), so what can be left is a canceled
+            // registration, which no line shows: carrying it over would write a row in that organization. A trip
+            // that would bring something after all stops the merge (movesEnded).
+            final String tripCode = ended ? (movePast && movesEnded(trip) ? PersonRemovalCommands.MOVE : null)
                     : code("TRIP:" + trip.getId());
             if (PersonRemovalCommands.USE.equals(tripCode)) {
                 // The duplicate's registration replaces the keeper's: the keeper's goes first.
@@ -187,6 +191,27 @@ final class PersonMerge {
                 moveRooms(trip.getId());
             }
         }
+    }
+
+    /** Whether the caller reaches the trip's organization; a trip with none is a site admin's only. */
+    private boolean reached(final Trip trip) {
+        return removal.callerReachesOrg(trip.getOrgId() == null ? "" : trip.getOrgId());
+    }
+
+    /**
+     * Whether a move takes this ended trip: only one within the caller's reach. Reach is asked again here, and it
+     * answers no on any doubt (a lookup that failed once), so a trip left out is checked. If the keeper was to get
+     * something there, the sheet would have refused had reach been missing when it was drawn: the merge stops, before
+     * the duplicate is removed, and can be run again. Going on would let the cascade delete what was to move.
+     */
+    private boolean movesEnded(final Trip trip) throws IOException {
+        if (reached(trip)) {
+            return true;
+        }
+        if (removal.keeperGains(trip, dup, keep)) {
+            throw new IOException("Trip " + trip.getId() + " is out of reach now: its place was not moved.");
+        }
+        return false;
     }
 
     /**
@@ -214,20 +239,10 @@ final class PersonMerge {
         return changed;
     }
 
-    /**
-     * Whether the keeper takes the duplicate's registration on this trip: when they have none, or when theirs is a
-     * canceled or never finished one (a stored row with no registration in it) and the duplicate's is live.
-     */
-    private boolean takesRegistration(final String tripId) {
-        return removal.liveRegistration(tripId, dup).isPresent()
-                ? removal.liveRegistration(tripId, keep).isEmpty()
-                : dao().getRegistration(tripId, keep, Cached.NO).isEmpty();
-    }
-
     /** Registration (unless the keeper has a live one), roster and staff seats, and event sign-ups and notes. */
     private void moveTrip(final Trip trip) throws IOException {
         final Registration reg = dao().getRegistration(trip.getId(), dup, Cached.NO).orElse(null);
-        if (reg != null && takesRegistration(trip.getId())) {
+        if (reg != null && removal.keeperTakesRegistration(trip.getId(), dup, keep)) {
             final Registration moved = new Registration(reg.getTripId(), keep, reg.getCreated(), reg.getStatus(),
                     reg.getOptions(), reg.getPaymentId(), reg.getTicketCode(), reg.getRegistrationType(),
                     reg.getPriceBreakdown(), reg.getAttestations(), reg.getCheckedInAt(), reg.getCheckedInBy(),
@@ -258,7 +273,7 @@ final class PersonMerge {
 
     private void moveEvent(final TripEvent event) throws IOException {
         final boolean participant = event.getParticipants() != null && event.getParticipants().contains(dup);
-        final String note = event.getPrivNotes().get(dup);
+        final String note = PersonRemovalCommands.eventNote(event, dup);
         if (!participant && note == null) {
             return;
         }
@@ -267,11 +282,13 @@ final class PersonMerge {
             participants.add(keep);
             event.setParticipants(participants);
         }
-        if (note != null) {
-            // A merge run again after a stop part way must not append the same note twice.
-            event.getPrivNotes().merge(keep, note,
-                    (mine, theirs) -> mine.equals(theirs) || mine.endsWith("\n" + theirs) ? mine
-                            : mine + "\n" + theirs);
+        // A note the keeper cleared is stored empty and is none: the duplicate's takes its place, with no line break
+        // before it. A merge run again after a stop part way must not append the same note twice.
+        final String mine = PersonRemovalCommands.eventNote(event, keep);
+        if (note != null && mine == null) {
+            event.getPrivNotes().put(keep, note);
+        } else if (note != null && !PersonRemovalCommands.carriesNote(mine, note)) {
+            event.getPrivNotes().put(keep, mine + "\n" + note);
         }
         if (!Boolean.TRUE.equals(dao().saveTripEvent(event))) {
             throw new IOException("Trip event " + event.getId() + " was not saved after the merge.");
