@@ -131,7 +131,9 @@ public class TripNavCommands {
         final Person.Id balanceOf = ledgers ? subject : reach.subject("");
         final List<Entry> pages = new ArrayList<>();
         if (member) {
-            pages.add(entry("overview", "chrome.menu.overview", "pi-home", overviewUrl(id)));
+            // A compass, not a house: the house is the site's Home in the menu, and the two were being mixed up
+            // (owner, 2026-12-28).
+            pages.add(entry("overview", "chrome.menu.overview", "pi-compass", overviewUrl(id)));
         }
         if (member || orgAdmin) {
             pages.add(entry("details", "common.details", "pi-info-circle", "/trip/tripDetails.jsf" + tripQuery));
