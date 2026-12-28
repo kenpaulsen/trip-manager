@@ -337,7 +337,10 @@ organization's"):
   goes `--layout-full-veil:80%` (`BrandCommands.FULL_VEIL`): the trip pages' frame paints that much of the ground
   back behind its content (`tripNav.css`), so text outside a band stays readable over the image, as it was in the
   classic layout's card. A page that wants its words straight on its picture says so in its stylesheet
-  (`.layoutFull .tripMain { background: none; }`). With no image nothing more is painted.
+  (`.layoutFull .tripMain { background: none; }`). With no image nothing more is painted. The ground follows the
+  reader's light or dark mode, so a stylesheet with fixed text colors fixes that column's background too. The
+  apps' embedded page (`trip/tripPage.xhtml`, `EmbedStyles`) carries the property and paints nothing with it:
+  it has no such column, so there a page's own picture is still bare behind text outside a band.
 - `showTitle` (null = no: the hero carries it) and `showNav` (null = yes: the strip of section links). The strip
   lists each of the page's own titled sections whose `ContentInstance.isShownInLinks()` holds: the editor's
   "Section links" box in the content drawer (`inLinks`, written only once chosen), else in for every template but

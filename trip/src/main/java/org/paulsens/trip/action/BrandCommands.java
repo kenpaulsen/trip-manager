@@ -86,8 +86,10 @@ public class BrandCommands {
      * be full width (owner, 2026-12-28: every page of a full-width trip had its words lying on the picture; the
      * same day the owner asked for it over a page's own picture too, the Summer Fest pages included). Only the
      * trip pages' column paints it: a band with a ground of its own covers it, a transparent band and a spacer
-     * on a trip page sit on it, and the home page and the Editable Pages, which have no such column, never see
-     * it.
+     * on a trip page sit on it, and the home page, the Editable Pages and the apps' embedded trip page, which
+     * have no such column, never see it. The ground is the theme's, so it follows the reader's light or dark
+     * mode: a page stylesheet that fixes its text colors (light words for a dark picture, say) has to fix that
+     * column's background too.
      */
     static final String FULL_VEIL = "--layout-full-veil:80%";
     /** The custom property {@code site.css} paints when there is no background image. */
