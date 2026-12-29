@@ -387,8 +387,12 @@ final class PersonScan {
         // of this trip: "a trip whose organization you manage" would read as some other one.
         final String passes = coordinatorPasses(trip) ? t("feedback.personRemoval.coordinatorPassesHere", k()) : null;
         final String seatNote = coordinatorStays(trip) ? t("feedback.personRemoval.coordinatorStays", k()) : passes;
+        // A keeper with a registration of their own is left out: on the roster while still Pending they could no
+        // longer be approved (Trip.canJoin refuses anyone already on it).
+        final boolean moveFirst = theirs.isEmpty() && !PersonRemovalCommands.names(trip.getPeople(), keeper.getId())
+                && removal.keeperGains(trip, me, keeper.getId());
         addChoices(key, Group.TRIPS, 1, label, null, keeperToo,
-                tripChoices(keeperToo, theirs.isPresent(), reg.isPresent()), seatNote);
+                tripChoices(keeperToo, theirs.isPresent(), reg.isPresent(), moveFirst), seatNote);
     }
 
     /**
@@ -441,7 +445,7 @@ final class PersonScan {
      * keeper who is registered brings the roster place and event sign-ups; their registration stays.
      */
     private List<Choice> tripChoices(final boolean keeperToo, final boolean keeperRegistered,
-            final boolean registered) {
+            final boolean registered, final boolean moveFirst) {
         // Every answer says what it does to each person (owner, 2026-12-28, as on the past trips' line).
         final Choice move = choice(MOVE, "feedback.personRemoval.choice.moveTo",
                 "feedback.personRemoval.choice.upcomingMoveNote", Fate.MOVE);
@@ -452,8 +456,14 @@ final class PersonScan {
         final Choice drop = choice(DROP, "feedback.personRemoval.choice.dropDuplicate", keeperRegistered
                 ? "feedback.personRemoval.choice.dropDuplicateNote"
                 : "feedback.personRemoval.choice.dropDuplicatePlaceNote", Fate.DELETE);
-        return List.of(drop, registered ? choice(USE, "feedback.personRemoval.choice.useDuplicate",
-                "feedback.personRemoval.choice.useDuplicateNote", Fate.MOVE) : move);
+        if (registered) {
+            return List.of(drop, choice(USE, "feedback.personRemoval.choice.useDuplicate",
+                    "feedback.personRemoval.choice.useDuplicateNote", Fate.MOVE));
+        }
+        // A keeper with no roster place and no registration is "on the trip" through an event sign-up or a role
+        // alone. That is also the state a move leaves when one of its saves lands and a later one fails, so where
+        // the move would still give them something the run again must default to it, or what is left is dropped.
+        return moveFirst ? List.of(move, drop) : List.of(drop, move);
     }
 
     /**

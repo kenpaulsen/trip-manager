@@ -96,7 +96,7 @@ move: the merge walks every trip's chat unless the plan keeps the chat as a reco
 | Upcoming trip only the duplicate is on | Move to the keeper; Cancel it (a coordinator seat that will not pass is noted) |
 | Upcoming trip both are registered for (marked Both) | Drop the duplicate's, keep the keeper's; Use the duplicate's instead (the keeper's registration is deleted first) |
 | Upcoming trip both are on, only the duplicate registered (marked Both) | Move to the keeper; Cancel it |
-| Upcoming trip both are on, the duplicate not registered (marked Both) | Drop the duplicate's place; Move to the keeper (roster place and event sign-ups; the keeper's registration stays) |
+| Upcoming trip both are on, the duplicate not registered (marked Both) | Drop the duplicate's place; Move to the keeper (roster place and event sign-ups; the keeper's registration stays). Move comes first instead when the keeper has no roster place and no live registration there and the move would give them something |
 | Past trips | Move to the keeper; Do not move. Asked only when a move would give the keeper something on an ended trip (`keeperGains`: a registration, a roster place, an event sign-up or note they lack); otherwise one fixed line says nothing moves. The keeper's own registration always stays, and a second one for the same trip is deleted, never moved |
 | Upcoming room | Give the bed to the keeper; Free the bed (the only choice when each of the duplicate's stays there shares a night with one of the keeper's; when only some do, both choices stand and those beds are freed either way) |
 | Payments and charges | Re-file under the keeper; Leave under "Deleted Account" |
@@ -168,7 +168,12 @@ again as the merge runs and is no on any doubt, so a role the sheet promised tha
 before the duplicate is removed, instead of being dropped under a report of success. It is asked once per trip and
 before the first write for that trip (`passesRoles`): stopped after the registration had moved, a re-run would find
 both people registered, no longer offer the move, and leave the keeper registered with no roster place. For the same
-reason a trip's registration moves last, after its roster, roles and events are saved (`moveRegistration`).
+reason a trip's registration moves last, after its roster, roles and events are saved (`moveRegistration`). And where
+the duplicate has no live registration, an upcoming trip's line defaults to the move when the keeper has no roster
+place and no live registration there and would gain something (`tripChoices`, `keeperGains`): an event sign-up saved
+before a later save that failed puts the keeper "on the trip" with nothing else, and Drop first would lose the rest. A
+keeper with a registration of their own keeps Drop first: on the roster while still Pending they could not be approved
+(`Trip.canJoin`).
 
 Every answer on an upcoming trip's line carries a note saying what it does to each person (owner, 2026-12-28), as the
 past trips' answers do.

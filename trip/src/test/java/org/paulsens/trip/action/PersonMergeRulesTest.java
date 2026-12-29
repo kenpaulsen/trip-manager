@@ -12,6 +12,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.mockito.invocation.InvocationOnMock;
@@ -525,6 +526,84 @@ public class PersonMergeRulesTest {
         Assert.assertTrue(done.isOk(), done.getMessage());
         Assert.assertTrue(dao.getTrip(next.getId(), Cached.NO).orElseThrow().getPeople().contains(keeper.getId()));
         Assert.assertTrue(once.liveRegistration(next.getId(), keeper.getId()).isPresent());
+    }
+
+    /**
+     * A roster place only the duplicate has is not dropped by default, though the keeper is on the trip through an
+     * event sign-up. That is the state a move leaves when its event saves land and its trip save fails, with no
+     * registration in play: the run again must still default to the move, or the keeper gets no roster place.
+     */
+    @Test
+    public void aRosterPlaceOnlyTheDuplicateHasIsMovedByDefault() throws IOException {
+        final Person keeper = saved("Keeper");
+        final Person dup = saved("Dupe");
+        final Organization org = savedOrg("Roster once", null, null);
+        join(dup, org);
+        final Trip next = savedTrip("Roster once trip", 30, 40, org, dup);
+        final TripEvent dinner = new TripEvent(RandomData.genAlpha(8), TripEvent.Type.EVENT, "Dinner", null,
+                next.getStartDate(), next.getStartDate().plusHours(2), new ArrayList<>(List.of(dup.getId())), null);
+        next.getTripEvents().add(dinner);
+        Assert.assertTrue(dao.saveTrip(next));
+        final Trip both = savedTrip("Both rostered", 50, 60, org, dup, keeper);
+        final DAO failing = Mockito.spy(dao);
+        Mockito.doReturn(Boolean.FALSE).doCallRealMethod().when(failing)
+                .saveTrip(Mockito.argThat(trip -> trip != null && next.getId().equals(trip.getId())));
+        final PersonRemovalCommands once = over(failing);
+
+        final PersonInventory inventory = once.mergeInventory(dup.getId(), keeper.getId());
+        Assert.assertEquals(inventory.finding("TRIP:" + both.getId()).getDefaultChoice(), PersonRemovalCommands.DROP,
+                "with a place of their own, the keeper's stands by default");
+        Assert.assertFalse(once.merge(dup.getId(), keeper.getId(),
+                RemovalFixtures.answered(inventory, Map.of(), null), "merge", actor(keeper)).isOk());
+        final Trip half = dao.getTrip(next.getId(), Cached.NO).orElseThrow();
+        Assert.assertTrue(half.getTripEvent(dinner.getId()).getParticipants().contains(keeper.getId()),
+                "the sign-up landed");
+        Assert.assertFalse(half.getPeople().contains(keeper.getId()), "the roster did not");
+
+        final PersonInventory again = once.mergeInventory(dup.getId(), keeper.getId());
+        final Finding line = again.finding("TRIP:" + next.getId());
+        Assert.assertEquals(line.getDefaultChoice(), PersonRemovalCommands.MOVE);
+        Assert.assertNotNull(line.choice(PersonRemovalCommands.DROP), "dropping it is still offered");
+        final Outcome done = once.merge(dup.getId(), keeper.getId(),
+                RemovalFixtures.answered(again, Map.of(), null), "merge", actor(keeper));
+        Assert.assertTrue(done.isOk(), done.getMessage());
+        Assert.assertTrue(dao.getTrip(next.getId(), Cached.NO).orElseThrow().getPeople().contains(keeper.getId()));
+    }
+
+    /**
+     * The move comes first only for a keeper with no roster place and no registration who would gain something. A
+     * keeper with a registration of their own keeps the old default: put on the roster while still Pending, they
+     * could no longer be approved.
+     */
+    @Test
+    public void theMoveComesFirstOnlyForAKeeperWithNoPlaceOrRegistration() throws IOException {
+        final Person keeper = saved("Keeper");
+        final Person dup = saved("Dupe");
+        final Organization org = savedOrg("Defaults", null, null);
+        join(dup, org);
+        final Trip pending = savedTrip("Keeper pending", 30, 40, org, dup);
+        register(pending, keeper, Registration.Status.PENDING);
+        final Trip signUps = savedTrip("Sign-ups only", 50, 60, org);
+        signUps.getTripEvents().add(event(signUps, "Walk", dup, keeper));
+        signUps.getTripEvents().add(event(signUps, "Tea", dup));
+        Assert.assertTrue(dao.saveTrip(signUps));
+        final Trip same = savedTrip("Same sign-up", 70, 80, org);
+        same.getTripEvents().add(event(same, "Walk", dup, keeper));
+        Assert.assertTrue(dao.saveTrip(same));
+
+        final PersonInventory inventory = removal.mergeInventory(dup.getId(), keeper.getId());
+        Assert.assertEquals(inventory.finding("TRIP:" + pending.getId()).getDefaultChoice(),
+                PersonRemovalCommands.DROP, "a Pending keeper is not put on the roster by default");
+        Assert.assertEquals(inventory.finding("TRIP:" + signUps.getId()).getDefaultChoice(),
+                PersonRemovalCommands.MOVE, "a sign-up the keeper lacks is not dropped by default");
+        Assert.assertEquals(inventory.finding("TRIP:" + same.getId()).getDefaultChoice(),
+                PersonRemovalCommands.DROP, "nothing to gain, so the keeper's side stands");
+    }
+
+    private static TripEvent event(final Trip trip, final String title, final Person... signedUp) {
+        return new TripEvent(RandomData.genAlpha(8), TripEvent.Type.EVENT, title, null, trip.getStartDate(),
+                trip.getStartDate().plusHours(2), new ArrayList<>(Stream.of(signedUp).map(Person::getId).toList()),
+                null);
     }
 
     /** A reservation the duplicate made is counted from the one read of its trip's rooms, not from a second. */
