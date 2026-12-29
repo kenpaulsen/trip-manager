@@ -13,12 +13,13 @@ import java.util.regex.Pattern;
 public final class RichText {
     private static final String BR = "<br />";
 
-    /** A whole paragraph: optional attributes, then the body up to the closing tag. */
-    private static final Pattern PARAGRAPH = Pattern.compile("<p(\\s[^>]*)?>(.*?)</p>", Pattern.CASE_INSENSITIVE
-            | Pattern.DOTALL);
+    /** Where a paragraph's opening tag starts: the name, then the tag's end or the space before its attributes. */
+    private static final Pattern PARAGRAPH_OPENING = Pattern.compile("<p(?=[\\s>])", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PARAGRAPH_CLOSING = Pattern.compile("</p>", Pattern.CASE_INSENSITIVE);
     /** Any spelling of a line break, so the output uses exactly one. */
     private static final Pattern ANY_BR = Pattern.compile("<br\\s*/?>", Pattern.CASE_INSENSITIVE);
-    private static final Pattern TRAILING_BREAKS = Pattern.compile("(\\s*" + BR + ")+\\s*$");
+    /** The white space a trailing break is dropped with. */
+    private static final String SPACES = " \t\n\u000B\f\r";
 
     private RichText() {
         throw new UnsupportedOperationException("Do not instantiate utility class.");
@@ -37,6 +38,9 @@ public final class RichText {
      *   <li>Every {@code <br>} is normalized to {@code <br />}; leading and trailing breaks are dropped.</li>
      * </ul>
      *
+     * <p>Read forward, each part of the text once: a paragraph whose tag or body never ends is the last one looked
+     * for, since none after it can end either, and what is left passes through as typed.
+     *
      * @param html  the editor's output; {@code null} is treated as empty.
      * @return the same content with breaks instead of paragraphs, never {@code null}.
      */
@@ -45,19 +49,24 @@ public final class RichText {
             return "";
         }
         final String normalized = ANY_BR.matcher(html).replaceAll(BR);
-        final Matcher m = PARAGRAPH.matcher(normalized);
+        final Matcher opening = PARAGRAPH_OPENING.matcher(normalized);
+        final Matcher closing = PARAGRAPH_CLOSING.matcher(normalized);
         final StringBuilder out = new StringBuilder();
         // The state of the join between pieces: how many blank paragraphs are pending, and whether the piece
         // before them was a block (which already separates itself from what follows).
         int blankLines = 0;
         boolean afterBlock = false;
         int last = 0;
-        while (m.find()) {
-            afterBlock = appendPassThrough(out, normalized.substring(last, m.start())) || afterBlock;
-            last = m.end();
-            final String attrs = m.group(1);
-            final String body = m.group(2).strip();
-            if (attrs != null && !attrs.isBlank()) {
+        while (opening.find(last)) {
+            final int tagEnd = normalized.indexOf('>', opening.end());
+            if (tagEnd < 0 || !closing.find(tagEnd + 1)) {
+                break;
+            }
+            afterBlock = appendPassThrough(out, normalized.substring(last, opening.start())) || afterBlock;
+            last = closing.end();
+            final String attrs = normalized.substring(opening.end(), tagEnd);
+            final String body = normalized.substring(tagEnd + 1, closing.start()).strip();
+            if (!attrs.isBlank()) {
                 appendBreaks(out, blankLines, afterBlock, true);
                 out.append("<div").append(attrs).append('>').append(body).append("</div>");
                 blankLines = 0;
@@ -72,7 +81,19 @@ public final class RichText {
             }
         }
         appendPassThrough(out, normalized.substring(last));
-        return TRAILING_BREAKS.matcher(out.toString().strip()).replaceAll("");
+        return withoutTrailingBreaks(out.toString().strip());
+    }
+
+    /** {@code text} without the breaks it ends with, and the white space before each; read from the end back. */
+    private static String withoutTrailingBreaks(final String text) {
+        int end = text.length();
+        while (text.startsWith(BR, end - BR.length())) {
+            end -= BR.length();
+            while (end > 0 && SPACES.indexOf(text.charAt(end - 1)) >= 0) {
+                end--;
+            }
+        }
+        return text.substring(0, end);
     }
 
     /** Appends non-paragraph markup verbatim; returns whether anything was appended. */

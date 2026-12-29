@@ -19,7 +19,8 @@ import org.paulsens.trip.chat.MailTemplates;
  * pass and never read again, so a value that itself contains {@code {{...}}} or {@code #{...}} is just text.
  */
 final class TokenText {
-    private static final Pattern TOKEN = Pattern.compile("\\{\\{\\s*([^{}]*?)\\s*\\}\\}");
+    /** A token, the spaces around its name included: {@link #nameOf} trims them, so the text is read once. */
+    private static final Pattern TOKEN = Pattern.compile("\\{\\{([^{}]*+)\\}\\}");
 
     private TokenText() {
     }
@@ -30,7 +31,7 @@ final class TokenText {
         if (text != null) {
             final Matcher matcher = TOKEN.matcher(text);
             while (matcher.find()) {
-                names.add(matcher.group(1));
+                names.add(nameOf(matcher));
             }
         }
         return names;
@@ -60,13 +61,17 @@ final class TokenText {
         final Matcher matcher = TOKEN.matcher(text);
         final StringBuilder out = new StringBuilder();
         while (matcher.find()) {
-            final String name = matcher.group(1);
+            final String name = nameOf(matcher);
             final String raw = valueOf(values, name);
             final String value = !known.contains(name) ? matcher.group() : html ? MailTemplates.escape(raw) : raw;
             matcher.appendReplacement(out, Matcher.quoteReplacement(value));
         }
         matcher.appendTail(out);
         return out.toString();
+    }
+
+    private static String nameOf(final Matcher token) {
+        return token.group(1).strip();
     }
 
     private static String valueOf(final Map<String, String> values, final String name) {

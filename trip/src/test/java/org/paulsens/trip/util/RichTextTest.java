@@ -50,6 +50,12 @@ public class RichTextTest {
                 {"plain text with no markup", "plain text with no markup", "no paragraphs: unchanged"},
                 {"already<br>broken", "already<br />broken", "no paragraphs, but breaks still normalized"},
                 {"<p>one</p><p>two</p><p><br></p>", "one<br />two", "a trailing blank after real lines is dropped"},
+                {"<p>one</p><p>two", "one<p>two", "a paragraph that is never closed passes through as typed"},
+                {"<p>one</p><p class=\"a\"", "one<p class=\"a\"", "and so does a tag that never ends"},
+                {"<pre>a</pre><p>b</p>", "<pre>a</pre>b", "a tag whose name only starts with p is not a paragraph"},
+                {"<p >one</p><p\n>two</p>", "one<br />two", "space in the tag is not an attribute"},
+                {"one<br> \n<br> ", "one", "trailing breaks go with the white space around them"},
+                {"<br>one", "<br />one", "a break typed before the text, outside a paragraph, is kept"},
         };
     }
 
@@ -71,5 +77,18 @@ public class RichTextTest {
         final var ctor = RichText.class.getDeclaredConstructor();
         ctor.setAccessible(true);
         ctor.newInstance();
+    }
+
+    /** A long note follows the same rules as a short one. */
+    @Test(timeOut = 10_000)
+    public void aLongNoteIsConvertedLikeAShortOne() {
+        final int many = 50_000;
+        Assert.assertEquals(RichText.paragraphsToBreaks("<p>a</p>".repeat(many)),
+                "a" + "<br />a".repeat(many - 1));
+        Assert.assertEquals(RichText.paragraphsToBreaks("a" + "<br> ".repeat(many)), "a");
+        for (final String kept : new String[] {"<p>".repeat(many), "<p a".repeat(many),
+                "<br />".repeat(many) + "a", "a" + " ".repeat(many) + "b"}) {
+            Assert.assertEquals(RichText.paragraphsToBreaks(kept), kept);
+        }
     }
 }

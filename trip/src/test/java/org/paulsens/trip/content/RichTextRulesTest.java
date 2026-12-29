@@ -115,4 +115,15 @@ public class RichTextRulesTest {
                         new Placeholder("width", Placeholder.Type.TEXT, "Width", null, false)),
                 null, null));
     }
+
+    /** Blank paragraphs at the end go, whatever their number and content; the same ones earlier are the author's. */
+    @Test(timeOut = 10_000)
+    public void everyTrailingBlankParagraphGoesAndNoEarlierOne() {
+        final int many = 50_000;
+        Assert.assertEquals(RichTextRules.normalize("<p>a</p><p>" + "&nbsp;<br> ".repeat(many) + "</p>"), "a");
+        Assert.assertEquals(RichTextRules.normalize("<p>a</p>" + "<p>&nbsp;</p>\n".repeat(many)), "a");
+        final String inside = "<p>a</p>" + "<p><br></p>".repeat(many) + "<p>b</p>";
+        Assert.assertEquals(RichTextRules.normalize(inside), inside);
+        Assert.assertEquals(RichTextRules.normalize(inside + "<p></p>"), inside);
+    }
 }

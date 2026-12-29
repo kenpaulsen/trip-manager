@@ -35,9 +35,12 @@ public final class RichTextRules {
     private static final Pattern ALIGN_CLASS = Pattern.compile("ql-align-(center|right|justify)");
     private static final Pattern CLASS_ATTR = Pattern.compile("(?i)\\s*class=([\"'])(.*?)\\1");
     private static final Pattern STYLE_ATTR = Pattern.compile("(?i)style=([\"'])(.*?)\\1");
-    /** A trailing paragraph holding nothing but breaks and blanks -- Quill's terminating line. */
-    private static final Pattern TRAILING_EMPTY_PARAGRAPH =
-            Pattern.compile("(?i)<p>(?:\\s|&nbsp;|<br\\s*/?>)*</p>\\s*$");
+    /**
+     * One paragraph holding nothing but breaks and blanks, and the white space after it -- at the end of a value,
+     * Quill's terminating line. Possessive, so what was read is never read again.
+     */
+    private static final Pattern EMPTY_PARAGRAPH =
+            Pattern.compile("(?i)<p>(?:\\s|&nbsp;|<br\\s*+/?>)*+</p>\\p{javaWhitespace}*+");
     private static final Pattern TOKEN = Pattern.compile("\\{\\{\\s*([A-Za-z0-9_.-]+)\\s*}}");
 
     private RichTextRules() {
@@ -235,14 +238,18 @@ public final class RichTextRules {
                 + tag.substring(style.end());
     }
 
+    /** Drops the run of empty paragraphs a value ends with, found in one pass over all of its empty paragraphs. */
     private static String stripTrailingEmptyParagraphs(final String html) {
-        String out = html;
-        Matcher matcher = TRAILING_EMPTY_PARAGRAPH.matcher(out);
-        while (matcher.find()) {
-            out = out.substring(0, matcher.start()).stripTrailing();
-            matcher = TRAILING_EMPTY_PARAGRAPH.matcher(out);
+        final Matcher empty = EMPTY_PARAGRAPH.matcher(html);
+        int runStart = -1;
+        int runEnd = -1;
+        while (empty.find()) {
+            if (empty.start() != runEnd) {
+                runStart = empty.start();
+            }
+            runEnd = empty.end();
         }
-        return out;
+        return runEnd == html.length() ? html.substring(0, runStart).stripTrailing() : html;
     }
 
     /**

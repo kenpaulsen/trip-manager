@@ -92,4 +92,18 @@ public class MergeTextTest {
         }
         Assert.assertTrue(reminder.contains(MergeText.FIRST_NAME));
     }
+
+    /** The spaces around a field's name are not part of it, however many; an opening with no end is just text. */
+    @Test(timeOut = 10_000)
+    public void aFieldIsReadTheSameWithAnySpacingAroundItsName() {
+        final String spaces = " \t\n".repeat(20_000);
+        final Map<String, String> values = Map.of("firstName", "Ann");
+
+        Assert.assertEquals(MergeText.renderPlain("Hi {{" + spaces + "firstName" + spaces + "}}!", values), "Hi Ann!");
+        Assert.assertEquals(MergeText.unknownFields("{{" + spaces + "a b" + spaces + "}}"), List.of("a b"));
+        final String unended = "Hi {{" + spaces + "firstName";
+        Assert.assertTrue(MergeText.unknownFields(unended).isEmpty());
+        Assert.assertEquals(MergeText.renderPlain(unended, values), unended);
+        Assert.assertEquals(MergeText.render(unended, values), unended);
+    }
 }
