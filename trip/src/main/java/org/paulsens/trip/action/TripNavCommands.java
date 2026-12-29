@@ -98,6 +98,18 @@ public class TripNavCommands {
         return home != null ? home.getUrl() : "/trip/tripDetails.jsf?trip=" + trip.getId();
     }
 
+    /**
+     * Where one of THIS person's entries leads, for a page that leaves through a command instead of the entry's
+     * own link: the trip editor asks before unsaved changes are dropped, and its dialog's buttons then go where
+     * the clicked entry would have. The browser posts only the entry's id, and only an entry of the built
+     * navigation answers it, so nothing posted is ever a destination (no open redirect); an id that is not this
+     * person's gets {@link #landingUrl}.
+     */
+    public String urlOf(final Trip trip, final String entryId) {
+        final Entry entry = entryId == null ? null : of(trip, null).find(entryId);
+        return entry != null ? entry.getUrl() : landingUrl(trip);
+    }
+
     private Nav build(final Trip trip, final String subjectParam) {
         final TripNavReach reach = reachSource.get();
         if (reach.me() == null) {

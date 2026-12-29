@@ -233,6 +233,19 @@ public class TripNavCommandsTest {
         Assert.assertEquals(nav.landingUrl(trip), "/trip/tripDetails.jsf?trip=" + TRIP_ID);
     }
 
+    /** The editor's leave dialog posts an entry's id: only an entry of this person's own navigation answers. */
+    @Test
+    public void anEntrysIdLeadsWhereTheEntryDoesAndAnythingElseToTheLanding() {
+        reach.member = true;
+        Assert.assertEquals(nav.urlOf(trip, "details"), "/trip/tripDetails.jsf?trip=" + TRIP_ID);
+        Assert.assertNull(nav.of(trip, null).find("registrations"), "test setup: not a registration admin");
+        Assert.assertEquals(nav.urlOf(trip, "registrations"), nav.landingUrl(trip), "an entry that is not theirs");
+        Assert.assertEquals(nav.urlOf(trip, "https://elsewhere.example/"), nav.landingUrl(trip),
+                "a posted address is never a destination");
+        Assert.assertEquals(nav.urlOf(trip, null), nav.landingUrl(trip));
+        Assert.assertEquals(nav.urlOf(null, "details"), "/");
+    }
+
     // ------------------------------------------------------------------ an entry only where its page admits
 
     /** A parent who manages a traveler and has no seat: the member pages admit them, the People page does not. */
