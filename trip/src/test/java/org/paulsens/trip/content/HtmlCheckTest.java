@@ -251,4 +251,22 @@ public class HtmlCheckTest {
             assertFalse(HtmlCheck.document(body).isEmpty());
         }
     }
+
+    /** The comments before a template's first tag never change how it is read, however many there are. */
+    @Test(timeOut = 5_000)
+    public void aTemplatesLeadingCommentsAreSkippedHoweverMany() {
+        for (final String row : new String[] {"<tr><td>{{a}}</td></tr>", "<td>{{a}}</td></table>"}) {
+            assertEquals(HtmlCheck.templateProblem("<!-- a -->".repeat(100_000) + row),
+                    HtmlCheck.templateProblem("<!-- a -->".repeat(2) + row));
+        }
+        assertNull(HtmlCheck.templateProblem("<!-- a -->".repeat(2) + "<tr><td>{{a}}</td></tr>"));
+    }
+
+    /** A comment ends at its first {@code -->}: what follows is the body's own, not more of the comment. */
+    @Test
+    public void aCommentBeforeATemplatesFirstTagEndsWhereABrowserEndsIt() {
+        final String part = "<tr><td>{{a}}</td></tr>";
+        assertEquals(HtmlCheck.templateProblem("<!-- a -->text<!-- b -->" + part),
+                HtmlCheck.templateProblem("text" + part));
+    }
 }

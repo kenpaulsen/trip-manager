@@ -83,8 +83,11 @@ public final class HtmlCheck {
      * {@code {{children:start}}}): text to the parser, though it is replaced before anyone sees it.
      */
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{\\{[^{}]*}}");
-    /** A body's first tag, after any space and comments. */
-    private static final Pattern FIRST_TAG = Pattern.compile("^\\s*(?:<!--.*?-->\\s*)*<(!doctype|[a-zA-Z][^\\s/>]*)",
+    /**
+     * A body's first tag, after any space and comments. A comment ends at its first {@code -->}, as in a browser, and
+     * is read once: that is what the possessive {@code *+} says, so do not simplify it to {@code *}.
+     */
+    private static final Pattern FIRST_TAG = Pattern.compile("^\\s*(?:<!--.*?-->\\s*)*+<(!doctype|[a-zA-Z][^\\s/>]*)",
             Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
     /**
      * A body that starts with a table's inner part is read inside the element that holds that part, as it is used: a
