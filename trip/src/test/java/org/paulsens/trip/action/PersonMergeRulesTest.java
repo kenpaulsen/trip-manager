@@ -494,6 +494,39 @@ public class PersonMergeRulesTest {
         mergeAndExpectTheKeepersComment(inventory, dup, keeper, key, comment);
     }
 
+    /**
+     * The registration moves last. Moved first, a trip save that then failed left a state the re-run could not put
+     * right: both registered, so the default dropped the duplicate's side and the keeper kept a registration with
+     * no roster place.
+     */
+    @Test
+    public void aTripSaveThatFailsOnceLeavesTheMoveOnOffer() throws IOException {
+        final Person keeper = saved("Keeper");
+        final Person dup = saved("Dupe");
+        final Organization org = savedOrg("Save once", null, null);
+        join(dup, org);
+        final Trip next = savedTrip("Save once trip", 30, 40, org, dup);
+        register(next, dup, Registration.Status.CONFIRMED);
+        final DAO failing = Mockito.spy(dao);
+        Mockito.doReturn(Boolean.FALSE).doCallRealMethod().when(failing)
+                .saveTrip(Mockito.argThat(trip -> trip != null && next.getId().equals(trip.getId())));
+        final PersonRemovalCommands once = over(failing);
+
+        final PersonInventory inventory = once.mergeInventory(dup.getId(), keeper.getId());
+        Assert.assertFalse(once.merge(dup.getId(), keeper.getId(),
+                RemovalFixtures.answered(inventory, Map.of(), null), "merge", actor(keeper)).isOk());
+        Assert.assertTrue(dao.getRegistration(next.getId(), keeper.getId(), Cached.NO).isEmpty(),
+                "not moved ahead of the roster");
+
+        final PersonInventory again = once.mergeInventory(dup.getId(), keeper.getId());
+        Assert.assertEquals(again.finding("TRIP:" + next.getId()).getDefaultChoice(), PersonRemovalCommands.MOVE);
+        final Outcome done = once.merge(dup.getId(), keeper.getId(),
+                RemovalFixtures.answered(again, Map.of(), null), "merge", actor(keeper));
+        Assert.assertTrue(done.isOk(), done.getMessage());
+        Assert.assertTrue(dao.getTrip(next.getId(), Cached.NO).orElseThrow().getPeople().contains(keeper.getId()));
+        Assert.assertTrue(once.liveRegistration(next.getId(), keeper.getId()).isPresent());
+    }
+
     /** A reservation the duplicate made is counted from the one read of its trip's rooms, not from a second. */
     @Test
     public void aTripsRoomsAreReadOnce() throws IOException {

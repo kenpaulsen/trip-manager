@@ -141,16 +141,6 @@ final class PersonMergeItems {
 
     // ------------------------------------------------------------------ trips
 
-    /**
-     * A choice that would also decide something on a trip the duplicate has no listed place on (a private event note
-     * and nothing else): out of the caller's reach it refuses like every other, though no item names the trip.
-     */
-    void decides(final String key, final String orgId) {
-        if (keeper != null && !reaches(orgId)) {
-            outOfReach.add(key);
-        }
-    }
-
     /** A trip the scan walked, whether or not the duplicate is on it. */
     void walked(final Trip trip) {
         trips.put(trip.getId(), trip);
@@ -163,12 +153,16 @@ final class PersonMergeItems {
 
     private Item placeItem(final Trip trip, final Optional<Registration> registration, final boolean ended) {
         final Optional<Registration> theirs = removal.liveRegistration(trip.getId(), keeper.getId());
-        final boolean both = theirs.isPresent() || PersonRemovalCommands.seated(trip, keeper.getId());
+        final boolean keeperOn = theirs.isPresent() || PersonRemovalCommands.seated(trip, keeper.getId());
+        // One with only event notes there is not on the trip: the row is not one both have.
+        final boolean both = keeperOn
+                && (registration.isPresent() || PersonRemovalCommands.seated(trip, duplicate.getId()));
         // On an ended trip the keeper's own registration stays whatever is chosen; on an upcoming one the choice says.
         // And there the duplicate's is never moved, so each side of the row says its own registration's end.
         final boolean extra = ended && theirs.isPresent();
         return compared(titleOf(trip), Formats.dateSpan(trip.getStartDate(), trip.getEndDate(), locale),
-                both ? standing(trip, keeper.getId(), theirs, ended ? "registrationStays" : null) : text("tripNot"),
+                keeperOn ? standing(trip, keeper.getId(), theirs, ended ? "registrationStays" : null)
+                        : text("tripNot"),
                 standing(trip, duplicate.getId(), registration, extra ? "registrationExtra" : null), both);
     }
 

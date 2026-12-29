@@ -3,6 +3,7 @@ package org.paulsens.trip.action;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import lombok.AllArgsConstructor;
 import lombok.Value;
 import lombok.With;
@@ -220,6 +221,12 @@ public class PersonInventory {
      * "Deleted (...)", so the group that says what is kept does not promise the name is removed.
      */
     boolean oldRecord;
+    /**
+     * In a merge, the trips on which the keeper takes a director or facilitator role from the duplicate, as the sheet
+     * says they will. The merge asks again whether the caller may pass it on, and that answer is no on any doubt (a
+     * lookup that failed once): a role named here that can no longer pass stops the merge instead of being dropped.
+     */
+    Set<String> roleTrips;
 
     /**
      * Whether a merge with these choices closes this ledger row of the duplicate's instead of leaving or re-filing it:

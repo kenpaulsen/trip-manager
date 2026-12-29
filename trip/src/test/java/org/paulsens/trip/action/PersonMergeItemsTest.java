@@ -127,9 +127,9 @@ public class PersonMergeItemsTest {
         final Finding past = inventory.finding("TRIPS_PAST");
         Assert.assertFalse(past.isHasChoices(), "nothing to choose");
         Assert.assertEquals(past.getFate(), PersonInventory.Fate.DELETE);
-        Assert.assertEquals(past.getWhy(), "No registration, roster place or event sign-up moves: " + called()
-                + " already has one wherever the person going away does, and keeps theirs as they are. The other "
-                + "person's are deleted with them.");
+        Assert.assertEquals(past.getWhy(), "No registration, roster place, event sign-up or event note moves: "
+                + called() + " already has one wherever the person going away does, and keeps theirs as they are. "
+                + "The other person's are deleted with them.");
         final Item item = item(past, "Twice booked");
         Assert.assertTrue(item.isBoth());
         Assert.assertEquals(item.getKeeperHas(), "Confirmed (stays as it is) · On the roster");
@@ -210,9 +210,9 @@ public class PersonMergeItemsTest {
         final PersonInventory inventory = removal.mergeInventory(dup.getId(), keeper.getId());
         final Finding past = inventory.finding("TRIPS_PAST");
         Assert.assertFalse(past.isHasChoices(), "no registration, place or sign-up to move");
-        Assert.assertTrue(past.getWhy().startsWith("No registration, roster place or event sign-up moves: "),
-                past.getWhy());
-        Assert.assertTrue(past.getWhy().endsWith(called() + " also takes this person's trip coordinator seat "
+        Assert.assertTrue(past.getWhy().startsWith("No registration, roster place, event sign-up or event note "
+                + "moves: "), past.getWhy());
+        Assert.assertTrue(past.getWhy().endsWith(called() + " also takes this person's trip coordinator role "
                 + "(director or facilitator) on a trip whose organization you manage."), past.getWhy());
         // Someone who does not manage the trip's organization passes no seat on, and is told that instead.
         final Finding scoped = commands(TenancyFixtures.orgsFor(peopleAdmin()))
@@ -267,7 +267,7 @@ public class PersonMergeItemsTest {
         final Finding asked = asSiteAdmin().finding("TRIPS_PAST");
         Assert.assertTrue(asked.isHasChoices());
         Assert.assertEquals(asked.getWhy(), "Whatever you choose, " + called() + " takes this person's trip "
-                + "coordinator seat (director or facilitator) on a trip whose organization you manage.");
+                + "coordinator role (director or facilitator) on a trip whose organization you manage.");
 
         final Organization other = savedOrg("Other org", null, null);
         join(keeper, other);
@@ -283,8 +283,8 @@ public class PersonMergeItemsTest {
         TenancyFixtures.grantPeopleAdmin(other, lead);
         final Finding mixed = commands(TenancyFixtures.orgsFor(lead)).mergeInventory(dup.getId(), keeper.getId())
                 .finding("TRIPS_PAST");
-        Assert.assertEquals(mixed.getWhy(), called() + " takes this person's trip coordinator seat (director or "
-                + "facilitator) only on a trip whose organization you manage; on any other trip the seat goes with "
+        Assert.assertEquals(mixed.getWhy(), called() + " takes this person's trip coordinator role (director or "
+                + "facilitator) only on a trip whose organization you manage; on any other trip the role goes with "
                 + "this person. Nothing chosen here changes that.");
     }
 
@@ -349,6 +349,175 @@ public class PersonMergeItemsTest {
                 RemovalFixtures.answered(inventory, Map.of(), null), "merge", actor(keeper)).isOk());
         Assert.assertEquals(dao.getTrip(trip.getId(), Cached.NO).orElseThrow().getTripEvents().get(0).getPrivNotes()
                 .get(keeper.getId()), "window seat");
+    }
+
+    /**
+     * A private event note on a trip the duplicate is otherwise not on is deleted unless its place moves, so the
+     * past trips' line is there for it, counts it, and a move carries it over.
+     */
+    @Test
+    public void aLoneEventNoteHasItsLineAndMoves() throws IOException {
+        final Trip trip = savedTrip("Note only", -40, -30, org);
+        final TripEvent dinner = new TripEvent(RandomData.genAlpha(8), TripEvent.Type.EVENT, "Dinner", null,
+                trip.getStartDate(), trip.getStartDate().plusHours(2), new ArrayList<>(), null);
+        dinner.getPrivNotes().put(dup.getId(), "window table");
+        trip.getTripEvents().add(dinner);
+        Assert.assertTrue(dao.saveTrip(trip));
+        final Trip next = savedTrip("Note next", 30, 40, org);
+        final TripEvent lunch = new TripEvent(RandomData.genAlpha(8), TripEvent.Type.EVENT, "Lunch", null,
+                next.getStartDate(), next.getStartDate().plusHours(2), new ArrayList<>(), null);
+        lunch.getPrivNotes().put(dup.getId(), "no nuts");
+        next.getTripEvents().add(lunch);
+        Assert.assertTrue(dao.saveTrip(next));
+        final PersonRemovalCommands removal = commands(TenancyFixtures.asSiteAdmin());
+
+        final PersonInventory inventory = removal.mergeInventory(dup.getId(), keeper.getId());
+        final Finding past = inventory.finding("TRIPS_PAST");
+        Assert.assertNotNull(past, "a line for the note");
+        Assert.assertTrue(past.isHasChoices());
+        Assert.assertEquals(past.getCount(), 1);
+        Assert.assertEquals(item(past, "Note only").getDuplicateHas(), "1 event note");
+        Assert.assertEquals(item(past, "Note only").getKeeperHas(), "Not on this trip");
+        final Finding coming = inventory.finding("TRIP:" + next.getId());
+        Assert.assertNotNull(coming, "an upcoming trip has its own line for the note");
+        Assert.assertEquals(coming.getLabel(), "Event notes: Note next", "no registration is at stake");
+        Assert.assertEquals(coming.getDefaultChoice(), PersonRemovalCommands.MOVE);
+        Assert.assertEquals(coming.choice(PersonRemovalCommands.DROP).getLabel(), "Do not move");
+        Assert.assertEquals(item(coming, "Note next").getDuplicateHas(), "1 event note");
+        final PersonInventory plain = removal.inventory(dup.getId());
+        Assert.assertNull(plain.finding("TRIPS_PAST"), "a plain removal lists places only");
+        Assert.assertNull(plain.finding("TRIP:" + next.getId()), "and a note is no registration to settle first");
+
+        Assert.assertTrue(removal.merge(dup.getId(), keeper.getId(),
+                RemovalFixtures.answered(inventory, Map.of(), null), "merge", actor(keeper)).isOk());
+        Assert.assertEquals(dao.getTrip(trip.getId(), Cached.NO).orElseThrow().getTripEvents().get(0).getPrivNotes()
+                .get(keeper.getId()), "window table");
+        Assert.assertEquals(dao.getTrip(next.getId(), Cached.NO).orElseThrow().getTripEvents().get(0).getPrivNotes()
+                .get(keeper.getId()), "no nuts");
+    }
+
+    /**
+     * With the keeper on the upcoming trip, a lone note is still its own line and no line both have: that line's
+     * default drops the duplicate's side, here the only copy of the note. Moving it writes the note and nothing
+     * else, a note the keeper carries already needs no line, and out of the caller's reach the line refuses.
+     */
+    @Test
+    public void aLoneNoteOnATripTheKeeperIsOnMovesAndChangesNothingElse() throws IOException {
+        final Trip next = savedTrip("Keeper goes", 30, 40, org, keeper);
+        register(next, keeper, Registration.Status.PENDING);
+        final TripEvent lunch = new TripEvent(RandomData.genAlpha(8), TripEvent.Type.EVENT, "Lunch", null,
+                next.getStartDate(), next.getStartDate().plusHours(2), new ArrayList<>(), null);
+        lunch.getPrivNotes().put(dup.getId(), "no nuts");
+        lunch.getPrivNotes().put(keeper.getId(), "aisle");
+        final TripEvent tea = new TripEvent(RandomData.genAlpha(8), TripEvent.Type.EVENT, "Tea", null,
+                next.getStartDate(), next.getStartDate().plusHours(1), new ArrayList<>(), null);
+        next.getTripEvents().add(lunch);
+        next.getTripEvents().add(tea);
+        Assert.assertTrue(dao.saveTrip(next));
+        final Trip same = savedTrip("Same note", 50, 60, org, keeper);
+        final TripEvent walk = new TripEvent(RandomData.genAlpha(8), TripEvent.Type.EVENT, "Walk", null,
+                same.getStartDate(), same.getStartDate().plusHours(1), new ArrayList<>(), null);
+        walk.getPrivNotes().put(dup.getId(), "slow pace");
+        walk.getPrivNotes().put(keeper.getId(), "slow pace");
+        same.getTripEvents().add(walk);
+        Assert.assertTrue(dao.saveTrip(same));
+        final PersonRemovalCommands removal = commands(TenancyFixtures.asSiteAdmin());
+
+        final PersonInventory inventory = removal.mergeInventory(dup.getId(), keeper.getId());
+        final Finding line = inventory.finding("TRIP:" + next.getId());
+        Assert.assertEquals(line.getLabel(), "Event notes: Keeper goes");
+        Assert.assertFalse(line.isConflict(), "not a line both have");
+        Assert.assertEquals(line.getDefaultChoice(), PersonRemovalCommands.MOVE, "the default keeps the note");
+        Assert.assertFalse(item(line, "Keeper goes").isBoth());
+        Assert.assertTrue(line.choice(PersonRemovalCommands.MOVE).getNote().endsWith("this does not register "
+                + called() + " or add them to the roster."), line.choice(PersonRemovalCommands.MOVE).getNote());
+        Assert.assertNull(inventory.finding("TRIP:" + same.getId()), "nothing to gain, so no line");
+
+        final PersonRemovalCommands blind = Mockito.spy(removal);
+        Mockito.doReturn(false).when(blind).callerReachesOrg(org.getId().getValue());
+        final Finding refused = blind.mergeInventory(dup.getId(), keeper.getId()).finding("TRIP:" + next.getId());
+        Assert.assertTrue(refused.isBlocking(), "out of reach it refuses, as every decision there does");
+
+        Assert.assertTrue(removal.merge(dup.getId(), keeper.getId(),
+                RemovalFixtures.answered(inventory, Map.of(), null), "merge", actor(keeper)).isOk());
+        final Trip after = dao.getTrip(next.getId(), Cached.NO).orElseThrow();
+        Assert.assertEquals(after.getTripEvent(lunch.getId()).getPrivNotes().get(keeper.getId()), "aisle\nno nuts");
+        Assert.assertTrue(after.getTripEvents().stream().noneMatch(event -> PersonRemovalCommands.names(
+                event.getParticipants(), keeper.getId())), "no sign-up is made");
+        Assert.assertEquals(after.getPeople(), List.of(keeper.getId()));
+        Assert.assertEquals(removal.liveRegistration(next.getId(), keeper.getId()).orElseThrow().getStatus(),
+                Registration.Status.PENDING, "the keeper's registration is as it was");
+    }
+
+    /** Every answer on an upcoming trip's line says what it does to each person, as the past trips' answers do. */
+    @Test
+    public void everyUpcomingTripAnswerSaysWhatItDoes() throws IOException {
+        final Trip theirs = savedTrip("Theirs next", 30, 40, org, dup);
+        register(theirs, dup, Registration.Status.CONFIRMED);
+        final Trip twice = savedTrip("Twice next", 50, 60, org, dup, keeper);
+        register(twice, dup, Registration.Status.CONFIRMED);
+        register(twice, keeper, Registration.Status.CONFIRMED);
+        final Trip places = savedTrip("Places next", 70, 80, org, dup, keeper);
+        final PersonInventory inventory = asSiteAdmin();
+
+        final Finding alone = inventory.finding("TRIP:" + theirs.getId());
+        Assert.assertTrue(alone.choice(PersonRemovalCommands.MOVE).getNote().startsWith(called()
+                + " gets whatever they are missing on this trip"), alone.choice(PersonRemovalCommands.MOVE).getNote());
+        Assert.assertEquals(alone.choice(PersonRemovalCommands.DROP).getNote(), "The registration, roster place, "
+                + "event sign-ups and event notes of the person going away are deleted with them, and " + called()
+                + " does not take them over.");
+        final Finding both = inventory.finding("TRIP:" + twice.getId());
+        Assert.assertEquals(both.choice(PersonRemovalCommands.DROP).getNote(), called() + "'s registration and "
+                + "answers stay as they are. Whatever the person going away has on this trip (registration, roster "
+                + "place, event sign-ups, event notes) is deleted with them.");
+        Assert.assertEquals(both.choice(PersonRemovalCommands.USE).getNote(), called() + "'s own registration for "
+                + "this trip is deleted first, with its answers, and the registration of the person going away "
+                + "takes its place.");
+        final Finding seats = inventory.finding("TRIP:" + places.getId());
+        Assert.assertEquals(seats.choice(PersonRemovalCommands.DROP).getNote(), called() + "'s place on this trip "
+                + "stays as it is. Whatever the person going away has on this trip (roster place, event sign-ups, "
+                + "event notes) is deleted with them.");
+        Assert.assertNotNull(seats.choice(PersonRemovalCommands.MOVE).getNote());
+        for (final Finding each : List.of(alone, both, seats)) {
+            Assert.assertTrue(each.getChoices().stream().noneMatch(choice -> choice.getNote() == null), each.getKey());
+        }
+    }
+
+    /**
+     * A coordinator role passes on an upcoming trip too, whatever is picked there ("Cancel it" included), so that
+     * line says so. And where the sheet said a role passes, a merge that may no longer pass it on stops before the
+     * duplicate is removed: the answer is no on any doubt, and going on would drop the role and report success.
+     */
+    @Test
+    public void aRoleThatPassesIsNamedOnAnUpcomingTripAndNeverDroppedSilently() throws IOException {
+        final Trip next = savedTrip("Led next", 30, 40, org, dup);
+        next.addDirectorId(dup.getId());
+        Assert.assertTrue(dao.saveTrip(next));
+        register(next, dup, Registration.Status.CONFIRMED);
+        final PersonRemovalCommands removal = commands(TenancyFixtures.asSiteAdmin());
+        final PersonInventory inventory = removal.mergeInventory(dup.getId(), keeper.getId());
+        Assert.assertEquals(inventory.finding("TRIP:" + next.getId()).getWhy(), "Whatever you choose, " + called()
+                + " takes this person's coordinator role (director or facilitator) on this trip.");
+        Assert.assertEquals(inventory.getRoleTrips(), java.util.Set.of(next.getId()));
+
+        final PersonRemovalCommands blind = Mockito.spy(removal);
+        Mockito.doReturn(false).when(blind).callerManagesTrip(Mockito.any());
+        final IOException stop = Assert.expectThrows(IOException.class, () -> new PersonMerge(blind, dup, keeper,
+                inventory, RemovalFixtures.answered(inventory, Map.of(), null), actor(keeper)).run());
+        Assert.assertTrue(stop.getMessage().contains("coordinator role could not be passed on"), stop.getMessage());
+        // Stopped before the first write for the trip: with the registration moved and the roster not, the re-run
+        // would see both registered, offer no move, and leave the keeper registered with no place.
+        Assert.assertTrue(dao.getRegistration(next.getId(), keeper.getId(), Cached.NO).isEmpty(), "nothing half moved");
+        Assert.assertFalse(dao.getTrip(next.getId(), Cached.NO).orElseThrow().getPeople().contains(keeper.getId()));
+        final PersonInventory again = removal.mergeInventory(dup.getId(), keeper.getId());
+        Assert.assertEquals(again.finding("TRIP:" + next.getId()).getDefaultChoice(), PersonRemovalCommands.MOVE,
+                "the re-run still offers the move");
+        Assert.assertTrue(removal.merge(dup.getId(), keeper.getId(), RemovalFixtures.answered(again, Map.of(), null),
+                "merge", actor(keeper)).isOk(), "the re-run finishes");
+        final Trip after = dao.getTrip(next.getId(), Cached.NO).orElseThrow();
+        Assert.assertTrue(after.getDirectorIds().contains(keeper.getId()));
+        Assert.assertTrue(after.getPeople().contains(keeper.getId()));
+        Assert.assertTrue(removal.liveRegistration(next.getId(), keeper.getId()).isPresent());
     }
 
     private boolean asksAboutPastTrips() {

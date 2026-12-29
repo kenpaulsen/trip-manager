@@ -154,6 +154,7 @@ final class PersonMerge {
         if (moves("PERSON_DATA")) {
             combinePersonData();
         }
+        ownTodos();
         if (!Boolean.TRUE.equals(dao().savePerson(keeper))) {
             throw new IOException("The person who stays was not saved.");
         }
@@ -166,6 +167,7 @@ final class PersonMerge {
         final LocalDateTime now = LocalDateTime.now();
         for (final Trip trip : removal.cascade().everyTrip()) {
             final boolean ended = PersonCascade.ended(trip, now);
+            final boolean passesRoles = passesRoles(trip);
             // An ended trip of an organization out of the caller's reach is left as it is. The line refuses when a
             // move would bring the keeper anything there (PersonScan), so what can be left is a canceled
             // registration, which no line shows: carrying it over would write a row in that organization. A trip
@@ -178,10 +180,10 @@ final class PersonMerge {
                         && !Boolean.TRUE.equals(dao().deleteRegistration(trip.getId(), keep))) {
                     throw new IOException("The registration of the person who stays was not removed.");
                 }
-                moveTrip(trip);
+                moveTrip(trip, passesRoles);
             } else if (PersonRemovalCommands.MOVE.equals(tripCode)) {
-                moveTrip(trip);
-            } else if (takeSeats(trip) && !Boolean.TRUE.equals(dao().saveTrip(trip))) {
+                moveTrip(trip, passesRoles);
+            } else if (takeSeats(trip, passesRoles) && !Boolean.TRUE.equals(dao().saveTrip(trip))) {
                 throw new IOException("Trip " + trip.getId() + " was not saved after the merge.");
             }
             final String roomCode = ended
@@ -191,6 +193,22 @@ final class PersonMerge {
                 moveRooms(trip.getId());
             }
         }
+    }
+
+    /**
+     * Whether the caller may pass the duplicate's coordinator roles on this trip on: asked once, before the first
+     * write for the trip. The answer is no on any doubt (a lookup that failed once). Where the sheet said a role
+     * passes ({@code roleTrips}), going on would drop it and still report success, so the merge stops instead, before
+     * the duplicate is removed and with nothing of this trip half moved. Stopped after the registration had moved, a
+     * re-run would find both people registered, no longer offer the move, and leave the keeper registered with no
+     * roster place.
+     */
+    private boolean passesRoles(final Trip trip) throws IOException {
+        final boolean manages = removal.callerManagesTrip(trip);
+        if (!manages && inventory.getRoleTrips().contains(trip.getId())) {
+            throw new IOException("Trip " + trip.getId() + ": the coordinator role could not be passed on.");
+        }
+        return manages;
     }
 
     /** Whether the caller reaches the trip's organization; a trip with none is a site admin's only. */
@@ -221,8 +239,8 @@ final class PersonMerge {
      * moved; whatever the trip's registration choice, so dropping the duplicate's registration on a trip both are on
      * does not leave the trip without its director.
      */
-    private boolean takeSeats(final Trip trip) {
-        if (!removal.callerManagesTrip(trip)) {
+    private boolean takeSeats(final Trip trip, final boolean passesRoles) {
+        if (!passesRoles) {
             return false;
         }
         boolean changed = false;
@@ -240,17 +258,7 @@ final class PersonMerge {
     }
 
     /** Registration (unless the keeper has a live one), roster and staff seats, and event sign-ups and notes. */
-    private void moveTrip(final Trip trip) throws IOException {
-        final Registration reg = dao().getRegistration(trip.getId(), dup, Cached.NO).orElse(null);
-        if (reg != null && removal.keeperTakesRegistration(trip.getId(), dup, keep)) {
-            final Registration moved = new Registration(reg.getTripId(), keep, reg.getCreated(), reg.getStatus(),
-                    reg.getOptions(), reg.getPaymentId(), reg.getTicketCode(), reg.getRegistrationType(),
-                    reg.getPriceBreakdown(), reg.getAttestations(), reg.getCheckedInAt(), reg.getCheckedInBy(),
-                    reg.getBadgePrintedAt());
-            if (!Boolean.TRUE.equals(dao().saveRegistration(moved))) {
-                throw new IOException("The registration on trip " + trip.getId() + " was not moved.");
-            }
-        }
+    private void moveTrip(final Trip trip, final boolean passesRoles) throws IOException {
         boolean changed = false;
         if (trip.getPeople() != null && trip.getPeople().contains(dup)) {
             joinOrganization(Organization.Id.from(trip.getOrgId()));
@@ -262,12 +270,31 @@ final class PersonMerge {
             trip.setPeople(people);
             changed = true;
         }
-        changed |= takeSeats(trip);
+        changed |= takeSeats(trip, passesRoles);
         for (final TripEvent event : trip.getTripEvents()) {
             moveEvent(event);
         }
         if (changed && !Boolean.TRUE.equals(dao().saveTrip(trip))) {
             throw new IOException("Trip " + trip.getId() + " was not saved after the merge.");
+        }
+        moveRegistration(trip);
+    }
+
+    /**
+     * The registration moves last. While the keeper has none, a run again after a stop part way still offers the
+     * move; once they have one the line's default is to drop the duplicate's side, so a registration moved before a
+     * roster or event save that then failed left the keeper registered with no roster place.
+     */
+    private void moveRegistration(final Trip trip) throws IOException {
+        final Registration reg = dao().getRegistration(trip.getId(), dup, Cached.NO).orElse(null);
+        if (reg != null && removal.keeperTakesRegistration(trip.getId(), dup, keep)) {
+            final Registration moved = new Registration(reg.getTripId(), keep, reg.getCreated(), reg.getStatus(),
+                    reg.getOptions(), reg.getPaymentId(), reg.getTicketCode(), reg.getRegistrationType(),
+                    reg.getPriceBreakdown(), reg.getAttestations(), reg.getCheckedInAt(), reg.getCheckedInBy(),
+                    reg.getBadgePrintedAt());
+            if (!Boolean.TRUE.equals(dao().saveRegistration(moved))) {
+                throw new IOException("The registration on trip " + trip.getId() + " was not moved.");
+            }
         }
     }
 
@@ -770,6 +797,22 @@ final class PersonMerge {
                 require(dao().savePersonDataValue(PersonDataValue.builder().userId(keep).dataId(theirs.getDataId())
                         .type(theirs.getType()).content(keepersContent(theirs)).build()),
                         "person data " + theirs.getDataId());
+            }
+        }
+    }
+
+    /**
+     * A to-do the keeper already holds can name the duplicate as its owner too: one an earlier run of this merge
+     * copied before the owner followed (every step runs twice), or one staff assigned. The copy above skips a row
+     * the keeper has, so those are put right here, whatever was chosen for the duplicate's own rows.
+     */
+    private void ownTodos() throws IOException {
+        for (final PersonDataValue own : dao().getPersonDataValues(keep, Cached.NO).values()) {
+            if (TodoStatus.TODO_PERSON_DATA_VALUE_TYPE.equals(own.getType())
+                    && dup.equals(TodoStatus.ownerIn(own.getContent()))) {
+                require(dao().savePersonDataValue(PersonDataValue.builder().userId(keep).dataId(own.getDataId())
+                        .type(own.getType()).content(TodoStatus.contentWithOwner(own.getContent(), dup, keep))
+                        .build()), "person data " + own.getDataId());
             }
         }
     }

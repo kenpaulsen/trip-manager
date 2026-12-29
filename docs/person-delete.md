@@ -48,7 +48,7 @@ line ("a new field that holds a person id or email has an entry in `PersonDataSt
 | Room occupancy | The person leaves every room; the reservation stays |
 | Chat messages, photos, comments, reactions | Kept, author "Deleted Account" (self-service erases them) |
 | Chat memberships, drafts, guest-channel rows, support seat | Deleted (memberships marked LEFT) |
-| Person data (to-dos, notes, block list) | Deleted; the person also leaves other people's block lists |
+| Person data (to-dos, notes, block list) | Deleted; the person also leaves other people's block lists. A to-do on someone else's list that names this person as its owner (`Status.owner`, set only by staff over REST) keeps the old id: only an admin can then change it |
 | Organization memberships and admin seats, privileges | Deleted; privileges on EVERY trip and organization |
 | Family | The person leaves it; an admin removal never takes dependents along |
 | Transactions, payments, store orders, signed waivers, audit | Kept |
@@ -106,7 +106,7 @@ move: the merge walks every trip's chat unless the plan keeps the chat as a reco
 | Privileges | Give to the keeper; Drop (a site admin only: for anyone else they go with the duplicate) |
 | Pictures and reservations created (chat-album photos are the chat choice's) | Credit to the keeper; Keep as record |
 | Named on block lists | Block the keeper instead; Take off the list |
-| To-dos, notes, block list | Combine with the keeper's (never the duplicate's push devices; a to-do the duplicate owned names the keeper as its owner, since only its owner or an admin may change it); Drop |
+| To-dos, notes, block list | Combine with the keeper's (never the duplicate's push devices; a to-do the duplicate owned names the keeper as its owner, since only its owner or an admin may change it; a to-do the keeper already holds that names the duplicate as owner is put right too, whatever is chosen: `ownTodos`); Drop. Not covered: a to-do on a THIRD person's list that names the duplicate as owner keeps the old id, and only an admin can then change it |
 | Family manager, organization admin seats, memberships, past rooms | Fixed: the keeper takes the place (an organization admin is merged away only by someone who manages each organization they administer, so the seat always passes) |
 | Login, devices, picture, mail problem, profile, waivers, message history | Fixed: as for a removal |
 
@@ -146,16 +146,32 @@ person's private event notes, never showing them: a note the keeper lacks is del
 director or facilitator seat is not part of the answer: it passes to the keeper either way (for a caller who manages
 the trip's organization), and the line says so. A past place in an
 organization out of the caller's reach always keeps the question: it then refuses as every such decision does (next
-section), and reads the same whether or not the keeper is on that trip too. So does a private event note there that
-no line lists (`PersonMergeItems.decides`): a move would write it into that organization. A canceled or never finished
+section), and reads the same whether or not the keeper is on that trip too. In a merge, a private event note the keeper
+does not have counts as a place on a trip though the person is otherwise not on it (`PersonScan.notesToGain`): the
+note is deleted unless it moves, so a line is there to say so, and out of reach it refuses like any other. On an ended
+trip that is the past trips' line. An upcoming trip gets a line of its own, "Event notes: (trip)", with Move to (the
+default) and Do not move (`upcomingNotes`): it is no registration, and never a line both have, since with the keeper on
+the trip that line's default drops the duplicate's side, here the only copy of the note. Moving it writes the note; it
+never registers the keeper or adds a roster place (a canceled registration row of the duplicate's, which no line shows,
+is carried along as on any move). A plain removal lists no line for it. A canceled or never finished
 registration is not a reason to ask, though a move carries it along: no line shows it. On an ended trip out of the
 caller's reach it is left where it is (`PersonMerge.trips`), since nothing else can be there once the line has not
 refused. Reach is asked again as the merge runs and answers no on any doubt, so an ended trip the move leaves out is
 checked: if the keeper was to gain something there, the merge stops before the duplicate is removed and can be run
 again (`movesEnded`). A private event note that was cleared is stored empty and is no note (`eventNote`).
 
-A director or facilitator seat passes whatever is chosen, so on a line that asks the sentence says "Whatever you
-choose"; where one seat passes and another goes with the duplicate, a single sentence says both (`seatNotes`).
+A director or facilitator role passes whatever is chosen, on an upcoming trip as on a past one ("Cancel it" included),
+so a line that asks says "Whatever you choose"; where one passes and another goes with the duplicate, a single sentence
+says both (`seatNotes`). The pages say "role", never "seat" (owner, 2026-12-28: on a trip, a seat is a place on a
+plane). The inventory notes the trips where a role passes (`roleTrips`): whether the caller may pass it on is asked
+again as the merge runs and is no on any doubt, so a role the sheet promised that can no longer pass stops the merge
+before the duplicate is removed, instead of being dropped under a report of success. It is asked once per trip and
+before the first write for that trip (`passesRoles`): stopped after the registration had moved, a re-run would find
+both people registered, no longer offer the move, and leave the keeper registered with no roster place. For the same
+reason a trip's registration moves last, after its roster, roles and events are saved (`moveRegistration`).
+
+Every answer on an upcoming trip's line carries a note saying what it does to each person (owner, 2026-12-28), as the
+past trips' answers do.
 
 The sheet masks nothing (owner decision 2026-12-23), whatever either person's privacy settings say: choosing between two
 records means reading both. It opens only for an admin of both people, who could reveal each value anyway.

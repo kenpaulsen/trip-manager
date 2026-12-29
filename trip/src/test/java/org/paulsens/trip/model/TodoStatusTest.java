@@ -119,6 +119,37 @@ public class TodoStatusTest {
         assertEquals(status.getOwner(), to);
     }
 
+    /** Only the owner changes: the date, the priority, who may see it and the notes are carried as they were. */
+    @Test
+    public void everythingButTheOwnerSurvivesInTheStoredShapes() throws IOException {
+        final Person.Id from = Person.Id.newInstance();
+        final Person.Id to = Person.Id.newInstance();
+        final LocalDateTime longAgo = LocalDateTime.of(2024, 10, 4, 20, 8, 15);
+        final Status original = Status.builder().value(Status.StatusValue.IN_PROGRESS).lastUpdate(longAgo)
+                .notes("later").owner(from).priority(Status.Priority.HIGH).visibility(Status.Visibility.ADMIN).build();
+        final Status expected = Status.builder().value(Status.StatusValue.IN_PROGRESS).lastUpdate(longAgo)
+                .notes("later").owner(to).priority(Status.Priority.HIGH).visibility(Status.Visibility.ADMIN).build();
+        final String json = mapper.writeValueAsString(original);
+
+        final Object text = TodoStatus.contentWithOwner(json, from, to);
+        assertEquals(mapper.readValue((String) text, Status.class), expected);
+        final Object map = TodoStatus.contentWithOwner(mapper.readValue(json, Map.class), from, to);
+        assertEquals(mapper.convertValue(map, Status.class), expected);
+        // A property this class does not know is carried too, in both shapes.
+        final String extended = json.substring(0, json.length() - 1) + ",\"later\":\"added\"}";
+        assertEquals(mapper.readValue((String) TodoStatus.contentWithOwner(extended, from, to), Map.class)
+                .get("later"), "added");
+
+        assertEquals(TodoStatus.ownerIn(json), from);
+        assertEquals(TodoStatus.ownerIn(mapper.readValue(json, Map.class)), from);
+        assertEquals(TodoStatus.ownerIn(Map.of("owner", from)), from);
+        assertEquals(TodoStatus.ownerIn(original), from);
+        assertNull(TodoStatus.ownerIn(Map.of("value", "TODO")));
+        assertNull(TodoStatus.ownerIn("secret words"));
+        assertNull(TodoStatus.ownerIn("null"));
+        assertNull(TodoStatus.ownerIn(7));
+    }
+
     @Test
     public void contentNamingAnotherOwnerOrNoStatusIsLeftAlone() throws IOException {
         final Person.Id from = Person.Id.newInstance();
@@ -137,6 +168,8 @@ public class TodoStatusTest {
         assertSame(TodoStatus.contentWithOwner(json, from, to), json);
 
         assertSame(TodoStatus.contentWithOwner("secret words", from, to), "secret words", "not a status at all");
+        // The text "null" is JSON but no object: it used to be read as a status and thrown on.
+        assertSame(TodoStatus.contentWithOwner("null", from, to), "null");
         assertEquals(TodoStatus.contentWithOwner(7, from, to), 7);
         assertNull(TodoStatus.contentWithOwner(null, from, to));
     }

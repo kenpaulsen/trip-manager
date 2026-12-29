@@ -34,6 +34,7 @@ import org.paulsens.trip.model.ReminderSend;
 import org.paulsens.trip.model.Reservation;
 import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripEvent;
 import org.paulsens.trip.model.WaiverAcceptance;
 import org.paulsens.trip.model.chat.ChatChannel;
 import org.paulsens.trip.model.chat.ChatMembership;
@@ -66,6 +67,8 @@ final class PersonScan {
     private final Person subject;
     private final Person keeper;
     private final Person.Id me;
+    /** Trips on which the keeper takes a coordinator role from the duplicate ({@link PersonInventory}). */
+    private final Set<String> roleTrips = new LinkedHashSet<>();
     private final List<Finding> findings = new ArrayList<>();
     /** The caller's own record, which names everything. */
     private final boolean own;
@@ -120,7 +123,7 @@ final class PersonScan {
             final Map<String, String> bills) {
         return new PersonInventory(subject.getId(), merging() ? keeper.getId() : null,
                 displayName(subject), merging() ? displayName(keeper) : null, listed, diffs, chatCount, bills,
-                oldRecord());
+                oldRecord(), Set.copyOf(roleTrips));
     }
 
     /** Whether the one leaving is a record the old trash icon deleted: its names are kept, marked. */
@@ -224,24 +227,24 @@ final class PersonScan {
             items.walked(trip);
             final boolean ended = PersonCascade.ended(trip, now);
             final boolean told = told(trip.getOrgId());
-            // Every ended trip, listed on the line or not: a move takes what the duplicate has on all of them. One
-            // is enough to ask, so the rest are read only where the answer would reach into an organization the
-            // caller cannot: there the line must refuse, even for a trip it does not list.
-            if (ended && merging() && (!movablePast || !told) && removal.keeperGains(trip, me, keeper.getId())) {
-                movablePast = true;
-                items.decides("TRIPS_PAST", trip.getOrgId());
-            }
+            // One ended trip the keeper would gain something on is enough to ask, so the rest are not read.
+            movablePast = movablePast || (ended && merging() && removal.keeperGains(trip, me, keeper.getId()));
             seatPasses |= ended && coordinatorPasses(trip);
             // A title names another organization's trip as an item does, so it follows the items' rule.
             final String title = told
                     ? Util.orDefault(trip.getTitle(), trip.getId()) : t("feedback.personRemoval.tripWithheld");
             final boolean seated = seated(trip, me);
             final Optional<Registration> reg = removal.liveRegistration(trip.getId(), me);
-            if (reg.isPresent() || seated) {
+            // In a merge a private event note the keeper lacks counts as a place on the trip, though the person is
+            // otherwise not on it: the note is deleted unless it moves, so a line must be there to say so.
+            final boolean notesOnly = !seated && reg.isEmpty() && merging() && notesToGain(trip);
+            if (reg.isPresent() || seated || notesOnly) {
                 if (ended || told) {
                     items.place(ended ? "TRIPS_PAST" : "TRIP:" + trip.getId(), trip, reg, ended);
                 }
-                if (!ended) {
+                if (!ended && notesOnly) {
+                    upcomingNotes(trip, title);
+                } else if (!ended) {
                     upcomingTrip(trip, title, reg);
                 } else {
                     seatsPast++;
@@ -380,7 +383,10 @@ final class PersonScan {
         }
         final Optional<Registration> theirs = removal.liveRegistration(trip.getId(), keeper.getId());
         final boolean keeperToo = theirs.isPresent() || seated(trip, keeper.getId());
-        final String seatNote = coordinatorStays(trip) ? t("feedback.personRemoval.coordinatorStays", k()) : null;
+        // The role passes whatever is picked here, "Cancel it" included, so the line says so (the past trips' too),
+        // of this trip: "a trip whose organization you manage" would read as some other one.
+        final String passes = coordinatorPasses(trip) ? t("feedback.personRemoval.coordinatorPassesHere", k()) : null;
+        final String seatNote = coordinatorStays(trip) ? t("feedback.personRemoval.coordinatorStays", k()) : passes;
         addChoices(key, Group.TRIPS, 1, label, null, keeperToo,
                 tripChoices(keeperToo, theirs.isPresent(), reg.isPresent()), seatNote);
     }
@@ -410,18 +416,42 @@ final class PersonScan {
     }
 
     /**
+     * An upcoming trip where the duplicate has private event notes and nothing else. It is no registration, so the
+     * registration line's words would mislead ("Cancel it" with nothing to cancel), and it is never a line both
+     * have: with the keeper on the trip that line's default is to drop the duplicate's side, here the only copy of
+     * the note. Moving it writes the note and nothing else ({@code PersonMerge.moveEvent}).
+     */
+    private void upcomingNotes(final Trip trip, final String title) {
+        final String key = "TRIP:" + trip.getId();
+        final String label = t("feedback.personRemoval.tripNotes", title);
+        if (!told(trip.getOrgId())) {
+            addWithheld(key, Group.TRIPS, label);
+            return;
+        }
+        addChoices(key, Group.TRIPS, 1, label, null, false, List.of(
+                choice(MOVE, "feedback.personRemoval.choice.moveTo", "feedback.personRemoval.choice.notesMoveNote",
+                        Fate.MOVE),
+                choice(DROP, "feedback.personRemoval.choice.dontMove", "feedback.personRemoval.choice.notesDropNote",
+                        Fate.DELETE)));
+    }
+
+    /**
      * What an upcoming trip offers, the default first. The only live registration of the two is never dropped by
      * default, and never replaced: "use this one" is offered only when both are registered. A move into a
      * keeper who is registered brings the roster place and event sign-ups; their registration stays.
      */
     private List<Choice> tripChoices(final boolean keeperToo, final boolean keeperRegistered,
             final boolean registered) {
-        final Choice move = choice(MOVE, "feedback.personRemoval.choice.moveTo", null, Fate.MOVE);
+        // Every answer says what it does to each person (owner, 2026-12-28, as on the past trips' line).
+        final Choice move = choice(MOVE, "feedback.personRemoval.choice.moveTo",
+                "feedback.personRemoval.choice.upcomingMoveNote", Fate.MOVE);
         if (!keeperToo || registered && !keeperRegistered) {
-            return List.of(move, choice(DROP, "feedback.personRemoval.choice.cancel", null, Fate.DELETE));
+            return List.of(move, choice(DROP, "feedback.personRemoval.choice.cancel",
+                    "feedback.personRemoval.choice.cancelNote", Fate.DELETE));
         }
-        final Choice drop = choice(DROP, "feedback.personRemoval.choice.dropDuplicate",
-                keeperRegistered ? "feedback.personRemoval.choice.dropDuplicateNote" : null, Fate.DELETE);
+        final Choice drop = choice(DROP, "feedback.personRemoval.choice.dropDuplicate", keeperRegistered
+                ? "feedback.personRemoval.choice.dropDuplicateNote"
+                : "feedback.personRemoval.choice.dropDuplicatePlaceNote", Fate.DELETE);
         return List.of(drop, registered ? choice(USE, "feedback.personRemoval.choice.useDuplicate",
                 "feedback.personRemoval.choice.useDuplicateNote", Fate.MOVE) : move);
     }
@@ -437,9 +467,10 @@ final class PersonScan {
     }
 
     /**
-     * Whether the keeper takes a director or facilitator seat on this trip that they do not hold: the merge passes
+     * Whether the keeper takes a director or facilitator role on this trip that they do not hold: the merge passes
      * it on whatever is chosen for the trip ({@code PersonMerge.takeSeats}), so a line that says nothing of the
-     * keeper's changes would be wrong about it.
+     * keeper's changes would be wrong about it. A trip where it does is noted for the merge, which stops if the role
+     * can no longer pass by then.
      */
     private boolean coordinatorPasses(final Trip trip) {
         final Person.Id keep = keeper == null ? null : keeper.getId();
@@ -447,7 +478,22 @@ final class PersonScan {
                 && !trip.getDirectorIds().contains(keep);
         final boolean facilitator = trip.getFacilitatorIds() != null && trip.getFacilitatorIds().contains(me)
                 && !trip.getFacilitatorIds().contains(keep);
-        return merging() && (director || facilitator) && removal.callerManagesTrip(trip);
+        final boolean passes = merging() && (director || facilitator) && removal.callerManagesTrip(trip);
+        if (passes) {
+            roleTrips.add(trip.getId());
+        }
+        return passes;
+    }
+
+    /** Whether the duplicate wrote a private note on one of the trip's events that the keeper's does not carry. */
+    private boolean notesToGain(final Trip trip) {
+        return trip.getTripEvents().stream().anyMatch(this::noteToGain);
+    }
+
+    private boolean noteToGain(final TripEvent event) {
+        final String note = PersonRemovalCommands.eventNote(event, me);
+        return note != null
+                && !PersonRemovalCommands.carriesNote(PersonRemovalCommands.eventNote(event, keeper.getId()), note);
     }
 
     /**

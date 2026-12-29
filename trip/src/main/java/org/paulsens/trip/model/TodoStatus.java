@@ -152,7 +152,8 @@ public final class TodoStatus implements Serializable {
     /**
      * A to-do row's content with its owner changed from one person to another, in whichever of the three shapes a
      * row is stored in (the constructor reads the same three). Content that names another owner, or none, or that
-     * reads as no status at all comes back as it was; a {@link Status} is changed in place.
+     * reads as no status at all comes back as it was; a {@link Status} is changed in place, and a map or a text
+     * keeps every other property exactly as it was written.
      *
      * <p>For a merge, which copies the duplicate's rows without the {@link TodoItem} a {@code TodoStatus} needs.
      * Copied as they were, a to-do the duplicate owned still named the duplicate, and only a status's owner or an
@@ -172,6 +173,23 @@ public final class TodoStatus implements Serializable {
         return content;
     }
 
+    /** The owner a to-do row's content names, in any of its stored shapes; null for none, or for no status. */
+    public static Person.Id ownerIn(final Object content) {
+        if (content instanceof Status status) {
+            return status.getOwner();
+        }
+        final Map<?, ?> map = content instanceof String json ? jsonMap(json) : asMap(content);
+        final Object owner = map == null ? null : map.get("owner");
+        if (owner instanceof Person.Id id) {
+            return id;
+        }
+        return owner == null ? null : Person.Id.from(String.valueOf(owner));
+    }
+
+    private static Map<?, ?> asMap(final Object content) {
+        return content instanceof Map<?, ?> map ? map : null;
+    }
+
     private static boolean ownerMoved(final Status status, final Person.Id from, final Person.Id to) {
         if (!from.equals(status.getOwner())) {
             return false;
@@ -181,7 +199,7 @@ public final class TodoStatus implements Serializable {
     }
 
     /** The owner is put back in the form it was read in: an id as stored JSON gives it (text), or a typed one. */
-    private static Object mapWithOwner(final Map<?, ?> map, final Person.Id from, final Person.Id to) {
+    private static Map<?, ?> mapWithOwner(final Map<?, ?> map, final Person.Id from, final Person.Id to) {
         final Object owner = map.get("owner");
         if (owner == null || !from.getValue().equals(owner instanceof Person.Id id ? id.getValue() : owner)) {
             return map;
@@ -191,13 +209,27 @@ public final class TodoStatus implements Serializable {
         return moved;
     }
 
+    /**
+     * The text shape goes by the map's rule, so every property is carried as it was written, one this class does
+     * not know included. Text that is no JSON object (not JSON at all, or the text "null") comes back untouched.
+     */
     private static Object jsonWithOwner(final String json, final Person.Id from, final Person.Id to) {
+        final Map<?, ?> map = jsonMap(json);
+        final Map<?, ?> moved = map == null ? null : mapWithOwner(map, from, to);
         try {
-            final Status status = DAO.getInstance().getMapper().readValue(json, Status.class);
-            return ownerMoved(status, from, to) ? DAO.getInstance().getMapper().writeValueAsString(status) : json;
+            return moved == map ? json : DAO.getInstance().getMapper().writeValueAsString(moved);
         } catch (final IOException ex) {
-            // Not a status this class wrote: the merge copies it untouched, as it always did.
+            // A map just read from JSON writes back as JSON; if it ever does not, the row is copied as it was.
             return json;
+        }
+    }
+
+    /** The JSON object a text holds; null when it holds none. */
+    private static Map<?, ?> jsonMap(final String json) {
+        try {
+            return DAO.getInstance().getMapper().readValue(json, Object.class) instanceof Map<?, ?> map ? map : null;
+        } catch (final IOException ex) {
+            return null;
         }
     }
 

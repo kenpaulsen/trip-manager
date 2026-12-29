@@ -160,6 +160,11 @@ public class PersonMergeTest {
         final DataId own = savedTodo(dup, dup);
         final DataId assigned = savedTodo(dup, organizer);
         final DataId unowned = savedTodo(dup, null);
+        // A row the keeper already holds that names the duplicate: one an earlier run copied before the owner
+        // followed (both hold it), and one staff assigned (only the keeper holds it).
+        final DataId copied = savedTodo(dup, dup);
+        savedTodo(keeper, dup, copied);
+        final DataId staffSet = savedTodo(keeper, dup);
 
         final Outcome outcome = removal.merge(dup.getId(), keeper.getId(),
                 RemovalFixtures.answered(removal.mergeInventory(dup.getId(), keeper.getId()), Map.of(), null), "merge",
@@ -170,17 +175,44 @@ public class PersonMergeTest {
         Assert.assertEquals(ownerOf(kept.get(own)), keeper.getId(), "the duplicate's own to-do is the keeper's");
         Assert.assertEquals(ownerOf(kept.get(assigned)), organizer.getId(), "one another person owns stays theirs");
         Assert.assertNull(ownerOf(kept.get(unowned)), "one with no owner (the trip's organizers') gains none");
+        Assert.assertEquals(ownerOf(kept.get(copied)), keeper.getId(), "a copy from an earlier run is put right");
+        Assert.assertEquals(ownerOf(kept.get(staffSet)), keeper.getId(), "and one only the keeper holds");
+    }
+
+    /** The keeper's own to-do that names the duplicate is put right even when the duplicate's data is dropped. */
+    @Test
+    public void aToDoTheKeeperHoldsIsPutRightThoughTheDuplicatesDataIsDropped() throws IOException {
+        final Person keeper = saved("Keeper");
+        final Person dup = saved("Dupe");
+        final Organization shared = savedOrg("Shared", null, null);
+        join(keeper, shared);
+        join(dup, shared);
+        final DataId mine = savedTodo(keeper, dup);
+        final DataId theirs = savedTodo(dup, dup);
+
+        final PersonInventory inventory = removal.mergeInventory(dup.getId(), keeper.getId());
+        final Outcome outcome = removal.merge(dup.getId(), keeper.getId(), RemovalFixtures.answered(inventory,
+                Map.of("PERSON_DATA", PersonRemovalCommands.DROP), null), "merge", actor(keeper));
+        Assert.assertTrue(outcome.isOk(), outcome.getMessage());
+
+        final Map<DataId, PersonDataValue> kept = dao.getPersonDataValues(keeper.getId(), Cached.NO);
+        Assert.assertEquals(ownerOf(kept.get(mine)), keeper.getId());
+        Assert.assertFalse(kept.containsKey(theirs), "dropped, as chosen");
     }
 
     private DataId savedTodo(final Person holder, final Person owner) throws IOException {
         final DataId id = DataId.newInstance();
-        Assert.assertTrue(dao.savePersonDataValue(PersonDataValue.builder().userId(holder.getId()).dataId(id)
-                .type(TodoStatus.TODO_PERSON_DATA_VALUE_TYPE)
-                .content(Status.builder().owner(owner == null ? null : owner.getId()).build()).build()));
+        savedTodo(holder, owner, id);
         return id;
     }
 
-    /** Read the way the to-do page reads it, so the stored shape (an object here, a map from the table) is moot. */
+    private void savedTodo(final Person holder, final Person owner, final DataId id) throws IOException {
+        Assert.assertTrue(dao.savePersonDataValue(PersonDataValue.builder().userId(holder.getId()).dataId(id)
+                .type(TodoStatus.TODO_PERSON_DATA_VALUE_TYPE)
+                .content(Status.builder().owner(owner == null ? null : owner.getId()).build()).build()));
+    }
+
+    /** Read the way the to-do page reads it. The DAO stores JSON for the cache and the table alike: a map. */
     private static Person.Id ownerOf(final PersonDataValue row) {
         final TodoItem todo = TodoItem.builder().tripId("trip").dataId(row.getDataId()).description("To do").build();
         return new TodoStatus(todo, row).getOwner();
