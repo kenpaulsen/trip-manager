@@ -87,7 +87,12 @@ succeed, the loser with `refreshToken` omitted.
 - `PUT /api/trips/{id}/events/{eid}` (trip manager) `{type?, title?, notes?, start?, end?}` → `TripEventDto`; absent
   fields are left alone, participants and private notes are never touched (2026-10-16; the review seed re-dates the
   demo itinerary with it).
-- `PUT /api/trips/{id}/events/{eid}/note?personId=` `{note}` → `TripEventDto`.
+- `PUT /api/trips/{id}/events/{eid}/note?personId=` `{note}` → `TripEventDto`. A note holds at most 10,000 characters
+  as typed: a line break counts as one, markup counts nothing, and an escaped character (`&amp;`) counts as one. The
+  HTML itself has a wider limit: 120,000 characters as sent and 60,000 UTF-8 bytes once cleaned. The private notes of
+  one event hold at most 300,000 bytes together; a note no larger than the one it replaces is not held to that. A note
+  over a limit is 400 `VALIDATION_FAILED` with a sentence for the reader; nothing is saved and the stored note stays,
+  so do not retry it unchanged. A longer note stored before the limit is still returned whole.
 - `GET /api/trips/{id}/people/{pid}/itinerary` (2026-11-01, `docs/shared-itineraries.md`) →
   `{personId, events:[TripEventDto]}`: the events that person is on, as the TRIP describes them (`participating`
   and `privNote` absent, no lodging row). For anyone the roster marks `itinerary` `SHARED` or `FULL`; else 403

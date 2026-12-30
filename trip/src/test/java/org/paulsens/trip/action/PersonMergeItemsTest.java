@@ -351,6 +351,27 @@ public class PersonMergeItemsTest {
                 .get(keeper.getId()), "window seat");
     }
 
+    /** The limit on a note is for what a person types: a merge joins two long ones and keeps both whole. */
+    @Test
+    public void twoLongNotesAreJoinedWhole() throws IOException {
+        final String mine = "k".repeat(NoteLimit.MAX);
+        final String theirs = "d".repeat(NoteLimit.MAX + 5);
+        final Trip trip = savedTrip("Long notes", -40, -30, org, keeper, dup);
+        final TripEvent dinner = new TripEvent(RandomData.genAlpha(8), TripEvent.Type.EVENT, "Dinner", null,
+                trip.getStartDate(), trip.getStartDate().plusHours(2), new ArrayList<>(), null);
+        dinner.getPrivNotes().put(dup.getId(), theirs);
+        dinner.getPrivNotes().put(keeper.getId(), mine);
+        trip.getTripEvents().add(dinner);
+        Assert.assertTrue(dao.saveTrip(trip));
+        final PersonRemovalCommands removal = commands(TenancyFixtures.asSiteAdmin());
+        final PersonInventory inventory = removal.mergeInventory(dup.getId(), keeper.getId());
+
+        Assert.assertTrue(removal.merge(dup.getId(), keeper.getId(), RemovalFixtures.answered(inventory,
+                Map.of("TRIPS_PAST", PersonRemovalCommands.MOVE), null), "merge", actor(keeper)).isOk());
+        Assert.assertEquals(dao.getTrip(trip.getId(), Cached.NO).orElseThrow().getTripEvents().get(0).getPrivNotes()
+                .get(keeper.getId()), mine + "\n" + theirs);
+    }
+
     /**
      * A private event note on a trip the duplicate is otherwise not on is deleted unless its place moves, so the
      * past trips' line is there for it, counts it, and a move carries it over.

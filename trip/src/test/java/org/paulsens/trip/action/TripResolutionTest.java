@@ -288,10 +288,10 @@ public class TripResolutionTest {
         final Trip trip = savedTrip(LocalDateTime.now().plusDays(10), LocalDateTime.now().plusDays(20), member);
         final TripEvent foreign = flight("foreign-evt", LocalDateTime.now(), LocalDateTime.now().plusHours(3));
 
-        Assert.assertFalse(trips.saveEventNote(trip, foreign, member, "note"));
-        Assert.assertFalse(trips.saveEventNote(null, foreign, member, "note"));
-        Assert.assertFalse(trips.saveEventNote(trip, null, member, "note"));
-        Assert.assertFalse(trips.saveEventNote(trip, foreign, null, "note"));
+        Assert.assertFalse(trips.saveEventNoteById(trip, foreign.getId(), member, "note").saved());
+        Assert.assertFalse(trips.saveEventNoteById(null, foreign.getId(), member, "note").saved());
+        Assert.assertFalse(trips.saveEventNoteById(trip, null, member, "note").saved());
+        Assert.assertFalse(trips.saveEventNoteById(trip, foreign.getId(), null, "note").saved());
     }
 
     @Test

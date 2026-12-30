@@ -814,7 +814,12 @@ public class TripsResource extends BaseResource {
         }
         final Person.Id subject = requireActingFor(personIdParam, tripId, "api.trips.noteWriteNotPermitted");
         final Object note = body == null ? null : body.get("note");
-        if (!Beans.get(TripCommands.class).saveEventNote(trip, event, subject, note == null ? "" : note.toString())) {
+        final TripCommands.NoteOutcome outcome = Beans.get(TripCommands.class)
+                .saveEventNoteById(trip, eventId, subject, note == null ? "" : note.toString());
+        if (outcome.tooLong()) {
+            return error(400, ApiErrors.VALIDATION_FAILED, outcome.problem());
+        }
+        if (!outcome.saved()) {
             return error(500, ApiErrors.STORE_FAILED, Text.get("api.trips.noteNotSaved"));
         }
         return ok(eventDto(trip.getTripEvent(eventId), subject));

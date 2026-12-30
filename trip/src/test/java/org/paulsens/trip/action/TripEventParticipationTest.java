@@ -157,7 +157,7 @@ public class TripEventParticipationTest {
         final TripEvent detachedRow = DAO.getInstance().getTripEvent(inTrip.getId(), Cached.NO);
         Assert.assertNotSame(detachedRow, inTrip, "precondition: the row is a copy, as it is after the picker");
 
-        Assert.assertTrue(trip.saveEventNote(theTrip, detachedRow, who, "bring the blue folder"));
+        Assert.assertTrue(trip.saveEventNoteById(theTrip, detachedRow.getId(), who, "bring the blue folder").saved());
 
         final TripEvent stored = DAO.getInstance().getTripEvent(inTrip.getId(), Cached.NO);
         Assert.assertEquals(stored.getPrivNotes().get(who), "bring the blue folder",
@@ -171,8 +171,8 @@ public class TripEventParticipationTest {
         final Person.Id theirs = FakeData.getFakePeople().get(1).getId();
         final TripEvent event = theTrip.getTripEvents().get(1);
 
-        trip.saveEventNote(theTrip, event, mine, "mine");
-        trip.saveEventNote(theTrip, event, theirs, "theirs");
+        trip.saveEventNoteById(theTrip, event.getId(), mine, "mine");
+        trip.saveEventNoteById(theTrip, event.getId(), theirs, "theirs");
 
         final TripEvent stored = DAO.getInstance().getTripEvent(event.getId(), Cached.NO);
         Assert.assertEquals(stored.getPrivNotes().get(mine), "mine");
@@ -185,7 +185,7 @@ public class TripEventParticipationTest {
         final Trip theTrip = trip();
         final Person.Id who = FakeData.getFakePeople().get(0).getId();
         final TripEvent event = theTrip.getTripEvents().get(2);
-        Assert.assertTrue(trip.saveEventNote(theTrip, event, who, null));
+        Assert.assertTrue(trip.saveEventNoteById(theTrip, event.getId(), who, null).saved());
         Assert.assertEquals(
                 DAO.getInstance().getTripEvent(event.getId(), Cached.NO).getPrivNotes().get(who), "");
     }
@@ -197,7 +197,7 @@ public class TripEventParticipationTest {
         final Person.Id who = FakeData.getFakePeople().get(0).getId();
         final TripEvent event = theTrip.getTripEvents().get(1);
 
-        Assert.assertTrue(trip.saveEventNoteById(theTrip, event.getId(), who, "by id"));
+        Assert.assertTrue(trip.saveEventNoteById(theTrip, event.getId(), who, "by id").saved());
 
         Assert.assertEquals(DAO.getInstance().getTripEvent(event.getId(), Cached.NO).getPrivNotes().get(who), "by id");
         Assert.assertEquals(trip.getEventNote(theTrip, event.getId(), who), "by id",
@@ -212,7 +212,8 @@ public class TripEventParticipationTest {
         final Person.Id who = FakeData.getFakePeople().get(0).getId();
         final TripEvent event = theTrip.getTripEvents().get(2);
 
-        Assert.assertTrue(trip.saveEventNote(theTrip, event, who, "<p>Seat 14C</p><p><br></p><p>Aisle</p>"));
+        Assert.assertTrue(trip.saveEventNoteById(theTrip, event.getId(), who,
+                "<p>Seat 14C</p><p><br></p><p>Aisle</p>").saved());
 
         // Stored through the note allowlist (RichTextHtml.cleanNote), which writes a break as <br>.
         Assert.assertEquals(DAO.getInstance().getTripEvent(event.getId(), Cached.NO).getPrivNotes().get(who),
@@ -254,7 +255,7 @@ public class TripEventParticipationTest {
         final TripEvent event = theTrip.getTripEvents().get(1);
 
         Assert.assertTrue(trip.saveEventNoteById(theTrip, event.getId(), who,
-                "<p style=\"color:#c00\">Room #{7*7}</p><img src=x onerror=alert(1)><script>x()</script>"));
+                "<p style=\"color:#c00\">Room #{7*7}</p><img src=x onerror=alert(1)><script>x()</script>").saved());
         final String stored = DAO.getInstance().getTripEvent(event.getId(), Cached.NO).getPrivNotes().get(who);
         Assert.assertTrue(stored.contains("Room #{7*7}"), "an expression is kept as text: " + stored);
         Assert.assertTrue(stored.contains("style=\"color: #c00\""), "a color survives: " + stored);
@@ -290,7 +291,8 @@ public class TripEventParticipationTest {
         // noted onto nothing or appended to this trip.
         final Trip theTrip = trip();
         final TripEvent foreign = new TripEvent();
-        Assert.assertFalse(trip.saveEventNote(theTrip, foreign, FakeData.getFakePeople().get(0).getId(), "x"));
+        Assert.assertFalse(trip.saveEventNoteById(theTrip, foreign.getId(),
+                FakeData.getFakePeople().get(0).getId(), "x").saved());
         Assert.assertNull(theTrip.getTripEvent(foreign.getId()), "the foreign event must not join the trip");
     }
 }

@@ -1127,8 +1127,9 @@ public class TripsResourceTest extends ResourceTestSupport {
         signedInAs(ME);
         final Trip trip = trip(TRIP_ID, ME);
         tripExists(trip);
-        Mockito.when(trips.saveEventNote(ArgumentMatchers.eq(trip), ArgumentMatchers.any(),
-                ArgumentMatchers.eq(ME), ArgumentMatchers.eq("aisle please"))).thenReturn(true);
+        Mockito.when(trips.saveEventNoteById(ArgumentMatchers.eq(trip), ArgumentMatchers.eq("evt-1"),
+                ArgumentMatchers.eq(ME), ArgumentMatchers.eq("aisle please")))
+                .thenReturn(new TripCommands.NoteOutcome(true, false, null));
 
         assertOk(resource.saveNote(TRIP_ID, "evt-1", CSRF_OK, null, Map.of("note", "aisle please")));
     }
@@ -1140,7 +1141,7 @@ public class TripsResourceTest extends ResourceTestSupport {
 
         assertThrown(() -> resource.saveNote(TRIP_ID, "evt-1", CSRF_OK, OTHER.getValue(), Map.of("note", "x")), 403,
                 ApiErrors.FORBIDDEN);
-        Mockito.verify(trips, Mockito.never()).saveEventNote(ArgumentMatchers.any(), ArgumentMatchers.any(),
+        Mockito.verify(trips, Mockito.never()).saveEventNoteById(ArgumentMatchers.any(), ArgumentMatchers.any(),
                 ArgumentMatchers.any(), ArgumentMatchers.anyString());
     }
 
@@ -1148,10 +1149,34 @@ public class TripsResourceTest extends ResourceTestSupport {
     public void aFailedNoteSaveIsReported() {
         signedInAs(ME);
         tripExists(trip(TRIP_ID, ME));
-        Mockito.when(trips.saveEventNote(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
-                ArgumentMatchers.anyString())).thenReturn(false);
+        Mockito.when(trips.saveEventNoteById(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.anyString()))
+                .thenReturn(new TripCommands.NoteOutcome(false, false, "a sentence for the page"));
 
         assertError(resource.saveNote(TRIP_ID, "evt-1", CSRF_OK, null, null), 500, ApiErrors.STORE_FAILED);
+    }
+
+    /** The bean's own rule, not a stand-in: a note at the limit is saved, one over it is the caller's to shorten. */
+    @Test
+    public void aNoteOverTheLimitIsRefusedWithAReason() {
+        signedInAs(ME);
+        final Trip trip = trip(TRIP_ID, ME);
+        tripExists(trip);
+        Mockito.when(trips.saveEventNoteById(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.anyString())).thenCallRealMethod();
+        Mockito.when(trips.saveTrip(ArgumentMatchers.any(Trip.class))).thenReturn(true);
+        final String full = "n".repeat(10_000);
+
+        assertOk(resource.saveNote(TRIP_ID, "evt-1", CSRF_OK, null, Map.of("note", full.substring(1))));
+        assertOk(resource.saveNote(TRIP_ID, "evt-1", CSRF_OK, null, Map.of("note", full)));
+        Mockito.clearInvocations(trips);
+        final Response refused = resource.saveNote(TRIP_ID, "evt-1", CSRF_OK, null, Map.of("note", full + "n"));
+
+        assertError(refused, 400, ApiErrors.VALIDATION_FAILED);
+        final String answer = String.valueOf(refused.getEntity());
+        Assert.assertTrue(answer.contains("10,001 characters, and a note holds at most 10,000"), answer);
+        Mockito.verify(trips, Mockito.never()).saveTrip(ArgumentMatchers.any(Trip.class));
+        Assert.assertEquals(trip.getTripEvent("evt-1").getPrivNotes().get(ME), full, "the stored note stays");
     }
 
     // ------------------------------------------------------------------ audit 2026-11-11: F6, F7, F22, F23
@@ -1489,7 +1514,7 @@ public class TripsResourceTest extends ResourceTestSupport {
                 ApiErrors.FORBIDDEN);
         Mockito.verify(trips, Mockito.never()).setEventParticipation(ArgumentMatchers.any(),
                 ArgumentMatchers.anyList(), ArgumentMatchers.any());
-        Mockito.verify(trips, Mockito.never()).saveEventNote(ArgumentMatchers.any(), ArgumentMatchers.any(),
+        Mockito.verify(trips, Mockito.never()).saveEventNoteById(ArgumentMatchers.any(), ArgumentMatchers.any(),
                 ArgumentMatchers.any(), ArgumentMatchers.anyString());
     }
 

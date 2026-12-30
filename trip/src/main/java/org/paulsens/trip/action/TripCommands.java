@@ -1182,36 +1182,56 @@ public class TripCommands {
      * <p>The note is stored as line-per-{@code <br />} HTML ({@link RichText#paragraphsToBreaks}): it is typed in
      * the site's WYSIWYG editor, whose paragraph-per-Enter output reads as double spacing in the itinerary table.
      *
-     * @return true when saved; false when the event is not part of this trip.
+     * <p>A note longer than {@link NoteLimit} allows is refused whole, never cut, and the stored one stays.
      */
-    public boolean saveEventNote(
-            final Trip trip, final TripEvent event, final Person.Id personId, final String note) {
-        return event != null && saveEventNoteById(trip, event.getId(), personId, note);
-    }
-
-    /**
-     * {@link #saveEventNote(Trip, TripEvent, Person.Id, String)} by event id -- the form the itinerary's note
-     * dialog uses, since a dialog opened from a row carries the row's id (baked in at render), not the row.
-     */
-    public boolean saveEventNoteById(
+    public NoteOutcome saveEventNoteById(
             final Trip trip, final String eventId, final Person.Id personId, final String note) {
         if (trip == null || eventId == null || personId == null) {
-            return false;
+            return NoteOutcome.NO_EVENT;
         }
         final TripEvent owned = trip.getTripEvent(eventId);
         if (owned == null) {
             log.warn("Refusing to note event {}: not part of trip {}", eventId, trip.getId());
-            return false;
+            return NoteOutcome.NO_EVENT;
+        }
+        final String rawProblem = NoteLimit.rawProblem(note);
+        if (rawProblem != null) {
+            return NoteOutcome.tooLong(rawProblem);
         }
         // Cleaned on the way in (and again on the way out, cleanNote): a note is written out unescaped to the
         // traveler, their family managers and every admin, and any trip member may write their own over REST.
         final RichTextHtml.Cleaned cleaned = RichTextHtml.cleanNoteNoting(RichText.paragraphsToBreaks(note));
+        final String problem = NoteLimit.cleanedProblem(cleaned.body());
+        if (problem != null) {
+            return NoteOutcome.tooLong(problem);
+        }
+        final String roomProblem = NoteLimit.roomProblem(owned.getPrivNotes(), personId, cleaned.body());
+        if (roomProblem != null) {
+            log.warn("No room left for a private note on event {} of trip {}", eventId, trip.getId());
+            return NoteOutcome.tooLong(roomProblem);
+        }
         owned.getPrivNotes().put(personId, cleaned.body());
-        final boolean saved = saveTrip(trip);
-        if (saved && cleaned.dropped()) {
+        if (!saveTrip(trip)) {
+            return new NoteOutcome(false, false, Text.get("feedback.tripCommands.noteNotSaved"));
+        }
+        if (cleaned.dropped()) {
             PageFeedback.warn(Text.get("feedback.tripCommands.noteFormattingLost"));
         }
-        return saved;
+        return NoteOutcome.SAVED;
+    }
+
+    /**
+     * What came of saving a private note. {@code problem} says why the text a person typed is not stored, for the
+     * caller to show beside that text; null when it was saved, and when the trip has no such event to put it on.
+     * {@code tooLong} tells a note its writer must shorten from one that may save as it is on another try.
+     */
+    public record NoteOutcome(boolean saved, boolean tooLong, String problem) {
+        static final NoteOutcome SAVED = new NoteOutcome(true, false, null);
+        static final NoteOutcome NO_EVENT = new NoteOutcome(false, false, null);
+
+        static NoteOutcome tooLong(final String problem) {
+            return new NoteOutcome(false, true, problem);
+        }
     }
 
     /**
