@@ -22,7 +22,20 @@ conference page) and 3 (tickets and check-in) are done.
 pilgrimage (`Trip.getKind()` folds null, the `chatEnabled` pattern), so there is no migration. The kind is set on
 the trip editor (the Editor Admin's, like the title) and over `PUT /api/trips/{id}` (`"kind":"CONFERENCE"`; an
 unknown kind is a 400 before anything is applied). Both kinds share the section-based trip page (below); the kind
-decides which starter sections a new page gets and the registration wording.
+decides which starter sections a new page gets, the registration wording, and what the trip's own pages call it.
+
+**A conference is called a conference** on the pages of one trip that speak to the people going (Overview,
+People, To-dos, Itinerary, Chat, Photos, Register, badges) and in the navigation around every page of a trip: a
+sentence there has a second wording, `key.CONFERENCE`, read through `#{text.forTrip(theTrip, 'key')}` or
+`Text.forKind` (`docs/i18n.md`, "A trip's kind"). "Your trip at a glance" is "Your conference at a glance",
+"Edit Trip" is "Edit Conference", and on those screens travelers are attendees throughout (a draft default,
+awaiting the owner). A conference's card on the Balance page, the link back from Pay, the album picker's "This
+conference." and the registration refusals are worded the same way, each for its own trip. A pilgrimage reads
+the plain key, as before.
+
+**Still to do** (these still say "trip" for a conference; the full list is in `docs/i18n.md`, "A trip's kind"):
+the staff pages (the trip editor, lodging, reports, registrations, check-in, the trip's ledger), the messages
+beans raise, the scripts' own words, mail, push, PDFs, starter templates and both apps.
 
 ## Access: Create Conferences
 

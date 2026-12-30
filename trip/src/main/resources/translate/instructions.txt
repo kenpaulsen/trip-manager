@@ -18,16 +18,19 @@ Rules:
 Use these agreed terms (English, Spanish, Croatian):
 - trip: viaje; putovanje
 - pilgrimage: peregrinación; hodočašće (only where the source says pilgrimage)
+- conference: conferencia; konferencija (only where the source says conference)
 - organization: organización; organizacija
 - registration: inscripción; prijava
 - to register: inscribirse; prijaviti se
 - traveler: viajero; putnik
+- attendee (of a conference): asistente; sudionik
 - family manager: responsable de la familia; voditelj obitelji
 - trip document (waiver): documento del viaje; dokument putovanja
 - balance (money owed): saldo; stanje
 - payment: pago; uplata
 - lodging: alojamiento; smještaj
 - itinerary: itinerario; plan puta
+- itinerary (of a conference): itinerario; raspored
 - sign in: iniciar sesión; prijava (u sustav)
 - settings: configuración; postavke
 

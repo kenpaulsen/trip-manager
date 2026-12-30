@@ -10,6 +10,8 @@ import org.mockito.Mockito;
 import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.jsf.TripViewHandler;
 import org.paulsens.trip.model.Language;
+import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
 import org.testng.Assert;
 import org.testng.annotations.Test;
 
@@ -27,6 +29,26 @@ public class TextCommandsTest {
         Assert.assertEquals(text.number(1234), "1,234");
         Assert.assertEquals(text.getOffered(), List.of(Language.English), "the shipped default");
         Assert.assertFalse(text.isChoice(), "one language: no switcher");
+    }
+
+    @Test
+    public void aSentenceAboutOneTripIsWordedForItsKind() {
+        final Trip conference = Trip.builder().title("Kind words").kind(TripKind.CONFERENCE).build();
+        final Trip pilgrimage = Trip.builder().title("Kind words").build();
+        Assert.assertEquals(text.forTrip(conference, "testwords.onThisTrip"), "At this conference");
+        Assert.assertEquals(text.forTrip(pilgrimage, "testwords.onThisTrip"), "On this trip",
+                "a trip with no kind is a pilgrimage");
+        Assert.assertEquals(text.forTrip(null, "testwords.onThisTrip"), "On this trip",
+                "a page whose trip did not resolve says what msg[...] would");
+        Assert.assertEquals(text.forTrip(conference, "testwords.goes", "Lucy"), "Lucy is at this conference");
+        Assert.assertEquals(text.forTrip(conference, "testwords.greeting", "Lucy"), "Hello, Lucy",
+                "a key with one wording is read as it is");
+        Assert.assertEquals(text.forTrip(conference, null), "",
+                "a key a bean did not answer prints nothing, as msg[null] did");
+        Assert.assertEquals(text.forTrip(conference, ""), "", "and EL hands that null over as an empty string");
+        final RequestContext spanish = RequestContext.system().withLocale(Language.Spanish.getLocale());
+        Assert.assertEquals(ScopedValue.where(RequestContext.SCOPE, spanish)
+                .call(() -> text.forTrip(conference, "testwords.goes", "Lucy")), "Lucy está en esta conferencia");
     }
 
     @Test

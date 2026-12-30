@@ -8,6 +8,7 @@ import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.PriceBreakdown;
 import org.paulsens.trip.model.Registration;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
 import org.testng.annotations.Test;
 
 import static org.paulsens.trip.checkout.GoldenTrip.ADULT;
@@ -79,6 +80,22 @@ public class CheckoutCapacityTest {
         trip.setTitle(null);
         assertEquals(CheckoutCapacity.problems(trip, rows(2, Registration.Status.PENDING, "full"),
                 party(1, "full")).get(0).message(), "This trip is full.");
+    }
+
+    @Test
+    public void anUntitledConferenceIsCalledAConference() {
+        final Trip trip = limited(2);
+        trip.setTitle(" ");
+        trip.setKind(TripKind.CONFERENCE);
+        assertEquals(CheckoutCapacity.problems(trip, rows(2, Registration.Status.CONFIRMED, "full"),
+                party(1, "full")).get(0).message(), "This conference is full.");
+        assertEquals(CheckoutCapacity.problems(trip, rows(1, Registration.Status.CONFIRMED, "full"),
+                party(3, "full")).get(0).message(),
+                "This conference has only 1 place left, but your party has 3 people.");
+        trip.setKind(null);
+        assertEquals(CheckoutCapacity.problems(trip, rows(1, Registration.Status.CONFIRMED, "full"),
+                party(3, "full")).get(0).message(), "This trip has only 1 place left, but your party has 3 people.",
+                "a trip with no kind is a pilgrimage and keeps the sentence it always had");
     }
 
     @Test

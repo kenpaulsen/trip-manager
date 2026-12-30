@@ -35,7 +35,8 @@ import org.paulsens.trip.web.RequestLocale;
  * arguments, dates and numbers in the reader's format, and what the language switcher needs.
  *
  * <p>A message with no arguments is written {@code #{msg['common.save']}}; one with arguments is
- * {@code #{text.format('trip.daysLeft', days)}}, so a page never joins translated fragments itself. Holds no
+ * {@code #{text.format('trip.daysLeft', days)}}, so a page never joins translated fragments itself; a sentence
+ * about one trip that reads differently for a conference is {@code #{text.forTrip(theTrip, 'key')}}. Holds no
  * state: the language is a fact about the request, read from {@link RequestContext} each time, and must never
  * be kept in a session or a view.
  */
@@ -57,6 +58,23 @@ public class TextCommands {
      */
     public String html(final String key, final Object... args) {
         return MailTemplates.html(RequestContext.currentLocale(), key, args).html();
+    }
+
+    /**
+     * A message about ONE trip, worded for the kind of trip it is: {@code #{text.forTrip(theTrip,
+     * 'trip.overview.heading')}} says "Your trip at a glance" for a pilgrimage and "Your conference at a glance"
+     * for a conference, from the key's {@code .CONFERENCE} wording ({@code Text.keyForKind}). Arguments follow
+     * the key as they do in {@link #format}. A null trip, and a key with no wording for the trip's kind, read the
+     * key itself, so this is safe wherever a page has the trip at hand.
+     *
+     * <p>The key may come from a bean ({@code card.roleKey()}, a navigation entry's label): on a trip's own pages
+     * those are read here too, never through {@code msg[...]}, so a key that gains a wording later is not left
+     * saying "trip" on a conference. No key prints nothing, as {@code msg[...]} did for one: blank as well as
+     * null, because EL hands a method a null String as {@code ""}.
+     */
+    public String forTrip(final Trip trip, final String key, final Object... args) {
+        return key == null || key.isBlank() ? ""
+                : Text.forKind(trip == null ? null : trip.getKind(), key, args);
     }
 
     /**

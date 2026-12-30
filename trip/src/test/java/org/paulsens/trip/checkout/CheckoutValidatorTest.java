@@ -4,7 +4,10 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.model.Language;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
 import org.testng.annotations.Test;
 
 import static org.paulsens.trip.checkout.GoldenTrip.BEFORE;
@@ -73,6 +76,63 @@ public class CheckoutValidatorTest {
         trip.getCheckout().setClosesAt(BEFORE);
         assertEquals(problems(trip, answers("full", null), null).get(0).message(),
                 "Registration for this trip is closed.");
+    }
+
+    @Test
+    public void anUntitledConferenceIsCalledAConference() {
+        final Trip trip = trip();
+        trip.setTitle(null);
+        trip.setKind(TripKind.CONFERENCE);
+        assertEquals(CheckoutValidator.problems(trip, ME, answers("full", null), null, Set.of(), START, 0)
+                .get(0).message(), "Registration for this conference closed when it started.");
+        trip.getCheckout().setOpensAt(BEFORE.plusDays(1));
+        assertEquals(problems(trip, answers("full", null), null).get(0).message(),
+                "Registration for this conference has not opened yet.");
+        trip.getCheckout().setOpensAt(null);
+        trip.getCheckout().setClosesAt(BEFORE);
+        assertEquals(problems(trip, answers("full", null), null).get(0).message(),
+                "Registration for this conference is closed.");
+        trip.setKind(TripKind.PILGRIMAGE);
+        assertEquals(problems(trip, answers("full", null), null).get(0).message(),
+                "Registration for this trip is closed.", "a pilgrimage keeps the sentence it always had");
+    }
+
+    /**
+     * Nearly every conference has a title, so the titled refusal is the one people read. English names neither a
+     * trip nor a conference in it, but Spanish and Croatian say what started, so the sentence is read for the kind.
+     */
+    @Test
+    public void aTitledConferenceThatStartedSaysTheConferenceStarted() {
+        final Trip trip = trip();
+        assertEquals(CheckoutValidator.problems(trip, ME, answers("full", null), null, Set.of(), START, 0)
+                .get(0).message(), "Registration for Spring Conference closed when it started.",
+                "a pilgrimage keeps the sentence it always had");
+        trip.setKind(TripKind.CONFERENCE);
+        assertEquals(CheckoutValidator.problems(trip, ME, answers("full", null), null, Set.of(), START, 0)
+                .get(0).message(), "Registration for Spring Conference closed when the conference started.");
+        assertEquals(Text.forKindIn(Language.Spanish.getLocale(), TripKind.CONFERENCE,
+                "server.checkout.closedStarted", "Spring Conference"),
+                "La inscripción se cerró al comenzar la conferencia: Spring Conference.");
+        assertEquals(Text.forKindIn(Language.Croatian.getLocale(), TripKind.CONFERENCE,
+                "server.checkout.closedStarted", "Spring Conference"),
+                "Prijava je zatvorena kad je konferencija počela: Spring Conference.");
+        assertEquals(Text.forKindIn(Language.Croatian.getLocale(), TripKind.PILGRIMAGE,
+                "server.checkout.closedStarted", "Spring Conference"),
+                "Prijava je zatvorena kad je putovanje počelo: Spring Conference.");
+    }
+
+    /** The other two titled refusals name neither a trip nor a conference in any language: one sentence each. */
+    @Test
+    public void theOtherTitledRefusalsReadTheSameForAConference() {
+        final Trip trip = trip();
+        trip.setKind(TripKind.CONFERENCE);
+        trip.getCheckout().setClosesAt(BEFORE);
+        assertEquals(problems(trip, answers("full", null), null).get(0).message(),
+                "Registration for Spring Conference is closed.");
+        trip.getCheckout().setClosesAt(null);
+        trip.getCheckout().setOpensAt(BEFORE.plusDays(1));
+        assertEquals(problems(trip, answers("full", null), null).get(0).message(),
+                "Registration for Spring Conference has not opened yet.");
     }
 
     /**

@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -14,7 +15,9 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.paulsens.trip.model.TripKind;
 import org.testng.Assert;
 import org.testng.annotations.Test;
 
@@ -31,9 +34,28 @@ public class BundlePolicyTest {
     private static final Path BUNDLES = Path.of("src", "main", "resources", "i18n");
     private static final Path MAIN = Path.of("src", "main", "java");
     private static final List<String> TRANSLATIONS = List.of("es", "hr");
-    /** A literal key handed straight to Text: {@code Text.get("a.b"} or {@code Text.forLocale(locale, "a.b"}. */
-    private static final Pattern ASKED = Pattern.compile(
-            "Text\\s*\\.\\s*(?:get\\(\\s*|forLocale\\(\\s*[^,()]+(?:\\([^()]*\\))?\\s*,\\s*)\"([^\"]+)\"");
+    /** One argument that comes before the key: a name, or one call ({@code trip.getKind()}). */
+    private static final String ARG = "\\s*[^,()]+(?:\\([^()]*\\))?\\s*,";
+    /**
+     * A literal key handed straight to Text: {@code Text.get("a.b"}, {@code Text.forLocale(locale, "a.b"}, and the
+     * sentence worded for a kind of trip, {@code Text.forKind(kind, "a.b"} or
+     * {@code Text.forKindIn(locale, kind, "a.b"}.
+     */
+    private static final Pattern ASKED = Pattern.compile("Text\\s*\\.\\s*(?:get\\(|forLocale\\(" + ARG
+            + "|forKind\\(" + ARG + "|forKindIn\\(" + ARG + ARG + ")\\s*\"([^\"]+)\"");
+    /**
+     * A sentence's wording for a kind of trip ({@code docs/i18n.md}, "A trip's kind"): the key, then what the
+     * resolver appends for a {@link TripKind} other than the default, whose wording is the key itself. Spelled by
+     * {@link Text#kindSuffix}, the resolver's own rule, so the two cannot differ for a kind with an underscore.
+     */
+    private static final Pattern KIND_WORDING = Pattern.compile("(.+)\\.(" + Arrays.stream(TripKind.values())
+            .filter(kind -> kind != TripKind.PILGRIMAGE).map(Text::kindSuffix).collect(Collectors.joining("|")) + ")");
+    /**
+     * Keys BUILT from a prefix and an enum constant ({@code EnumLabels}), which end in a kind's name without being
+     * a second wording of anything: {@code labels.enum.TripKind.CONFERENCE},
+     * {@code labels.tripKind.people.CONFERENCE}.
+     */
+    private static final List<String> BUILT_PREFIXES = List.of("labels.enum.", "labels.tripKind.");
     private static final Pattern ARGUMENT = Pattern.compile("\\{\\s*([A-Za-z0-9_]+)");
     private static final Pattern PLURAL = Pattern.compile("\\{\\s*[A-Za-z0-9_]+\\s*,\\s*plural\\s*,");
     private static final Pattern KEY_SHAPE = Pattern.compile("[a-z][A-Za-z0-9]*(\\.[A-Za-z0-9]+)+");
@@ -54,6 +76,85 @@ public class BundlePolicyTest {
             }
         }
         Assert.assertTrue(missing.isEmpty(), "the code asks for keys no English bundle has: " + missing);
+    }
+
+    /** {@link #ASKED} reads the key of each way the code asks {@link Text} for a literal key. */
+    @Test
+    public void theAskedPatternSeesEveryWayOfAsking() {
+        Assert.assertEquals(askedIn("Text.get(\"a.b\", x)"), List.of("a.b"));
+        Assert.assertEquals(askedIn("Text.forLocale(reader.locale(), \"a.b\")"), List.of("a.b"));
+        Assert.assertEquals(askedIn("Text.forKind(trip.getKind(), \"a.b\", left)"), List.of("a.b"));
+        Assert.assertEquals(askedIn("Text.forKindIn(locale, kind,\n        \"a.b\")"), List.of("a.b"));
+        Assert.assertEquals(askedIn("Text.get(key)"), List.of(), "a key in a variable is not a literal");
+    }
+
+    private static List<String> askedIn(final String source) {
+        return ASKED.matcher(source).results().map(asked -> asked.group(1)).toList();
+    }
+
+    /**
+     * A sentence worded for a kind of trip ({@code server.checkout.closedThisTrip.CONFERENCE}) is the same
+     * sentence as its key: the key exists and takes the same arguments, or {@link Text#forKind} would hand the
+     * conference's wording arguments it does not name. That each language has the wording is the next test's: it
+     * is a key like any other.
+     */
+    @Test
+    public void aKindsWordingHasItsKeyWithTheSameArguments() throws IOException {
+        final Map<String, String> english = all("");
+        final List<String> problems = new ArrayList<>();
+        int wordings = 0;
+        for (final Map.Entry<String, String> entry : english.entrySet()) {
+            final Matcher wording = KIND_WORDING.matcher(entry.getKey());
+            if (!wording.matches() || BUILT_PREFIXES.stream().anyMatch(entry.getKey()::startsWith)) {
+                continue;
+            }
+            wordings++;
+            final String plain = english.get(wording.group(1));
+            if (plain == null) {
+                problems.add(entry.getKey() + " has no key " + wording.group(1) + " to be a wording of");
+            } else if (!argumentsOf(plain).equals(argumentsOf(entry.getValue()))) {
+                problems.add(entry.getKey() + " takes " + argumentsOf(entry.getValue()) + ", its key takes "
+                        + argumentsOf(plain));
+            }
+        }
+        Assert.assertTrue(wordings > 0, "found no wording for a kind of trip at all; is KIND_WORDING right?");
+        Assert.assertTrue(problems.isEmpty(), "wordings for a kind of trip that do not fit their key: " + problems);
+    }
+
+    /**
+     * {@link Text#keyForKind} finds every wording the bundles hold, and only for the kind it is written for: the
+     * check that the resolver and the bundles agree on how a wording is named.
+     */
+    @Test
+    public void theResolverFindsEveryWordingTheBundlesHold() throws IOException {
+        for (final String key : all("").keySet()) {
+            final Matcher wording = KIND_WORDING.matcher(key);
+            if (wording.matches() && BUILT_PREFIXES.stream().noneMatch(key::startsWith)) {
+                final TripKind kind = kindSpelled(wording.group(2));
+                Assert.assertEquals(Text.keyForKind(kind, wording.group(1)), key);
+                Assert.assertEquals(Text.keyForKind(TripKind.PILGRIMAGE, wording.group(1)), wording.group(1));
+                Assert.assertEquals(Text.keyForKind(null, wording.group(1)), wording.group(1));
+            }
+        }
+    }
+
+    /** The kind whose wordings end in {@code suffix}, by the resolver's own spelling ({@link Text#kindSuffix}). */
+    private static TripKind kindSpelled(final String suffix) {
+        return Arrays.stream(TripKind.values()).filter(kind -> Text.kindSuffix(kind).equals(suffix)).findFirst()
+                .orElseThrow();
+    }
+
+    /**
+     * A wording's key ends in ONE segment for the kind, letters and digits only (the key shape every bundle is
+     * held to), and no two kinds share it: a kind added later, underscore or not, is spelled the same way by the
+     * resolver and by the checks above because both ask {@link Text#kindSuffix}.
+     */
+    @Test
+    public void everyKindIsSpelledAsOneKeySegmentOfItsOwn() {
+        final List<String> suffixes = Arrays.stream(TripKind.values()).map(Text::kindSuffix).toList();
+        Assert.assertTrue(suffixes.stream().allMatch(suffix -> suffix.matches("[A-Za-z0-9]+")), suffixes.toString());
+        Assert.assertEquals(suffixes.stream().distinct().count(), suffixes.size(), suffixes.toString());
+        Assert.assertEquals(Text.kindSuffix(TripKind.CONFERENCE), "CONFERENCE");
     }
 
     @Test

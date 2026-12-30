@@ -4,6 +4,7 @@ import java.util.Locale;
 import java.util.Map;
 import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.model.Language;
+import org.paulsens.trip.model.TripKind;
 import org.testng.Assert;
 import org.testng.annotations.Test;
 
@@ -75,6 +76,64 @@ public class TextTest {
         Assert.assertTrue(msg.containsKey("anything.at.all"));
         Assert.assertFalse(msg.containsKey(null));
         Assert.assertFalse(msg.getKeys().hasMoreElements());
+    }
+
+    @Test
+    public void aConferenceReadsItsOwnWordingAndATripReadsTheKey() {
+        Assert.assertEquals(Text.forKindIn(Locale.ENGLISH, TripKind.CONFERENCE, "testwords.onThisTrip"),
+                "At this conference");
+        Assert.assertEquals(Text.forKindIn(Locale.ENGLISH, TripKind.PILGRIMAGE, "testwords.onThisTrip"),
+                "On this trip");
+        Assert.assertEquals(Text.forKindIn(Locale.ENGLISH, null, "testwords.onThisTrip"), "On this trip",
+                "no trip at hand reads the key, as msg[...] would");
+        Assert.assertEquals(Text.keyForKind(TripKind.CONFERENCE, "testwords.onThisTrip"),
+                "testwords.onThisTrip.CONFERENCE");
+        Assert.assertEquals(Text.keyForKind(TripKind.PILGRIMAGE, "testwords.onThisTrip"), "testwords.onThisTrip");
+        Assert.assertNull(Text.keyForKind(TripKind.CONFERENCE, null));
+    }
+
+    @Test
+    public void aKeyWithNoWordingForTheKindIsReadAsItIs() {
+        Assert.assertEquals(Text.forKindIn(Locale.ENGLISH, TripKind.CONFERENCE, "testwords.greeting", "Lucy"),
+                "Hello, Lucy");
+        Assert.assertEquals(Text.keyForKind(TripKind.CONFERENCE, "testwords.greeting"), "testwords.greeting");
+        Assert.assertEquals(Text.forKindIn(Locale.ENGLISH, TripKind.CONFERENCE, "testwords.nope"),
+                "???testwords.nope???", "a missing key is still the visible marker, under its own name");
+    }
+
+    @Test
+    public void aKindsWordingTakesTheKeysArgumentsInEveryLanguage() {
+        Assert.assertEquals(Text.forKindIn(Locale.ENGLISH, TripKind.CONFERENCE, "testwords.goes", "Lucy"),
+                "Lucy is at this conference");
+        Assert.assertEquals(Text.forKindIn(Language.Spanish.getLocale(), TripKind.CONFERENCE, "testwords.goes",
+                "Lucy"), "Lucy está en esta conferencia");
+        Assert.assertEquals(Text.forKindIn(Language.Croatian.getLocale(), TripKind.CONFERENCE, "testwords.goes",
+                "Lucy"), "Lucy je na ovoj konferenciji");
+        Assert.assertEquals(Text.forKindIn(Language.Spanish.getLocale(), TripKind.PILGRIMAGE, "testwords.goes",
+                "Lucy"), "Lucy está en este viaje");
+        Assert.assertEquals(Text.forKindIn(Language.Croatian.getLocale(), TripKind.PILGRIMAGE, "testwords.goes",
+                "Lucy"), "Lucy je na ovom putovanju");
+    }
+
+    @Test
+    public void aWordingALanguageLacksReadsTheEnglishWordingNotTheTripSentence() {
+        // The kind decides the KEY, and the key falls back as every key does. A Spanish reader of a conference
+        // then sees English words about a conference, never Spanish words about a trip. The bundle policy tests
+        // hold every language to every wording, so this is the safety net, not the plan.
+        Assert.assertEquals(Text.forKindIn(Language.Spanish.getLocale(), TripKind.CONFERENCE,
+                "testwords.untranslatedKind"), "The conference");
+        Assert.assertEquals(Text.forKindIn(Language.Spanish.getLocale(), TripKind.PILGRIMAGE,
+                "testwords.untranslatedKind"), "El viaje");
+    }
+
+    @Test
+    public void forKindFollowsTheRequestsLanguage() {
+        Assert.assertEquals(Text.forKind(TripKind.CONFERENCE, "testwords.onThisTrip"), "At this conference");
+        final RequestContext croatian = RequestContext.system().withLocale(Language.Croatian.getLocale());
+        Assert.assertEquals(ScopedValue.where(RequestContext.SCOPE, croatian)
+                .call(() -> Text.forKind(TripKind.CONFERENCE, "testwords.onThisTrip")), "Na ovoj konferenciji");
+        Assert.assertEquals(ScopedValue.where(RequestContext.SCOPE, croatian)
+                .call(() -> Text.forKind(TripKind.PILGRIMAGE, "testwords.onThisTrip")), "Na ovom putovanju");
     }
 
     @Test

@@ -16,6 +16,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.model.Language;
+import org.paulsens.trip.model.TripKind;
 
 /**
  * The product's own words, by key and language ({@code docs/i18n.md}). Every user-visible string the code or a
@@ -28,6 +29,10 @@ import org.paulsens.trip.model.Language;
  *
  * <p>Fallback: the language's own value, else the English one, else {@code ???key???} -- visible on the page
  * and logged once, never an exception, because a missing word must not take a page down.
+ *
+ * <p>A sentence about ONE trip may have a second wording for a kind of trip: {@code trip.overview.heading} is
+ * "Your trip at a glance" and {@code trip.overview.heading.CONFERENCE} "Your conference at a glance"
+ * ({@link #forKind}, {@code docs/i18n.md}, "A trip's kind").
  */
 @Slf4j
 public final class Text {
@@ -57,6 +62,48 @@ public final class Text {
         // no placeholder is returned exactly as the translator wrote it.
         return args.length == 0 && pattern.indexOf('{') < 0 ? pattern
                 : MessageText.format(pattern, locale, blankForNull(args));
+    }
+
+    /**
+     * A sentence about one trip, worded for its kind, in the language of the request in progress: the key's
+     * {@code .CONFERENCE} wording for a conference where the bundle has one, else the key's own. See
+     * {@link #keyForKind}.
+     */
+    public static String forKind(final TripKind kind, final String key, final Object... args) {
+        return forKindIn(RequestContext.currentLocale(), kind, key, args);
+    }
+
+    /** {@link #forKind} in an explicit language: mail, push and anything else read by somebody not on the page. */
+    public static String forKindIn(final Locale locale, final TripKind kind, final String key,
+            final Object... args) {
+        return forLocale(locale, keyForKind(kind, key), args);
+    }
+
+    /**
+     * The key a trip of {@code kind} reads for {@code key}: {@code key.KIND} when the English bundle has that
+     * wording, else {@code key} itself. A whole second sentence and never a noun dropped into the first one: the
+     * Spanish and Croatian words for a trip and a conference differ in gender, so everything around the noun
+     * changes with it ("este viaje", "esta conferencia").
+     *
+     * <p>A pilgrimage, a trip with no kind and a null trip always read {@code key}: the plain key IS the wording
+     * for a trip, so adding a kind's wording can never change what a trip's pages say.
+     */
+    public static String keyForKind(final TripKind kind, final String key) {
+        if (kind == null || kind == TripKind.PILGRIMAGE || key == null) {
+            return key;
+        }
+        final String worded = key + "." + kindSuffix(kind);
+        return has(worded) ? worded : key;
+    }
+
+    /**
+     * What a key ends with when it holds a sentence's wording for {@code kind}: the kind's name without its
+     * underscores, since a key's segment is letters and digits only. The ONE rule for it: the resolver above and
+     * the bundle policy test both ask here, so a kind named with an underscore cannot be spelled one way by the
+     * code that reads a wording and another way by the test that looks for it.
+     */
+    public static String kindSuffix(final TripKind kind) {
+        return kind.name().replace("_", "");
     }
 
     /**

@@ -16,6 +16,7 @@ import org.paulsens.trip.model.DiscountCode;
 import org.paulsens.trip.model.OptionChoice;
 import org.paulsens.trip.model.RegistrationOption;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
 
 /**
  * Whether ONE person's checkout may proceed (docs/checkout.md): the window, required answers, the picked choices,
@@ -123,15 +124,19 @@ public final class CheckoutValidator {
 
     /** Why registration is closed at {@code now}, or null while it is open. */
     private static String closedMessage(final Trip trip, final LocalDateTime now) {
-        // An untitled trip is "this trip": a sentence of its own, since a translation cannot splice the words in.
+        // An untitled trip is "this trip": a sentence of its own, since a translation cannot splice the words in,
+        // and an untitled conference is "this conference" (Text.forKind). A titled refusal is read for the kind
+        // too: in Spanish and Croatian "closed when it started" has to name what started, the trip or the
+        // conference. The other two name neither in any language, so they have no wording for a kind to read.
         final String title = trip.getTitle();
         final boolean untitled = title == null || title.isBlank();
+        final TripKind kind = trip.getKind();
         return switch (windowAt(trip, now)) {
-            case STARTED -> untitled ? Text.get("server.checkout.closedStartedThisTrip")
-                    : Text.get("server.checkout.closedStarted", title);
-            case NOT_OPEN -> untitled ? Text.get("server.checkout.notOpenYetThisTrip")
+            case STARTED -> untitled ? Text.forKind(kind, "server.checkout.closedStartedThisTrip")
+                    : Text.forKind(kind, "server.checkout.closedStarted", title);
+            case NOT_OPEN -> untitled ? Text.forKind(kind, "server.checkout.notOpenYetThisTrip")
                     : Text.get("server.checkout.notOpenYet", title);
-            case CLOSED -> untitled ? Text.get("server.checkout.closedThisTrip")
+            case CLOSED -> untitled ? Text.forKind(kind, "server.checkout.closedThisTrip")
                     : Text.get("server.checkout.closed", title);
             case OPEN -> null;
         };

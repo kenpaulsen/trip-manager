@@ -39,7 +39,7 @@ public final class CheckoutCapacity {
         final Integer limit = trip.getRegLimit();
         if (limit != null && holding.size() + party.size() > limit) {
             problems.add(new CheckoutProblem(CheckoutProblem.CAPACITY_FULL, null, trip.getId(),
-                    tripFull(trip.getTitle(), limit - holding.size(), party.size())));
+                    tripFull(trip, limit - holding.size(), party.size())));
         }
         for (final RegistrationOption question : trip.getRegOptions()) {
             for (final OptionChoice choice : question.getOfferedChoices()) {
@@ -95,11 +95,15 @@ public final class CheckoutCapacity {
         return answers != null && question.choiceIdsOf(answers.get(question.getKey())).contains(choice.getId());
     }
 
-    /** "X is full." or "X has only 2 places left, but your party has 3 people."; an untitled trip is "This trip". */
-    private static String tripFull(final String title, final long left, final long needed) {
+    /**
+     * "X is full." or "X has only 2 places left, but your party has 3 people."; an untitled trip is "This trip",
+     * and an untitled conference "This conference" ({@code Text.forKind}).
+     */
+    private static String tripFull(final Trip trip, final long left, final long needed) {
+        final String title = trip.getTitle();
         if (title == null || title.isBlank()) {
-            return left <= 0 ? Text.get("server.checkout.thisTripFull")
-                    : Text.get("server.checkout.thisTripPlacesShort", left, needed);
+            return left <= 0 ? Text.forKind(trip.getKind(), "server.checkout.thisTripFull")
+                    : Text.forKind(trip.getKind(), "server.checkout.thisTripPlacesShort", left, needed);
         }
         return left <= 0 ? Text.get("server.checkout.tripFull", title)
                 : Text.get("server.checkout.tripPlacesShort", title, left, needed);
