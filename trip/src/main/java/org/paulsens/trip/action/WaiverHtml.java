@@ -1,8 +1,14 @@
 package org.paulsens.trip.action;
 
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.paulsens.trip.security.Digests;
 
 /**
@@ -24,8 +30,10 @@ public final class WaiverHtml {
      */
     public static final int MAX_BODY = 200_000;
 
-    private static final Pattern DANGEROUS_BLOCK = Pattern.compile(
-            "(?is)<(script|style|iframe|object|embed|noscript|template)\\b[^>]*>.*?</\\1\\s*>");
+    /** The elements dropped with everything in them, up to their own closing tags. */
+    private static final List<String> DROPPED = List.of(
+            "script", "style", "iframe", "object", "embed", "noscript", "template");
+    private static final Pattern DROPPED_OPENING = Pattern.compile("(?i)<(" + String.join("|", DROPPED) + ")\\b");
     private static final Pattern BREAK = Pattern.compile("(?i)<br\\s*/?>");
     private static final Pattern LIST_ITEM = Pattern.compile("(?i)<li\\b[^>]*>");
     private static final Pattern BLOCK_END = Pattern.compile(
@@ -34,6 +42,10 @@ public final class WaiverHtml {
     private static final Pattern TAG = Pattern.compile("(?s)<[^>]*>");
     private static final Pattern NUMERIC_ENTITY = Pattern.compile("&#(x?)([0-9a-fA-F]+);");
     private static final Pattern BLANK_LINES = Pattern.compile("\\n\\s*\\n(\\s*\\n)+");
+
+    /** Each dropped element's closing tag, by its lower-case name. */
+    private static final Map<String, Pattern> DROPPED_CLOSING = DROPPED.stream()
+            .collect(Collectors.toUnmodifiableMap(Function.identity(), WaiverHtml::closingTag));
 
     private WaiverHtml() {
     }
@@ -51,17 +63,20 @@ public final class WaiverHtml {
     /**
      * Plain text for the PDF: block elements become line breaks, list items become bullet lines, entities are
      * decoded, every other tag disappears. Paragraphs are separated by one blank line.
+     *
+     * <p>A signed copy is a record, drawn again from the stored body on every download: a change here must give the
+     * same text for the documents already signed.
      */
     public static String toText(final String html) {
         if (html == null || html.isBlank()) {
             return "";
         }
-        String out = DANGEROUS_BLOCK.matcher(html).replaceAll("");
+        String out = withoutDroppedElements(html);
         out = BREAK.matcher(out).replaceAll("\n");
-        out = LIST_ITEM.matcher(out).replaceAll("\n\u2022 ");
+        out = replaceTags(LIST_ITEM, out, "\n\u2022 ");
         out = BLOCK_END.matcher(out).replaceAll("\n");
-        out = BLOCK_START.matcher(out).replaceAll("\n\n");
-        out = TAG.matcher(out).replaceAll("");
+        out = replaceTags(BLOCK_START, out, "\n\n");
+        out = replaceTags(TAG, out, "");
         out = decodeEntities(out);
         out = out.replace("\r", "").replace('\u00a0', ' ');
         out = BLANK_LINES.matcher(out).replaceAll("\n\n");
@@ -70,6 +85,51 @@ public final class WaiverHtml {
             lines.append(line.strip()).append('\n');
         }
         return BLANK_LINES.matcher(lines.toString()).replaceAll("\n\n").strip();
+    }
+
+    private static Pattern closingTag(final String name) {
+        return Pattern.compile("(?i)</" + name + "\\s*+>");
+    }
+
+    /**
+     * The body without the elements dropped whole, read forward once. An element that is never closed is not dropped,
+     * and once a name has no closing tag ahead it has none for any later opening either, so it is not looked for again.
+     */
+    private static String withoutDroppedElements(final String html) {
+        final Matcher opening = DROPPED_OPENING.matcher(html);
+        final Set<String> neverClosed = new HashSet<>();
+        final StringBuilder out = new StringBuilder(html.length());
+        int kept = 0;
+        int from = 0;
+        while (opening.find(from)) {
+            from = opening.end();
+            final String name = opening.group(1).toLowerCase(Locale.ROOT);
+            if (neverClosed.contains(name)) {
+                continue;
+            }
+            final int tagEnd = html.indexOf('>', from);
+            if (tagEnd < 0) {
+                break;
+            }
+            final Matcher closing = DROPPED_CLOSING.get(name).matcher(html);
+            if (closing.find(tagEnd + 1)) {
+                out.append(html, kept, opening.start());
+                kept = closing.end();
+                from = kept;
+            } else {
+                neverClosed.add(name);
+            }
+        }
+        return out.append(html, kept, html.length()).toString();
+    }
+
+    /**
+     * Replaces every match of a pattern that ends at the next {@code >}. Only the text up to the last {@code >} is
+     * searched, since nothing after it can match.
+     */
+    private static String replaceTags(final Pattern tag, final String text, final String replacement) {
+        final int searched = text.lastIndexOf('>') + 1;
+        return tag.matcher(text.substring(0, searched)).replaceAll(replacement) + text.substring(searched);
     }
 
     private static String decodeEntities(final String text) {
