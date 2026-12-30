@@ -58,16 +58,27 @@ public class PasskeyResource extends BaseResource {
         return V1;
     }
 
-    /** Whether to offer anything passkey-shaped, and how many keys the caller has -- drives all the UI. */
+    /**
+     * Whether to offer anything passkey-shaped, and how many keys the caller has -- drives all the UI.
+     * {@code count} is every key the person holds; {@code hereCount} is the ones that sign in on THIS site.
+     * A passkey is bound to the registrable domain it was made on ({@link PasskeyService#rpIdFor}) and the app
+     * serves several, so the setup offer asks about {@code hereCount}: counting all of them hid the offer, for
+     * good, from everybody whose only key belonged to another of the app's domains.
+     */
     @GET
     @Path("status")
     @TripApi
     @Produces({V1, MediaType.APPLICATION_JSON})
     public Response status() {
+        final String here = siteDomain();
+        final List<PasskeyCredential> keys = passkeys.enabled()
+                ? DAO.getInstance().getPasskeysForUser(personId(), Cached.NO) : List.of();
         final Map<String, Object> result = new LinkedHashMap<>();
         result.put("enabled", passkeys.enabled());
-        result.put("count", passkeys.enabled() ? DAO.getInstance().getPasskeysForUser(personId(),
-                Cached.NO).size() : 0);
+        result.put("count", keys.size());
+        result.put("hereCount",
+                (int) keys.stream().filter(passkey -> PasskeyService.signsInOn(passkey, here)).count());
+        result.put("domain", here);
         return ok(result);
     }
 
@@ -79,8 +90,9 @@ public class PasskeyResource extends BaseResource {
         if (!passkeys.enabled()) {
             return ok(List.of());
         }
+        final String here = siteDomain();
         final List<Map<String, Object>> keys = DAO.getInstance().getPasskeysForUser(personId(), Cached.NO).stream()
-                .map(PasskeyResource::describe)
+                .map(passkey -> describe(passkey, here))
                 .toList();
         return ok(keys);
     }
@@ -143,7 +155,7 @@ public class PasskeyResource extends BaseResource {
                 .actor(email, personId().getValue())
                 .message("Registered passkey '" + passkey.getLabel() + "' for " + passkey.getRpId())
                 .log();
-        return ok(describe(passkey));
+        return ok(describe(passkey, siteDomain()));
     }
 
     /** Sessionless, like {@code auth/login}: this is the login page asking before anyone is signed in. */
@@ -235,11 +247,19 @@ public class PasskeyResource extends BaseResource {
         return email == null ? null : email.toString();
     }
 
-    private static Map<String, Object> describe(final PasskeyCredential passkey) {
+    /** The passkey domain of the site this request came in on: the one a key must carry to sign in here. */
+    private String siteDomain() {
+        return PasskeyService.rpIdFor(request.getServerName());
+    }
+
+    private static Map<String, Object> describe(final PasskeyCredential passkey, final String siteDomain) {
         final Map<String, Object> result = new LinkedHashMap<>();
         result.put("credentialId", passkey.getCredentialId());
         result.put("label", passkey.getLabel());
         result.put("domain", passkey.getRpId());
+        // False for a key made on another of the app's domains, which the browser never offers on this site,
+        // and for a row with no domain at all (its "domain" is then null), which signs in nowhere.
+        result.put("here", PasskeyService.signsInOn(passkey, siteDomain));
         result.put("created", passkey.getCreated());
         result.put("lastUsed", passkey.getLastUsed());
         return result;

@@ -11,8 +11,11 @@ import com.yubico.webauthn.RelyingParty;
 import com.yubico.webauthn.StartAssertionOptions;
 import com.yubico.webauthn.StartRegistrationOptions;
 import com.yubico.webauthn.data.AttestationConveyancePreference;
+import com.yubico.webauthn.data.AuthenticatorAssertionResponse;
 import com.yubico.webauthn.data.AuthenticatorSelectionCriteria;
 import com.yubico.webauthn.data.ByteArray;
+import com.yubico.webauthn.data.ClientAssertionExtensionOutputs;
+import com.yubico.webauthn.data.PublicKeyCredential;
 import com.yubico.webauthn.data.PublicKeyCredentialCreationOptions;
 import com.yubico.webauthn.data.PublicKeyCredentialDescriptor;
 import com.yubico.webauthn.data.RelyingPartyIdentity;
@@ -25,6 +28,7 @@ import java.time.Instant;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.action.ConfigCommands;
@@ -47,7 +51,8 @@ import org.paulsens.trip.util.Util;
  *
  * <p>The relying-party id is derived per request from the host, because this app serves several domains and
  * passkeys are domain-scoped by the browser. A key registered on one domain never appears on another --
- * that's WebAuthn, not a bug; the person uses their password or an email code there.
+ * that's WebAuthn, not a bug; the person uses their password or an email code there, and is offered a passkey
+ * for that domain ({@code PasskeyResource.status}'s {@code hereCount}).
  *
  * <p>No attestation ({@code NONE}): this site has no allowlist of authenticator models and wants none --
  * attestation buys enterprise device policy at the price of metadata plumbing.
@@ -57,6 +62,13 @@ public class PasskeyService {
 
     private static final Duration CHALLENGE_TTL = Duration.ofMinutes(5);
     private static final String RP_NAME = "Visit Queen of Peace";
+    /** The most of a caller's text one log line carries. */
+    private static final int MAX_LOGGED_CHARS = 200;
+    /**
+     * What would end or bend a log line: every control character, and the two Unicode line breaks outside them.
+     * {@code \p{Cc}}, not {@code \p{Cntrl}}: the latter is ASCII only here, and lets U+0085 (next line) through.
+     */
+    private static final Pattern LINE_BREAKING = Pattern.compile("[\\p{Cc}\\u2028\\u2029]");
     private static final PasskeyService INSTANCE = new PasskeyService();
 
     private final CacheClient cacheClient;
@@ -113,6 +125,8 @@ public class PasskeyService {
         final String optionsJson = cacheClient.getValue(regKey).orElse(null);
         cacheClient.removeKey(regKey);      // single-use, gone BEFORE verification
         if (optionsJson == null) {
+            log.info("Passkey registration refused on {}: this session has no pending challenge (never started, "
+                    + "already used, or older than {} minutes).", logSafe(rpIdFor(host)), CHALLENGE_TTL.toMinutes());
             return null;
         }
         try {
@@ -121,8 +135,7 @@ public class PasskeyService {
             final RegistrationResult result = relyingParty(host, secure).finishRegistration(
                     FinishRegistrationOptions.builder()
                             .request(options)
-                            .response(com.yubico.webauthn.data.PublicKeyCredential
-                                    .parseRegistrationResponseJson(credentialJson))
+                            .response(PublicKeyCredential.parseRegistrationResponseJson(credentialJson))
                             .build());
             final long now = Instant.now().getEpochSecond();
             final PasskeyCredential passkey = new PasskeyCredential(
@@ -139,11 +152,17 @@ public class PasskeyService {
                     rpIdFor(host),
                     now,
                     now);
-            return Boolean.TRUE.equals(DAO.getInstance().savePasskey(passkey)) ? passkey : null;
+            if (!Boolean.TRUE.equals(DAO.getInstance().savePasskey(passkey))) {
+                log.info("Passkey registration refused on {}: the new key could not be saved.",
+                        logSafe(passkey.getRpId()));
+                return null;
+            }
+            return passkey;
         } catch (final Exception ex) {
             // One generic failure for the page; the reason (bad origin, malformed response, replay) only
             // matters here.
-            log.info("Passkey registration failed: {}", ex.toString());
+            log.info("Passkey registration refused on {}: the response did not verify ({}).",
+                    logSafe(rpIdFor(host)), why(ex));
             return null;
         }
     }
@@ -164,29 +183,44 @@ public class PasskeyService {
 
     /**
      * Verifies an assertion and answers the {@link Creds} to sign in with -- the caller establishes the
-     * session. Null on any failure, silently: at the login page, "why" is information for a guesser.
+     * session. Null on any failure, and the CALLER is told nothing more: at the login page, "why" is
+     * information for a guesser. Every refusal does say why in the log, since the page fails without a word
+     * by design and leaves nothing else to go on. A line names the site, the credential and the person by id.
+     * It never carries an address or the challenge token. It may carry up to {@value #MAX_LOGGED_CHARS}
+     * characters of the library's reason, which can quote part of the response it was sent.
      */
     public Creds finishAssertion(final String host, final boolean secure, final String challengeToken,
             final String credentialJson) {
         final String assertKey = CacheKeys.webauthnAssertKey(challengeToken);
         final String requestJson = cacheClient.getValue(assertKey).orElse(null);
         cacheClient.removeKey(assertKey);   // single-use, gone BEFORE verification
-        if (requestJson == null || !enabled()) {
+        final String site = rpIdFor(host);
+        if (requestJson == null) {
+            log.info("Passkey sign-in refused on {}: the challenge is unknown, already used or older than {} "
+                    + "minutes.", logSafe(site), CHALLENGE_TTL.toMinutes());
+            return null;
+        }
+        if (!enabled()) {
+            log.info("Passkey sign-in refused on {}: passkeys are switched off (login.passkey.enabled).",
+                    logSafe(site));
+            return null;
+        }
+        final PublicKeyCredential<AuthenticatorAssertionResponse, ClientAssertionExtensionOutputs> response =
+                parsedAssertion(credentialJson, site);
+        if (response == null) {
+            return null;
+        }
+        // Base64url, as the table keys it. Until the signature verifies this is the caller's own text.
+        final String credentialId = response.getId().getBase64Url();
+        final AssertionResult result = verified(host, secure, requestJson, response, credentialId);
+        if (result == null) {
             return null;
         }
         try {
-            final AssertionResult result = relyingParty(host, secure).finishAssertion(
-                    FinishAssertionOptions.builder()
-                            .request(AssertionRequest.fromJson(requestJson))
-                            .response(com.yubico.webauthn.data.PublicKeyCredential
-                                    .parseAssertionResponseJson(credentialJson))
-                            .build());
-            if (!result.isSuccess()) {
-                return null;
-            }
-            final String credentialId = result.getCredential().getCredentialId().getBase64Url();
             final PasskeyCredential passkey = DAO.getInstance().getPasskey(credentialId, Cached.NO).orElse(null);
             if (passkey == null) {
+                // The library found the row a moment ago, so this is one removed in between.
+                log.info("Passkey sign-in refused on {}: {}", logSafe(site), noStoredPasskey(credentialId));
                 return null;
             }
             // Sign-count regression would normally mean a cloned authenticator, but cloud-synced passkeys
@@ -195,7 +229,7 @@ public class PasskeyService {
                 log.warn("Passkey {} signature counter went backwards ({} < {})", credentialId,
                         result.getSignatureCount(), passkey.getSignCount());
             }
-            final Creds creds = credsFor(passkey);
+            final Creds creds = credsFor(passkey, site);
             if (creds == null) {
                 return null;
             }
@@ -206,9 +240,101 @@ public class PasskeyService {
             DAO.getInstance().savePasskey(passkey);
             return creds;
         } catch (final Exception ex) {
-            log.info("Passkey assertion failed: {}", ex.toString());
+            log.info("Passkey sign-in refused on {}: passkey {} verified, but the sign-in could not be finished "
+                    + "({}).", logSafe(site), logSafe(credentialId), why(ex));
             return null;
         }
+    }
+
+    /**
+     * The library's verdict on {@code response}, or null (logged) when it refuses. Verification comes FIRST,
+     * with nothing of this class's own in front of it: a lookup ahead of it would answer an unknown id sooner
+     * than a stored one, and so tell anybody holding an id whether it is still registered. The stored key is
+     * read only AFTER a refusal, to say which refusal it was.
+     */
+    private AssertionResult verified(final String host, final boolean secure, final String requestJson,
+            final PublicKeyCredential<AuthenticatorAssertionResponse, ClientAssertionExtensionOutputs> response,
+            final String credentialId) {
+        try {
+            // Throws on anything that does not verify: the result's own success flag is never false.
+            return relyingParty(host, secure).finishAssertion(FinishAssertionOptions.builder()
+                    .request(AssertionRequest.fromJson(requestJson))
+                    .response(response)
+                    .build());
+        } catch (final Exception ex) {
+            final String site = rpIdFor(host);
+            log.info("Passkey sign-in refused on {}: {}", logSafe(site), refusalReason(site, credentialId, ex));
+            return null;
+        }
+    }
+
+    /**
+     * Why the library refused, for the log. Its own lookup throws for a key it cannot find on this site, so
+     * the two refusals a person can actually meet (a key whose row was removed while their password manager
+     * still offers it, and a key made on another of the app's domains) arrive as one exception with the ids in
+     * hex. Reading the stored row here tells them apart, with the id as the table stores it. A read that fails
+     * leaves the library's own reason.
+     */
+    private static String refusalReason(final String site, final String credentialId, final Exception ex) {
+        final String didNotVerify = "passkey " + logSafe(credentialId) + " did not verify (" + why(ex) + ").";
+        final PasskeyCredential stored;
+        try {
+            stored = DAO.getInstance().getPasskey(credentialId, Cached.NO).orElse(null);
+        } catch (final RuntimeException unreadable) {
+            return didNotVerify;
+        }
+        if (stored == null) {
+            return noStoredPasskey(credentialId);
+        }
+        return signsInOn(stored, site) ? didNotVerify : "passkey " + logSafe(credentialId)
+                + " was made on another domain (" + logSafe(stored.getRpId()) + ").";
+    }
+
+    private static String noStoredPasskey(final String credentialId) {
+        return "no stored passkey has the id " + logSafe(credentialId) + " (removed, or never made here).";
+    }
+
+    /** The browser's assertion response, or null (logged) when it is not one. */
+    private static PublicKeyCredential<AuthenticatorAssertionResponse, ClientAssertionExtensionOutputs> parsedAssertion(
+            final String credentialJson, final String site) {
+        try {
+            return PublicKeyCredential.parseAssertionResponseJson(credentialJson);
+        } catch (final Exception ex) {
+            log.info("Passkey sign-in refused on {}: the response could not be read ({}).", logSafe(site),
+                    why(ex));
+            return null;
+        }
+    }
+
+    /**
+     * Whether {@code passkey} signs in on the site whose passkey domain is {@code rpId}. The ONE test: the
+     * sign-in lookups below ask it and so does what the pages are told ({@code PasskeyResource}), so the
+     * setup offer and the sign-in cannot come to disagree. A row with no domain signs in nowhere.
+     */
+    public static boolean signsInOn(final PasskeyCredential passkey, final String rpId) {
+        return rpId != null && rpId.equals(passkey.getRpId());
+    }
+
+    /**
+     * Text a caller chose, on its way into a log line: one line, and bounded. A refused ceremony is logged
+     * with the library's reason, which quotes the response it was sent, and the sign-in endpoints answer
+     * anybody. Line breaks and other control characters become an underscore, and anything past
+     * {@value #MAX_LOGGED_CHARS} characters is cut, with the full length noted. So a line can still repeat
+     * that much of what the caller sent: this bounds it, it does not keep it out.
+     */
+    static String logSafe(final String text) {
+        if (text == null) {
+            return "";
+        }
+        final String oneLine = LINE_BREAKING.matcher(text).replaceAll("_");
+        return oneLine.length() <= MAX_LOGGED_CHARS ? oneLine
+                : oneLine.substring(0, MAX_LOGGED_CHARS) + "... (" + oneLine.length() + " characters)";
+    }
+
+    /** Why a ceremony threw, for the log: the exception's class, then its message as {@link #logSafe} text. */
+    private static String why(final Throwable ex) {
+        return ex.getMessage() == null ? ex.getClass().getSimpleName()
+                : ex.getClass().getSimpleName() + ": " + logSafe(ex.getMessage());
     }
 
     /**
@@ -222,9 +348,18 @@ public class PasskeyService {
      * person's passkeys -- and the id on the row that comes back must be the id the key proved, or nobody
      * signs in.
      */
-    private static Creds credsFor(final PasskeyCredential passkey) {
+    private static Creds credsFor(final PasskeyCredential passkey, final String site) {
         final Creds creds = DAO.getInstance().getCredsForCodeLogin(currentEmail(passkey), Cached.NO);
-        if (creds == null || !passkey.getUserId().equals(creds.getUserId())) {
+        if (creds == null) {
+            log.info("Passkey sign-in refused on {}: passkey {} belongs to person {}, who has no sign-in row "
+                    + "under their current email.", logSafe(site), passkey.getCredentialId(),
+                    passkey.getUserId().getValue());
+            return null;
+        }
+        if (!passkey.getUserId().equals(creds.getUserId())) {
+            log.info("Passkey sign-in refused on {}: passkey {} belongs to person {}, and the sign-in row under "
+                    + "their current email is somebody else's.", logSafe(site), passkey.getCredentialId(),
+                    passkey.getUserId().getValue());
             return null;
         }
         return creds;
@@ -243,8 +378,11 @@ public class PasskeyService {
      * and local containers), anything else keeps its last two labels ({@code www.visitqueenofpeace.com} ->
      * {@code visitqueenofpeace.com}). Fine for this all-.com estate; a future .co.uk domain breaks the
      * heuristic and gets to fix it.
+     *
+     * <p>Public for {@code PasskeyResource}, which tells the pages which of a person's keys work on the site
+     * they are looking at.
      */
-    static String rpIdFor(final String host) {
+    public static String rpIdFor(final String host) {
         if (host == null || host.isEmpty() || "localhost".equalsIgnoreCase(host) || host.matches("[0-9.:]+")) {
             return "localhost";
         }
@@ -310,7 +448,7 @@ public class PasskeyService {
         public Optional<String> getUsernameForUserHandle(final ByteArray userHandle) {
             final Person.Id userId = Person.Id.from(new String(userHandle.getBytes(), StandardCharsets.UTF_8));
             return DAO.getInstance().getPasskeysForUser(userId, Cached.NO).stream()
-                    .filter(passkey -> rpId.equals(passkey.getRpId()))
+                    .filter(passkey -> signsInOn(passkey, rpId))
                     .findFirst()
                     .map(PasskeyCredential::getEmail);
         }
@@ -318,7 +456,7 @@ public class PasskeyService {
         @Override
         public Optional<RegisteredCredential> lookup(final ByteArray credentialId, final ByteArray userHandle) {
             return DAO.getInstance().getPasskey(credentialId.getBase64Url(), Cached.NO)
-                    .filter(passkey -> rpId.equals(passkey.getRpId()))
+                    .filter(passkey -> signsInOn(passkey, rpId))
                     .map(DynamoCredentialRepository::registeredOf);
         }
 

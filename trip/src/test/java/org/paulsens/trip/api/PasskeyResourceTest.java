@@ -4,10 +4,15 @@ import jakarta.ws.rs.core.Response;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import org.mockito.Mockito;
+import org.paulsens.trip.action.ConfigCommands;
 import org.paulsens.trip.cache.Cached;
+import org.paulsens.trip.cache.InMemoryCacheClient;
+import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.PasskeyCredential;
 import org.paulsens.trip.model.Person;
+import org.paulsens.trip.security.PasskeyService;
 import org.paulsens.trip.util.RandomData;
 import org.paulsens.trip.util.TestPeople;
 import org.testng.Assert;
@@ -59,6 +64,122 @@ public class PasskeyResourceTest extends ResourceTestSupport {
         // The suite runs with the setting at its default (false): the one state we can rely on here.
         Assert.assertEquals(body.get("enabled"), false);
         Assert.assertEquals(body.get("count"), 0);
+        Assert.assertEquals(body.get("hereCount"), 0);
+    }
+
+    /** A resource over a service with the feature ON (the suite's own config leaves it off). */
+    private PasskeyResource enabledResource() {
+        final ConfigCommands on = Mockito.mock(ConfigCommands.class);
+        Mockito.when(on.getBoolean(KnownSettings.LOGIN_PASSKEY_ENABLED)).thenReturn(true);
+        return resource(new PasskeyResource(new PasskeyService(new InMemoryCacheClient(), on)));
+    }
+
+    /** A stored key of {@code owner}'s, made on the site whose passkey domain is {@code rpId}. */
+    private static String storedKey(final Person.Id owner, final String rpId) {
+        final String credentialId = RandomData.genSecureToken(12);
+        final long now = Instant.now().getEpochSecond();
+        DAO.getInstance().savePasskey(new PasskeyCredential(credentialId, owner, "owner@example.org", "handle",
+                "cose", 0, null, "Laptop", rpId, now, now));
+        return credentialId;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> statusOf(final PasskeyResource live) {
+        return (Map<String, Object>) live.status().getEntity();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> mineOf(final PasskeyResource live) {
+        return (List<Map<String, Object>>) live.mine().getEntity();
+    }
+
+    /**
+     * A person whose only passkey was made on another of the app's domains: on this site the browser never
+     * offers it. Counting it as "has a passkey" hid the setup offer here for good, so the count the offer asks
+     * about is this site's alone.
+     */
+    @Test
+    public void aKeyForAnotherDomainDoesNotCountOnThisSite() {
+        final PasskeyResource live = enabledResource();
+        final Person.Id owner = Person.Id.from("passkey-elsewhere-" + System.nanoTime());
+        signedInAs(owner);
+        Mockito.when(request.getServerName()).thenReturn("acme.unitetrip.com");
+        storedKey(owner, "example.org");
+
+        final Map<String, Object> status = statusOf(live);
+        Assert.assertEquals(status.get("enabled"), true);
+        Assert.assertEquals(status.get("count"), 1, "every key the person holds");
+        Assert.assertEquals(status.get("hereCount"), 0, "none of them signs in on this site");
+        Assert.assertEquals(status.get("domain"), "unitetrip.com");
+
+        final List<Map<String, Object>> mine = mineOf(live);
+        Assert.assertEquals(mine.size(), 1);
+        Assert.assertEquals(mine.get(0).get("domain"), "example.org");
+        Assert.assertEquals(mine.get(0).get("here"), false);
+    }
+
+    /**
+     * A row with no domain signs in nowhere (the sign-in lookup matches on the domain), so it is not "here" on
+     * any site, and its domain goes out as a JSON null for the page to leave out, never as the word.
+     */
+    @Test
+    public void aKeyWithNoDomainWorksNowhere() {
+        final PasskeyResource live = enabledResource();
+        final Person.Id owner = Person.Id.from("passkey-nodomain-" + System.nanoTime());
+        signedInAs(owner);
+        Mockito.when(request.getServerName()).thenReturn("acme.unitetrip.com");
+        storedKey(owner, null);
+
+        Assert.assertEquals(statusOf(live).get("count"), 1);
+        Assert.assertEquals(statusOf(live).get("hereCount"), 0);
+        final List<Map<String, Object>> mine = mineOf(live);
+        Assert.assertEquals(mine.size(), 1);
+        Assert.assertEquals(mine.get(0).get("here"), false);
+        Assert.assertTrue(mine.get(0).containsKey("domain"));
+        Assert.assertNull(mine.get(0).get("domain"), "null, not the text \"null\"");
+    }
+
+    /** Every org site is one passkey domain, so a key made on one of them counts on all of them. */
+    @Test
+    public void aKeyForThisDomainCountsOnEveryOrgSite() {
+        final PasskeyResource live = enabledResource();
+        final Person.Id owner = Person.Id.from("passkey-here-" + System.nanoTime());
+        signedInAs(owner);
+        Mockito.when(request.getServerName()).thenReturn("acme.unitetrip.com");
+        final String orgSiteKey = storedKey(owner, "unitetrip.com");
+        storedKey(owner, "example.org");
+
+        final Map<String, Object> status = statusOf(live);
+        Assert.assertEquals(status.get("count"), 2);
+        Assert.assertEquals(status.get("hereCount"), 1);
+
+        final List<Map<String, Object>> mine = mineOf(live);
+        Assert.assertEquals(mine.size(), 2);
+        Assert.assertEquals(mine.stream().filter(key -> Boolean.TRUE.equals(key.get("here"))).toList().size(), 1);
+        Assert.assertEquals(mine.stream()
+                .filter(key -> Boolean.TRUE.equals(key.get("here")))
+                .map(key -> key.get("credentialId"))
+                .findFirst()
+                .orElse(null), orgSiteKey);
+
+        // The same person on the other domain's site: the other key is the one that works there.
+        Mockito.when(request.getServerName()).thenReturn("www.example.org");
+        Assert.assertEquals(statusOf(live).get("hereCount"), 1);
+        Assert.assertEquals(statusOf(live).get("domain"), "example.org");
+    }
+
+    /** Somebody else's key on this site is not mine: the count is the caller's own. */
+    @Test
+    public void anotherPersonsKeyOnThisSiteIsNotCounted() {
+        final PasskeyResource live = enabledResource();
+        final Person.Id me = Person.Id.from("passkey-none-" + System.nanoTime());
+        signedInAs(me);
+        Mockito.when(request.getServerName()).thenReturn("acme.unitetrip.com");
+        storedKey(Person.Id.from("passkey-neighbor-" + System.nanoTime()), "unitetrip.com");
+
+        Assert.assertEquals(statusOf(live).get("count"), 0);
+        Assert.assertEquals(statusOf(live).get("hereCount"), 0);
+        Assert.assertEquals(mineOf(live), List.of());
     }
 
     @Test
@@ -129,16 +250,22 @@ public class PasskeyResourceTest extends ResourceTestSupport {
                 "credential", authenticator.registrationResponseJson(challenge, "http://localhost", "localhost"),
                 "label", "Resource test"));
         assertOk(finishResponse);
+        @SuppressWarnings("unchecked")
+        final Map<String, Object> registered = (Map<String, Object>) finishResponse.getEntity();
+        Assert.assertEquals(registered.get("domain"), "localhost");
+        Assert.assertEquals(registered.get("here"), true, "a key just made on this site works on it");
 
         // It shows up in status and mine.
         @SuppressWarnings("unchecked")
         final Map<String, Object> status = (Map<String, Object>) live.status().getEntity();
         Assert.assertEquals(status.get("enabled"), true);
         Assert.assertEquals(status.get("count"), 1);
+        Assert.assertEquals(status.get("hereCount"), 1);
         @SuppressWarnings("unchecked")
         final List<Map<String, Object>> mine = (List<Map<String, Object>>) live.mine().getEntity();
         Assert.assertEquals(mine.size(), 1);
         Assert.assertEquals(mine.get(0).get("label"), "Resource test");
+        Assert.assertEquals(mine.get(0).get("here"), true);
 
         // Sign in with it (sessionless endpoints).
         final Response loginStart = live.loginStart();

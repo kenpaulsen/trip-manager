@@ -2,6 +2,8 @@ package org.paulsens.trip.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import org.apache.logging.log4j.Level;
 import org.mockito.Mockito;
 import org.paulsens.trip.action.ConfigCommands;
 import org.paulsens.trip.cache.Cached;
@@ -11,6 +13,7 @@ import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.Creds;
 import org.paulsens.trip.model.PasskeyCredential;
 import org.paulsens.trip.model.Person;
+import org.paulsens.trip.util.LogCapture;
 import org.paulsens.trip.util.TestPeople;
 import org.testng.Assert;
 import org.testng.annotations.BeforeMethod;
@@ -27,6 +30,11 @@ public class PasskeyServiceTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String HOST = "localhost";
     private static final String ORIGIN = "http://localhost";
+    /**
+     * Above the longest refusal line: its own words, plus the site, the credential id and the library's reason
+     * at 200 characters each and their "cut" notes.
+     */
+    private static final int MAX_REFUSAL_LINE = 800;
 
     private InMemoryCacheClient cache;
     private PasskeyService service;
@@ -324,5 +332,183 @@ public class PasskeyServiceTest {
         Assert.assertEquals(creds.getUserId(), person.getId());
         Assert.assertEquals(DAO.getInstance().getPasskey(registered.getCredentialId(), Cached.NO)
                 .orElseThrow().getEmail(), person.getEmail(), "the stale row should heal on first use");
+    }
+
+    /** A challenge for a sign-in on {@code host}: its token, and the challenge the response must sign. */
+    private Started start(final String host) throws Exception {
+        final PasskeyService.StartedAssertion started = service.startAssertion(host, false);
+        return new Started(started.challengeToken(), MAPPER.readTree(started.publicKeyOptionsJson())
+                .path("publicKey").path("challenge").asText());
+    }
+
+    private record Started(String token, String challenge) {
+    }
+
+    /** A person of this test's own with one key made on {@link #HOST}, and the authenticator that holds it. */
+    private Enrolled enrolled(final String tag) throws Exception {
+        final WebAuthnTestFixture authenticator = WebAuthnTestFixture.create();
+        final Person person = newUser(tag);
+        final PasskeyCredential key = register(authenticator, person.getId(), person.getEmail(), "sess-" + tag);
+        Assert.assertNotNull(key);
+        return new Enrolled(person, authenticator, key);
+    }
+
+    private record Enrolled(Person person, WebAuthnTestFixture authenticator, PasskeyCredential key) {
+
+        /** What the browser at {@code origin} sends back for {@code started}, signed by this person's key. */
+        String signed(final Started started, final String origin, final String rpId) {
+            return authenticator.assertionResponseJson(started.challenge(), origin, rpId, 1,
+                    person.getId().getValue().getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    /** What {@code call} made {@link PasskeyService} log. */
+    private static List<LogCapture.Line> logged(final Runnable call) {
+        try (LogCapture capture = LogCapture.of(PasskeyService.class)) {
+            call.run();
+            return capture.lines();
+        }
+    }
+
+    /**
+     * Sends {@code response} to {@code target}, which must refuse it, and answers the ONE line it logged, after
+     * checking what every refusal line guarantees: INFO, no stack trace, a single bounded line, and neither
+     * the challenge token nor any of {@code addresses} in it. It does NOT promise the response stays out: the
+     * library's reason may quote part of it, which is what the bound is for.
+     */
+    private static String refusalLine(final PasskeyService target, final String host, final Started started,
+            final String response, final String... addresses) {
+        final List<LogCapture.Line> lines = logged(() -> Assert.assertNull(
+                target.finishAssertion(host, false, started.token(), response)));
+        Assert.assertEquals(lines.size(), 1, "one line per refusal: " + lines);
+        Assert.assertEquals(lines.get(0).level(), Level.INFO);
+        Assert.assertNull(lines.get(0).thrown(), "no stack trace for a refused sign-in");
+        final String line = lines.get(0).message();
+        Assert.assertFalse(line.matches("(?s).*[\\p{Cc}\\u2028\\u2029].*"), "one line: no break in it");
+        Assert.assertTrue(line.length() < MAX_REFUSAL_LINE, "bounded, whatever was sent: " + line.length());
+        Assert.assertFalse(line.contains(started.token()), "the challenge token stays out of the log");
+        for (final String address : addresses) {
+            Assert.assertFalse(line.contains(address), "the line must not carry " + address);
+        }
+        return line;
+    }
+
+    /**
+     * A refused sign-in tells the caller nothing, so the log line is all anybody has to go on. Each refusal a
+     * person can really meet says which it was, with the site and the credential as the table stores it, and
+     * never the address or the challenge token.
+     */
+    @Test
+    public void aUsedChallengeLogsWhyWithoutTheTokenOrTheAddress() throws Exception {
+        final Enrolled who = enrolled("LogUsed");
+        final Started started = start(HOST);
+        final String response = who.signed(started, ORIGIN, HOST);
+        Assert.assertNotNull(service.finishAssertion(HOST, false, started.token(), response));
+
+        final String line = refusalLine(service, HOST, started, response, who.person().getEmail());
+        Assert.assertTrue(line.startsWith("Passkey sign-in refused on localhost:"), line);
+        Assert.assertTrue(line.contains("already used"), line);
+    }
+
+    @Test
+    public void theSwitchBeingOffIsLoggedAsTheReason() throws Exception {
+        final Enrolled who = enrolled("LogOff");
+        final Started started = start(HOST);
+        final String response = who.signed(started, ORIGIN, HOST);
+        final ConfigCommands off = Mockito.mock(ConfigCommands.class);
+        Mockito.when(off.getBoolean(KnownSettings.LOGIN_PASSKEY_ENABLED)).thenReturn(false);
+
+        final String line = refusalLine(new PasskeyService(cache, off), HOST, started, response,
+                who.person().getEmail());
+        Assert.assertTrue(line.contains("switched off (login.passkey.enabled)"), line);
+    }
+
+    /**
+     * The case a person really meets: their password manager still offers a key whose row is gone. The library
+     * refuses it, as its own exception with the ids in hex; the stored row is read after that refusal, so the
+     * line says it is gone and names the credential as the table keys it.
+     */
+    @Test
+    public void aRemovedKeyIsLoggedByItsStoredId() throws Exception {
+        final Enrolled who = enrolled("LogGone");
+        Assert.assertEquals(DAO.getInstance().deletePasskey(who.key().getCredentialId(), who.person().getId()),
+                Boolean.TRUE);
+        final Started started = start(HOST);
+        final String response = who.signed(started, ORIGIN, HOST);
+
+        final String line = refusalLine(service, HOST, started, response, who.person().getEmail());
+        Assert.assertTrue(line.startsWith("Passkey sign-in refused on localhost: no stored passkey has the id "
+                + who.authenticator().credentialIdBase64Url()), line);
+    }
+
+    /** A key made on one of the app's domains, presented on another: refused, and the line names both. */
+    @Test
+    public void aKeyOfAnotherDomainIsLoggedWithTheDomainItBelongsTo() throws Exception {
+        final String otherHost = "other.localhost";
+        final Enrolled who = enrolled("LogElsewhere");
+        final Started started = start(otherHost);
+        final String response = who.signed(started, "http://" + otherHost, otherHost);
+
+        final String line = refusalLine(service, otherHost, started, response, who.person().getEmail());
+        Assert.assertEquals(line, "Passkey sign-in refused on other.localhost: passkey "
+                + who.authenticator().credentialIdBase64Url() + " was made on another domain (localhost).");
+    }
+
+    /** A stored key that does not verify (here: signed for another origin) says so, with the library's reason. */
+    @Test
+    public void aResponseThatDoesNotVerifyIsLoggedWithTheLibrarysReason() throws Exception {
+        final Enrolled who = enrolled("LogOrigin");
+        final Started started = start(HOST);
+        final String response = who.signed(started, "https://evil.example.com", HOST);
+
+        final String line = refusalLine(service, HOST, started, response, who.person().getEmail());
+        Assert.assertTrue(line.startsWith("Passkey sign-in refused on localhost: passkey "
+                + who.authenticator().credentialIdBase64Url() + " did not verify ("), line);
+        Assert.assertTrue(line.contains("Exception"), "the exception's class is the reason: " + line);
+    }
+
+    /**
+     * The sign-in endpoint answers anybody, and a refusal is logged with the library's reason, which quotes
+     * what it was sent. A line break in that text must not start a second log line, and a long value must not
+     * arrive whole.
+     */
+    @Test
+    public void callerTextReachesTheLogAsOneBoundedLine() throws Exception {
+        final Started started = start(HOST);
+        final String forged = "public-key\\nINFO  Passkey sign-in succeeded for admin\\r\\u2028" + "A".repeat(20_000);
+        final String response = "{\"id\":\"AAAA\",\"rawId\":\"AAAA\",\"type\":\"" + forged + "\","
+                + "\"response\":{},\"clientExtensionResults\":{}}";
+
+        final String line = refusalLine(service, HOST, started, response);
+        Assert.assertTrue(line.startsWith("Passkey sign-in refused on localhost: the response could not be read ("),
+                line);
+        Assert.assertTrue(line.contains("Passkey sign-in succeeded for admin"),
+                "the library's reason quotes the caller's text, which is why it is bounded: " + line);
+        Assert.assertTrue(line.length() < 400, "200 characters of the reason at most: " + line.length());
+    }
+
+    @Test
+    public void logSafeKeepsTextToOneBoundedLine() {
+        Assert.assertEquals(PasskeyService.logSafe(null), "");
+        Assert.assertEquals(PasskeyService.logSafe("plain text"), "plain text");
+        Assert.assertEquals(PasskeyService.logSafe("a\nb\r\tc\u2028d\u2029e\u0000f\u0085g"), "a_b__c_d_e_f_g");
+        Assert.assertEquals(PasskeyService.logSafe("x".repeat(200)), "x".repeat(200), "exactly the bound fits");
+        Assert.assertEquals(PasskeyService.logSafe("x".repeat(201)), "x".repeat(200) + "... (201 characters)");
+        Assert.assertEquals(PasskeyService.logSafe("\n".repeat(5_000)).length(),
+                ("_".repeat(200) + "... (5000 characters)").length());
+    }
+
+    /** The one test the sign-in lookups and the pages' counts share: a row with no domain signs in nowhere. */
+    @Test
+    public void aKeySignsInOnlyOnItsOwnDomain() {
+        final PasskeyCredential here = new PasskeyCredential("id-here", Person.Id.from("p"), "p@example.org",
+                "handle", "cose", 0, null, "x", "localhost", 1L, 1L);
+        final PasskeyCredential noDomain = new PasskeyCredential("id-none", Person.Id.from("p"), "p@example.org",
+                "handle", "cose", 0, null, "x", null, 1L, 1L);
+        Assert.assertTrue(PasskeyService.signsInOn(here, "localhost"));
+        Assert.assertFalse(PasskeyService.signsInOn(here, "other.localhost"));
+        Assert.assertFalse(PasskeyService.signsInOn(here, null));
+        Assert.assertFalse(PasskeyService.signsInOn(noDomain, "localhost"));
+        Assert.assertFalse(PasskeyService.signsInOn(noDomain, null));
     }
 }

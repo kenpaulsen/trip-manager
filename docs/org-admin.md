@@ -808,7 +808,26 @@ about the slug.
   (`chat-invites.md`). Payment return URLs need nothing: `PaymentsResource.isOrgHost` asks `SiteIndex`.
 - **Cookies and passkeys**: host-only on a custom domain (`SiteCookieProcessor` widens only under the base
   domain), so a session there is separate from `*.unitetrip.com`; passkeys bind to the registrable domain
-  (`PasskeyService.rpIdFor`).
+  (`PasskeyService.rpIdFor`). A key made on one domain is never offered on another, so everything a page shows
+  about passkeys is about the site it is on: `GET /api/auth/passkey/status` answers `count` (every key the
+  person holds) and `hereCount` (the ones for this request's domain, also named in `domain`), and each row of
+  `.../mine` carries `here`. One predicate, `PasskeyService.signsInOn`, decides both that and which stored key
+  a sign-in may use. The setup offer after a sign-in asks about `hereCount`: asking about `count` hid the offer
+  from everybody whose only key was made on another of the app's domains, and the login page stays silent by
+  design, so they had nothing to go on. Such a person gets the offer in a wording that says a passkey works
+  only on the address it was made for, and the profile's Sign-in options lists the keys that work on this site
+  first and marks the others with their domain.
+- **A refused passkey ceremony** tells the caller nothing, and logs one INFO line that starts
+  `Passkey sign-in refused` or `Passkey registration refused`, with the site's passkey domain. For a sign-in the
+  reasons are: the challenge is unknown, used or expired; passkeys are switched off; the response could not be
+  read; no stored passkey has that id (a removed key the person's password manager still offers); the key was
+  made on another domain; it did not verify (the library's exception class and message); or its owner's
+  sign-in row is missing or somebody else's. The library verifies first, and the stored key is read only after
+  it refuses, to say which of those it was: nothing in front of verification answers sooner for an unknown id.
+  A line names the credential as the table stores it (base64url) and the person by id, and never carries an
+  address or the challenge token. It may carry up to 200 characters of the library's reason, which can quote
+  part of the response; every such text goes through `PasskeyService.logSafe` (control characters replaced,
+  cut at 200 characters), so a line stays one line.
 - **Mail**: the domain is the org's own sending domain ("Sending domains" above): no other org may send from it.
 - **The certificate** is provisioned outside the app and outside CDK by the private repo's
   `scripts/org-custom-domain.sh` (request, the org's DNS records, `--attach` to both ALB listeners); the
