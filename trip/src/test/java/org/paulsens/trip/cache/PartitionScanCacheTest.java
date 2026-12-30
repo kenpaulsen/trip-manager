@@ -130,6 +130,35 @@ public class PartitionScanCacheTest {
                 .serializer(v -> v).deserializer(json -> json).build();
     }
 
+    /**
+     * What a caller that reads one partition per row of a long list asks after its first read: a cache that was
+     * only cold has been loaded by it, one that is off scans again on every read, and with soft revalidate off
+     * (local mode) the hashes are the store.
+     */
+    @Test
+    public void partitionsAreServedFromTheCacheOnceLoadedAndNeverWithTheCacheOff() {
+        final PartitionScanCache<String> scan = scanCache();
+        Assert.assertFalse(scan.servesPartitions(), "cold: the next read scans");
+        scan.getPartition("pa");
+        Assert.assertTrue(scan.servesPartitions(), "that read loaded it");
+        scan.getPartition("pb");
+        Assert.assertEquals(loads.get(), 1);
+
+        loads.set(0);
+        final PartitionScanCache<String> off = cacheOff(() -> table);
+        off.getPartition("pa");
+        Assert.assertFalse(off.servesPartitions(), "nothing was kept: the next read scans again");
+        off.getPartition("pb");
+        Assert.assertEquals(loads.get(), 2, "a whole-table scan per partition read");
+
+        final PartitionScanCache<String> local = PartitionScanCache.<String>builder().cache(cache)
+                .keyPrefix("local-test:").loadedKey("local-test-loaded").softRevalidate(false)
+                .loader(CountingLoaders.supplier(loads, () -> table))
+                .partitioner(v -> v.substring(0, v.indexOf(':'))).fielder(v -> v.substring(v.indexOf(':') + 1))
+                .serializer(v -> v).deserializer(json -> json).build();
+        Assert.assertTrue(local.servesPartitions(), "with soft revalidate off the hashes are the store");
+    }
+
     @Test
     public void aWarmCacheAnswersWithoutRescanning() {
         final PartitionScanCache<String> scan = scanCache();

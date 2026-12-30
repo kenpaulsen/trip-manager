@@ -5,6 +5,7 @@ import jakarta.inject.Named;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
 import lombok.Value;
@@ -41,6 +42,12 @@ public class TripNavCommands {
     private static final List<String> BAR_ORDER = List.of("overview", "itinerary", "chat", "people");
     private static final int BAR_SIZE = 4;
     private static final String MEMO_PREFIX = "tripNav:";
+    private static final String MENU_MEMO_PREFIX = "tripNavMenu:";
+    private static final String MEMBER_MEMO_PREFIX = "tripNavMember:";
+    /** Set for the rest of a request once a trip's roles could not be read cheaply. */
+    private static final String ROLES_UNREAD_MEMO = "tripNavRolesUnread";
+    private static final String OVERVIEW_URL = "/trip/overview.jsf?trip=";
+    private static final String PEOPLE_URL = "/trip/tripContacts.jsf?trip=";
     private static final Nav EMPTY = new Nav(List.of(), List.of(), List.of());
 
     private final Supplier<TripNavReach> reachSource;
@@ -79,7 +86,7 @@ public class TripNavCommands {
      * caller's own rule (a visitor to the public Details page).
      */
     public String overviewUrl(final String tripId) {
-        return "/trip/overview.jsf?trip=" + tripId;
+        return OVERVIEW_URL + tripId;
     }
 
     /**
@@ -95,7 +102,118 @@ public class TripNavCommands {
         }
         final Nav nav = of(trip, null);
         final Entry home = nav.find("overview") != null ? nav.find("overview") : nav.find("people");
-        return home != null ? home.getUrl() : "/trip/tripDetails.jsf?trip=" + trip.getId();
+        return home != null ? home.getUrl() : TripCommands.DETAIL_URL + trip.getId();
+    }
+
+    /**
+     * Whether the Trips menu (and the trips list page) names this trip to the signed-in person: a trip shown to
+     * the public, or one this person has a part in -- a site admin, somebody the member pages admit (on the
+     * roster, or managing someone who is), an admin of the trip's OWN organization, or a member of that
+     * organization holding any trip-scoped role on the trip ({@code PrivilegeCommands.TRIP_SCOPED_BASES}). An
+     * organization-level grant alone (Payments Admin, Org Editor) is no part in a trip and lists nothing.
+     *
+     * <p>The menu's own script used to ask only "public, on the roster, or a site admin", so somebody running a
+     * trip that is not public yet, and not on its roster, could not find it.
+     *
+     * <p>A role counts only for a MEMBER of the trip's current organization: nothing names one organization's
+     * trip to a person who belongs only to another. A trip with no organization counts no role.
+     *
+     * <p>A rule about the VIEWER, asked on top of the site's rule and never in place of it: the lists the menu
+     * walks ({@code trip.getMenuTrips}, {@code trip.getMenuOldTrips}) are already narrowed to the trips this site
+     * may name at all, whoever is looking. A listing and nothing more: every page it leads to admits by its own
+     * rule.
+     */
+    public boolean showsInMenu(final Trip trip) {
+        if (trip == null || trip.getId() == null) {
+            return false;
+        }
+        return Boolean.TRUE.equals(trip.getOpenToPublic()) || staffUrl(trip) != null;
+    }
+
+    /**
+     * Where the Trips menu's entry for a trip leads: for somebody with a part in the trip, the first of its
+     * Overview and its People page that admits them, else its Details page (a Check-in Staff member opens
+     * neither, and Details refuses nobody); for everybody else, the trip's public address.
+     */
+    public String menuUrl(final Trip trip) {
+        if (trip == null || trip.getId() == null) {
+            return "/";
+        }
+        final String staffUrl = staffUrl(trip);
+        return staffUrl != null ? staffUrl : reachSource.get().publicUrl(trip);
+    }
+
+    /**
+     * Where the trip opens for somebody with a part in it, or null for everybody else (a visitor is answered
+     * before any rule is asked). Memoized for the request: the menu asks twice per trip, and the trips list page
+     * asks about the same trips again.
+     */
+    private String staffUrl(final Trip trip) {
+        return RequestMemo.get(requestMap.get(), MENU_MEMO_PREFIX + trip.getId(),
+                () -> staffUrl(trip, reachSource.get()));
+    }
+
+    /**
+     * The menu is drawn on every page, for every trip it might list, so this asks the cheap rules first and
+     * reads the trip's roles once ({@link #rolesFor}) only for somebody the roster does not settle. It does not
+     * build the navigation ({@link #landingUrl} does, with its chat and ledger reads); the two cannot drift,
+     * because both take the Overview's and the People page's admission from the same two methods.
+     */
+    private String staffUrl(final Trip trip, final TripNavReach reach) {
+        if (reach.me() == null) {
+            return null;
+        }
+        final String id = trip.getId();
+        final boolean admin = reach.siteAdmin();
+        final boolean seated = !admin && reach.seesMemberPages(trip, reach.me());
+        final Set<String> roles = admin || seated ? Set.of() : rolesFor(trip, reach);
+        final boolean viewer = admin || roles.contains(PrivilegeCommands.TRIP_VIEW);
+        if (opensOverview(viewer, seated)) {
+            return OVERVIEW_URL + id;
+        }
+        // Nobody on the roster reaches this line: the member pages admitted them above.
+        if (opensPeople(viewer, reach.managesOrg(trip.getOrgId()), false)) {
+            return PEOPLE_URL + id;
+        }
+        return roles.isEmpty() ? null : TripCommands.DETAIL_URL + id;
+    }
+
+    /**
+     * The trip roles that count for the menu: none for the rest of a request once one trip's roles could not be
+     * read cheaply ({@link TripNavReach#rolesOn}), and none for somebody who is not a member of the trip's current
+     * organization (asked before the roles: it is the cheaper read, once per organization and request). With the
+     * shared cache off, every read of a trip's roles is a scan of the whole privilege table, and a failing read
+     * fails again for the next trip: a page that lists a hundred trips pays for one, then lists by roster and
+     * organization. The flag is looked at FIRST, so no membership is read for an answer nobody will use.
+     */
+    private Set<String> rolesFor(final Trip trip, final TripNavReach reach) {
+        final Map<String, Object> memo = requestMap.get();
+        if ((memo != null && memo.containsKey(ROLES_UNREAD_MEMO)) || !memberOf(trip.getOrgId(), reach, memo)) {
+            return Set.of();
+        }
+        final Optional<Set<String>> roles = reach.rolesOn(trip.getId());
+        if (roles.isEmpty()) {
+            RequestMemo.put(memo, ROLES_UNREAD_MEMO, Boolean.TRUE);
+        }
+        return roles.orElse(Set.of());
+    }
+
+    private static boolean memberOf(final String orgId, final TripNavReach reach, final Map<String, Object> memo) {
+        return orgId != null && !orgId.isBlank()
+                && RequestMemo.<Boolean>get(memo, MEMBER_MEMO_PREFIX + orgId, () -> reach.memberOf(orgId));
+    }
+
+    /** The Overview's admission: a trip viewer (a site admin is one), or whoever the member pages admit. */
+    private static boolean opensOverview(final boolean viewer, final boolean seated) {
+        return viewer || seated;
+    }
+
+    /**
+     * The People page's own admission: the roster and whoever sees it by role. Narrower than the Overview's: a
+     * parent who manages a traveler and is not on the roster is refused there.
+     */
+    private static boolean opensPeople(final boolean viewer, final boolean orgAdmin, final boolean onRoster) {
+        return viewer || orgAdmin || onRoster;
     }
 
     /**
@@ -130,7 +248,7 @@ public class TripNavCommands {
         // The member pages' rule: on the roster, or managing someone who is. A family member whose own
         // registration was cancelled is NOT here (2026-10-28), and neither is an invited chat guest.
         final boolean seated = reach.seesMemberPages(trip, reach.me());
-        final boolean member = viewer || seated;
+        final boolean member = opensOverview(viewer, seated);
         // An admin of the trip's organization: Details and People admit them with no seat or role on the trip.
         final boolean orgAdmin = reach.managesOrg(trip.getOrgId());
         final Person.Id subject = reach.subject(subjectParam);
@@ -155,10 +273,10 @@ public class TripNavCommands {
             pages.add(entry("itinerary", "common.itinerary", "pi-calendar",
                     "/trip/itinerary.jsf" + tripQuery + personQuery));
         }
-        // The People page's own admission: the roster and whoever sees it by role. Narrower than "member": a
-        // parent who manages a traveler and has no seat is refused there, so is not offered it.
-        if (viewer || orgAdmin || onRoster(trip, reach.me())) {
-            pages.add(entry("people", "common.people", "pi-users", "/trip/tripContacts.jsf" + tripQuery));
+        // Narrower than "member": a parent who manages a traveler and has no seat is refused there, so is not
+        // offered it.
+        if (opensPeople(viewer, orgAdmin, onRoster(trip, reach.me()))) {
+            pages.add(entry("people", "common.people", "pi-users", PEOPLE_URL + id));
         }
         // The To-dos page resolves the trip for the person it SHOWS and counts no role but a site admin's: a
         // trip viewer with no seat is refused there, and so is a parent while the person shown is a family

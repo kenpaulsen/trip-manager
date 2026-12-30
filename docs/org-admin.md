@@ -317,6 +317,36 @@ cell says why and offers a payments admin the Payment Settings dialog; an org wi
 note on Payment Settings whose link, for an org admin, leads to `admin/orgProcessors.jsf` behind a leave prompt
 (`payProcGoDlg`), since leaving the editor discards the draft.
 
+**Who sees a trip in the Trips menu** (2026-12-30). A trip that is "Show on homepage" (`openToPublic`) is
+listed for everybody. A trip that is not is listed only for somebody with a part in it: a site admin, a person
+on its roster or managing someone who is, an admin of the trip's OWN organization, and a MEMBER of that
+organization who holds any trip role on it (`PrivilegeCommands.TRIP_SCOPED_BASES`: Editor Admin, the two finance
+roles, Viewer, Chat Manager, Registration Admin, Check-in Staff). An org-level grant alone (Payments Admin, Org
+Editor, People Admin) is no part in a trip and lists nothing; neither does being an admin of another
+organization. Before this the menu asked only "public, on the roster, or a site admin", so somebody running a
+trip that is not public yet, and not on its roster, could not find it without its link. The rule is ONE method,
+`TripNavCommands.showsInMenu` (`#{tripNav.showsInMenu(aTrip)}`), asked by `WEB-INF/menu/trips.xhtml` and
+`trip/trips.xhtml`.
+
+- **A role counts only for a member of the trip's current organization.** Nothing names one organization's
+  trip to a person who belongs only to another. The menu asks membership first (`TripNavReach.memberOf`, once
+  per organization and request) and reads no role for a non-member. A trip with no organization counts no
+  role.
+- **On top of the site's rule, never in place of it.** The lists it walks are
+  `TripCommands.getMenuTrips/getMenuOldTrips`, already narrowed to what this site may name ("Organization
+  sites" below), so a role on another organization's trip lists nothing on this organization's site.
+- **Where the entry leads** is `TripNavCommands.menuUrl`: the first of the trip's Overview, People and Details
+  pages that admits the person (Overview for the roster and a Viewer, People for the organization's admin,
+  Details for a role that opens neither), else the public address (`publicTripUrl`).
+- **Cost.** The menu is drawn on every page, so the rule asks the roster first and then reads the trip's roles
+  ONCE, tolerating the near cache (`TripNavReach.rolesOn`): a grant made on the site shows at once, one written
+  behind the server's back shows once the near cache has checked, and every page still admits by its own fresh
+  rule. With the shared cache off or failing, a read of one trip's roles is a scan of the whole privilege table
+  (`PartitionScanCache.servesPartitions` says so after the first read), and a failed read would fail again for
+  the next trip: the menu then stops asking for the rest of the request and lists by roster and organization
+  alone, so a page costs at most one such read however many trips it lists.
+- The REST listings are unchanged (`GET /api/trips?filter=mine` stays roster-only, `api-contract.md`).
+
 **Trip staff are people** (2026-08-24): `Trip.facilitatorIds`/`directorIds` (lists of `Person.Id`)
 supersede the deprecated free-form `facilitators`/`director` strings. The hand-written
 `getFacilitators()`/`getDirector()` resolve ids to comma-joined names (legacy string only when no ids),
@@ -1211,8 +1241,9 @@ the Profile tab beside "Shared sites" (a one-per-line radio, `orgRegisterTarget`
 | `ORG_HOME` | the org's own site's home page (`SiteCommands.orgSiteUrl`, `http://{slug}.localhost:{port}/` locally) |
 
 The rule lives in ONE method, `TripCommands.publicTripUrl(trip, viewer)`, which the landing page's chip
-(`WEB-INF/ptypes/pilgrimages.xhtml`) and the Trips menu (`WEB-INF/menu.xhtml`, for a viewer who is not on
-the trip) both call, so no route can send a visitor somewhere the other would not. One exception, which the
+(`WEB-INF/ptypes/pilgrimages.xhtml`) and the Trips menu (`WEB-INF/menu/trips.xhtml` through
+`TripNavCommands.menuUrl`, for a viewer with no part in the trip) both call, so no route can send a visitor
+somewhere the other would not. One exception, which the
 shared site's editor chooses per section: a Trip Listings section whose "Trip links" property is `own-site`
 sends every row to the trip's page on its organization's own site whatever the organization chose
 (`TripCommands.ownSiteTripUrl`; `content-templates.md`, "Trip Listings: picture cards, or one block per

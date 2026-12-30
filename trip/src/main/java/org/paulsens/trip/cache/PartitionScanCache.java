@@ -171,6 +171,17 @@ public final class PartitionScanCache<V> {
         return cache.getValue(loadedKey).isPresent();
     }
 
+    /**
+     * Whether {@link #getPartition} is being answered from the partition hashes: always with soft revalidate off
+     * (local mode, where the hashes are the store), otherwise only while the loaded marker is present. False
+     * means a partition read scans the whole table: once for a cache that is merely cold (that read loads it),
+     * and on EVERY read while the shared cache is off or refusing writes. A caller that reads many partitions in
+     * a row (one per listed trip, on every page) asks this after its first read and stops when it says no.
+     */
+    public boolean servesPartitions() {
+        return !softRevalidate || isAuthoritative();
+    }
+
     /** Drops every partition, the registry and the loaded marker (next read rebuilds). Admin/test path. */
     public boolean invalidate() {
         coldLoad.forget();

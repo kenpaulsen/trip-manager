@@ -1353,8 +1353,9 @@ public class TripCommands {
 
     /**
      * The active trips the site's Trips MENU may list for this viewer -- {@link #getActiveTrips(int)} narrowed
-     * by {@link #listsInMenu}. The menu itself still applies its own public/member/admin guard; this is the
-     * tenant boundary underneath it, so an org host's menu never names another tenant's trip.
+     * by {@link #listsInMenu}. The menu still asks, per trip, whether THIS reader sees it
+     * ({@code TripNavCommands.showsInMenu}); this is the tenant boundary underneath it, so an org host's menu
+     * never names another tenant's trip. Not filtered by reader here: pages ask whether this list holds a trip.
      */
     public List<Trip> getMenuTrips(final int pastDaysToCountAsActive, final Person.Id userId,
             final boolean showAll) {
@@ -1378,7 +1379,8 @@ public class TripCommands {
      * whoever is looking. A SHARED site's menus list the organizations that share it plus any hosted org its
      * page curates ({@link ListingScope#listsSiteWide}); an uncurated org with a site of its own (or one that
      * opted out of shared sites) never appears here -- not for its members, not for a site admin; they see
-     * that content on the org's own site. The menu's own public/member/admin guard still applies on top. A
+     * that content on the org's own site. The reader's own rule ({@code TripNavCommands.showsInMenu}: public,
+     * or a trip they have a part in) still applies on top. A
      * property of the site, never a permission -- which is why the viewer is not an argument. (A site admin's
      * topbar org selector used to narrow this further; it was removed on the owner's say, 2026-11-29.)
      */

@@ -1100,6 +1100,13 @@ public final class DAO {
     public List<Privilege> getTripPrivileges(final String tripId, final Cached cached) {
         return NearCacheContext.call(cached, () -> privDao.getTripPrivileges(tripId));
     }
+    /**
+     * Whether {@link #getTripPrivileges} is answered from the cache. False while the shared cache is off or
+     * failing, when each call scans the whole table: a caller in a loop asks after its first read and stops.
+     */
+    public boolean tripPrivilegesServedFromCache(final Cached cached) {
+        return NearCacheContext.call(cached, () -> privDao.servesPartitions());
+    }
 
     // Chat (see ChatDAO). Ships dark in P0; user-visible in P1.
     public Boolean saveChatChannel(final ChatChannel channel) {

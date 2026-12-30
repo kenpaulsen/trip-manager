@@ -27,7 +27,9 @@ unknown trip or one this site does not serve (`TripCommands.getTrip`'s rule).
 
 `checkinStaff` is a trip role (the editor's role picker, on a conference only; an org with an allow-list must tick
 it). A Check-in Staff
-member is usually not on the roster, so their Trips menu does not list the event: the Admin menu lists
+member is usually not on the roster. Their Trips menu lists the event all the same, since 2026-12-30 (a role on a
+trip lists it, public or not: `org-admin.md`, "Who sees a trip in the Trips menu"), and its entry opens the
+event's Details page, whose navigation holds Check-in. The Admin menu also lists
 "Check-in: {title}" for every ACTIVE trip where they hold the role explicitly (`staffTrips`; a site admin does not
 get an entry per trip).
 

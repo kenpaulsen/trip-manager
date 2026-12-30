@@ -1,10 +1,13 @@
 package org.paulsens.trip.action;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripKind;
@@ -333,6 +336,208 @@ public class TripNavCommandsTest {
         Assert.assertNull(nav.of(trip, null).find("balance"), "not on the books themselves");
     }
 
+    // ------------------------------------------------------------------ the Trips menu
+
+    /** A trip nobody chose to show yet, with nobody on its roster, in an organization the person belongs to. */
+    private Trip unlisted() {
+        final Trip result = Trip.builder().id(TRIP_ID).people(List.of()).build();
+        result.setOrgId("org-1");
+        reach.memberOrgs.add("org-1");
+        return result;
+    }
+
+    @Test
+    public void aPublicTripIsListedForEverybodyAndAVisitorIsAskedNoRule() {
+        trip = unlisted();
+        trip.setOpenToPublic(true);
+        reach.me = null;
+        reach.failOnAnyRule = true;
+        Assert.assertTrue(nav.showsInMenu(trip));
+        Assert.assertEquals(nav.menuUrl(trip), "public:" + TRIP_ID);
+    }
+
+    @Test
+    public void anUnlistedTripIsNotListedForAVisitorOrForSomebodyWithNoPartInIt() {
+        trip = unlisted();
+        Assert.assertFalse(nav.showsInMenu(trip), "signed in, a member of its organization, nothing on this trip");
+        Assert.assertFalse(nav.showsInMenu(null));
+        Assert.assertEquals(nav.menuUrl(null), "/");
+        reach.me = null;
+        reach.failOnAnyRule = true;
+        Assert.assertFalse(nav.showsInMenu(trip), "a visitor, answered before any rule is asked");
+    }
+
+    /** Why the rule exists: somebody running a trip that is not public yet, and not on its roster. */
+    @Test
+    public void anUnlistedTripIsListedForAHolderOfAnyTripRole() {
+        for (final String role : PrivilegeCommands.TRIP_SCOPED_BASES) {
+            trip = unlisted();
+            reach.held.clear();
+            reach.held.add(role);
+            Assert.assertTrue(nav.showsInMenu(trip), role);
+        }
+    }
+
+    /** A role held by somebody who is not a member of the trip's organization lists nothing. */
+    @Test
+    public void aRoleCountsOnlyForAMemberOfTheTripsOrganization() {
+        trip = unlisted();
+        trip.setOrgId("org-3");
+        reach.held.add(PrivilegeCommands.TRIP_MGR);
+        reach.held.add(PrivilegeCommands.TRIP_VIEW);
+        Assert.assertFalse(nav.showsInMenu(trip), "a member of another organization only");
+        Assert.assertEquals(nav.menuUrl(trip), "public:" + TRIP_ID, "and the entry is the public address");
+        Assert.assertEquals(reach.roleReads, 0, "membership is asked before the trip's roles are read");
+
+        reach.memberOrgs.add("org-3");
+        Assert.assertTrue(nav.showsInMenu(trip), "the same role, held by a member");
+        Assert.assertEquals(nav.menuUrl(trip), "/trip/overview.jsf?trip=" + TRIP_ID);
+    }
+
+    /** The surrounding rules count nothing on a trip with no organization; neither does this one. */
+    @Test
+    public void aTripWithNoOrganizationCountsNoRole() {
+        trip = unlisted();
+        trip.setOrgId(null);
+        reach.held.add(PrivilegeCommands.TRIP_MGR);
+        Assert.assertFalse(nav.showsInMenu(trip));
+        trip.setOrgId(" ");
+        Assert.assertFalse(nav.showsInMenu(trip));
+        Assert.assertEquals(reach.roleReads, 0);
+        reach.member = true;
+        Assert.assertTrue(nav.showsInMenu(trip), "its roster still sees it");
+    }
+
+    @Test
+    public void membershipIsAskedOncePerOrganizationForTheRequest() {
+        final Map<String, Object> requestMap = new HashMap<>();
+        nav = new TripNavCommands(() -> reach, () -> requestMap);
+        for (final Trip each : threeUnlistedTrips()) {
+            Assert.assertFalse(nav.showsInMenu(each));
+        }
+        Assert.assertEquals(reach.memberReads, 1, "three trips of one organization");
+    }
+
+    @Test
+    public void anUnlistedTripIsListedForItsOwnOrganizationsAdminAndNotForAnothers() {
+        trip = unlisted();
+        reach.managedOrgs.add("org-2");
+        Assert.assertFalse(nav.showsInMenu(trip), "an admin of another organization has no part in this trip");
+        reach.managedOrgs.add("org-1");
+        Assert.assertTrue(nav.showsInMenu(trip));
+        Assert.assertEquals(nav.menuUrl(trip), "/trip/tripContacts.jsf?trip=" + TRIP_ID,
+                "People admits the organization's admin; the Overview does not");
+    }
+
+    @Test
+    public void theRosterAndASiteAdminAreSettledWithoutReadingTheTripsRoles() {
+        trip = unlisted();
+        reach.member = true;
+        Assert.assertTrue(nav.showsInMenu(trip));
+        Assert.assertEquals(nav.menuUrl(trip), "/trip/overview.jsf?trip=" + TRIP_ID);
+        reach.member = false;
+        reach.siteAdmin = true;
+        Assert.assertTrue(nav.showsInMenu(trip));
+        Assert.assertEquals(nav.menuUrl(trip), "/trip/overview.jsf?trip=" + TRIP_ID);
+        Assert.assertEquals(reach.roleReads, 0, "the menu is on every page: no read the roster already settles");
+    }
+
+    @Test
+    public void aViewerOpensTheOverviewAndARoleThatOpensNeitherMemberPageOpensDetails() {
+        trip = unlisted();
+        reach.held.add(PrivilegeCommands.TRIP_VIEW);
+        Assert.assertEquals(nav.menuUrl(trip), "/trip/overview.jsf?trip=" + TRIP_ID);
+        reach.held.clear();
+        reach.held.add(PrivilegeCommands.CHECKIN_STAFF);
+        Assert.assertEquals(nav.menuUrl(trip), "/trip/tripDetails.jsf?trip=" + TRIP_ID, "Details refuses nobody");
+    }
+
+    /** The menu does not build the navigation, so this is what keeps its link from drifting off the landing's. */
+    @Test
+    public void theMenuEntryLeadsWhereTheLandingDoes() {
+        for (final String role : PrivilegeCommands.TRIP_SCOPED_BASES) {
+            trip = unlisted();
+            reach.held.clear();
+            reach.held.add(role);
+            Assert.assertEquals(nav.menuUrl(trip), nav.landingUrl(trip), role);
+        }
+        reach.held.clear();
+        reach.managedOrgs.add("org-1");
+        Assert.assertEquals(nav.menuUrl(trip), nav.landingUrl(trip), "the organization's admin");
+        reach.managedOrgs.clear();
+        reach.member = true;
+        Assert.assertEquals(nav.menuUrl(trip), nav.landingUrl(trip), "whoever the member pages admit");
+        reach.member = false;
+        reach.siteAdmin = true;
+        Assert.assertEquals(nav.menuUrl(trip), nav.landingUrl(trip), "a site admin");
+    }
+
+    @Test
+    public void onAPublicTripSomebodyWithNoPartGetsThePublicAddressAndStaffGetTheirOwnPage() {
+        trip = unlisted();
+        trip.setOpenToPublic(true);
+        Assert.assertEquals(nav.menuUrl(trip), "public:" + TRIP_ID);
+        reach.held.add(PrivilegeCommands.TRIP_MGR);
+        Assert.assertEquals(nav.menuUrl(trip), "/trip/tripDetails.jsf?trip=" + TRIP_ID);
+    }
+
+    @Test
+    public void aTripsRolesAreReadOnceForTheRequest() {
+        final Map<String, Object> requestMap = new HashMap<>();
+        nav = new TripNavCommands(() -> reach, () -> requestMap);
+        trip = unlisted();
+        reach.held.add(PrivilegeCommands.TRIP_MGR);
+        Assert.assertTrue(nav.showsInMenu(trip));
+        Assert.assertEquals(nav.menuUrl(trip), "/trip/tripDetails.jsf?trip=" + TRIP_ID);
+        Assert.assertTrue(nav.showsInMenu(trip), "the trips list page asks about the same trip again");
+        Assert.assertEquals(reach.roleReads, 1);
+    }
+
+    /**
+     * With the shared cache off, or a read that fails, one trip's roles cost a scan of the whole privilege table
+     * (or a failure) and the next trip's would too. The menu asks once, then lists by roster and organization for
+     * the rest of the request.
+     */
+    @Test
+    public void rolesThatCannotBeReadCheaplyAreAskedForOnceInARequest() {
+        final Map<String, Object> requestMap = new HashMap<>();
+        nav = new TripNavCommands(() -> reach, () -> requestMap);
+        reach.rolesUnreadable = true;
+        reach.held.add(PrivilegeCommands.TRIP_MGR);
+        final List<Trip> trips = threeUnlistedTrips();
+        for (final Trip each : trips) {
+            Assert.assertFalse(nav.showsInMenu(each), "a role the menu could not read lists nothing");
+            Assert.assertEquals(nav.menuUrl(each), "public:" + each.getId());
+        }
+        Assert.assertEquals(reach.roleReads, 1, "one expensive read for the page, not one per trip");
+
+        final Trip elsewhere = Trip.builder().id("trip-of-a-second-org").people(List.of()).build();
+        elsewhere.setOrgId("org-2");
+        reach.memberOrgs.add("org-2");
+        Assert.assertFalse(nav.showsInMenu(elsewhere), "nor does a role on a second organization's trip");
+        Assert.assertEquals(reach.memberReads, 1, "no membership is read for roles that will not be asked for");
+        Assert.assertEquals(reach.roleReads, 1);
+
+        trips.get(0).setOpenToPublic(true);
+        Assert.assertTrue(nav.showsInMenu(trips.get(0)), "a public trip is listed whatever the roles' store does");
+        reach.managedOrgs.add("org-1");
+        final Map<String, Object> nextRequest = new HashMap<>();
+        nav = new TripNavCommands(() -> reach, () -> nextRequest);
+        Assert.assertTrue(nav.showsInMenu(trips.get(1)), "and the organization's admin is listed without the roles");
+        Assert.assertEquals(reach.roleReads, 2, "the next request asks again, once");
+    }
+
+    private List<Trip> threeUnlistedTrips() {
+        reach.memberOrgs.add("org-1");
+        final List<Trip> trips = new ArrayList<>();
+        for (final String id : List.of("trip-a", "trip-b", "trip-c")) {
+            final Trip each = Trip.builder().id(id).people(List.of()).build();
+            each.setOrgId("org-1");
+            trips.add(each);
+        }
+        return trips;
+    }
+
     private static List<String> ids(final TripNavCommands.Nav result) {
         return result.getGroups().stream().flatMap(group -> group.getEntries().stream())
                 .map(TripNavCommands.Entry::getId).toList();
@@ -353,6 +558,10 @@ public class TripNavCommandsTest {
         private boolean managesMessages;
         private boolean viewsCheckin;
         private boolean failOnAnyRule;
+        /** The roles' store is off or failing: {@link #rolesOn} answers that it could not read them cheaply. */
+        private boolean rolesUnreadable;
+        private int roleReads;
+        private int memberReads;
         private String chatMarker;
         /** Others the member pages admit, and others on the trip's books: {@code member} and {@code onLedger}
          *  answer for the signed-in person alone. */
@@ -364,6 +573,8 @@ public class TripNavCommandsTest {
         private final Set<Person.Id> managed = new HashSet<>();
         private final Set<String> held = new HashSet<>();
         private final Set<String> managedOrgs = new HashSet<>();
+        /** The organizations the signed-in person is a member of. */
+        private final Set<String> memberOrgs = new HashSet<>();
 
         private boolean asked(final boolean answer) {
             Assert.assertFalse(failOnAnyRule, "a rule was asked for a signed-out visitor");
@@ -383,6 +594,26 @@ public class TripNavCommandsTest {
         @Override
         public boolean holds(final String privilege, final String tripId) {
             return asked(held.contains(privilege));
+        }
+
+        @Override
+        public Optional<Set<String>> rolesOn(final String tripId) {
+            asked(true);
+            roleReads++;
+            return rolesUnreadable ? Optional.empty() : Optional.of(held.stream()
+                    .filter(PrivilegeCommands.TRIP_SCOPED_BASES::contains).collect(Collectors.toUnmodifiableSet()));
+        }
+
+        @Override
+        public boolean memberOf(final String orgId) {
+            memberReads++;
+            return asked(memberOrgs.contains(orgId));
+        }
+
+        /** Not a rule: a visitor is sent there too. */
+        @Override
+        public String publicUrl(final Trip trip) {
+            return "public:" + trip.getId();
         }
 
         @Override

@@ -98,6 +98,11 @@ public class PrivilegesDAO {
         return cache.getPartition(tripId);
     }
 
+    /** Whether a partition read is answered from the cache and not by a whole-table scan. */
+    protected boolean servesPartitions() {
+        return cache.servesPartitions();
+    }
+
     /**
      * A single privilege by id (== DynamoDB name). Stays cheap: served from its partition hash, or a point read of
      * the single row on a miss -- never a table scan.

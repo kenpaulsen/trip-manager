@@ -1,7 +1,16 @@
 package org.paulsens.trip.action;
 
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
+import lombok.extern.slf4j.Slf4j;
+import org.paulsens.trip.cache.Cached;
+import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
+import org.paulsens.trip.model.Privilege;
 import org.paulsens.trip.model.Trip;
 
 /**
@@ -21,6 +30,37 @@ interface TripNavReach {
 
     /** The trip-scoped privilege, as {@code priv.check(name, tripId, userId)} answers on a page. */
     boolean holds(String privilege, String tripId);
+
+    /**
+     * Every trip-scoped role ({@code PrivilegeCommands.TRIP_SCOPED_BASES}) the signed-in person holds on this
+     * trip, by base name; an empty set for none, for a visitor and for no trip. For the Trips menu, which asks it
+     * of every trip it might list: ONE read of the trip's privilege rows that tolerates the near cache, where
+     * {@link #holds} is a fresh read per role. A grant made through this server shows at once (a write drops the
+     * near-cached rows); one made behind its back shows once the near cache has checked. The pages a listing
+     * leads to still admit by their own fresh rules. A site admin's "everything" is not in it, as with
+     * {@link #holds}.
+     *
+     * <p>An EMPTY OPTIONAL means the roles could not be read cheaply: the read failed, or the shared cache is off
+     * or refusing writes, when every such read is a scan of the whole privilege table. The menu then asks no
+     * more for the rest of the request ({@code TripNavCommands}), so a page costs at most one such read however
+     * many trips it lists, and lists by roster and organization alone. A cache that was only cold is loaded by
+     * the first read and answers normally.
+     */
+    Optional<Set<String>> rolesOn(String tripId);
+
+    /**
+     * Whether the signed-in person is a member of this organization. The menu counts a trip role only for a
+     * member of the trip's CURRENT organization: nothing may name one organization's trip to a person who
+     * belongs only to another. False for a visitor and for no organization. Tolerates the near cache, like
+     * {@link #rolesOn}: it decides a listing, never an admission.
+     */
+    boolean memberOf(String orgId);
+
+    /**
+     * {@code trip.publicTripUrl} for the signed-in person (or a visitor): where the Trips menu sends somebody
+     * with no part in running the trip.
+     */
+    String publicUrl(Trip trip);
 
     /**
      * {@code trip.seesMemberPages} for one person: on the roster, or managing someone who is. Asked of the
@@ -70,17 +110,48 @@ interface TripNavReach {
 
     /** The production answers, for the caller behind the current Faces request. */
     static TripNavReach forCaller(final Supplier<Caller> callerSource) {
-        return new Live(callerSource);
+        return new Live(callerSource, RoleRows.STORED);
+    }
+
+    /** Test seam: the production answers over role rows of the test's own (a failing read, a cache that is off). */
+    static TripNavReach forCaller(final Supplier<Caller> callerSource, final RoleRows roleRows) {
+        return new Live(callerSource, roleRows);
+    }
+
+    /** Where {@link #rolesOn} reads a trip's privilege rows, and whether that read came from the cache. */
+    interface RoleRows {
+
+        /** The store's own rows, tolerating the near cache. */
+        RoleRows STORED = new RoleRows() {
+            @Override
+            public List<Privilege> of(final String tripId) {
+                return DAO.getInstance().getTripPrivileges(tripId, Cached.YES);
+            }
+
+            @Override
+            public boolean servedFromCache() {
+                return DAO.getInstance().tripPrivilegesServedFromCache(Cached.YES);
+            }
+        };
+
+        /** Every privilege row scoped to this trip. */
+        List<Privilege> of(String tripId);
+
+        /** Whether {@link #of} is answered from the cache and not by a scan of the whole table. */
+        boolean servedFromCache();
     }
 
     /** Each answer from the bean that owns the rule. Built per request: the caller is resolved once. */
+    @Slf4j
     final class Live implements TripNavReach {
         private final Supplier<Caller> callerSource;
         private final Caller caller;
+        private final RoleRows roleRows;
 
-        Live(final Supplier<Caller> callerSource) {
+        Live(final Supplier<Caller> callerSource, final RoleRows roleRows) {
             this.callerSource = callerSource;
             this.caller = callerSource.get();
+            this.roleRows = roleRows;
         }
 
         @Override
@@ -98,6 +169,52 @@ interface TripNavReach {
             // Not caller.has: that one answers yes to a site admin for everything, and a listing rule that
             // names a privilege means the privilege (the site admin has its own term in each rule).
             return caller.isAuthenticated() && new PrivilegeCommands().check(privilege, tripId, caller.personId());
+        }
+
+        @Override
+        public Optional<Set<String>> rolesOn(final String tripId) {
+            // A null scope would read the GLOBAL privileges: no trip, no roles.
+            if (!caller.isAuthenticated() || tripId == null || tripId.isBlank()) {
+                return Optional.of(Set.of());
+            }
+            try {
+                final List<Privilege> rows = roleRows.of(tripId);
+                // Asked AFTER the read: a cache that was only cold has just been loaded by it and says yes. One
+                // that is off, or refusing writes, says no, and this read was a scan of the whole table.
+                return roleRows.servedFromCache() ? Optional.of(heldAmong(rows)) : Optional.empty();
+            } catch (final RuntimeException ex) {
+                // The menu is on every page: a failed read lists less, it never breaks the page.
+                log.error("Failed to read the roles held on a trip", ex);
+                return Optional.empty();
+            }
+        }
+
+        private Set<String> heldAmong(final List<Privilege> rows) {
+            return rows.stream()
+                    .filter(row -> PrivilegeCommands.TRIP_SCOPED_BASES.contains(row.getName()))
+                    .filter(row -> row.getPeople().contains(caller.personId()))
+                    .map(Privilege::getName)
+                    .collect(Collectors.toUnmodifiableSet());
+        }
+
+        @Override
+        public boolean memberOf(final String orgId) {
+            if (!caller.isAuthenticated() || orgId == null || orgId.isBlank()) {
+                return false;
+            }
+            try {
+                return DAO.getInstance()
+                        .getOrgMember(Organization.Id.from(orgId.trim()), caller.personId(), Cached.YES)
+                        .isPresent();
+            } catch (final RuntimeException ex) {
+                log.error("Failed to read a membership for the Trips menu", ex);
+                return false;
+            }
+        }
+
+        @Override
+        public String publicUrl(final Trip trip) {
+            return new TripCommands().publicTripUrl(trip, caller.personId());
         }
 
         @Override

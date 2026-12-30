@@ -52,7 +52,12 @@ later request (looks like a site-wide outage). `ModelSerializationTest` is the g
   whether someone may be ADDED to an invite-only trip). Do not "fix" `canJoin`. But nothing may OFFER an unlisted
   trip to someone who named none (owner, 2026-11-29): `TripCommands.getTripForUser`'s joinable fallback takes
   listed trips only (`TripResolutionTest.anUnlistedTripIsNeverOfferedAsTheDefault`), and a listing must
-  check the flag (the menu and `trip/trips.xhtml` do; the template's `trips` list itself is unfiltered).
+  check the flag (the menu and `trip/trips.xhtml` do, through `TripNavCommands.showsInMenu`; the template's
+  `trips` list itself is unfiltered). The one exception is somebody with a part in the trip (owner, 2026-12-30:
+  somebody running a trip that is not public yet could not find it): `showsInMenu` also lists an unlisted trip
+  for a site admin, its roster and whoever manages someone on it, an admin of the trip's own organization, and a
+  MEMBER of that organization holding any `TRIP_SCOPED_BASES` role on it (a role counts only for a member of
+  the trip's current organization). An org-level grant alone lists nothing.
 - A chat URL token leaves trailing punctuation AND marker chars outside itself (`ChatMarkup.URL_TRAILING`).
 
 `Person.privacy` (`PrivacySettings`) holds the owner's field-visibility choices; `PersonDto.redactedFor`
