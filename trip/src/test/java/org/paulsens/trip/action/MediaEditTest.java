@@ -55,6 +55,12 @@ public class MediaEditTest {
     }
 
     @Test
+    public void aSlotNameComesBackInItsStoredForm() {
+        Assert.assertEquals(MediaCommands.slotName("homepage"), "homepage");
+        Assert.assertNull(MediaCommands.slotName(null));
+    }
+
+    @Test
     public void sizeAndTypeAreNotEditable() {
         // They describe the BYTES. Letting a form overwrite them would let the row lie about the object.
         final MediaItem original = seed("content/fixed-" + System.nanoTime() + ".jpg");

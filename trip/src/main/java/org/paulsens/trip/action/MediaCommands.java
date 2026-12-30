@@ -84,6 +84,9 @@ public class MediaCommands {
     static final String DISTRIBUTION_VAR = "TRIP_MEDIA_DISTRIBUTION";
     /** A day. Long enough to be worth caching; short enough that a same-key replacement rolls out on its own. */
     private static final long CACHE_SECONDS = 86_400L;
+    /** The slot prefixes that belong to a feature. */
+    private static final List<String> RESERVED_SLOT_PREFIXES = List.of(ChatPhotos.SLOT_PREFIX,
+            ExpenseReceipts.SLOT_PREFIX, LodgingUploadCommands.SLOT_PREFIX);
     /**
      * How long a presigned upload URL stays usable. S3 checks the signature's expiry when the PUT STARTS, so
      * this does not bound the transfer itself; it only has to cover the gap between asking for the URL and
@@ -254,6 +257,19 @@ public class MediaCommands {
         return null;
     }
 
+    /** @return the slot name in its stored form; null for null. */
+    public static String slotName(final String slot) {
+        if (slot == null) {
+            return null;
+        }
+        final String name = slot.trim();
+        return RESERVED_SLOT_PREFIXES.stream()
+                .filter(prefix -> name.regionMatches(true, 0, prefix, 0, prefix.length()))
+                .findFirst()
+                .map(prefix -> prefix + name.substring(prefix.length()))
+                .orElse(name);
+    }
+
     /**
      * Why a LIBRARY write may not put a row into {@code requested}, or null when it may. Three slot
      * families belong to features that scope their rows some other way than the library's site rule: a
@@ -264,7 +280,7 @@ public class MediaCommands {
      * there may be saved with its slot unchanged ({@code current}): editing an album photo's title is fine.
      */
     public static String slotRefusal(final String requested, final String current) {
-        final String slot = (requested == null) ? null : requested.trim();
+        final String slot = slotName(requested);
         final boolean featureSlot = ChatPhotos.isChatSlot(slot) || LodgingUploadCommands.isLodgingSlot(slot)
                 || ExpenseReceipts.isReceiptSlot(slot);
         return featureSlot && !slot.equals(current)
@@ -313,7 +329,7 @@ public class MediaCommands {
      */
     public List<MediaItem> getInSlot(final String slot) {
         try {
-            return DAO.getInstance().getMediaInSlot(slot, Cached.YES);
+            return DAO.getInstance().getMediaInSlot(slotName(slot), Cached.YES);
         } catch (final RuntimeException ex) {
             // A page must still render if the media table is unavailable; it just shows nothing in this slot.
             log.error("Unable to list media in slot: " + slot, ex);
@@ -330,8 +346,9 @@ public class MediaCommands {
      * question ({@link #managesAlbum}, or membership).
      */
     public List<MediaItem> getDiscoverableInSlot(final String slot) {
-        final boolean chatSlot = ChatPhotos.isChatSlot(slot);
-        return getInSlot(slot).stream()
+        final String name = slotName(slot);
+        final boolean chatSlot = ChatPhotos.isChatSlot(name);
+        return getInSlot(name).stream()
                 .filter(item -> chatSlot || discoverable(item))
                 .toList();
     }
@@ -382,7 +399,7 @@ public class MediaCommands {
                 || slotRefusal(slot, existing.getSlot()) != null) {
             return false;
         }
-        final String cleanSlot = slot.trim();
+        final String cleanSlot = slotName(slot);
         final int position = getInSlot(cleanSlot).stream().mapToInt(MediaItem::getPosition).max().orElse(-1) + 1;
         final MediaItem updated = existing.withPlacement(cleanSlot, position, LocalDateTime.now());
         try {
@@ -877,7 +894,7 @@ public class MediaCommands {
 
         final MediaItem item = new MediaItem(UUID.randomUUID().toString(), cleanKey,
                 (title == null || title.isBlank()) ? cleanKey : title.trim(),
-                description, contentType, size, slot, position, LocalDateTime.now(), uploadedBy, null, hidden,
+                description, contentType, size, slotName(slot), position, LocalDateTime.now(), uploadedBy, null, hidden,
                 siteOrgId());
         try {
             if (!DAO.getInstance().saveMedia(item)) {
@@ -1011,7 +1028,7 @@ public class MediaCommands {
         }
         final MediaItem item = new MediaItem(UUID.randomUUID().toString(), cleanKey,
                 (title == null || title.isBlank()) ? cleanKey : title.trim(),
-                description, stored.get().contentType(), stored.get().size(), slot, position,
+                description, stored.get().contentType(), stored.get().size(), slotName(slot), position,
                 LocalDateTime.now(), uploadedBy, null, hidden, siteOrgId());
         try {
             if (!DAO.getInstance().saveMedia(item)) {
@@ -1170,7 +1187,7 @@ public class MediaCommands {
             }
         }
 
-        final MediaItem updated = existing.withEdits(cleanKey, title, description, slot,
+        final MediaItem updated = existing.withEdits(cleanKey, title, description, slotName(slot),
                 (position == null) ? existing.getPosition() : position, hidden);
         try {
             if (!DAO.getInstance().saveMedia(updated)) {

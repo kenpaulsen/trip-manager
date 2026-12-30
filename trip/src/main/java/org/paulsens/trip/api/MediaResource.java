@@ -125,7 +125,8 @@ public class MediaResource extends BaseResource {
     @GET
     @Path("slots/{slot}")
     @Produces({V1, MediaType.APPLICATION_JSON})
-    public Response inSlot(@PathParam("slot") final String slot) {
+    public Response inSlot(@PathParam("slot") final String sent) {
+        final String slot = MediaCommands.slotName(sent);
         if (slot == null || slot.isBlank()) {
             return error(400, ApiErrors.BAD_REQUEST, Text.get("api.media.slotNameRequired"));
         }

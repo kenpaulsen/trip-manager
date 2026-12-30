@@ -465,19 +465,22 @@ public class ChatPhotos {
         }
     }
 
+    /** What every trip's chat album slot starts with. */
+    static final String SLOT_PREFIX = "tripChat-";
+
     /** The media slot every photo from this trip's chat is placed in — one slot per trip, one album page. */
     public static String slotFor(final String tripId) {
-        return "tripChat-" + tripId;
+        return SLOT_PREFIX + tripId;
     }
 
     /** @return whether this slot (nullable) is a trip-chat album slot rather than curated media. */
     public static boolean isChatSlot(final String slot) {
-        return slot != null && slot.startsWith("tripChat-");
+        return slot != null && slot.startsWith(SLOT_PREFIX);
     }
 
     /** The trip id a chat slot names, or null for any other slot. */
     public static String tripOfSlot(final String slot) {
-        return isChatSlot(slot) ? slot.substring("tripChat-".length()) : null;
+        return isChatSlot(slot) ? slot.substring(SLOT_PREFIX.length()) : null;
     }
 
     /** The trip's organization for the album rows (a cached read; an unknown trip stamps nothing). */
