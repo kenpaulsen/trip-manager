@@ -51,44 +51,25 @@ public class AlbumLibraryTest {
         siteOrg = ORG;
         orgAdmin = false;
         recordResult = true;
-        media = Mockito.mock(MediaCommands.class);
-        Mockito.when(media.isUploadEnabled()).thenReturn(false);
-        Mockito.when(media.getUrl(Mockito.any())).thenAnswer(call ->
-                AlbumLibrary.LOCAL_PATH + ((MediaItem) call.getArgument(0)).getS3Key());
+        media = SeamedAlbumLibrary.mediaWithoutABucket();
         albums = Mockito.mock(AlbumPhotoSource.class);
-        library = new AlbumLibrary() {
-            @Override
-            protected Caller caller() {
-                return caller;
-            }
-
-            @Override
-            protected String siteOrgId() {
-                return siteOrg;
-            }
-
-            @Override
-            protected boolean isOrgAdmin(final Caller who, final String orgId) {
-                return orgAdmin && orgId != null;
-            }
-
-            @Override
-            protected boolean record(final MediaItem item) {
-                rows.add(item);
-                return recordResult;
-            }
-
-            @Override
-            protected void publish(final String name, final Object value) {
-                params.put(name, value);
-            }
-
-            @Override
-            protected String requestOrigin() {
-                return "http://localhost:8080";
-            }
-        };
+        // A row is kept even when the write is then said to have failed: what a test reads is what was tried.
+        library = new SeamedAlbumLibrary(() -> caller, () -> siteOrg, () -> orgAdmin,
+                item -> rows.add(item) && recordResult, params::put, "http://localhost:8080");
         library.wireForTest(media, albums);
+    }
+
+    /** The tail every stored picture goes through asks the gate itself, whoever calls it. */
+    @Test
+    public void storingAPictureAsksTheGateItselfAndARefusedCallerStoresNothing() {
+        final Caller refused = new Caller(personId, false, new AuditActor("someone@example.com", personId.getValue()),
+                priv);
+        final AlbumLibrary.Copied copied = library.storeImage(refused, PhotoFixtures.png(40, 30, false),
+                new AlbumLibrary.Shelf(AlbumLibrary.ORG_PHOTOS_FOLDER, OrgPhotos.SLOT, "Hill", "A hill", "Stored "));
+        Assert.assertNull(copied.item());
+        Assert.assertNotNull(copied.refusal());
+        Assert.assertFalse(copied.rejected(), "Refused for who asks, not for what the picture is");
+        Assert.assertTrue(rows.isEmpty(), "No row");
     }
 
     private MediaItem offer(final String mediaId, final String title, final byte[] bytes) {
@@ -170,7 +151,8 @@ public class AlbumLibraryTest {
         Assert.assertEquals(result.items().size(), 2);
 
         final MediaItem first = result.items().getFirst();
-        Assert.assertTrue(first.getS3Key().matches("org/" + ORG + "/album-photos/[0-9]+\\.jpg"), first.getS3Key());
+        Assert.assertTrue(first.getS3Key().matches("org/" + ORG + "/album-photos/[0-9]+-[a-z0-9]{8}\\.jpg"),
+                first.getS3Key());
         Assert.assertTrue(AlbumLibrary.isAlbumCopyKey(first.getS3Key()));
         Assert.assertEquals(first.getOrgId(), ORG);
         Assert.assertEquals(first.getContentType(), "image/jpeg");
@@ -204,7 +186,7 @@ public class AlbumLibraryTest {
         offer("m1", null, PhotoFixtures.jpeg(1200, 800));
 
         final MediaItem item = library.copy(caller, List.of("m1")).items().getFirst();
-        Assert.assertTrue(item.getS3Key().matches("album-photos/[0-9]+\\.jpg"), item.getS3Key());
+        Assert.assertTrue(item.getS3Key().matches("album-photos/[0-9]+-[a-z0-9]{8}\\.jpg"), item.getS3Key());
         Assert.assertNull(item.getOrgId());
         Assert.assertEquals(item.getTitle(), "Album photo");
         Assert.assertTrue(library.localGet(item.getS3Key()).isEmpty(), "Stored in the bucket, not here");
@@ -305,7 +287,8 @@ public class AlbumLibraryTest {
         library.pickFromAlbum("a");
         Assert.assertEquals(params.get("albumPicked"), true);
         final String url = (String) params.get("albumUrl");
-        Assert.assertTrue(url.matches("http://localhost:8080/album-library/org/" + ORG + "/album-photos/[0-9]+\\.jpg"),
+        Assert.assertTrue(url.matches("http://localhost:8080/album-library/org/" + ORG
+                        + "/album-photos/[0-9]+-[a-z0-9]{8}\\.jpg"),
                 "Locally the path is made a full address, which is all a picture field takes: " + url);
 
         Mockito.doReturn("https://files.example.org/org/x/album-photos/1.jpg").when(media).getUrl(Mockito.any());
@@ -332,6 +315,24 @@ public class AlbumLibraryTest {
                 "chat/t/album-photos/1.jpg", "album-photos/1.jpg/extra"}) {
             Assert.assertFalse(AlbumLibrary.isAlbumCopyKey(key), "key '" + key + "'");
         }
+        // The sibling folder of the organization's own photos (OrgPhotos) is stored and served the same way.
+        // A key as it is written today ends in letters and digits after its number; a number alone stays valid.
+        Assert.assertTrue(AlbumLibrary.isAlbumCopyKey("album-photos/1763340000000-ab2cd3ef.jpg"));
+        Assert.assertTrue(AlbumLibrary.isAlbumCopyKey("org/" + ORG + "/org-photos/1763340000000-ab2cd3ef.jpg"));
+        Assert.assertTrue(AlbumLibrary.isAlbumCopyKey("album-photos/1-" + AlbumLibrary.randomSuffix() + ".jpg"));
+        for (final String key : new String[] {"album-photos/1-AB2CD3EF.jpg", "album-photos/1-abc.jpg",
+                "album-photos/1-ab2cd3ef9.jpg", "album-photos/-ab2cd3ef.jpg", "org-photos/1-ab2cd3ef-ab2cd3ef.jpg"}) {
+            Assert.assertFalse(AlbumLibrary.isAlbumCopyKey(key), String.valueOf(key));
+        }
+        Assert.assertNotEquals(AlbumLibrary.randomSuffix(), AlbumLibrary.randomSuffix());
+        Assert.assertTrue(AlbumLibrary.isAlbumCopyKey("org-photos/1763340000000.jpg"));
+        Assert.assertTrue(AlbumLibrary.isAlbumCopyKey("org/" + ORG + "/org-photos/1.jpg"));
+        for (final String key : new String[] {"org-photos/x.jpg", "org-photos/1.png", "org/a/b/org-photos/1.jpg",
+                "org/" + ORG + "/org-photos/../album-photos/1.jpg", "photos/1.jpg", "org-photos/1.jpg/extra"}) {
+            Assert.assertFalse(AlbumLibrary.isAlbumCopyKey(key), "key '" + key + "'");
+        }
+        Assert.assertEquals(MediaCommands.localServedPath("org/" + ORG + "/org-photos/1.jpg"),
+                "/album-library/org/" + ORG + "/org-photos/1.jpg");
         Assert.assertTrue(library.localGet("album-photos/1.jpg").isEmpty(), "A well-formed key nothing was stored at");
         Assert.assertTrue(library.localGet("chat/t/x.jpg").isEmpty());
         Assert.assertEquals(MediaCommands.localServedPath("album-photos/1.jpg"), "/album-library/album-photos/1.jpg");

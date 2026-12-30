@@ -304,7 +304,7 @@ public final class StarterTemplates {
                         text("secondaryText", "Secondary button text", "Blank hides the button", false,
                                 "Schedule"),
                         link("secondaryUrl", "Secondary button link", "As above", false),
-                        image("imageUrl", "Picture URL", "Shown beside the text; blank lets the text span "
+                        image("imageUrl", "Picture", "Shown beside the text; blank lets the text span "
                                 + "the band"),
                         text("imageAlt", "Picture description", "For screen readers, when there is a "
                                 + "picture", false),
@@ -337,7 +337,7 @@ public final class StarterTemplates {
                         + "section in the page's chosen tone.",
                 body, List.of(tone(),
                         choice("side", "Picture side", "Which side the picture is on (blank = left)", SIDES, null),
-                        image("imageUrl", "Picture URL", "Blank shows the icon instead, or nothing"),
+                        image("imageUrl", "Picture", "Blank shows the icon instead, or nothing"),
                         text("imageAlt", "Picture description", "For screen readers", false),
                         text("icon", "Icon", "A PrimeIcons class such as pi-users, shown when there is no "
                                 + "picture; blank shows nothing", false),
@@ -395,7 +395,7 @@ public final class StarterTemplates {
                         text("name", "Name", "Who said it; blank shows nothing", false, "Maria S."),
                         text("role", "Role", "Their role or organization; blank shows nothing", false,
                                 "2026 attendee"),
-                        image("photoUrl", "Photo URL", "A small round portrait; blank shows none")));
+                        image("photoUrl", "Photo", "A small round portrait; blank shows none")));
     }
 
     /** A heading over rich text, in a readable column. */
@@ -951,8 +951,8 @@ public final class StarterTemplates {
                 """;
         return new ContentTemplate(IMAGE_ID, 0, "Image",
                 "A centered image, optionally linked, with a rich-text caption.", body,
-                List.of(new Placeholder("imageUrl", Placeholder.Type.IMAGE_URL, "Image URL",
-                                "Where the image lives (e.g. the files CDN)", true),
+                List.of(new Placeholder("imageUrl", Placeholder.Type.IMAGE_URL, "Image",
+                                "The picture to show", true),
                         new Placeholder("width", Placeholder.Type.TEXT, "Width (pixels)",
                                 "Displayed width in pixels, e.g. 212; blank = natural size", false),
                         new Placeholder("linkUrl", Placeholder.Type.URL, "Link URL",

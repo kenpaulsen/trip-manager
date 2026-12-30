@@ -3,6 +3,7 @@ package org.paulsens.trip.action;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
+import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -10,6 +11,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.audit.Audit;
 import org.paulsens.trip.audit.AuditEventBuilder;
@@ -40,6 +42,11 @@ import org.paulsens.trip.model.MediaItem;
  * of public view. <b>Who may copy</b> ({@link #mayAdd}): whoever may add to this site's library (its media
  * admins), an editor of its content, or an admin of its organization.
  *
+ * <p><b>A picture from a device</b> takes the same path from the re-encode on ({@link #storeImage}): the
+ * organization's own photos ({@link OrgPhotos}) are stored, listed and served exactly as a copy is, under the
+ * sibling folder {@value #ORG_PHOTOS_FOLDER}, so the one gate ({@link #mayAdd}) and the one owner (the site's
+ * organization) decide both.
+ *
  * <p>Local mode has no bucket, so the bytes sit in a capped in-memory store behind
  * {@code web/AlbumLibraryServlet} ({@link MediaCommands#localServedPath}), the trip stylesheets' arrangement.
  */
@@ -48,8 +55,11 @@ import org.paulsens.trip.model.MediaItem;
 @ApplicationScoped
 public class AlbumLibrary {
 
-    /** The folder, under the owner's namespace, that only this class writes. */
+    /** The folder, under the owner's namespace, that only this class writes: copies of album photos. */
     public static final String FOLDER = "album-photos/";
+
+    /** Its sibling, also written only here: pictures uploaded as the organization's own ({@link OrgPhotos}). */
+    public static final String ORG_PHOTOS_FOLDER = "org-photos/";
 
     /** Where {@code web/AlbumLibraryServlet} serves a copy in local mode. */
     public static final String LOCAL_PATH = "/album-library/";
@@ -69,16 +79,37 @@ public class AlbumLibrary {
     /** What a copy's library row says about it: where it came from, and nothing about who shared it. */
     static final String COPY_DESCRIPTION = "Copied from a trip album";
 
+    /** How many random characters end a key's name, after its number. */
+    static final int SUFFIX_LENGTH = 8;
+
     static final long CACHE_SECONDS = 86_400L;
     static final long LOCAL_STORE_MAX_BYTES = 64L * 1024 * 1024;
 
+    /** A key's file name as it is written today: a number, then eight random letters and digits. */
+    private static final String NAME = "[0-9]+-[a-z0-9]{" + SUFFIX_LENGTH + "}";
+    /** A key's file name as it was written before 2026-12-30, a number alone: those keys stay ours. */
+    private static final String OLD_NAME = "[0-9]+";
+
     /**
-     * The two shapes a copy's key has: in an organization's namespace, or bare on a shared site. Two plain patterns
-     * rather than one with an optional group, which the security scan reads as open to backtracking.
+     * The shapes a key of ours has, per folder and per name: in an organization's namespace, or bare on a shared
+     * site. Plain patterns rather than one with optional groups, which the security scan reads as open to
+     * backtracking.
      */
-    private static final Pattern ORG_KEY = Pattern.compile(
-            MediaCommands.ORG_KEY_PREFIX + "[A-Za-z0-9-]+/" + FOLDER + "[0-9]+\\.jpg");
-    private static final Pattern SITE_KEY = Pattern.compile(FOLDER + "[0-9]+\\.jpg");
+    private static final List<Pattern> OWN_KEYS = Stream.of(FOLDER, ORG_PHOTOS_FOLDER)
+            .flatMap(folder -> Stream.of(NAME, OLD_NAME)
+                    .flatMap(name -> Stream.of(orgKey(folder, name), siteKey(folder, name))))
+            .toList();
+
+    private static Pattern orgKey(final String folder, final String name) {
+        return Pattern.compile(MediaCommands.ORG_KEY_PREFIX + "[A-Za-z0-9-]+/" + folder + name + "\\.jpg");
+    }
+
+    private static Pattern siteKey(final String folder, final String name) {
+        return Pattern.compile(folder + name + "\\.jpg");
+    }
+
+    private static final String SUFFIX_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
+    private static final SecureRandom RANDOM = new SecureRandom();
 
     /** The last key number handed out: the clock's milliseconds, pushed forward when two copies share one. */
     private static final AtomicLong STAMP = new AtomicLong();
@@ -101,10 +132,13 @@ public class AlbumLibrary {
     public record CopyResult(List<MediaItem> items, String refusal) {
     }
 
-    /** Whether {@code key} is one of ours: an owner's {@code album-photos/} folder, a number, {@code .jpg}. */
+    /**
+     * Whether {@code key} is one of ours: an owner's {@code album-photos/} or {@code org-photos/} folder, a number,
+     * {@code .jpg}. (The name is older than the second folder.)
+     */
     public static boolean isAlbumCopyKey(final String key) {
         return key != null && !key.contains("..")
-                && (SITE_KEY.matcher(key).matches() || ORG_KEY.matcher(key).matches());
+                && OWN_KEYS.stream().anyMatch(shape -> shape.matcher(key).matches());
     }
 
     // ------------------------------------------------------------------ who, and from where
@@ -160,8 +194,23 @@ public class AlbumLibrary {
         return new CopyResult(List.copyOf(made), refusal);
     }
 
-    /** One pick's outcome: the library item made, or why there is none. */
-    private record Copied(MediaItem item, String refusal) {
+    /**
+     * One picture's outcome: the library item made, or why there is none. {@code rejected} tells a picture this
+     * site cannot take (unreadable, too big to fit) from a store that failed, for a caller that answers the two
+     * differently (the upload endpoint's status).
+     */
+    record Copied(MediaItem item, String refusal, boolean rejected) {
+
+        Copied(final MediaItem item, final String refusal) {
+            this(item, refusal, false);
+        }
+    }
+
+    /**
+     * What a stored picture's library row says and where its bytes go: the folder under the owner's namespace, the
+     * slot (none for a plain library item), the title and description, and the audit line's words before the key.
+     */
+    record Shelf(String folder, String slot, String title, String description, String auditNote) {
     }
 
     private Copied copyOne(final Caller caller, final String mediaId) {
@@ -173,22 +222,38 @@ public class AlbumLibrary {
         if (original.isEmpty()) {
             return new Copied(null, Text.get("feedback.albumLibrary.notRead"));
         }
-        final byte[] jpeg;
-        try {
-            jpeg = processor.cropToBoundedJpeg(original.get(), null, 0d, MAX_WIDTH, MAX_BYTES);
-        } catch (final PhotoRejectedException ex) {
-            return new Copied(null, Text.get("feedback.photoUploadBean.rejected.photo", ex.getMessage()));
-        }
-        final String orgId = siteOrgId();
-        final String key = MediaCommands.keyForOwner(orgId, FOLDER + nextStamp() + ".jpg");
-        if (!store(key, jpeg)) {
-            return new Copied(null, Text.get("feedback.albumLibrary.notStored"));
-        }
         // Neither the album row's title nor its description: the title is the caption the sender typed for the
         // trip's members, the description names who shared it and the trip's chat, and a library row is public
         // (the media API returns both to anyone). An admin may rename the copy; the audit line keeps its source.
-        final MediaItem item = new MediaItem(UUID.randomUUID().toString(), key, COPY_TITLE,
-                COPY_DESCRIPTION, "image/jpeg", jpeg.length, null, 0, LocalDateTime.now(),
+        return storeImage(caller, original.get(), new Shelf(FOLDER, null, COPY_TITLE, COPY_DESCRIPTION,
+                "Copied album photo " + photo.get().getS3Key() + " into the library as "));
+    }
+
+    /**
+     * Stores a picture as a library item of THIS site's owner: re-encoded whole as a JPEG no wider than
+     * {@value #MAX_WIDTH} pixels (a fresh encode, so no camera or location metadata rides along), under the
+     * shelf's folder in the owner's namespace, with its row and audit line. The owner is the organization whose
+     * site the request came to, never one a caller names. The gate ({@link #mayAdd}) is asked again here, so no
+     * caller of this method can forget it.
+     */
+    Copied storeImage(final Caller caller, final byte[] original, final Shelf shelf) {
+        if (!mayAdd(caller)) {
+            return new Copied(null, Text.get("feedback.albumLibrary.gate"));
+        }
+        final byte[] jpeg;
+        try {
+            jpeg = processor.cropToBoundedJpeg(original, null, 0d, MAX_WIDTH, MAX_BYTES);
+        } catch (final PhotoRejectedException ex) {
+            return new Copied(null, Text.get("feedback.photoUploadBean.rejected.photo", ex.getMessage()), true);
+        }
+        final String orgId = siteOrgId();
+        final String key = MediaCommands.keyForOwner(orgId,
+                shelf.folder() + nextStamp() + "-" + randomSuffix() + ".jpg");
+        if (!store(key, jpeg)) {
+            return new Copied(null, Text.get("feedback.albumLibrary.notStored"));
+        }
+        final MediaItem item = new MediaItem(UUID.randomUUID().toString(), key, shelf.title(),
+                shelf.description(), "image/jpeg", jpeg.length, shelf.slot(), 0, LocalDateTime.now(),
                 caller.auditActor().email(), null, null, orgId);
         if (!record(item)) {
             return new Copied(null, Text.get("feedback.albumLibrary.notListed"));
@@ -197,9 +262,18 @@ public class AlbumLibrary {
         Audit.builder(AuditAction.MEDIA, AuditOutcome.SUCCESS)
                 .actor(caller.auditActor())
                 .target(AuditEventBuilder.TARGET_MEDIA, key)
-                .message("Copied album photo " + photo.get().getS3Key() + " into the library as " + key)
+                .message(shelf.auditNote() + key)
                 .log();
         return new Copied(item, null);
+    }
+
+    /** The end of a new key's name: letters and digits from a secure source, as a chat photo's key has. */
+    static String randomSuffix() {
+        final StringBuilder suffix = new StringBuilder(SUFFIX_LENGTH);
+        for (int i = 0; i < SUFFIX_LENGTH; i++) {
+            suffix.append(SUFFIX_ALPHABET.charAt(RANDOM.nextInt(SUFFIX_ALPHABET.length())));
+        }
+        return suffix.toString();
     }
 
     static long nextStamp() {
@@ -249,17 +323,27 @@ public class AlbumLibrary {
             publish("albumPicked", false);
             return;
         }
-        publish("albumUrl", absolute(media.getUrl(result.items().getFirst())));
+        publish("albumUrl", addressOf(result.items().getFirst()));
         publish("albumPicked", true);
     }
 
     /**
-     * A copy's URL as a field can store it. With a media host it already is absolute. Locally it is a path this
-     * webapp serves, and a picture field takes only a full web address, so this request's origin goes in front by
-     * the branding uploads' own rule ({@link BrandingPhotos#absoluteAgainst}).
+     * A library item's URL as a field can store it. With a media host it already is absolute. Locally it is a path
+     * this webapp serves, and a picture field takes only a full web address, so {@code origin} goes in front by the
+     * branding uploads' own rule ({@link BrandingPhotos#absoluteAgainst}).
      */
-    private String absolute(final String url) {
-        return BrandingPhotos.absoluteAgainst(requestOrigin(), url);
+    String addressOf(final MediaItem item, final String origin) {
+        return BrandingPhotos.absoluteAgainst(origin, media.getUrl(item));
+    }
+
+    /** {@link #addressOf(MediaItem, String)} against the page request in progress. */
+    String addressOf(final MediaItem item) {
+        return addressOf(item, requestOrigin());
+    }
+
+    /** A library item's address for a page to DRAW it with (a tile): as the media commands give it. */
+    String drawUrlOf(final MediaItem item) {
+        return media.getUrl(item);
     }
 
     /** Local-mode read-back, for the servlet's GET. Empty when remote, unknown, or not one of our keys. */

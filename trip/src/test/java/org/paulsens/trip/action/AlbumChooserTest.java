@@ -19,6 +19,7 @@ public class AlbumChooserTest {
     private final List<String> refreshes = new ArrayList<>();
     private AlbumPhotoSource albums;
     private AlbumLibrary library;
+    private OrgPhotos orgPhotos;
     private TripPictureCommands tripPictures;
     private BadgePhotoCommands badges;
     private ProfilePhotoCommands profiles;
@@ -33,6 +34,7 @@ public class AlbumChooserTest {
         refreshes.clear();
         albums = Mockito.mock(AlbumPhotoSource.class);
         library = Mockito.mock(AlbumLibrary.class);
+        orgPhotos = Mockito.mock(OrgPhotos.class);
         tripPictures = Mockito.mock(TripPictureCommands.class);
         badges = Mockito.mock(BadgePhotoCommands.class);
         profiles = Mockito.mock(ProfilePhotoCommands.class);
@@ -58,7 +60,7 @@ public class AlbumChooserTest {
                 params.put(name, value);
             }
         };
-        chooser.wireForTest(albums, library, tripPictures, badges, profiles, branding, lodging, chat);
+        chooser.wireForTest(albums, library, orgPhotos, tripPictures, badges, profiles, branding, lodging, chat);
     }
 
     @Test
@@ -148,9 +150,51 @@ public class AlbumChooserTest {
     }
 
     @Test
+    public void onlyAPictureTakenByItsAddressIsOfferedTheOrganizationsPhotos() {
+        final List<OrgPhotos.Photo> listed = List.of(
+                new OrgPhotos.Photo("p1", "/album-library/org-photos/1.jpg", "One"));
+        Mockito.when(orgPhotos.isOffered()).thenReturn(true);
+        Mockito.when(orgPhotos.getPhotos()).thenReturn(listed);
+
+        Assert.assertTrue(chooser.offersOrgPhotos("url"));
+        Assert.assertEquals(chooser.orgPhotosOf("url"), listed);
+        chooser.pickOrgPhoto("url", "p1");
+        Mockito.verify(orgPhotos).pick("p1");
+        chooser.uploaded("url");
+        Mockito.verify(orgPhotos).sayUploaded();
+
+        // Every other use, the chat's above all: nothing is listed, a pick is refused, and the photos are not
+        // even asked for, whoever the person is.
+        for (final AlbumChooser.Use use : AlbumChooser.Use.values()) {
+            if (use == AlbumChooser.Use.URL) {
+                continue;
+            }
+            params.clear();
+            Assert.assertFalse(chooser.offersOrgPhotos(use.getKey()), use.getKey());
+            Assert.assertTrue(chooser.orgPhotosOf(use.getKey()).isEmpty(), use.getKey());
+            chooser.pickOrgPhoto(use.getKey(), "p1");
+            Assert.assertEquals(params.get("albumPicked"), false, use.getKey());
+            chooser.uploaded(use.getKey());
+        }
+        params.clear();
+        Assert.assertFalse(chooser.offersOrgPhotos("nonsense"));
+        Assert.assertFalse(chooser.offersOrgPhotos(null));
+        Assert.assertTrue(chooser.orgPhotosOf(null).isEmpty());
+        chooser.pickOrgPhoto(null, "p1");
+        Assert.assertEquals(params.get("albumPicked"), false);
+        Mockito.verify(orgPhotos, Mockito.times(1)).pick(Mockito.anyString());
+        Mockito.verify(orgPhotos, Mockito.times(1)).sayUploaded();
+        Mockito.verify(orgPhotos, Mockito.times(1)).getPhotos();
+        Mockito.verify(orgPhotos, Mockito.times(1)).isOffered();
+
+        Mockito.when(orgPhotos.isOffered()).thenReturn(false);
+        Assert.assertFalse(chooser.offersOrgPhotos("url"), "Somebody the gate refuses is offered none");
+    }
+
+    @Test
     public void theRealSeamsDoNothingOffAPage() {
         final AlbumChooser real = new AlbumChooser();
-        real.wireForTest(albums, library, tripPictures, badges, profiles, branding, lodging, chat);
+        real.wireForTest(albums, library, orgPhotos, tripPictures, badges, profiles, branding, lodging, chat);
         real.pick("badge", "m1");
         Mockito.verify(badges).pickFromAlbum("m1");
         real.add("nonsense", "x");
@@ -165,7 +209,7 @@ public class AlbumChooserTest {
                 return request;
             }
         };
-        memoized.wireForTest(albums, library, tripPictures, badges, profiles, branding, lodging, chat);
+        memoized.wireForTest(albums, library, orgPhotos, tripPictures, badges, profiles, branding, lodging, chat);
         for (int i = 0; i < 5; i++) {
             Assert.assertEquals(memoized.scopeOf("chat"), "trip:t3");
             Assert.assertNull(memoized.scopeOf("everything"));

@@ -8,8 +8,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import org.mockito.Mockito;
 import org.paulsens.trip.audit.AuditActor;
+import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
 import org.paulsens.trip.model.MediaItem;
 import org.paulsens.trip.model.Person;
@@ -22,8 +24,8 @@ import org.testng.annotations.Test;
 /**
  * Trip albums as a source of pictures: which albums are listed for the trip being edited, which photos they offer,
  * and that a pick arriving as a bare id is refused unless every rule holds (same organization, an album the caller
- * may open, an image not kept out of public view). The rules run against this test's maps through the seams; one
- * test at the end runs the real reads against the local fixtures.
+ * may open, an image not kept out of public view). The rules run against this test's maps through the seams; two
+ * tests run the real reads against the local fixtures.
  */
 public class AlbumPhotoSourceTest {
 
@@ -360,6 +362,20 @@ public class AlbumPhotoSourceTest {
         album("newer", library);
         Assert.assertTrue(source.offered(member, scope("target"), "lib1").isEmpty());
 
+        // Nor is one of the organization's own photos, in any scope and for anybody: the chat and the apps read
+        // this class, and those photos are offered only where a picture is taken by its address (AlbumChooser,
+        // OrgPhotos). An album is the rows of a trip's chat slot, which theirs never is.
+        final MediaItem orgPhoto = new MediaItem("org1", "org/" + ORG + "/org-photos/1.jpg", "Hill", null,
+                "image/jpeg", 1L, OrgPhotos.SLOT, 0, null, "someone", null, null, ORG);
+        album("newer", orgPhoto);
+        reachable.add(ORG);
+        Assert.assertFalse(ChatPhotos.isChatSlot(OrgPhotos.SLOT), "The slot is no trip's album");
+        for (final String scope : List.of(scope("target"), AlbumPhotoSource.orgScope(ORG),
+                AlbumPhotoSource.SCOPE_SITE, AlbumPhotoSource.SCOPE_MINE)) {
+            Assert.assertTrue(source.offered(member, scope, "org1").isEmpty(), "Not an album photo in " + scope);
+            Assert.assertTrue(source.offered(admin, scope, "org1").isEmpty(), "Not even for a site admin");
+        }
+
         // An album row whose trip is gone names no organization to compare.
         final MediaItem orphan = photo("orphan", "deleted-trip", "image/jpeg", false);
         album("newer", orphan);
@@ -411,6 +427,36 @@ public class AlbumPhotoSourceTest {
                 "An organization that does not exist has no admins either");
         Assert.assertTrue(real.albumsOf(scope(FakeData.PUB_PAST_3D_TRIP_ID)).isEmpty(),
                 "Off a page there is nobody signed in, so nothing is listed");
+    }
+
+    /**
+     * One of an organization's own photos is a library row, never an album photo: the real reads, which the chat's
+     * picker and the app API ({@code ChatResource}, album-sources) answer from, list it in no scope and no album.
+     */
+    @Test
+    public void theRealReadsNeverListAnOrganizationsOwnPhoto() {
+        final AlbumPhotoSource real = new AlbumPhotoSource();
+        final Caller siteAdmin = TestCallers.siteAdmin();
+        final String id = "org-photo-" + UUID.randomUUID();
+        final MediaItem orgPhoto = new MediaItem(id, "org/" + FakeData.CFPW_ORG_ID + "/org-photos/1.jpg", "Hill",
+                null, "image/jpeg", 1L, OrgPhotos.SLOT, 0, null, "someone", null, null, FakeData.CFPW_ORG_ID);
+        Assert.assertTrue(DAO.getInstance().saveMedia(orgPhoto));
+        try {
+            Assert.assertTrue(real.itemOf(id).isPresent(), "The row is there to be found");
+            for (final String scope : List.of(scope(FakeData.PUB_PAST_3D_TRIP_ID), AlbumPhotoSource.SCOPE_SITE,
+                    AlbumPhotoSource.SCOPE_MINE, AlbumPhotoSource.orgScope(FakeData.CFPW_ORG_ID))) {
+                final List<AlbumPhotoSource.Album> albums = real.albumsFor(siteAdmin, scope);
+                Assert.assertTrue(albums.stream().flatMap(album -> album.photos().stream())
+                        .noneMatch(photo -> id.equals(photo.id())), "No album's tile in " + scope);
+                for (final AlbumPhotoSource.Album album : albums) {
+                    Assert.assertTrue(real.offeredRowsFor(siteAdmin, scope, album.tripId()).stream()
+                            .noneMatch(row -> id.equals(row.getId())), "No album's row in " + scope);
+                }
+                Assert.assertTrue(real.offered(siteAdmin, scope, id).isEmpty(), "And no pick in " + scope);
+            }
+        } finally {
+            DAO.getInstance().deleteMedia(id);
+        }
     }
 
     // --- the other scopes ---

@@ -266,4 +266,17 @@ public class PhotoProcessorTest {
     private BufferedImage decode(final byte[] bytes) throws IOException {
         return ImageIO.read(new ByteArrayInputStream(bytes));
     }
+
+    /** A PNG with 16-bit samples and no transparency becomes a JPEG like any other picture, in color and in gray. */
+    @Test
+    public void aSixteenBitPngWithoutTransparencyBecomesAJpeg() throws IOException {
+        for (final boolean gray : new boolean[] {false, true}) {
+            final byte[] jpeg = new PhotoProcessor().cropToBoundedJpeg(PhotoFixtures.deepPng(300, 200, gray), null,
+                    0d, 2400, 2L * 1024 * 1024);
+            final BufferedImage read = ImageIO.read(new ByteArrayInputStream(jpeg));
+            assertEquals(read.getWidth(), 300, gray ? "gray" : "color");
+            assertEquals(read.getHeight(), 200);
+            assertEquals(ImageFormat.detect(jpeg).orElseThrow(), ImageFormat.JPEG);
+        }
+    }
 }

@@ -692,7 +692,8 @@ organization keeps it reachable: clear that listing's picks too.
     `tripRichNote` for an event note and `tripRichNote tripRichPrivate` for a private note.
     An event note keeps a video only as Quill's `ql-video` frame, so the note editor marks the frames it inserts.
   - **Words**: Jodit carries Spanish; `resources/trip-js/richEditorLang.js` adds Croatian (formal) and moves its
-    Spanish to "tú". The image prompt is `js.editor.imageUrl`.
+    Spanish to "tú". The image button opens "Choose a Photo" (`docs/album-picker.md`); its prompt,
+    `js.editor.imageUrl`, is the fallback on a page without that dialog.
   - **A template BODY** also has the model-bound "Edit raw HTML" mode in `templateDialog` (no editor at all), the
     one way to write a CONTAINER body. **The content drawer's editors** once carried a Visual | HTML | Preview tab
     strip; it went when the drawer started drawing the item in the page as it is typed (the in-page preview,

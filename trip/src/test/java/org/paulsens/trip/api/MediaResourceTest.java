@@ -7,6 +7,7 @@ import java.util.Map;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import org.paulsens.trip.action.MediaCommands;
+import org.paulsens.trip.action.OrgPhotos;
 import org.paulsens.trip.action.PersonCommands;
 import org.paulsens.trip.action.TenancyFixtures;
 import org.paulsens.trip.action.TestCallers;
@@ -555,6 +556,29 @@ public class MediaResourceTest extends ResourceTestSupport {
         Mockito.when(media.getVisible("r1")).thenReturn(receipt);
         assertError(adminResource.get("r1"), 404, ApiErrors.NOT_FOUND);
         Mockito.verify(media, Mockito.never()).getDiscoverableInSlot(ArgumentMatchers.anyString());
+    }
+
+    /** An organization's own photos are never listed by slot through this API, a media admin's request included. */
+    @Test
+    public void anOrganizationsOwnPhotosAreNeverListedBySlot() {
+        assertError(resource.inSlot(OrgPhotos.SLOT), 404, ApiErrors.NOT_FOUND);
+        signedInAsSiteAdmin(ADMIN);
+        assertError(resource(new MediaResource()).inSlot(OrgPhotos.SLOT), 404, ApiErrors.NOT_FOUND);
+        Mockito.verify(media, Mockito.never()).getDiscoverableInSlot(ArgumentMatchers.anyString());
+        Mockito.verify(media, Mockito.never()).getVisibleInSlot(ArgumentMatchers.anyString(),
+                ArgumentMatchers.anyInt());
+    }
+
+    /** One of an organization's own photos is answered by its id only to somebody who manages it. */
+    @Test
+    public void anOrganizationsOwnPhotoIsReadByItsIdOnlyByWhoeverManagesIt() {
+        final MediaItem photo = new MediaItem("o1", "org-photos/1.jpg", "Hill", null, "image/jpeg", 1L,
+                OrgPhotos.SLOT, 0, LocalDateTime.of(2026, 8, 1, 12, 0), "who@example.com", null, false);
+        Mockito.when(media.getVisible("o1")).thenReturn(photo);
+        assertError(resource.get("o1"), 404, ApiErrors.NOT_FOUND);
+        signedInAsSiteAdmin(ADMIN);
+        Mockito.when(media.getManageable("o1")).thenReturn(photo);
+        Assert.assertEquals(resource(new MediaResource()).get("o1").getStatus(), 200);
     }
 
     /** Hidden reads as absent for a non-admin: 404, not a redacted body. */

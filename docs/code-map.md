@@ -107,7 +107,9 @@ Spiritual Director and Coordinators dialogs: People Admin for the trip's org onl
 `docs/org-admin.md`, "Picking staff takes People Admin"), `AlbumPhotoSource` (no EL name: trip albums as a source
 of pictures, which albums and photos "Choose from Albums" offers per scope, reached only through `albumChooser`),
 `albumChooser` (AlbumChooser -- the one album dialog's dispatcher: a named use decides the bean and the scope),
-`albumLibrary` (AlbumLibrary -- album photos copied into the media library; all three `docs/album-picker.md`),
+`albumLibrary` (AlbumLibrary -- album photos copied into the media library), `orgPhotos` (OrgPhotos -- an
+organization's own photos, uploaded from a device through `web/OrgPhotoUploadServlet` and offered again by the
+"Choose a Photo" tabs of that dialog; never a chat or app source; all four `docs/album-picker.md`),
 `tripCards` (TripCardCommands -- the Trip Listings section's picture cards: link, one registration state, cover or
 fallback, the featured next departure; same doc) and `lodgingUpload` (LodgingUploadCommands -- hotel photos, room-type
 photos and floor plans through the shared crop dialog into slot `lodging-{accId}`), `ratePlans` (RatePlanCommands --

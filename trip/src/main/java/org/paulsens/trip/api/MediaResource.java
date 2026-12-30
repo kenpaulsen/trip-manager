@@ -20,6 +20,7 @@ import org.paulsens.trip.action.ChatAlbumAccess;
 import org.paulsens.trip.action.ChatPhotos;
 import org.paulsens.trip.action.ExpenseReceipts;
 import org.paulsens.trip.action.MediaCommands;
+import org.paulsens.trip.action.OrgPhotos;
 import org.paulsens.trip.action.PageStylesheets;
 import org.paulsens.trip.api.dto.MediaBasesDto;
 import org.paulsens.trip.api.dto.MediaItemDto;
@@ -136,8 +137,10 @@ public class MediaResource extends BaseResource {
         final boolean member = isMemberOfSlotTrip(slot);
         final boolean admin = ChatPhotos.isChatSlot(slot) ? (!member && managesSlotAlbum(slot)) : mediaAdminHere();
         // A receipt slot is no one's to browse here, admins included: receipts go out only through the
-        // expense report's own gated servlet. Same answer as an unknown slot.
-        final List<MediaItem> rows = ExpenseReceipts.isReceiptSlot(slot) ? null
+        // expense report's own gated servlet. Same answer as an unknown slot. Nor is the slot of an
+        // organization's own photos: those are listed only by the "Choose a Photo" dialog, to whoever may add
+        // them (OrgPhotos).
+        final List<MediaItem> rows = ExpenseReceipts.isReceiptSlot(slot) || OrgPhotos.isSlot(slot) ? null
                 : (admin || member) ? media.getDiscoverableInSlot(slot) : rowsForNonMember(media, slot);
         return rows == null ? error(404, ApiErrors.NOT_FOUND, Text.get("api.media.noSuchSlot"))
                 : ok(rows.stream().map(item -> toDto(media, item)).toList());
@@ -257,8 +260,10 @@ public class MediaResource extends BaseResource {
         final MediaCommands media = Beans.get(MediaCommands.class);
         final MediaItem managed = mediaAdminHere() ? media.getManageable(id) : null;
         final MediaItem item = managed != null ? managed : media.getVisible(id);
-        // A receipt's DTO would carry its CDN URL: it reads as absent here (see inSlot).
-        if (item == null || ExpenseReceipts.isReceiptSlot(item.getSlot())) {
+        // A receipt's DTO would carry its CDN URL: it reads as absent here (see inSlot). So does one of an
+        // organization's own photos, to anybody who does not manage it.
+        if (item == null || ExpenseReceipts.isReceiptSlot(item.getSlot())
+                || (managed == null && OrgPhotos.isSlot(item.getSlot()))) {
             return error(404, ApiErrors.NOT_FOUND, Text.get("api.media.noSuchItem"));
         }
         return ok(toDto(media, item));

@@ -22,6 +22,17 @@ paths:
 - **Library uploads** (`MediaCommands.upload`, `/media-upload`): the stored Content-Type comes from the bytes
   (`UploadType`), never from the browser; anything not an image, PDF, video or audio is a download-only
   attachment (`docs/security-headers.md`, "nosniff").
+- **Organization photos** (`action/OrgPhotos`, `web/OrgPhotoUploadServlet` at `/org-photo-upload`; slot
+  `org-photos`, keys `[org/{orgId}/]org-photos/{n}-{random}.jpg`): a picture uploaded from a device for this site's
+  pages
+  through the "Choose a Photo" dialog. ONE gate, `AlbumLibrary.mayAdd`, asked for the listing, the pick and the
+  upload; the owner is the SITE's organization, never one the request names (the servlet reads no parameter). They
+  are library rows, not album photos: `AlbumPhotoSource` must never list that slot, which is what keeps them out of
+  the chat's picker and the app API; `MediaResource` answers the slot's listing to nobody and an item by id only
+  to its manager, and the library pick lists (`libraryItems`, `FileType.choicesFor`) leave the slot out. Whether a
+  slot is this one is `OrgPhotos.isSlot`'s to say (through `MediaCommands.slotName`). The servlet asks who may
+  BEFORE `getPart`. A pick returns the row's own address and copies nothing; an upload is
+  re-encoded by `AlbumLibrary.storeImage`, the tail of the album copy. `docs/album-picker.md`, "Choose a Photo".
 
 - `media/` -- the chat-photo pipeline (P4 media, landed 2026-08-07): `PhotoProcessor` (two renditions per
   upload -- untouched original + ≤800px display copy; HEIC transcodes to full-res JPEG; animated GIF passes

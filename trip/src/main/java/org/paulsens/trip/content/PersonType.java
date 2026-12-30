@@ -96,7 +96,7 @@ public final class PersonType implements ProgrammaticContentTemplate {
                         Text.get("common.phone"),
                         Text.get("server.types.person.phoneHint"), false).notTranslated(),
                 new Placeholder(PROP_PHOTO_URL, Placeholder.Type.IMAGE_URL,
-                        Text.get("server.types.person.photoUrlLabel"),
+                        Text.get("common.photo"),
                         Text.get("server.types.person.photoUrlHint"), false),
                 new Placeholder(PROP_SUBTITLE, Placeholder.Type.TEXT,
                         Text.get("server.types.person.subtitleLabel"),

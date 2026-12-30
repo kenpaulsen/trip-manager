@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import org.paulsens.trip.action.ChatPhotos;
+import org.paulsens.trip.action.OrgPhotos;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.Text;
@@ -105,6 +106,8 @@ final class FileType implements ProgrammaticContentTemplate {
         final SiteContext site = SiteContext.current();
         return DAO.getInstance().getLibraryMedia(Cached.YES).stream()
                 .filter(item -> !ChatPhotos.isChatSlot(item.getSlot()))
+                // An organization's own photos are offered by their own dialog, to whoever may add them.
+                .filter(item -> !OrgPhotos.isSlot(item.getSlot()))
                 .filter(item -> site.isOrg() ? site.isSiteOf(item.getOrgId()) : !item.isOrgOwned())
                 .filter(item -> !item.getHidden())
                 .sorted(Comparator.comparing(FileType::titleKey))

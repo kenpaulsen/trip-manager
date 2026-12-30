@@ -34,6 +34,7 @@ import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.security.BearerTokens;
 import org.paulsens.trip.security.TokenPrincipal;
+import org.paulsens.trip.web.RequestOrigin;
 import org.paulsens.trip.web.Sessions;
 
 /**
@@ -440,12 +441,8 @@ public abstract class BaseResource {
         if (scheme == null || request.getServerName() == null) {
             return pathOrUrl;
         }
-        final int port = request.getServerPort();
-        final boolean standardPort = ("http".equals(scheme) && port == 80) || ("https".equals(scheme) && port == 443);
-        final StringBuilder url = new StringBuilder(scheme).append("://").append(request.getServerName());
-        if (port > 0 && !standardPort) {
-            url.append(':').append(port);
-        }
+        final StringBuilder url = new StringBuilder(
+                RequestOrigin.of(scheme, request.getServerName(), request.getServerPort(), ""));
         final String context = request.getContextPath() == null ? "" : request.getContextPath();
         final String path = pathOrUrl.startsWith("/") ? pathOrUrl : "/" + pathOrUrl;
         // ProfilePhotos.getUrl already prefixes the context path when a FacesContext is in hand.

@@ -672,6 +672,8 @@ public class MediaCommands {
                     .filter(item -> Objects.equals(item.getOrgId(), owner))
                     .filter(item -> !ChatPhotos.isChatSlot(item.getSlot()))
                     .filter(item -> !ExpenseReceipts.isReceiptSlot(item.getSlot()))
+                    // An organization's own photos are offered by their own dialog, to whoever may add them.
+                    .filter(item -> !OrgPhotos.isSlot(item.getSlot()))
                     .filter(item -> !item.getHidden())
                     .filter(item -> item.getContentType() != null
                             && item.getContentType().startsWith(contentTypePrefix))

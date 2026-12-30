@@ -20,6 +20,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.media.LocalObjectStore;
+import org.paulsens.trip.web.RequestOrigin;
 
 /**
  * The images that make up an organization's own look — its logo, favicon, link-preview picture and page
@@ -266,12 +267,8 @@ public class BrandingPhotos {
             return "";
         }
         final ExternalContext ext = ctx.getExternalContext();
-        final String scheme = ext.getRequestScheme();
-        final int port = ext.getRequestServerPort();
-        final boolean standardPort = ("http".equals(scheme) && port == 80)
-                || ("https".equals(scheme) && port == 443);
-        return scheme + "://" + ext.getRequestServerName() + (standardPort ? "" : ":" + port)
-                + ext.getRequestContextPath();
+        return RequestOrigin.of(ext.getRequestScheme(), ext.getRequestServerName(), ext.getRequestServerPort(),
+                ext.getRequestContextPath());
     }
 
     /**

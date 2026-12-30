@@ -12,6 +12,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
 import java.util.function.Function;
@@ -840,9 +841,14 @@ public final class PhotoProcessor {
         return src.getColorModel().hasAlpha() ? BufferedImage.TYPE_INT_ARGB : BufferedImage.TYPE_INT_RGB;
     }
 
-    /** JPEG has no alpha: transparent sources are composited onto white first, not left to the encoder. */
+    /**
+     * JPEG has no alpha: transparent sources are composited onto white first, not left to the encoder. Nor has
+     * this encoder samples wider than 8 bits (a 16-bit PNG, in color or gray, made it refuse the picture): those
+     * are redrawn the same way, onto 8-bit RGB.
+     */
     static byte[] encodeJpeg(final BufferedImage img, final float quality) {
-        final BufferedImage opaque = img.getColorModel().hasAlpha() ? flattenOntoWhite(img) : img;
+        final BufferedImage opaque = img.getColorModel().hasAlpha() || hasDeepSamples(img)
+                ? flattenOntoWhite(img) : img;
         final ImageWriter writer = ImageIO.getImageWritersByFormatName("jpeg").next();
         final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (ImageOutputStream out = ImageIO.createImageOutputStream(bytes)) {
@@ -857,6 +863,11 @@ public final class PhotoProcessor {
             writer.dispose();
         }
         return bytes.toByteArray();
+    }
+
+    /** Whether any of the image's samples is wider than the 8 bits a JPEG holds. */
+    private static boolean hasDeepSamples(final BufferedImage img) {
+        return Arrays.stream(img.getColorModel().getComponentSize()).anyMatch(bits -> bits > Byte.SIZE);
     }
 
     private static BufferedImage flattenOntoWhite(final BufferedImage img) {

@@ -3,7 +3,13 @@ package org.paulsens.trip.media;
 import java.awt.Color;
 import java.awt.GradientPaint;
 import java.awt.Graphics2D;
+import java.awt.Transparency;
+import java.awt.color.ColorSpace;
 import java.awt.image.BufferedImage;
+import java.awt.image.ColorModel;
+import java.awt.image.ComponentColorModel;
+import java.awt.image.DataBuffer;
+import java.awt.image.WritableRaster;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -43,6 +49,31 @@ public final class PhotoFixtures {
 
     public static byte[] png(final int width, final int height, final boolean alpha) {
         return write(gradient(width, height, alpha), "png");
+    }
+
+    /**
+     * A PNG whose samples are 16 bits wide, in color or in gray, with no transparency: what a scanner or an
+     * editor's export writes. Made here with the JDK's own writer, so no binary is kept in the repo.
+     */
+    public static byte[] deepPng(final int width, final int height, final boolean gray) {
+        final BufferedImage img;
+        if (gray) {
+            img = new BufferedImage(width, height, BufferedImage.TYPE_USHORT_GRAY);
+        } else {
+            final ColorModel model = new ComponentColorModel(ColorSpace.getInstance(ColorSpace.CS_sRGB),
+                    new int[] {Short.SIZE, Short.SIZE, Short.SIZE}, false, false, Transparency.OPAQUE,
+                    DataBuffer.TYPE_USHORT);
+            img = new BufferedImage(model, model.createCompatibleWritableRaster(width, height), false, null);
+        }
+        final WritableRaster raster = img.getRaster();
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                for (int band = 0; band < raster.getNumBands(); band++) {
+                    raster.setSample(x, y, band, (x * 65_535 / width + band * 9_000) % 65_536);
+                }
+            }
+        }
+        return write(img, "png");
     }
 
     public static byte[] gif(final int width, final int height) {

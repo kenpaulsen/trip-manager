@@ -47,7 +47,10 @@ public class AlbumChooser {
         LODGING("lodging"),
         /** The media library: several photos, each copied whole ({@link AlbumLibrary}). */
         LIBRARY("library"),
-        /** A field that takes an image by URL: one photo, copied into the library, its URL handed back. */
+        /**
+         * A field that takes an image by URL: one photo, copied into the library, its URL handed back. The one
+         * use that also offers the organization's own photos ({@link OrgPhotos}), which need no copy.
+         */
         URL("url"),
         /** A chat message's attachments: several photos, REFERENCED where they are; the page sends them. */
         CHAT("chat");
@@ -85,13 +88,16 @@ public class AlbumChooser {
     private LodgingUploadCommands lodgingUpload;
     @Inject
     private ChatPhotoUpload chatUpload;
+    @Inject
+    private OrgPhotos orgPhotos;
 
-    void wireForTest(final AlbumPhotoSource source, final AlbumLibrary albumLibrary,
+    void wireForTest(final AlbumPhotoSource source, final AlbumLibrary albumLibrary, final OrgPhotos organization,
             final TripPictureCommands pictures, final BadgePhotoCommands badges, final ProfilePhotoCommands profiles,
             final BrandingUploadCommands brandingUpload, final LodgingUploadCommands lodging,
             final ChatPhotoUpload chat) {
         this.albums = source;
         this.library = albumLibrary;
+        this.orgPhotos = organization;
         this.tripPictures = pictures;
         this.badgePhotos = badges;
         this.profilePhotos = profiles;
@@ -150,7 +156,52 @@ public class AlbumChooser {
         };
     }
 
+    // ------------------------------------------------------------------ the organization's own photos
+
+    /**
+     * Whether the dialog offers the organization's own photos, to choose and to add (its Upload and Organization
+     * Photos tabs), for a use: only where a picture is taken by its address, and only to somebody
+     * {@link OrgPhotos#isOffered} admits. Every other use, a chat message above all, is offered none: a use that
+     * must never show them cannot reach them through a name the page sends.
+     */
+    public boolean offersOrgPhotos(final String use) {
+        return takesOrgPhotos(use) && orgPhotos.isOffered();
+    }
+
+    /** The organization photos the dialog lists for a use; empty for every use but the one that takes them. */
+    public List<OrgPhotos.Photo> orgPhotosOf(final String use) {
+        return takesOrgPhotos(use) ? orgPhotos.getPhotos() : List.of();
+    }
+
+    private static boolean takesOrgPhotos(final String use) {
+        // Exhaustive on purpose, like add and pick: a new Use has to say here whether it takes them.
+        return switch (Use.of(use).orElse(null)) {
+            case URL -> true;
+            case TRIP_PICTURES, BADGE, PROFILE, LINK_PREVIEW, LODGING, LIBRARY, CHAT -> false;
+            case null -> false;
+        };
+    }
+
     // ------------------------------------------------------------------ what the dialog sends
+
+    /**
+     * A pick of one of the organization's own photos: its address goes back to the page ({@link OrgPhotos#pick});
+     * refused for every use that does not take them.
+     */
+    public void pickOrgPhoto(final String use, final String mediaId) {
+        if (takesOrgPhotos(use)) {
+            orgPhotos.pick(mediaId);
+        } else {
+            refuse("albumPicked");
+        }
+    }
+
+    /** After an upload from the dialog went straight into the page's field: the page is told it was kept. */
+    public void uploaded(final String use) {
+        if (takesOrgPhotos(use)) {
+            orgPhotos.sayUploaded();
+        }
+    }
 
     /** The dialog's Add, for a use that takes several: the host re-checks every pick and reports albumAdded. */
     public void add(final String use, final String picks) {

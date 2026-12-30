@@ -58,6 +58,7 @@ import org.paulsens.trip.site.SiteContext;
 import org.paulsens.trip.site.SiteUrls;
 import org.paulsens.trip.util.EmailAddresses;
 import org.paulsens.trip.util.PersonNames;
+import org.paulsens.trip.web.RequestOrigin;
 import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
 
 /**
@@ -2390,14 +2391,7 @@ public class OrgCommands {
     private static String currentBaseUrl() {
         final FacesContext ctx = FacesContext.getCurrentInstance();
         final Object raw = (ctx == null) ? null : ctx.getExternalContext().getRequest();
-        if (!(raw instanceof HttpServletRequest request)) {
-            return null;
-        }
-        final boolean defaultPort = ("https".equals(request.getScheme()) && request.getServerPort() == 443)
-                || ("http".equals(request.getScheme()) && request.getServerPort() == 80)
-                || request.getServerPort() <= 0;
-        return request.getScheme() + "://" + request.getServerName()
-                + (defaultPort ? "" : ":" + request.getServerPort()) + request.getContextPath();
+        return raw instanceof HttpServletRequest request ? RequestOrigin.of(request) : null;
     }
 
     /**

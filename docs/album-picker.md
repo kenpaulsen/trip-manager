@@ -36,13 +36,86 @@ the tile shape, the noun on the Add button) is the opener's, because it can do n
 | `linkPreview` | org Appearance, link preview image | one | the 1.91:1 crop step, then the branding image | that organization |
 | `lodging` | hotel Photos tab and a room type's photo | one | the free crop step, then a gallery photo | every album the person may open |
 | `library` | media library page | whole, several | a library item, the photo whole | the trips this site serves |
-| `url` | a content section's picture field; the rich-text editor's image button | one | a library item, and its address in the field | the trips this site serves |
+| `url` | a content section's picture field; the rich-text editor's image button; a background's address | one | a library item, and its address in the field ("Choose a Photo", below) | the trips this site serves |
 | `chat` | chat composer | choose, several | a reference attached to the message | the trip's organization |
 
 Modes: **cut** shows each tile the way it will be cut and offers "Adjust crop" (a frame dragged over the whole
 photo; a photo already of the shape has none); **whole** and **choose** use photos whole; **one** takes the photo on
 the press. A floor plan, a logo and a favicon are never album photos, so those have no album button. The Trip Page
 background and the Appearance background already pick from the media library, which is how album photos reach them.
+
+## Choose a Photo: a picture taken by its address (the `url` use)
+
+Problem: a content section's picture field was a text box that took a web address, so an author with a photo on
+their own device had nowhere to put it. The owner picked the "One door" direction from a prototype of three
+(2026-12-30), with the upload tile of the "Library first" direction added to the second tab: the field is a PHOTO
+WELL (the picture, "Choose Photo" or "Change Photo", "Remove"), and the well opens the same mounted dialog under the
+name "Choose a Photo", with four tabs.
+
+| Tab | What it gives | Who is offered it |
+|---|---|---|
+| Upload | a picture from the device, stored as an organization photo and used at once | `AlbumLibrary.mayAdd` |
+| Organization Photos | those photos, to use again, with an upload tile as the first one | `AlbumLibrary.mayAdd` |
+| Trip albums | the albums, as in every other use; a pick is copied into the library | `AlbumLibrary.mayAdd` |
+| Web address | an address typed by hand (http or https; none typed is taken as https) | whoever can open the field |
+
+Whichever tab, the opener gets one thing back, an absolute address (`afterPick({albumUrl})`), so the stored value of
+a picture field is what it always was and the page's preview follows it as if it had been typed. The dialog opens for
+the section editor's picture fields (`TripAlbumPicker.openForField`, `contentDialog.xhtml`), the rich-text editor's
+image button (titled "Insert a Picture"), and beside the address box of the Trip Page background and the chat
+settings background (`TripAlbumPicker.openForInput`). Not a member's personal chat background, and not a store
+product's picture.
+
+**Nobody's rights widen.** The first three tabs are for exactly the people "Choose from Albums" was offered to in
+these places before: `AlbumLibrary.mayAdd` (this site's media admins, an editor of its content, an admin of its
+organization). Somebody who may edit a section but fails that rule (a trip's manager with no role in the
+organization) gets the well and the Web address tab alone, which is what the text box let them do. The page only
+decides what to SHOW (`AlbumChooser.offersOrgPhotos`); every listing, pick and upload asks the rule again on the
+server, in the one predicate.
+
+**Organization Photos** (`action/OrgPhotos`, `#{orgPhotos}`, reached by the page only through `#{albumChooser}`)
+are ordinary media-library rows in slot `org-photos`, owned by the organization of the SITE the request is for
+(`AlbumLibrary.siteOrgId()`, the same owner `mayAdd` just checked; site-level on a shared site) and stored beside the
+album copies as `org/{orgId}/org-photos/{number}-{random}.jpg` (a number alone before 2026-12-30; both stay valid).
+They are the first photo source that is not a trip album, and
+deliberately a class of their own: `AlbumPhotoSource`, which the chat's picker and the apps read, knows only trip
+albums, so an organization photo cannot reach a chat or the app API (`ChatResource` album-sources) by construction.
+The media API never lists an organization's photos by slot (`GET media/slots/{slot}` answers 404 as for a receipt
+slot; `OrgPhotos.isSlot`), and answers one of its items by id only to whoever manages it. They are likewise left out
+of the pick lists that ask nobody's leave: the Trip Page background's library menu
+(`MediaCommands.libraryItems`) and a File section's picker (`FileType.choicesFor`).
+
+- Listed: this site's owner's rows in that slot, images only, never one kept out of public view
+  (`MediaItem.hidden`), newest first, at most 120. Another organization's are never listed and never pickable.
+- A pick hands back the photo's EXISTING address and copies nothing (`OrgPhotos.pick`); the row is asked for again
+  by id, so a row of another organization, slot or kind is refused. `AlbumChooser.pickOrgPhoto` refuses every use
+  but `url`.
+- An upload (`OrgPhotos.upload`) goes through the tail of the album copy (`AlbumLibrary.storeImage`): the same fresh
+  JPEG encode no wider than 2400 pixels, so no camera or GPS metadata is published, and a PNG's transparency and a
+  GIF's animation are not kept. The row is titled from the file's name. It can be renamed, hidden or deleted on the
+  media library page like any library row; a page that still uses a deleted photo's address shows nothing there.
+
+**The upload endpoint** is `web/OrgPhotoUploadServlet` at `POST /org-photo-upload`, with its own multipart
+configuration in the live descriptor (16 MB): the dialog is on every signed-in page, so it must never hold a
+multipart form (`medjugorje/.claude/rules/uploads.md`), and the script sends the file by itself. It takes one part,
+`file`, and reads NO parameter: whose photo it becomes is the site's, never something the request names. It needs
+the same-origin header of the documents upload (`X-Trip-Media`). Who may is asked BEFORE the file is (asking for
+the part has the container read the whole upload), and so is a per-person allowance of its own, the size of the
+one a chat's photo uploads have (`UploadRateLimiter`). Both answer before the body is read, so with a large file
+the reason may not reach the browser, and the page shows its general message.
+Answers: 200 `{id, url, title}`; 403 `csrf` (no header) or `forbidden` (not
+`mayAdd`); 401 `not_authenticated`; 429 `rate_limited`; 400 `no_file`/`bad_request`; 413 `too_large`;
+415 `not_a_picture` (what the BYTES are, never the name or the declared type: JPEG, PNG, GIF, HEIC); 422 `rejected`
+(a picture that cannot be read); 503 `store`. Each refusal carries a `message` in the person's language, which the
+dialog shows in the open tab; the script also refuses a file too large or of another kind before sending it.
+
+From the Upload tab the new photo is used at once and a growl says it was also kept; from the upload tile of the
+Organization Photos tab it joins the list, chosen, and "Use Photo" uses it. In this dialog a photo of the second and
+third tabs is chosen and THEN used (one button for every tab), where every other one-photo use still takes the photo
+on the press.
+
+Not built: thumbnails (a tile draws the stored photo, lazily; the library's delete removes only an item's main
+object, so a small rendition would be left behind), pasting a picture, and a count on the tab.
 
 ## What is offered (`AlbumPhotoSource`, reached only through `#{albumChooser}`)
 
@@ -88,14 +161,15 @@ every album listing reads the media table ONCE (`albumRows`), however many trips
   the whole batch in one read-modify-write. See `docs/trip-pictures.md`.
 - **The media library** (`library`, `url`): `AlbumLibrary` (`#{albumLibrary}`) re-encodes the photo whole as a JPEG no
   wider than 2400 pixels (a fresh encode, so no camera or GPS metadata rides along), stores it under the owner's
-  `album-photos/` folder (`org/{orgId}/album-photos/{number}.jpg`; no prefix on a shared site) and records an ordinary
+  `album-photos/` folder (`org/{orgId}/album-photos/{number}-{random}.jpg`; no prefix on a shared site) and records an
+  ordinary
   library row titled "Album photo" and described "Copied from a trip album": never the album row's title (the caption
   the sender typed for the trip's members) or description (who shared it, in which trip's chat), because a library row
   is public. An admin may rename it; the audit line keeps the source key. Who may: this site's media admins, an editor
   of its content (`contentAdmin` here) or an admin of its organization (`mayAdd`). The `url` use hands the copy's
   address back (`albumUrl`), made absolute in local mode because a picture field takes only a full web address. Local
-  mode has no bucket: the copies sit in a capped in-memory store behind `web/AlbumLibraryServlet` at `/album-library/*`
-  (`MediaCommands.localServedPath`), the trip stylesheets' arrangement.
+  mode has no bucket: the copies (and the organization photos beside them) sit in a capped in-memory store behind
+  `web/AlbumLibraryServlet` at `/album-library/*` (`MediaCommands.localServedPath`), the trip stylesheets' arrangement.
 
 ## A chat reference
 
@@ -162,8 +236,12 @@ dispatch), `ChatResourceTest.albumSources...`/`albumPhotos...` (the REST reads a
 `ChatPhotoRotationTest.aMessageThatOnlyReferencesAPhoto...` (the table above, the second on the real send path),
 `BadgePhotoCommandsTest` (a pick parked into the crop step and every refusal), one scope test in each of
 `ProfilePhotoCommandsTest`, `BrandingUploadCommandsTest`, `LodgingUploadCommandsTest`, `ChatPhotoUploadTest` and
-`TripPictureCommandsTest`, `PhotoProcessorPictureTest` (the positioned cut).
+`TripPictureCommandsTest`, `PhotoProcessorPictureTest` (the positioned cut). "Choose a Photo": `OrgPhotosTest` (who
+may upload, list and pick, every refusal, one organization's photos only, a pick that copies nothing),
+`OrgPhotoUploadServletTest` (each answer, and that no parameter is read), and in `AlbumChooserTest` and
+`AlbumPhotoSourceTest` that only the `url` use is offered them and that no album scope ever lists one.
 
 Browser (medjugorje webtest): `AlbumPickerPwIT` (trip pictures) and `AlbumPlacesPwIT` (badge, profile, hotel, link
 preview, library, the rich-text image button, a content section's picture field, and a chat reference whose message
-is then removed).
+is then removed; and for "Choose a Photo" the upload from the device, the organization photo used again by its own
+address, the upload tile, the endpoint's refusals, and a trip manager left with the Web address tab alone).
