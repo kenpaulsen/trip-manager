@@ -178,9 +178,9 @@ public class OrgFinanceViewerTest {
         final Trip trip = TenancyFixtures.tripOwnedBy(org);
         assertTrue(gate(member).seesMoney(trip.getId()));
         final List<Map<String, String>> held = asAdmin.heldOrgPrivs(id(org), member.getId());
-        assertEquals(held.stream().map(def -> def.get("name")).toList(), List.of("Finance Viewer"));
-        assertTrue(asAdmin.grantableDescription(BASE).startsWith("Finance Viewer (organization-wide): "));
-        assertEquals(PrivilegeSummaries.siteName(BASE), "Finance Viewer", "one name for the inert global row too");
+        assertEquals(held.stream().map(def -> def.get("name")).toList(), List.of("Org Finance Viewer"));
+        assertEquals(new PrivilegeCommands().grantName(BASE), "Org Finance Viewer", "never the trip role's name");
+        assertEquals(PrivilegeSummaries.siteName(BASE), "Org Finance Viewer", "one name for the inert global row too");
 
         // The grant is no key to the org dashboard: nothing on it is a finance viewer's.
         assertFalse(TenancyFixtures.orgsFor(member).canViewOrgHub(id(org)));

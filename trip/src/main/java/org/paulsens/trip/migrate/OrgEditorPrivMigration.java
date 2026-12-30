@@ -295,7 +295,7 @@ final class OrgEditorPrivMigration {
     private int grant(final Target target, final List<Person.Id> people, final boolean dryRun,
             final List<String> lines) {
         Privilege row = privileges.getOrCreate(target.base(), target.scopeId(),
-                privileges.baseDescription(target.base()));
+                privileges.stampedDescription(target.base()));
         final List<String> added = new ArrayList<>();
         for (final Person.Id id : people) {
             if (!row.getPeople().contains(id)) {

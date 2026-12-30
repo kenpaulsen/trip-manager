@@ -30,16 +30,20 @@ import org.paulsens.trip.model.Privilege;
  */
 public final class PrivilegeSummaries {
     /**
-     * Display names, as message keys, for the global-only bases. A base that is also org-scoped (content,
-     * media, audit, lodging) takes its name from {@link OrgPrivNames#orgPrivName}, so one rename reaches both
-     * rows, and so does the inert global row of a base that MOVED to org scope (people, finance viewing).
-     * Others show raw.
+     * Display names, as message keys, of the bases as they are held SITE-WIDE. Lodging is here although it is
+     * also org-scoped: site-wide it is the hotel directory's, a different job from an organization's Lodging
+     * Admin. A base not listed (audit, and the inert site-wide row of a base that MOVED to org scope) takes its
+     * org-scoped name from {@link OrgPrivNames#orgPrivName}.
      */
     private static final Map<String, String> GLOBAL_NAMES = Map.of(
             PrivilegeCommands.PRIVILEGE_ADMIN, "feedback.privilegeSummaries.privilegeAdmin",
             PrivilegeCommands.CONFIG_ADMIN, "feedback.privilegeSummaries.configAdmin",
             PrivilegeCommands.SITE_DEPLOYER, "feedback.privilegeSummaries.siteDeployer",
-            PrivilegeCommands.EVENT_ADMIN, "feedback.privilegeSummaries.eventAdmin");
+            PrivilegeCommands.EVENT_ADMIN, "feedback.privilegeSummaries.eventAdmin",
+            PrivilegeCommands.CONTENT_ADMIN, "feedback.privilegeSummaries.contentAdmin",
+            PrivilegeCommands.MEDIA_ADMIN, "feedback.privilegeSummaries.mediaAdmin",
+            PrivilegeCommands.JS_WEB_DEV, "feedback.privilegeSummaries.jsWebDev",
+            PrivilegeCommands.LODGING_ADMIN, "feedback.privilegeSummaries.hotelDirectoryAdmin");
 
     /**
      * One person's privileges as the People page shows them.

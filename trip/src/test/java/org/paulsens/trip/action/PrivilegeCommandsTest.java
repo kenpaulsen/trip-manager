@@ -59,7 +59,7 @@ public class PrivilegeCommandsTest {
         hubless.remove(PrivilegeCommands.VIEW_FINANCES);
         assertEquals(PrivilegeCommands.ORG_HUB_BASES, hubless, "every other org-scoped base opens the dashboard");
         assertEquals(privCmds.baseDescription(PrivilegeCommands.VIEW_FINANCES),
-                "View the finances of the organization's trips: reports and budgets (read-only)");
+                "Read the money of every trip of the organization: ledgers, reports, budgets and expenses");
         for (final String base : privCmds.knownBases("ACCOMMODATION")) {
             assertFalse(privCmds.baseDescription(base).isBlank(), "Missing description: " + base);
         }
@@ -288,8 +288,15 @@ public class PrivilegeCommandsTest {
             assertEquals(PrivilegeCommands.OPT_IN_BASES.contains(base), store.contains(base),
                     base + ": no other org base is opt-in");
         }
+        // A base that is both site-wide and per organization is stamped with what it means at that scope.
+        assertEquals(privCmds.stampedDescription("auditAdmin", "GLOBAL"), "Read and export every audit trail");
+        assertEquals(privCmds.stampedDescription("auditAdmin", "ORG"), "Read the organization's audit trail");
+        assertEquals(privCmds.stampedDescription("auditAdmin", null), privCmds.stampedDescription("auditAdmin"));
+        assertEquals(privCmds.stampedDescription("addTrip", "GLOBAL"), privCmds.stampedDescription("addTrip"),
+                "a base with one meaning has one description");
+        assertEquals(privCmds.stampedDescription("noSuchBase", "GLOBAL"), "");
         assertEquals(privCmds.baseDescription(PrivilegeCommands.STORE_ADMIN),
-                "Run the organization's store: settings, tax, policies, orders, reports and products");
+                "Run the organization's store: settings, tax, policies, orders, refunds, reports and products");
         assertEquals(privCmds.baseDescription(PrivilegeCommands.STORE_ITEMS),
                 "Manage the store's products and their pictures");
         assertEquals(PrivilegeCommands.canonicalDescription(" storeItems "),

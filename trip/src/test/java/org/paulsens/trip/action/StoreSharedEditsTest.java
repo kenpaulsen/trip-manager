@@ -201,10 +201,10 @@ public class StoreSharedEditsTest {
     @Test
     public void theTwoPrivilegesAreNamedInEveryLanguage() {
         assertEquals(OrgPrivNames.orgPrivName(PrivilegeCommands.STORE_ADMIN), "Store Admin");
-        assertEquals(OrgPrivNames.orgPrivName(PrivilegeCommands.STORE_ITEMS), "Store Items");
-        assertEquals(namesIn("es"), List.of("Administrador de la tienda", "Artículos de la tienda"));
-        assertEquals(namesIn("hr"), List.of("Administrator trgovine", "Artikli trgovine"));
-        assertEquals(namesIn("en"), List.of("Store Admin", "Store Items"));
+        assertEquals(OrgPrivNames.orgPrivName(PrivilegeCommands.STORE_ITEMS), "Store Catalog Editor");
+        assertEquals(namesIn("es"), List.of("Administrador de la tienda", "Editor del catálogo de la tienda"));
+        assertEquals(namesIn("hr"), List.of("Administrator trgovine", "Urednik kataloga trgovine"));
+        assertEquals(namesIn("en"), List.of("Store Admin", "Store Catalog Editor"));
         for (final String base : PrivilegeCommands.ORG_SCOPED_BASES) {
             assertFalse(OrgPrivNames.orgPrivName(base).equals(base), base + " has a display name of its own");
         }
@@ -212,7 +212,7 @@ public class StoreSharedEditsTest {
         assertEquals(new SitePageCommands(TestCallers::siteAdmin).privilegeLabel(" storeAdmin "), "Store Admin",
                 "a page's 'who can see it' uses the same words");
         // The trip roles moved here with the org names: the trip editor's labels, and none for an org base.
-        assertEquals(OrgPrivNames.tripRoleName(PrivilegeCommands.TRIP_MGR), "Editor Admin");
+        assertEquals(OrgPrivNames.tripRoleName(PrivilegeCommands.TRIP_MGR), "Trip Manager");
         assertEquals(OrgPrivNames.roleLabel(PrivilegeCommands.CHECKIN_STAFF),
                 OrgPrivNames.englishRoleName(PrivilegeCommands.CHECKIN_STAFF));
         assertNull(OrgPrivNames.tripRoleName(PrivilegeCommands.STORE_ADMIN), "a store privilege is no trip role");

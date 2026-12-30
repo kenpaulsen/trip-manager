@@ -401,12 +401,12 @@ public class TripUtilCommandsTest {
     @Test
     public void notAllowedMessageNamesWhatThePageNeeds() {
         assertEquals(TripUtilCommands.notAllowedMessage("tripFinAdmin"),
-                "You don't have permission to open that page. It needs the Finance Admin role on this trip;"
+                "You don't have permission to open that page. It needs the Trip Finance Admin role on this trip;"
                         + " ask the trip's organizer to add it.",
                 "A trip role is named as the trip editor labels it");
         assertEquals(TripUtilCommands.notAllowedMessage("configAdmin"),
-                "You don't have permission to open that page. It needs permission to see and manage site"
-                        + " settings.",
+                "You don't have permission to open that page. It needs permission to manage site settings,"
+                        + " clear caches and choose who reads the support channel.",
                 "Any other known privilege is described");
         assertEquals(TripUtilCommands.notAllowedMessage(null),
                 "You don't have permission to open that page. Ask a site admin if you need access.",

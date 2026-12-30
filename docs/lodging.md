@@ -271,9 +271,9 @@ nights.
 roster -- which is backwards: the hotel is the constant, the trips come and go, and every new trip at the
 same hotel needed a grant somebody forgot. An operator now rooms every trip with an option or a stay at
 their hotel, with no per-trip step. The constant `PrivilegeCommands.LODGING_MANAGER` stays `@Deprecated` with
-a note, but it is in no base list (`TRIP_SCOPED_BASES`, `BASE_DESCRIPTIONS`, `OrgCommands.TRIP_ROLE_NAMES`),
-so no page offers or renders it; `heldTripRoles` iterates the base list, so the ONE inert production row
-simply stopped rendering and nothing reads it.
+a note, but it is in no base list (`TRIP_SCOPED_BASES`, the `feedback.privDesc.*` descriptions,
+`OrgCommands.TRIP_ROLE_NAMES`), so no page offers or renders it; `heldTripRoles` iterates the base list, so the
+ONE inert production row simply stopped rendering and nothing reads it.
 `PrivilegeCommandsTest.theRetiredLodgingManagerIsInNoBaseListAndTheHotelOperatorIsNamed` and
 `OrgCommandsTest` pin that. `W/trip/edit.xhtml` needed no edit. An org's `grantablePrivileges`
 allow-list no longer needs the entry.

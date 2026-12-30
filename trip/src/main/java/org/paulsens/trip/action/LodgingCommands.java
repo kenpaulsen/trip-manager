@@ -555,7 +555,7 @@ public class LodgingCommands {
         }
         final PrivilegeCommands priv = privSource.get();
         final Privilege row = priv.getOrCreate(PrivilegeCommands.ACCOMMODATION_ADMIN, acc.getId().getValue(),
-                priv.baseDescription(PrivilegeCommands.ACCOMMODATION_ADMIN) + " (" + acc.getName() + ")");
+                priv.stampedDescription(PrivilegeCommands.ACCOMMODATION_ADMIN) + " (" + acc.getName() + ")");
         priv.savePrivilege(row.withNewPerson(personId), caller().auditActor());
     }
 

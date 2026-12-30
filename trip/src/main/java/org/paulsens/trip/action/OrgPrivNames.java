@@ -15,8 +15,8 @@ final class OrgPrivNames {
     /** Message keys of the org-scoped privilege bases' display names (the trip roster's labels). */
     private static final Map<String, String> KEYS = Map.ofEntries(
             Map.entry(PrivilegeCommands.PEOPLE_ADMIN, "feedback.orgCommands.privPeopleAdmin"),
-            Map.entry(PrivilegeCommands.ADD_TRIP, "feedback.orgCommands.privCreateTrips"),
-            Map.entry(PrivilegeCommands.ADD_CONFERENCE, "feedback.orgCommands.privCreateConferences"),
+            Map.entry(PrivilegeCommands.ADD_TRIP, "feedback.orgCommands.privTripCreator"),
+            Map.entry(PrivilegeCommands.ADD_CONFERENCE, "feedback.orgCommands.privConferenceCreator"),
             Map.entry(PrivilegeCommands.EMAIL_ADMIN, "feedback.orgCommands.privEmailAdmin"),
             Map.entry(PrivilegeCommands.PAYMENTS_ADMIN, "feedback.orgCommands.privPaymentsAdmin"),
             Map.entry(PrivilegeCommands.EDITOR, "feedback.orgCommands.privOrgEditor"),
@@ -24,17 +24,17 @@ final class OrgPrivNames {
             Map.entry(PrivilegeCommands.DOC_ADMIN, "feedback.orgCommands.privDocAdmin"),
             Map.entry(PrivilegeCommands.AUDIT_ADMIN, "feedback.orgCommands.privAuditViewer"),
             Map.entry(PrivilegeCommands.LODGING_ADMIN, "feedback.orgCommands.privLodgingAdmin"),
-            Map.entry(PrivilegeCommands.VIEW_FINANCES, "feedback.orgCommands.roleFinanceViewer"),
+            Map.entry(PrivilegeCommands.VIEW_FINANCES, "feedback.orgCommands.privOrgFinanceViewer"),
             Map.entry(PrivilegeCommands.STORE_ADMIN, "feedback.orgCommands.privStoreAdmin"),
-            Map.entry(PrivilegeCommands.STORE_ITEMS, "feedback.orgCommands.privStoreItems"));
+            Map.entry(PrivilegeCommands.STORE_ITEMS, "feedback.orgCommands.privStoreCatalogEditor"));
 
     /** Message keys of the trip-scoped role bases' display names, as the trip editor labels them. */
     private static final Map<String, String> TRIP_ROLE_KEYS = Map.of(
-            PrivilegeCommands.TRIP_MGR, "feedback.orgCommands.roleEditorAdmin",
-            PrivilegeCommands.TRIP_FIN_ADMIN, "feedback.orgCommands.roleFinanceAdmin",
-            PrivilegeCommands.TRIP_FIN_VIEW, "feedback.orgCommands.roleFinanceViewer",
-            PrivilegeCommands.TRIP_VIEW, "feedback.orgCommands.roleViewer",
-            PrivilegeCommands.CHAT_MGR, "feedback.orgCommands.roleChatAdmin",
+            PrivilegeCommands.TRIP_MGR, "feedback.orgCommands.roleTripManager",
+            PrivilegeCommands.TRIP_FIN_ADMIN, "feedback.orgCommands.roleTripFinanceAdmin",
+            PrivilegeCommands.TRIP_FIN_VIEW, "feedback.orgCommands.roleTripFinanceViewer",
+            PrivilegeCommands.TRIP_VIEW, "feedback.orgCommands.roleTripViewer",
+            PrivilegeCommands.CHAT_MGR, "feedback.orgCommands.roleChatModerator",
             PrivilegeCommands.REGISTRATION_ADMIN, "feedback.orgCommands.roleRegistrationAdmin",
             PrivilegeCommands.CHECKIN_STAFF, "feedback.orgCommands.roleCheckinStaff");
 
@@ -48,7 +48,9 @@ final class OrgPrivNames {
 
     /** The role's display name in the reader's language, or the base itself when it has none. */
     static String roleLabel(final String base) {
-        return TRIP_ROLE_KEYS.containsKey(base) ? Text.get(TRIP_ROLE_KEYS.get(base)) : base;
+        // A null is asked before the map is: Map.of throws on containsKey(null), and an empty role must reach
+        // the caller's own refusal.
+        return (base != null && TRIP_ROLE_KEYS.containsKey(base)) ? Text.get(TRIP_ROLE_KEYS.get(base)) : base;
     }
 
     /** A trip role's name in English, whoever reads it: the support notice about roles that could not be granted. */

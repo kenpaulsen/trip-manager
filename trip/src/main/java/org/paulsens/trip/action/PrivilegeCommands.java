@@ -198,58 +198,79 @@ public class PrivilegeCommands {
             SITE_DEPLOYER, CONTENT_ADMIN, MEDIA_ADMIN, EVENT_ADMIN, LODGING_ADMIN, JS_WEB_DEV);
 
     /**
-     * One-line description per canonical base, defaulted into a new row's description by the privilege
-     * editors (a picked name says what the description would say; nobody should have to retype it). Stored
-     * rows keep whatever description they were saved with -- this map only fills blanks at create time.
+     * The canonical description for a base name in the reader's language, or "" for custom names. The words are
+     * in the message bundles ({@link PrivilegeText}).
      */
-    private static final java.util.Map<String, String> BASE_DESCRIPTIONS = java.util.Map.ofEntries(
-            java.util.Map.entry(TRIP_MGR, "Edit the trip: details, itinerary, roster"),
-            java.util.Map.entry(TRIP_FIN_ADMIN, "Record and edit the trip's financial transactions"),
-            java.util.Map.entry(TRIP_FIN_VIEW, "View the trip's finances (read-only)"),
-            java.util.Map.entry(TRIP_VIEW, "View the trip's admin pages (read-only)"),
-            java.util.Map.entry(CHAT_MGR, "Moderate the trip's chat"),
-            java.util.Map.entry(REGISTRATION_ADMIN, "Work the trip's registrations page"),
-            java.util.Map.entry(CHECKIN_STAFF, "Check people in at the event: look up registrants and tickets"),
-            java.util.Map.entry(PEOPLE_ADMIN, "Manage the organization's people"),
-            java.util.Map.entry(ADD_TRIP, "Create new trips for the organization"),
-            java.util.Map.entry(ADD_CONFERENCE, "Create conferences for the organization (offered by a site admin)"),
-            java.util.Map.entry(EMAIL_ADMIN, "Send email to the organization's members"),
-            java.util.Map.entry(PAYMENTS_ADMIN,
-                    "Choose payment settings and use payment sandbox mode on the organization's trips"),
-            java.util.Map.entry(PRIVILEGE_ADMIN, "See and edit privileges"),
-            java.util.Map.entry(CONFIG_ADMIN, "See and manage site settings"),
-            java.util.Map.entry(AUDIT_ADMIN, "See the audit trail (an organization's own, when scoped to one)"),
-            java.util.Map.entry(SITE_DEPLOYER, "Deploy committed changes to AWS"),
-            java.util.Map.entry(CONTENT_ADMIN, "Edit the shared site's templates and template-driven content"),
-            java.util.Map.entry(MEDIA_ADMIN, "Manage the shared site's media library"),
-            java.util.Map.entry(EDITOR,
-                    "Edit the organization's site: page text, media, photo albums and Editable Pages"),
-            java.util.Map.entry(WEBDEV,
-                    "Everything an Org Editor does, plus templates, stylesheets and the site's settings"),
-            java.util.Map.entry(DOC_ADMIN,
-                    "Manage the organization's Administrative Documents: trip documents and site policies"),
-            java.util.Map.entry(JS_WEB_DEV, "Save script in templates (site admins grant this)"),
-            java.util.Map.entry(EVENT_ADMIN, "Edit the home page's Events section"),
-            java.util.Map.entry(VIEW_FINANCES,
-                    "View the finances of the organization's trips: reports and budgets (read-only)"),
-            java.util.Map.entry(STORE_ADMIN,
-                    "Run the organization's store: settings, tax, policies, orders, reports and products"),
-            java.util.Map.entry(STORE_ITEMS, "Manage the store's products and their pictures"),
-            java.util.Map.entry(LODGING_ADMIN,
-                    "Manage lodging: offers and reservations on the organization's trips (every accommodation "
-                            + "too, when global)"),
-            java.util.Map.entry(ACCOMMODATION_ADMIN,
-                    "Operate this hotel: rooms, blocks, hotel costs, and room assignments for every trip staying "
-                            + "here"));
-
-    /** The canonical description for a base name, or "" for custom names -- see {@link #BASE_DESCRIPTIONS}. */
     public String baseDescription(final String baseName) {
         return canonicalDescription(baseName);
     }
 
     /** {@link #baseDescription} without an instance, for callers that must not resolve a DAO. */
     static String canonicalDescription(final String baseName) {
-        return baseName == null ? "" : BASE_DESCRIPTIONS.getOrDefault(baseName.trim(), "");
+        return PrivilegeText.description(baseName);
+    }
+
+    /**
+     * The description a NEW row is stamped with: English, whoever creates it. Stored rows keep whatever they
+     * were saved with, so the pages people use never show a stored description: they ask
+     * {@link #baseDescription}. Only the site admin's raw privilege editor lists the stored one.
+     */
+    public String stampedDescription(final String baseName) {
+        return PrivilegeText.stamped(baseName);
+    }
+
+    /**
+     * {@link #stampedDescription(String)} for the privilege editor, which knows the kind of scope it is editing:
+     * a GLOBAL row of a base that also exists per organization (audit, lodging) is stamped with what it means
+     * site-wide, which is more.
+     */
+    public String stampedDescription(final String baseName, final String scopeKind) {
+        return "GLOBAL".equalsIgnoreCase(scopeKind)
+                ? PrivilegeText.stampedSiteWide(baseName) : stampedDescription(baseName);
+    }
+
+    /**
+     * Every base an organization's allow-list decides, in the order its boxes are drawn: the trip roles, then
+     * the org-scoped bases that are not an add-on's. The ONE list: the editor's boxes, what a saved list may
+     * name ({@code OrgCommands.setGrantablePrivileges}) and what "everything" means all read it.
+     */
+    public static final List<String> ALLOW_LIST_BASES = java.util.stream.Stream.concat(TRIP_SCOPED_BASES.stream(),
+            ORG_SCOPED_BASES.stream().filter(base -> !Organization.isOptInBase(base))).toList();
+
+    /** The allow-list's per-trip boxes: every trip role. */
+    public List<String> getAllowListTripBases() {
+        return TRIP_SCOPED_BASES;
+    }
+
+    /** The allow-list's organization-wide boxes: every org-scoped base that is not an opt-in feature's. */
+    public List<String> getAllowListOrgBases() {
+        return ALLOW_LIST_BASES.stream().filter(ORG_SCOPED_BASES::contains).toList();
+    }
+
+    /**
+     * The allow-list editor's boxes as the page binds them: every box by base name, ticked when the list (or
+     * "everything", for an organization never restricted) allows it. Names and booleans only, so a view may
+     * hold it.
+     */
+    public java.util.Map<String, Boolean> ticks(final List<String> allowed) {
+        final java.util.Map<String, Boolean> ticks = new java.util.HashMap<>();
+        allowListBases().forEach(base -> ticks.put(base, allowed != null && allowed.contains(base)));
+        return ticks;
+    }
+
+    /** The ticked boxes as the list {@code setGrantablePrivileges} takes, in the allow-list's own order. */
+    public List<String> ticked(final java.util.Map<String, Boolean> ticks) {
+        return ticks == null ? List.of()
+                : allowListBases().filter(base -> Boolean.TRUE.equals(ticks.get(base))).toList();
+    }
+
+    private java.util.stream.Stream<String> allowListBases() {
+        return ALLOW_LIST_BASES.stream();
+    }
+
+    /** The display name of a base an organization grants, per trip or organization-wide. */
+    public String grantName(final String base) {
+        return TRIP_SCOPED_BASES.contains(base) ? OrgPrivNames.roleLabel(base) : OrgPrivNames.orgPrivName(base);
     }
 
     private static final long TIMEOUT = 5_000;

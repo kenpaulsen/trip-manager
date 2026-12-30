@@ -107,7 +107,7 @@ public final class NoticeStarters {
                                 + "tripTitle, reportTable (what was reported, by whom, and why).",
                         "<p>Someone reported content in the trip chat and asked for it to be reviewed. Please look "
                                 + "at it and act (delete, mute or remove) within 24 hours.</p>{{reportTable}}<p>Open "
-                                + "the trip's chat page as a chat manager to delete the content, mute the author or "
+                                + "the trip's chat page as a Chat Moderator to delete the content, mute the author or "
                                 + "remove them from the chat. This report is also in the audit trail.</p>"),
                 mail(STORE_ORDER_NOTICE_ID, "New store order {{orderNumber}} - {{sellerName}}",
                         "Sent to the store's notify list when an order is paid. Fields: buyerName, buyerEmail, "
@@ -158,13 +158,13 @@ public final class NoticeStarters {
                 es(CONTENT_REPORT_ID, "Reporte de contenido: {{tripTitle}}",
                         "<p>Alguien reportó contenido en el chat del viaje y pidió que se revise. Revísalo y actúa "
                                 + "(eliminar, silenciar o quitar) dentro de 24 horas.</p>{{reportTable}}<p>Abre la "
-                                + "página del chat del viaje como administrador del chat para eliminar el contenido, "
+                                + "página del chat del viaje como Moderador del chat para eliminar el contenido, "
                                 + "silenciar al autor o quitarlo del chat. Este reporte también está en el registro "
                                 + "de auditoría.</p>"),
                 hr(CONTENT_REPORT_ID, "Prijava sadržaja: {{tripTitle}}",
                         "<p>Netko je prijavio sadržaj u chatu putovanja i zatražio da se pregleda. Pogledajte ga i "
                                 + "postupite (izbrišite, utišajte ili uklonite) u roku od 24 sata.</p>{{reportTable}}"
-                                + "<p>Otvorite stranicu chata putovanja kao upravitelj chata da izbrišete sadržaj, "
+                                + "<p>Otvorite stranicu chata putovanja kao Moderator chata da izbrišete sadržaj, "
                                 + "utišate autora ili ga uklonite iz chata. Ova prijava je i u revizijskom tragu."
                                 + "</p>"),
                 es(STORE_ORDER_NOTICE_ID, "Nuevo pedido {{orderNumber}} de la tienda - {{sellerName}}",

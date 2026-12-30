@@ -86,6 +86,33 @@ The Admin menu's **Content Templates** entry is the SITE-WIDE manager and is gat
 (`priv.check('contentAdmin', null, …)`) plus `showAll`; an org's own templates are reached from its hub
 card. The separate "Email Templates" entry is gone -- it was the same page with `?kind=MAIL`.
 
+## Privilege names and descriptions (2026-12-30)
+
+Stored ids never change; what people read does. The display names are message keys (`OrgPrivNames` for what an
+organization grants, `PrivilegeSummaries.GLOBAL_NAMES` for the site-wide ones), and what each privilege lets its
+holder do is one verb phrase per base in the bundles (`feedback.privDesc.<base>`, read through `PrivilegeText`;
+`feedback.privDescSite.<base>` where the site-wide form of a base does something wider). The pages show that
+sentence as TEXT under the name, never as hover text: the People page's chips and "Add privilege" list, the
+allow-list's boxes (two groups, "Per trip" and "Organization-wide", `PrivilegeCommands.ticks` / `ticked`) and the
+trip editor's Trip roles panel. A new row is stamped with the English sentence (`stampedDescription`; a GLOBAL
+row of `auditAdmin` or `lodgingAdmin` with its site-wide one). The pages people use never show a stored
+description; only the site admin's raw privilege editor does (`privEditor.xhtml`, its Description column).
+Names in older sections of this file predate the renames:
+
+| Id | Shown as (was) |
+|---|---|
+| `tripMgr` | Trip Manager (Editor Admin) |
+| `tripFinAdmin`, `tripFinView` | Trip Finance Admin, Trip Finance Viewer (Finance Admin, Finance Viewer) |
+| `tripView` | Trip Viewer (Viewer) |
+| `chatMgr` | Chat Moderator (Chat Admin) |
+| `viewFinances` | Org Finance Viewer (Finance Viewer) |
+| `addTrip`, `addConference` | Trip Creator, Conference Creator (Create Trips, Create Conferences) |
+| `storeItems` | Store Catalog Editor (Store Items) |
+| `contentAdmin`, `mediaAdmin`, `jsWebDev` | Site Content Editor, Site Media Editor, JS Web Dev (raw ids) |
+| `lodgingAdmin`, site-wide | Hotel Directory Admin (Lodging Admin; the org-scoped one keeps that name) |
+
+User-facing text says "role" for a trip's and "privilege" for an organization's or the site's.
+
 ## Org-scoped privileges
 
 Lodging (2026-09) adds `lodgingAdmin` (org-scoped AND global; display "Lodging Admin") and the per-hotel
@@ -164,13 +191,13 @@ admin. Leaving an org revokes its org-scoped privileges AND every trip role held
 (`removeMember`; the trip roles since 2026-11-12: `setTripRole` grants to members only, so the role was bounded
 by the membership, and staff who are not travelers are on no roster and so were never caught by the next rule;
 their Editor, Finance and Registration access used to outlive the removal). A
-member on one of the org's trips cannot be removed at all. Trip roles (Editor Admin, Finance Admin,
-Finance Viewer, Viewer, Chat Admin, Registration Admin) are granted on `trip/edit.jsf` by site admins OR
-the owning org's admins, through `OrgCommands.setTripRole`. Since 2026-08-24 that page's Trip Managers
-section is a chip roster: one row per role holder, a chip per held role with a remove control (rendered
-only when `setTripRole` would accept the revoke -- `OrgCommands.heldTripRoles`' `grantable` flag), a
+member on one of the org's trips cannot be removed at all. Trip roles (Trip Manager, Trip Finance Admin,
+Trip Finance Viewer, Trip Viewer, Chat Moderator, Registration Admin, Check-in Staff) are granted on
+`trip/edit.jsf` by site admins OR the owning org's admins, through `OrgCommands.setTripRole`. Since 2026-08-24
+that page's "Trip roles" section is a chip roster: one row per role holder, a chip per held role with its
+description under it and a remove control for whoever may assign roles (`OrgCommands.heldTripRoles`), a
 per-row "+ Add role" chip opening a shared role-picker overlay (`addableTripRoles`/`addableRolesFor`),
-and an Add Manager dialog (person autocomplete + role).
+and a "Give someone a role" dialog (person autocomplete + role, with the picked role's description).
 
 **Viewer (`tripView`) no longer opens anyone's FULL itinerary** (2026-11-01, owner decision). The full page
 (`trip/itinerary.xhtml` and its print page: private notes, room, stay dates, registration) is for the person,
@@ -580,7 +607,7 @@ address of its own, and `OrgSendingAddress` (`#{orgMail}`) is the one place that
   (`orgConfig.jsf?orgId=…&tab=privileges`, moved there from `admin/organizations.jsf` 2026-10-29, which
   now only links to it). An org admin sees the same checkboxes read-only with "Only a site administrator
   can change this": the list is what their plan includes, so they should see it without being able to
-  widen it. Each box's hover popup says what the privilege does (`OrgCommands.grantableDescription`).
+  widen it. Under each box, as text, is what the privilege does (`PrivilegeCommands.baseDescription`).
 - An EMPTY list = nothing grantable. The getter deliberately never lazy-inits (unlike `paymentDefaults`),
   because that distinction is load-bearing.
 - Enforced server-side in `grantOrgPrivilege` and `setTripRole` and reflected in the same

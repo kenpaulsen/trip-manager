@@ -920,7 +920,7 @@ public class OrgCommandsTest {
 
         final List<String> missing = cmds.grantCreatorTripRoles(trip);
         assertEquals(missing.size(), 2, "Editor Admin and Registration Admin are withheld: " + missing);
-        assertTrue(missing.contains("Editor Admin"), "" + missing);
+        assertTrue(missing.contains("Trip Manager"), "" + missing);
         final PrivilegeCommands priv = new PrivilegeCommands();
         assertTrue(priv.check(PrivilegeCommands.TRIP_VIEW, trip.getId(), creator.getId()),
                 "the allowed role still lands");
@@ -1182,7 +1182,7 @@ public class OrgCommandsTest {
         final List<java.util.Map<String, String>> held = cmds.heldOrgPrivs(orgId, member.getId());
         assertEquals(held.size(), 1);
         assertEquals(held.get(0).get("base"), PrivilegeCommands.ADD_TRIP);
-        assertEquals(held.get(0).get("name"), "Create Trips", "chips show the friendly display name");
+        assertEquals(held.get(0).get("name"), "Trip Creator", "chips show the friendly display name");
         assertFalse(held.get(0).get("desc").isBlank(), "the chip tooltip carries the description");
         assertFalse(cmds.addableOrgPrivs(orgId, member.getId()).stream()
                 .anyMatch(def -> PrivilegeCommands.ADD_TRIP.equals(def.get("base"))),
@@ -1323,8 +1323,9 @@ public class OrgCommandsTest {
         assertEquals(cmds.allGrantableBases().size(),
                 PrivilegeCommands.TRIP_SCOPED_BASES.size() + ALLOW_LIST_ORG_BASES.size(),
                 "the allow-list checkboxes: every trip role and every org base but the opt-in ones");
-        assertEquals(cmds.tripRoleDefs(trip), List.of(java.util.Map.of("name", "Editor Admin",
-                        "desc", trip.getTitle() + " - Editor Admin", "base", PrivilegeCommands.TRIP_MGR)),
+        assertEquals(cmds.tripRoleDefs(trip), List.of(java.util.Map.of("name", "Trip Manager",
+                        "desc", PrivilegeCommands.canonicalDescription(PrivilegeCommands.TRIP_MGR), "base",
+                        PrivilegeCommands.TRIP_MGR)),
                 "Role defs mirror the allow-list filter with the editor's display names");
         assertEquals(admin().tripRoleDefs(trip).size(), PrivilegeCommands.TRIP_SCOPED_BASES.size() - 1,
                 "A pilgrimage is offered every role but Check-in Staff");
@@ -1333,22 +1334,22 @@ public class OrgCommandsTest {
         assertEquals(cmds.allTripRoleBases(), PrivilegeCommands.TRIP_SCOPED_BASES);
     }
 
-    /** Every allow-list checkbox gets hover text naming the privilege, its scope, and what it does. */
+    /** Every allow-list checkbox shows the privilege's own name and what it does, in one of two groups. */
     @Test
-    public void everyGrantableBaseHasADescriptionForTheAllowListEditor() {
-        final OrgCommands cmds = admin();
-        for (final String base : cmds.allGrantableBases()) {
-            final String text = cmds.grantableDescription(base);
-            assertTrue(text.endsWith(PrivilegeCommands.canonicalDescription(base))
-                    && !PrivilegeCommands.canonicalDescription(base).isEmpty(), base + " -> " + text);
-            assertFalse(text.startsWith(base + " "), base + " is shown by its display name, got: " + text);
+    public void everyGrantableBaseHasANameAndADescriptionForTheAllowListEditor() {
+        final PrivilegeCommands priv = new PrivilegeCommands();
+        final List<String> boxes = priv.ticked(priv.ticks(admin().allGrantableBases()));
+        assertEquals(boxes, admin().allGrantableBases(), "the two groups are the whole allow-list, in its order");
+        for (final String base : boxes) {
+            assertFalse(priv.baseDescription(base).isBlank(), base + " says what it does");
+            assertFalse(priv.grantName(base).equals(base), base + " is shown by its display name");
         }
-        assertEquals(cmds.grantableDescription(PrivilegeCommands.TRIP_MGR),
-                "Editor Admin (per trip): Edit the trip: details, itinerary, roster");
-        assertEquals(cmds.grantableDescription(PrivilegeCommands.PEOPLE_ADMIN),
-                "People Admin (organization-wide): Manage the organization's people");
-        assertEquals(cmds.grantableDescription(PrivilegeCommands.SITE_DEPLOYER), "", "not allow-listable");
-        assertEquals(cmds.grantableDescription(null), "");
+        assertEquals(priv.grantName(PrivilegeCommands.TRIP_MGR), "Trip Manager");
+        assertEquals(priv.grantName(PrivilegeCommands.PEOPLE_ADMIN), "People Admin");
+        assertEquals(priv.ticked(priv.ticks(List.of(PrivilegeCommands.PEOPLE_ADMIN, "noSuchBase"))),
+                List.of(PrivilegeCommands.PEOPLE_ADMIN), "only a box can be ticked");
+        assertEquals(priv.ticked(priv.ticks(null)), List.of(), "nothing ticked");
+        assertEquals(priv.ticked(null), List.of());
     }
 
     /** Retired 2026-10-25: the trip editor neither offers nor names the old hotel-staff role any more. */

@@ -75,7 +75,7 @@ public class OrgStorePrivilegesTest {
         final Map<String, String> names = asOrgAdmin.orgPrivilegeRows(orgId).stream().collect(
                 Collectors.toMap(OrgCommands.OrgPrivilegeRow::base, OrgCommands.OrgPrivilegeRow::name));
         assertEquals(names.get(PrivilegeCommands.STORE_ADMIN), "Store Admin");
-        assertEquals(names.get(PrivilegeCommands.STORE_ITEMS), "Store Items");
+        assertEquals(names.get(PrivilegeCommands.STORE_ITEMS), "Store Catalog Editor");
     }
 
     // ------------------------------------------------------------------ outside the allow-list
@@ -91,7 +91,7 @@ public class OrgStorePrivilegesTest {
 
         assertEquals(storeBasesIn(siteAdmin.allGrantableBases()), List.of(), "no allow-list checkbox names them");
         for (final String base : STORE_BASES) {
-            assertEquals(siteAdmin.grantableDescription(base), "", base + " has no checkbox to describe");
+            assertFalse(new PrivilegeCommands().getAllowListOrgBases().contains(base), base + " has no checkbox");
             for (final Organization org : List.of(off, on)) {
                 final String orgId = org.getId().getValue();
                 assertFalse(siteAdmin.setGrantablePrivileges(orgId, List.of(PrivilegeCommands.ADD_TRIP, base)),

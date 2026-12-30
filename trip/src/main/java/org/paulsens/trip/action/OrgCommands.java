@@ -1132,7 +1132,7 @@ public class OrgCommands {
     public List<Map<String, String>> tripRoleDefs(final Trip trip) {
         return grantableTripBases(trip).stream()
                 .filter(base -> offeredOn(trip, base))
-                .map(base -> roleDef(trip, base))
+                .map(this::roleDef)
                 .toList();
     }
 
@@ -1146,9 +1146,8 @@ public class OrgCommands {
         return !PrivilegeCommands.CHECKIN_STAFF.equals(base) || trip.isConference();
     }
 
-    private Map<String, String> roleDef(final Trip trip, final String base) {
-        final String name = OrgPrivNames.roleLabel(base);
-        return Map.of("name", name, "desc", trip.getTitle() + " - " + name, "base", base);
+    private Map<String, String> roleDef(final String base) {
+        return Map.of("name", OrgPrivNames.roleLabel(base), "desc", PrivilegeText.description(base), "base", base);
     }
 
     /** ALL trip-scoped role bases, unfiltered -- the display list for who-holds-what (never a grant list). */
@@ -1170,14 +1169,12 @@ public class OrgCommands {
         final List<String> grantable = grantableTripBases(trip);
         return allTripRoleBases().stream()
                 .filter(base -> priv.check(base, trip.getId(), personId))
-                .map(base -> heldRoleDef(trip, base, grantable.contains(base)))
+                .map(base -> heldRoleDef(base, grantable.contains(base)))
                 .toList();
     }
 
-    private Map<String, String> heldRoleDef(final Trip trip, final String base,
-            final boolean grantable) {
-        final String name = OrgPrivNames.roleLabel(base);
-        return Map.of("name", name, "desc", trip.getTitle() + " - " + name, "base", base,
+    private Map<String, String> heldRoleDef(final String base, final boolean grantable) {
+        return Map.of("name", OrgPrivNames.roleLabel(base), "desc", PrivilegeText.description(base), "base", base,
                 "grantable", Boolean.toString(grantable));
     }
 
@@ -1193,7 +1190,7 @@ public class OrgCommands {
         return grantableTripBases(trip).stream()
                 .filter(base -> offeredOn(trip, base))
                 .filter(base -> !priv.check(base, trip.getId(), personId))
-                .map(base -> roleDef(trip, base))
+                .map(this::roleDef)
                 .toList();
     }
 
@@ -1314,7 +1311,8 @@ public class OrgCommands {
         }
         // Site admins pass the allow-list, never an opt-in feature that is off: turning it on is their own switch.
         if (!org.mayGrant(base) && (!caller().isSiteAdmin() || Organization.isOptInBase(base))) {
-            return fail(Text.get("feedback.orgCommands.unavailable"), Text.get("feedback.orgCommands.noAccess", base));
+            return fail(Text.get("feedback.orgCommands.unavailable"),
+                    Text.get("feedback.orgCommands.noAccess", OrgPrivNames.orgPrivName(base)));
         }
         if (!isMember(orgId, personId)) {
             return fail(Text.get("feedback.orgCommands.notAMember"), Text.get("feedback.orgCommands.grantMembersOnly"));
@@ -1322,7 +1320,7 @@ public class OrgCommands {
         final PrivilegeCommands priv = privCommands();
         // Canonical description (org bases always have one): what the row MEANS beats "Acme peopleAdmin"
         // in the editor's Description column, and matches what the privilege editors themselves stamp.
-        final Privilege row = priv.getOrCreate(base, org.getId().getValue(), priv.baseDescription(base));
+        final Privilege row = priv.getOrCreate(base, org.getId().getValue(), priv.stampedDescription(base));
         return priv.savePrivilege(row.withNewPerson(personId), caller().auditActor());
     }
 
@@ -1445,7 +1443,8 @@ public class OrgCommands {
             return fail(Text.get("feedback.shared.notAllowed"), Text.get("feedback.orgCommands.rolesNeedAdmin"));
         }
         if (!grantableTripBases(trip).contains(base)) {
-            return fail(Text.get("feedback.orgCommands.unavailable"), Text.get("feedback.orgCommands.notARole", base));
+            return fail(Text.get("feedback.orgCommands.unavailable"),
+                    Text.get("feedback.orgCommands.notARole", OrgPrivNames.roleLabel(base)));
         }
         if (granted && !offeredOn(trip, base)) {
             return fail(Text.get("feedback.orgCommands.unavailable"), Text.get("feedback.orgCommands.conferenceOnly"));
@@ -2221,31 +2220,11 @@ public class OrgCommands {
     /** Every base name an allow-list may contain, for the site-admin editor's checkboxes: no opt-in base (the
      *  Store's follow {@code Organization.optInFeatures} alone, {@link Organization#mayGrant}). */
     public List<String> allGrantableBases() {
-        final List<String> all = new ArrayList<>(PrivilegeCommands.TRIP_SCOPED_BASES);
-        all.addAll(PrivilegeCommands.ORG_SCOPED_BASES);
-        all.removeAll(PrivilegeCommands.OPT_IN_BASES);
-        return all;
-    }
-
-    /**
-     * The hover text for one Grantable Privileges checkbox: the display name the org's admins will see, whether
-     * it is granted per trip or organization-wide, and what it lets the holder do -- so a site admin can decide
-     * what an org may hand out without knowing the base names. The description is the canonical one the
-     * privilege editors stamp on new rows, so the two never disagree. Blank for a name no allow-list may hold.
-     */
-    public String grantableDescription(final String base) {
-        if (base == null || !isGrantableBase(base)) {
-            return "";
-        }
-        final boolean perTrip = PrivilegeCommands.TRIP_SCOPED_BASES.contains(base);
-        final String name = perTrip ? OrgPrivNames.roleLabel(base) : OrgPrivNames.orgPrivName(base);
-        return Text.get(perTrip ? "feedback.orgCommands.grantablePerTrip" : "feedback.orgCommands.grantableOrgWide",
-                name, PrivilegeCommands.canonicalDescription(base));
+        return PrivilegeCommands.ALLOW_LIST_BASES;
     }
 
     private static boolean isGrantableBase(final String base) {
-        return PrivilegeCommands.TRIP_SCOPED_BASES.contains(base)
-                || PrivilegeCommands.ORG_SCOPED_BASES.contains(base) && !Organization.isOptInBase(base);
+        return PrivilegeCommands.ALLOW_LIST_BASES.contains(base);
     }
 
     private PrivilegeCommands privCommands() {
