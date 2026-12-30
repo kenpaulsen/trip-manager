@@ -51,8 +51,7 @@ public class HotelCommandsTest {
 
     @BeforeClass
     public void seed() throws IOException {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         final Organization org = new OrgCommands(TestCallers::siteAdmin)
                 .createOrganization("Hotel " + RandomData.genAlpha(8), "HTL", null);
         assertNotNull(org);

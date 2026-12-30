@@ -77,8 +77,7 @@ public class StorefrontResourceTest extends StoreApiSupport {
 
     @BeforeClass
     public void openTheStores() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         front = StoreOrderFixtures.openShop("Front", "America/Chicago");
         final StoreSettings settings = StoreOrderFixtures.settingsOf(front.orgId());
         settings.setIntroHtml("<p>Welcome in.</p><script>alert(1)</script><img src=\"x\" onerror=\"alert(2)\">");

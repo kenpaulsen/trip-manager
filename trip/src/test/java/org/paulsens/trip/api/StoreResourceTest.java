@@ -73,8 +73,7 @@ public class StoreResourceTest extends StoreApiSupport {
 
     @BeforeClass
     public void openTheStoresAndPlaceSomeOrders() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         counter = StoreOrderFixtures.openShop("Counter", "America/Chicago");
         StoreOrderFixtures.publishPolicies(counter);
         shelf = StoreOrderFixtures.shelf(counter);

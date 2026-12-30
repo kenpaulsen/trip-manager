@@ -80,8 +80,7 @@ public class TransactionsCommandsTest {
 
     @Test
     public void savingAgainstAnOrgOwnedTripStampsTheOrg() {
-        org.paulsens.trip.dynamo.FakeData.initFakeData();
-        org.paulsens.trip.dynamo.FakeData.addFakeData();     // seeds faketrip with the CFPW org id
+        org.paulsens.trip.dynamo.FakeData.reseed();     // seeds faketrip with the CFPW org id
         final Transaction tx = new Transaction(createPerson(), null, null);
         assertTrue(txCmds.saveOnTrip(tx, fakeTrip(), true));
         assertEquals(tx.getOrgId(), org.paulsens.trip.dynamo.FakeData.CFPW_ORG_ID);
@@ -103,8 +102,7 @@ public class TransactionsCommandsTest {
 
     @Test
     public void orgStampingNeverReTenantsAndToleratesLegacyTrips() {
-        org.paulsens.trip.dynamo.FakeData.initFakeData();
-        org.paulsens.trip.dynamo.FakeData.addFakeData();
+        org.paulsens.trip.dynamo.FakeData.reseed();
         final Transaction preTenanted = new Transaction(createPerson(), null, null);
         preTenanted.setOrgId("some-other-org");
         assertTrue(txCmds.saveOnTrip(preTenanted, fakeTrip(), false));
@@ -135,8 +133,7 @@ public class TransactionsCommandsTest {
 
     @Test
     public void groupSavesStampEveryRowFromTheTrip() {
-        org.paulsens.trip.dynamo.FakeData.initFakeData();
-        org.paulsens.trip.dynamo.FakeData.addFakeData();
+        org.paulsens.trip.dynamo.FakeData.reseed();
         final List<Person.Id> groupUsers = List.of(createPerson(), createPerson());
         assertTrue(txCmds.saveGroupTransaction(null, null, Transaction.Type.Shared,
                 Transaction.TransactionType.Payment, LocalDateTime.now(), 100f, "Payment", "org stamp test",
@@ -157,8 +154,7 @@ public class TransactionsCommandsTest {
      */
     @Test
     public void aStoreOrdersRowsAreRefusedByEveryEditAndDeleteDoor() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         final Person buyer = TestPeople.savedPerson("storerow");
         final StoreFlow flow = StoreFlow.of(buyer);
         final String paymentId = flow.buyGolden();
@@ -205,8 +201,7 @@ public class TransactionsCommandsTest {
      */
     @Test
     public void theGroupDoorsNeverChangeOrDeleteAStoreRow() throws Exception {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         final Person buyer = TestPeople.savedPerson("storegroup");
         final String groupId = "store-group-" + TestPeople.unique();
         final Transaction row = new Transaction(UUID.randomUUID().toString(), buyer.getId(), groupId,
@@ -244,8 +239,7 @@ public class TransactionsCommandsTest {
      */
     @Test
     public void anOrdinaryRowNeverTakesAStoreMarkAndStillNeedsItsTrip() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         final TripFinanceGate siteAdmin = TripFinanceGate.forCaller(TenancyFixtures::siteAdminCaller);
         final Person traveler = TestPeople.savedPerson("ordinary");
         final Transaction forged = new Transaction(traveler.getId(), null, null);

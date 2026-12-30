@@ -68,8 +68,7 @@ public class PayMethodsTest {
 
     @BeforeClass
     public void seed() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     /** The fake checkout's Link switch marks only a known fake order (local mode, as the whole suite runs). */

@@ -22,8 +22,7 @@ public class MergeValuesTest {
 
     @BeforeClass
     void beforeClass() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         trip = DAO.getInstance().getTrip(FakeData.FAKE_TRIP_ID, Cached.NO).orElseThrow();
         onTrip = DAO.getInstance().getPerson(trip.getPeople().get(0), Cached.NO).orElseThrow();
         onTrip.setCell("555-0100");

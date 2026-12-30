@@ -61,8 +61,7 @@ public class RatePlanCommandsTest {
 
     @BeforeClass
     public void seed() throws IOException {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         final Organization org = new OrgCommands(TestCallers::siteAdmin)
                 .createOrganization("Plans " + RandomData.genAlpha(8), "PLN", null);
         assertNotNull(org);

@@ -48,8 +48,7 @@ public class NoteLimitTest {
 
     @BeforeClass
     void beforeClass() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     @BeforeMethod

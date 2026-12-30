@@ -380,8 +380,7 @@ public class PaymentMailerTest {
     /** A payment for several trips lists each trip's title with its amounts, the payment's own trip first. */
     @Test
     public void aPaymentForSeveralTripsListsTheAmountsByTrip() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         final Person joe = person("Joe", "joe@example.com");
         final PaymentMailer mailer = new PaymentMailer(Mockito.mock(MailCommands.class), id -> joe);
         final Payment payment = payment(joe);

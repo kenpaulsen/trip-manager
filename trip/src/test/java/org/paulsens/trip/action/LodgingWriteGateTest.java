@@ -45,8 +45,7 @@ public class LodgingWriteGateTest {
 
     @BeforeClass
     public void seed() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         accId = LodgingFixtures.hotel(admin, FakeData.CFPW_ORG_ID, "Gate");
         final Caller nobody = TestCallers.person(TestPeople.savedPerson("gate").getId());
         stranger = new LodgingCommands(() -> nobody);

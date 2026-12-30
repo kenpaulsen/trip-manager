@@ -37,8 +37,7 @@ public class LodgingAccessCommandsTest {
 
     @BeforeClass
     public void seed() throws IOException {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         final Organization org = new OrgCommands(TestCallers::siteAdmin)
                 .createOrganization("Access " + RandomData.genAlpha(8), "ACC", null);
         assertNotNull(org);

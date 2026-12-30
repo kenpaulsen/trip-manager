@@ -58,8 +58,7 @@ public class StoreOrdersTest {
 
     @BeforeClass
     public void seed() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     // ------------------------------------------------------------------ reads

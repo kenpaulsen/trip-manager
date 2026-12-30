@@ -18,8 +18,7 @@ public class PersonTest {
 
     @BeforeClass
     void initTests() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         people = FakeData.getFakePeople();
         oldSerializedPerson = "{\"id\":\"" + people.get(0).getId().getValue() + "\","
                 + "\"nickname\":\"Joe\",\"first\":\"Joseph\",\"middle\":\"Bob\",\"last\":\"Smith\",\"sex\":\"Male\","

@@ -53,8 +53,7 @@ public class TripStylesheetsTest {
 
     @BeforeClass
     public void seed() throws IOException {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         dao = DAO.getInstance();
     }
 

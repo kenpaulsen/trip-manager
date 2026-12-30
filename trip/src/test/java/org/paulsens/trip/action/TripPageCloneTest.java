@@ -45,8 +45,7 @@ public class TripPageCloneTest {
 
     @BeforeClass
     public void seed() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         dao = DAO.getInstance();
     }
 

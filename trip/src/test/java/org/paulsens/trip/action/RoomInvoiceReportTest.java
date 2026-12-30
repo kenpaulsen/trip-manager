@@ -56,8 +56,7 @@ public class RoomInvoiceReportTest {
 
     @BeforeClass
     void beforeClass() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     private static Room room(final String id, final String typeId) {

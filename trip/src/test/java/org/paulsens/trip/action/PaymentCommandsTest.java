@@ -67,8 +67,7 @@ public class PaymentCommandsTest {
 
     @BeforeClass
     public void seed() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     // ------------------------------------------------------------------ the full happy path

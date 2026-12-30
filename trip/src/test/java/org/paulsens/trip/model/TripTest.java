@@ -27,8 +27,7 @@ public class TripTest {
     @BeforeClass
     void initStuff() {
         DAO.getInstance().clearAllCaches();
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         now = LocalDateTime.now();
         monthStr = getMonthString(now);
     }

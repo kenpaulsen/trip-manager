@@ -39,8 +39,7 @@ public class HtmlCleanTest {
     /** The seeds, for the one test that reads through the real DAO: another class may have cleared them. */
     @BeforeClass
     public void seed() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     /** A store over plain lists: what the DAO answers in production. */

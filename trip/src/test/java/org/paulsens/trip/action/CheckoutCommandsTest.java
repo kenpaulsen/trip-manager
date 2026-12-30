@@ -57,8 +57,7 @@ public class CheckoutCommandsTest {
 
     @BeforeClass
     public void seed() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     // ------------------------------------------------------------------ the full family flow

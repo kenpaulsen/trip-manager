@@ -36,8 +36,7 @@ public class FlightTimesTest {
 
     @BeforeClass
     void beforeClass() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     private static TripEvent flight(final LocalDateTime start, final String from, final String zone) {

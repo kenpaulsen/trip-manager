@@ -40,8 +40,7 @@ public class PaymentsResourceTest extends ResourceTestSupport {
 
     @BeforeMethod
     public void bindBeans() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         final ConfigCommands config = bindMock(ConfigCommands.class);
         Mockito.when(config.getString(KnownSettings.PAYMENT_RETURN_URL_PREFIXES))
                 .thenReturn("https://trip.example.org/");

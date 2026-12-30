@@ -51,8 +51,7 @@ public class OrgOutreachSenderTest {
 
     @BeforeClass
     public void seed() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     @BeforeMethod

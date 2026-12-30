@@ -42,8 +42,7 @@ public class ConferenceFoundationsTest {
 
     @BeforeClass
     public void init() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         dao = DAO.getInstance();
     }
 

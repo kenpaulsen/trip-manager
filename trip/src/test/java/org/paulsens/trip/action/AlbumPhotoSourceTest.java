@@ -48,8 +48,7 @@ public class AlbumPhotoSourceTest {
      */
     @BeforeClass
     public void seed() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     @BeforeMethod

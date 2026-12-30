@@ -66,8 +66,7 @@ public class NoteElFlattenTest {
 
     @BeforeClass
     void beforeClass() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         mapper = DAO.getInstance().getMapper();
         trip = DAO.getInstance().getTrip(FakeData.FAKE_TRIP_ID, Cached.NO).orElseThrow();
     }

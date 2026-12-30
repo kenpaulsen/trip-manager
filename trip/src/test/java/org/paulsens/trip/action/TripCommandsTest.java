@@ -31,8 +31,7 @@ public class TripCommandsTest {
 
     @BeforeClass
     void beforeClass() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         people = FakeData.getFakePeople();
         trips = FakeData.getFakeTrips();
     }

@@ -50,8 +50,7 @@ public class ReminderBoardTest {
 
     @BeforeClass
     public void seed() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     @BeforeMethod

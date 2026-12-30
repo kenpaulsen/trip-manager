@@ -56,8 +56,7 @@ public class WaiverCommandsTest {
 
     @BeforeClass
     public void seed() throws IOException {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         final OrgCommands orgs = new OrgCommands(TestCallers::siteAdmin);
         final Organization org = orgs.createOrganization("Waivers " + RandomData.genAlpha(8), "WVR", null);
         orgId = org.getId().getValue();

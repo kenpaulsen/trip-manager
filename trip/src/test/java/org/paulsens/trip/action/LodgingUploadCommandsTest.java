@@ -40,8 +40,7 @@ public class LodgingUploadCommandsTest {
 
     @BeforeMethod
     public void setUp() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         session.clear();
         viewMap.clear();
         outcomes.clear();

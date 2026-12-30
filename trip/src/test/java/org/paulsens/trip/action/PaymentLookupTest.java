@@ -58,8 +58,7 @@ public class PaymentLookupTest {
 
     @BeforeClass
     public void seed() throws IOException {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         payer = TestPeople.savedPerson("lookup");
         final PaymentCommands own = commands(caller(payer.getId(), false, grants(Map.of())),
                 PaymentProcessors::forConfig);

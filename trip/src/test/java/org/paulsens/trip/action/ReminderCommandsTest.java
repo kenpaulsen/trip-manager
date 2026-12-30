@@ -65,8 +65,7 @@ public class ReminderCommandsTest {
 
     @BeforeClass
     public void seed() throws IOException {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         final Organization org = new OrgCommands(TestCallers::siteAdmin)
                 .createOrganization("Reminders " + RandomData.genAlpha(8), "RMD", null);
         orgId = org.getId().getValue();

@@ -93,8 +93,7 @@ public class StoreTenancyTest extends StoreApiSupport {
 
     @BeforeClass
     public void seedBothStoresAndOneBuyerOfBoth() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         buyer = TenancyFixtures.savedPerson("TenancyBuyer");
         // Store Admins of the test's own: a re-seed makes the seeded personas anew, without their grants.
         final Person.Id cfpwStaff = TestCallers.grant(PrivilegeCommands.STORE_ADMIN, FakeData.CFPW_ORG_ID);

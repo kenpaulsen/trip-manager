@@ -25,8 +25,7 @@ public class RoomAssignmentTest {
 
     @BeforeClass
     void beforeClass() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     private static String tripId() {

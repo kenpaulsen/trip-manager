@@ -13,8 +13,7 @@ public class ConferenceTypesTest {
 
     @BeforeClass
     public void seed() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     @Test

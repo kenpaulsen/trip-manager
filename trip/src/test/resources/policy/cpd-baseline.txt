@@ -44,7 +44,7 @@
 
 # Report, ledger, expense and lodging tests: repeated set-up blocks, baselined as found (2026-11-29).
 124 953449aa53fb test/action/BilledVsCostReportTest.java test/action/RoomInvoiceReportTest.java
-182 7403e252bb62 test/action/BilledVsCostReportTest.java test/action/RoomInvoiceReportTest.java
+177 066fbfc99401 test/action/BilledVsCostReportTest.java test/action/RoomInvoiceReportTest.java
 100 a4fea44256eb test/action/ExpenseCommandsTest.java test/action/ExpenseCommandsTest.java
 144 e4db4945b520 test/action/LedgerCommandsTest.java test/action/LedgerTripStatementTest.java
 132 9a7542c0ef69 test/action/LodgingCommandsTest.java test/action/LodgingCommandsTest.java

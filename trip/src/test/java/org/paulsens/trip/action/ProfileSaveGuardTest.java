@@ -71,8 +71,7 @@ public class ProfileSaveGuardTest {
     /** A trip role reaches the people ON that trip, and nobody else. */
     @Test
     public void aTripOpensOnlyTheProfilesOfThePeopleOnIt() throws Exception {
-        org.paulsens.trip.dynamo.FakeData.initFakeData();
-        org.paulsens.trip.dynamo.FakeData.addFakeData();
+        org.paulsens.trip.dynamo.FakeData.reseed();
         final org.paulsens.trip.model.Trip trip = DAO.getInstance()
                 .getTrip(org.paulsens.trip.dynamo.FakeData.FAKE_TRIP_ID, Cached.NO).orElseThrow();
         final Person.Id traveler = trip.getPeople().iterator().next();

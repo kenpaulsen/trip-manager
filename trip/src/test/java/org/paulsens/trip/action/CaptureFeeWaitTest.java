@@ -32,8 +32,7 @@ import static org.testng.Assert.assertTrue;
 public class CaptureFeeWaitTest {
     @BeforeClass
     public void seed() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     @Test

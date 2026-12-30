@@ -26,8 +26,7 @@ public class RegOptionCopyTest {
 
     @BeforeClass
     public void seed() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         dao = DAO.getInstance();
     }
 

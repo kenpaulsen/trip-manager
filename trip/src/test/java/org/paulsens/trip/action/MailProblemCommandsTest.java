@@ -20,8 +20,7 @@ public class MailProblemCommandsTest {
 
     @BeforeClass
     public void seed() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     private static Person withProblem(final String tag, final MailProblem.Kind kind, final Instant at)

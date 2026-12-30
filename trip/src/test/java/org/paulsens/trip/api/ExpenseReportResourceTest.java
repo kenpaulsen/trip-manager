@@ -43,8 +43,7 @@ public class ExpenseReportResourceTest extends ResourceTestSupport {
 
     @BeforeClass
     public void seed() throws IOException {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         trip = Trip.builder().id(UUID.randomUUID().toString()).title("Api expense trip")
                 .startDate(LocalDateTime.of(2026, 9, 20, 8, 0)).build();
         assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));

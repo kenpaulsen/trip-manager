@@ -47,8 +47,7 @@ public final class StoreStaffFixtures {
      */
     public static void reseed() {
         DAO.getInstance();
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     /**

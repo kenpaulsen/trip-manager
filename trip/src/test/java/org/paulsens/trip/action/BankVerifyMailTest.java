@@ -42,8 +42,7 @@ public class BankVerifyMailTest {
 
     @BeforeClass
     public void seed() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     private BankVerifyMail handler() {

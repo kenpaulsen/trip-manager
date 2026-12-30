@@ -31,8 +31,7 @@ public class AirportCommandsTest {
 
     @BeforeClass
     void beforeClass() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     /** A fresh code of the Q range: "Q" and two random letters, not yet in the list. */

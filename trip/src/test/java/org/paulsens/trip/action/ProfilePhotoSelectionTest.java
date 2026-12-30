@@ -16,8 +16,7 @@ public class ProfilePhotoSelectionTest {
 
     @BeforeClass
     void initTests() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     @Test

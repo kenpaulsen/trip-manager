@@ -22,8 +22,7 @@ public class OutreachStopServletTest {
 
     @BeforeClass
     public void seed() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     private static HttpServletRequest post(final String org, final String person, final String code) {

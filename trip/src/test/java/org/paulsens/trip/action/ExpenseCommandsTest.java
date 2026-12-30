@@ -74,8 +74,7 @@ public class ExpenseCommandsTest {
 
     @BeforeClass
     public void seed() throws IOException {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         orgName = "Expenses " + RandomData.genAlpha(8);
         final Organization org = new OrgCommands(TestCallers::siteAdmin).createOrganization(orgName, "EXP", null);
         orgId = org.getId().getValue();

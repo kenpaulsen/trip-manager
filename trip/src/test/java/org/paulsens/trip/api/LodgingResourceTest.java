@@ -59,8 +59,7 @@ public class LodgingResourceTest extends ResourceTestSupport {
 
     @BeforeClass
     public void seed() throws IOException {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         final OrgCommands orgs = new OrgCommands(TestCallers::siteAdmin);
         final Organization org = orgs.createOrganization("Api lodging " + RandomData.genAlpha(6), "ALG", null);
         assertNotNull(org);

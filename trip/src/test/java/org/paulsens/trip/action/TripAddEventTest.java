@@ -28,8 +28,7 @@ public class TripAddEventTest {
 
     @BeforeClass
     void beforeClass() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     /** A fresh trip per test: these mutate the working copy, and a leaked event would fail its neighbours. */

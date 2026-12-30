@@ -28,9 +28,13 @@ paths:
   -Djacoco.skip=true`. The suite shares ONE `DAO` and cache. Since 2026-12-26 the fake HAS a people table: a
   person some test saved stays in it for the life of the shared `DAO`, reloads after `clearAllCaches()`, and turns
   up in the people scan (so in search) of every later class. Tables the fake still lacks (registrations, trip
-  events, person data, transactions) live only in the cache, so a class that needs the seeds still re-seeds with
-  `FakeData.addFakeData()` in `@BeforeClass`. `-Dtest='A,B'` re-alphabetizes, so it cannot force an order; drive
-  the victim after `clearAllCaches()` in a scratch test.
+  events, person data, transactions) live only in the cache, so a class that needs the seeds still re-seeds in
+  `@BeforeClass`: `FakeData.reseed()` for fresh lists, `FakeData.addFakeData()` to keep the ids it has. Never
+  spell the pair `initFakeData(); addFakeData();` in a test: `reseed()` holds the seed lock (`DAO.class`) across
+  both, so it waits for a seed another thread is running (the audit writer can be the JVM's first `DAO` caller)
+  instead of seeding beside it, where the second conditional write is refused (`FakeDataReseedTest`).
+  `-Dtest='A,B'` re-alphabetizes, so it cannot force an order; drive the victim after `clearAllCaches()` in a
+  scratch test.
 - A test that flips `LocalMode`'s `resolved` off (`MailSendSesPathTest`) MUST call `DAO.getInstance()` BEFORE the
   flip: the singleton picks its `Persistence` once, so the first touch afterwards (the audit sink's writer) builds
   the REAL DynamoDB persistence for the rest of the JVM -- order-dependent, so it bites when the class runs alone.

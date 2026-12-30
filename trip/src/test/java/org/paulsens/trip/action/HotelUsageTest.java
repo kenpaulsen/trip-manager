@@ -42,8 +42,7 @@ public class HotelUsageTest {
 
     @BeforeClass
     public void seed() throws IOException {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         orgId = org("Usage", "USG");
         otherOrgId = org("Guest", "GST");
     }

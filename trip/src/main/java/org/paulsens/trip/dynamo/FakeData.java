@@ -87,9 +87,38 @@ public final class FakeData {
         return LocalMode.isLocal();
     }
 
+    /**
+     * Builds the fake people and trips afresh (new person ids). Under the lock a seed runs under
+     * ({@code DAO.class}), so the lists are never replaced beneath a seed that is walking them.
+     */
     public static void initFakeData() {
-        fakePeople = initFakePeople();
-        fakeTrips = initFakeTrips();
+        synchronized (DAO.class) {
+            fakePeople = initFakePeople();
+            fakeTrips = initFakeTrips();
+        }
+    }
+
+    /**
+     * Seeds the fake data again, from fresh lists: {@link #initFakeData()} and {@link #addFakeData()} as ONE
+     * step, for a test class that needs the fixtures back after another class cleared them.
+     *
+     * <p>It runs alone. {@link DAO#getInstance()} publishes its instance BEFORE it seeds and answers a later
+     * caller without waiting, and the first caller in a JVM can be a background thread (an audit sink's
+     * writer), so a seed may be running when a test asks for its own. Two seeds at once each find a row
+     * missing and each write it, and the second conditional write is refused. This method holds the lock that
+     * first seed holds ({@code DAO.class}) across both halves: it starts only after a running seed has
+     * finished, and no other seed runs or replaces the lists between its two calls. Asking for the instance
+     * first would not wait, and locking the second half alone would still replace the lists beneath the seed
+     * that is running.
+     *
+     * <p>No fork of a seed may ask for this lock (the seeding thread waits for its forks). They never do: the
+     * instance is published, on the seeding thread, before the first fork starts.
+     */
+    public static void reseed() {
+        synchronized (DAO.class) {
+            initFakeData();
+            addFakeData();
+        }
     }
 
     /**
@@ -119,7 +148,18 @@ public final class FakeData {
         };
     }
 
+    /**
+     * Writes the fake rows, skipping what is already there. Under the lock a seed runs under
+     * ({@code DAO.class}): a caller that arrives while another thread seeds waits, then finds those rows and
+     * adds nothing twice. A class that also wants fresh lists asks {@link #reseed()}.
+     */
     public static void addFakeData() {
+        synchronized (DAO.class) {
+            addFakeDataLocked();
+        }
+    }
+
+    private static void addFakeDataLocked() {
         if (isLocal()) {
             // Setup some sample data
             FakeData.getFakePeople().forEach(FakeData::seedPerson);

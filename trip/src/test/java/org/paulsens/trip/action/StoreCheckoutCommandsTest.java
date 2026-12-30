@@ -69,8 +69,7 @@ public class StoreCheckoutCommandsTest {
 
     @BeforeClass
     public void seed() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     // ------------------------------------------------------------------ the golden order, through the redirect fake

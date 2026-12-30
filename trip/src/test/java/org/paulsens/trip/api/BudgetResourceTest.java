@@ -39,8 +39,7 @@ public class BudgetResourceTest extends ResourceTestSupport {
 
     @BeforeClass
     public void seed() throws IOException {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         trip = Trip.builder().id(UUID.randomUUID().toString()).title("Api budget trip").startDate(START)
                 .endDate(START.plusDays(10)).build();
         assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));

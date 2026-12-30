@@ -36,8 +36,7 @@ public class ReportCommandsTest {
 
     @BeforeClass
     void beforeClass() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     private static Person.Id person(final int index) {

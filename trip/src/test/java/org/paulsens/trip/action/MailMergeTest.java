@@ -27,8 +27,7 @@ public class MailMergeTest {
 
     @BeforeClass
     void beforeClass() throws java.io.IOException {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         final DAO dao = DAO.getInstance();
         admin = dao.getPerson(Person.Id.from(FakeData.ADMIN_PERSON_ID), Cached.NO).orElseThrow();
         traveler = Person.builder().first("Tara").last("Merge")

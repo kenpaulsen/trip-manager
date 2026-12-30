@@ -46,8 +46,7 @@ public class WaiversResourceTest extends ResourceTestSupport {
 
     @BeforeClass
     public void seed() throws IOException {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         final Person.Id siteAdminId = Person.Id.newInstance();
         final OrgCommands orgs = new OrgCommands(() -> new Caller(siteAdminId, true,
                 new AuditActor("root@example.com", siteAdminId.getValue()), new PrivilegeCommands()));

@@ -27,8 +27,7 @@ public class TripEventFormTest {
 
     @BeforeClass
     void beforeClass() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     private static Trip workingCopy() {

@@ -70,8 +70,7 @@ public class LodgingCommandsTest {
 
     @BeforeClass
     public void seed() throws IOException {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         final OrgCommands orgs = new OrgCommands(TestCallers::siteAdmin);
         final Organization org = orgs.createOrganization("Lodging " + RandomData.genAlpha(8), "LDG", null);
         assertNotNull(org);

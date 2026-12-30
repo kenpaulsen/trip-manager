@@ -51,8 +51,7 @@ public class StoreOrderAdminCommandsTest {
 
     @BeforeClass
     public void seed() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     @BeforeMethod

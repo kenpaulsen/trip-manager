@@ -41,8 +41,7 @@ public class OrgFinanceViewerTest {
 
     @BeforeClass
     public void seed() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
         viewer = TenancyFixtures.savedPerson("FinView");
         ours = TenancyFixtures.org("Fin ours", viewer);
         theirs = TenancyFixtures.org("Fin theirs", viewer);

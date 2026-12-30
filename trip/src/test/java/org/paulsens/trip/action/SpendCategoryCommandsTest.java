@@ -49,8 +49,7 @@ public class SpendCategoryCommandsTest {
 
     @BeforeClass
     public void seed() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     // ------------------------------------------------------------------ fixtures

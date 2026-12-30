@@ -27,8 +27,7 @@ public class ChatAppearanceChoicesTest {
 
     @BeforeClass
     void beforeClass() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     @AfterMethod

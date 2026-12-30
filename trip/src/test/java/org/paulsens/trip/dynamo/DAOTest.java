@@ -58,8 +58,7 @@ public class DAOTest {
     @BeforeClass
     public void initTests() {
         dbUtils = DAO.getInstance();
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     @BeforeMethod

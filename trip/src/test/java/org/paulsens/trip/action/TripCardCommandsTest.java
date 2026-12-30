@@ -51,8 +51,7 @@ public class TripCardCommandsTest {
 
     @BeforeClass
     public void seedOrgs() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     @BeforeMethod

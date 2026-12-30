@@ -31,8 +31,7 @@ public class RegistrationDigestChoiceTest {
 
     @BeforeClass
     void beforeClass() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     /** The second fake trip: it holds only some of the fake people, so a genuine non-member exists. */

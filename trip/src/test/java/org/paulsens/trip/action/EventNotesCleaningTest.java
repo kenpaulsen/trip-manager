@@ -29,8 +29,7 @@ public class EventNotesCleaningTest {
 
     @BeforeClass
     void beforeClass() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     /** A trip holding one EVENT whose notes were stored raw, before notes were cleaned. */

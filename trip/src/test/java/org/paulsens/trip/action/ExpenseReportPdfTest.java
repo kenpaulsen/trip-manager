@@ -34,8 +34,7 @@ public class ExpenseReportPdfTest {
 
     @BeforeClass
     public void seed() {
-        FakeData.initFakeData();
-        FakeData.addFakeData();
+        FakeData.reseed();
     }
 
     private String newTrip() throws IOException {
