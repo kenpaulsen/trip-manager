@@ -302,6 +302,61 @@ while no other live person holds it; otherwise the reminders mailed to it, its d
 stamped with it are that person's and stay, the login is theirs by its owner check, and the sheet lists neither
 the sign-in nor the delivery problem as going.
 
+**Finishing all of them (owner decision 2026-12-30).** The owner looked through what the old records still held
+and decided none of it is kept. `migrate/PersonFinishMigration` (its CLI `PersonFinishCli`, launched by the pages
+repo's script) finishes them in one run, script-only and reachable from no page. Each record goes through
+`PersonRemovalCommands.remove` as a site admin, exactly the page's "Finish the removal": the same checks, the same
+cascade, one `PERSON_DELETE (admin)` audit row each, under the operator's own name (`--actor`, who must be a site
+admin). Who that is is the owner's choice and nobody else's: the audit log will say that person removed the records.
+Only that call is bound to the operator. Everything around it (the plan, each count before and after, the saved copy,
+`verify`, `repair`) runs as the system actor, because those scans list every organization's trips and
+`OrgSet.background()` hands a run bound to a person none, without an error. A run that sees no trip or no organization
+stops before it does anything.
+It CANNOT BE UNDONE: a finished record opens for nobody again. So what each record holds is saved to a file first,
+in a folder that holds personal data and is deleted once the run is checked. Saved in full: the stored row, its person
+data, its registrations, its event sign-ups and private notes. Saved as ids only (which trip, which organization):
+rosters, director and facilitator roles, rooms, privileges, memberships, families, passkeys, other people's managed
+lists. Not saved: the login (a password hash), passkey keys, the push-device row (tokens), sign-in tokens and the
+mail-problem row.
+
+- `plan` reads only and writes the plan the owner reads, never over an earlier one. One line per record whose removal
+  is not finished: its id, the day it was deleted, and what still names it, store by store, as `PersonOrphanReport`
+  counts it with loud whole-list reads. That is more than the removal's own inventory shows for a plain removal: a
+  registration of ANY state and a private event note are listed, because the cascade deletes both, and the money a
+  removal keeps is shown with its sum. It is not everything: the plan's header repeats the report's "Not checked"
+  sentence (sign-in tokens, chat drafts, block lists, reminder rows, and what a removal keeps on purpose). Never a
+  name or an address.
+- `apply` finishes ONLY the records a saved plan lists as ready, in its order. The plan's line is the record's
+  fingerprint: right before its removal the stored row is read again, and a record that is no old record any more (a
+  live person above all) or whose line no longer reads as the plan's is left. After the removal it is counted again,
+  and anything that still names it stops the run, as a refusal or any error does; every line is printed as it
+  happens. A run again with the same plan passes over what is finished. The record a run FAILED on is the exception:
+  it may be half done, so it no longer reads as its plan line and the same plan leaves it; once the cause is fixed it
+  needs a new plan (which lists what is left) or its page. `--limit 1` first is how the rest is trusted.
+- A record is LEFT, for its page, when one of the removal's checks refuses, when it has a profile picture, a chat
+  seat, or any payment record, and when a family, a manager or an organization names it in a way the cascade would
+  not reach (the cascade follows the person's own family id and organization list; finished, such a record would hold
+  that row for good). A picture lives in the media bucket and in the running app's own index of it (`ProfilePhotos`);
+  both commands require the bucket's key list, and one with no key is refused. The page's reads for a payment in
+  flight and a chat seat answer "none" when the store fails, which here would close a record for good, so this run
+  reads whole lists and leaves those records to the app.
+- **The app's cache is the hazard.** This process is not the app: its writes never reach the shared cache. Until that
+  is cleared the app shows the deleted rows, and a save of a trip writes every event of that trip back from the
+  cached copies, a deleted private note or sign-up included, under a record that can no longer be opened. Going
+  through `remove` does not prevent that from outside the app. So the launcher runs in a quiet window, refuses an
+  apply without the means to clear the app's caches, clears them once before anything is removed (which proves the
+  sign-in), works one record at a time with a clear after each, and then runs `verify`, which counts the finished
+  records again in one scan and stops the run on anything that came back.
+- **An open trip editor is not reached by a cache clear.** `TripEditDrafts` keeps a trip that is being edited in the
+  app's memory for two hours after its last use, and Save writes all of that trip's events back. So one more `verify`
+  is required after the run, once every trip editor is closed or more than two hours after the last record.
+- `repair` is for what did come back: under the plan's FINISHED records, and no other, it removes event notes and
+  sign-ups (the two things a stale save writes back), counted before and after, each changed event audited under the
+  operator's name. An event is changed as the text it is stored as and written only while the row still holds what
+  was read (`RawRows`, as the note repair does), so an edit saved in between is never lost; an event saved twice in
+  between stops the run. Anything else a finished record holds again is said and left: a one-off change by hand that
+  the owner decides on.
+
 On the Person hub a site admin opens such a record by its id (`admin/adminManagePerson.jsf?id=...`; the orphan
 report lists the ids): there is no hub to draw, only a card with "Merge into a live record" and "Finish the
 removal". The merge sheet then shows the day it was deleted and offers no "Keep ... instead". Local mode seeds one

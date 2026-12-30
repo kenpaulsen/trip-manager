@@ -4,7 +4,11 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -201,6 +205,7 @@ public class ArchitectureTest {
             "site/DiscoverIndex.java",
             "migrate/HtmlCleanCli.java",
             "migrate/NoteElFlattenCli.java",
+            "migrate/PersonFinishMigration.java",
             "migrate/PersonOrphanReport.java");
 
     /** Every spelling that reaches every organization: the set itself and each way to the authority it needs. */
@@ -415,6 +420,45 @@ public class ArchitectureTest {
             }
         }
         return code.toString();
+    }
+
+    /** The type of an injected field (or the class of an injected constructor), and a type looked up by hand. */
+    private static final Pattern INJECTED = Pattern.compile("@Inject\\s+(?:@\\w+(?:\\([^)]*\\))?\\s+)*"
+            + "(?:(?:private|protected|public|final)\\s+)*(\\w+)|\\bBeans\\.get\\((\\w+)\\.class\\)");
+    private static final Pattern NAMED_SUBCLASS = Pattern.compile(
+            "\\b(abstract\\s+)?class\\s+(\\w+)(?:<[^>]*>)?\\s+extends\\s+(\\w+)");
+
+    /**
+     * {@code beans.xml} discovers every class, so a named concrete class that extends a class somebody injects is
+     * a second bean of that type: Weld then finds two candidates and the site does not start at all (WELD-001409),
+     * which no unit test sees. It happened with a stand-in for {@code ProfilePhotoCommands} in a migration
+     * (2026-12-30). A stand-in is an anonymous class (no bean), or the code takes an interface instead.
+     */
+    @Test
+    public void noNamedClassExtendsAnInjectedBeanClass() throws IOException {
+        final Map<Path, String> sources = new LinkedHashMap<>();
+        for (final Path source : mainSources()) {
+            sources.put(source, Files.readString(source));
+        }
+        final Set<String> injected = new HashSet<>();
+        for (final String text : sources.values()) {
+            final Matcher found = INJECTED.matcher(text);
+            while (found.find()) {
+                injected.add(found.group(1) != null ? found.group(1) : found.group(2));
+            }
+        }
+        Assert.assertTrue(injected.contains("ProfilePhotoCommands"), "the scan no longer finds injected types");
+        final List<String> offenders = new ArrayList<>();
+        for (final Map.Entry<Path, String> source : sources.entrySet()) {
+            final Matcher found = NAMED_SUBCLASS.matcher(source.getValue());
+            while (found.find()) {
+                if (found.group(1) == null && injected.contains(found.group(3))) {
+                    offenders.add(source.getKey() + ": " + found.group(2) + " extends " + found.group(3));
+                }
+            }
+        }
+        Assert.assertEquals(offenders, List.of(), "a named concrete subclass of an injected bean class is a second "
+                + "bean of that type and stops the site from starting (WELD-001409); use an anonymous class");
     }
 
     /** Matches CODE lines only: comments may (and do) name the banned things while explaining their absence. */

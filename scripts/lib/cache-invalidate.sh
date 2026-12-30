@@ -35,9 +35,10 @@ trip_invalidate_cache() {
 
     local jar rc=0
     jar=$(mktemp)
-    # Login -> invalidate -> logout, one cookie jar, torn down whatever happens. jq -n builds the login
-    # body so an exotic password can never break out of the JSON.
-    if jq -n --arg e "$TRIP_ADMIN_EMAIL" --arg p "$pw" '{email: $e, password: $p}' |
+    # Login -> invalidate -> logout, one cookie jar, torn down whatever happens. jq builds the login body so
+    # an exotic password can never break out of the JSON; it reads the password on stdin (printf is a shell
+    # builtin), never as an argument, where the process list would show it.
+    if printf '%s' "$pw" | jq -Rs --arg e "$TRIP_ADMIN_EMAIL" '{email: $e, password: .}' |
         curl -sf -c "$jar" -H 'Content-Type: application/json' -d @- \
             "$TRIP_APP_URL/api/auth/login" > /dev/null; then
         if curl -sf -b "$jar" -H 'X-Trip-Api: 1' -H 'Content-Type: application/json' \
