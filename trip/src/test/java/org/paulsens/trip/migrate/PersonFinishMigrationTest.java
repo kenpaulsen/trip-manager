@@ -963,6 +963,68 @@ public class PersonFinishMigrationTest {
                 .contains("Finished and clean: 1. Not finished: 0. Came back: 0."));
     }
 
+    /**
+     * A walk that finds no trip, whatever the reason, is never "nothing names them": a plan, a verify and a repair
+     * refuse it, and an apply refuses before its first record.
+     */
+    @Test
+    public void aWalkThatFindsNoTripIsRefused() throws IOException {
+        final Person waiting = trashIcon(detailed("Sightless"));
+        final Person done = trashIcon(detailed("Sighted"));
+        final String doneId = done.getId().getValue();
+        final PersonFinishMigration.Reads reads = stored(Set.of(), waiting.getId(), done.getId());
+        final PersonFinishMigration seeing = PersonFinishMigration.reading(reads, dao);
+        final Map<String, String> ready = PersonFinishMigration.readyLines(seeing.planned(SOMEONE_ELSES, NOW));
+        Assert.assertEquals(apply(seeing, Map.of(doneId, ready.get(doneId)), NO_LIMIT).status(),
+                PersonFinishMigration.DONE);
+
+        final DAO noTrips = Mockito.spy(dao);
+        Mockito.doReturn(List.of()).when(noTrips).listTrips(Mockito.any(), Mockito.any(), Mockito.any());
+        final PersonFinishMigration blind = new PersonFinishMigration(reads, noTrips, removal(),
+                PersonFinishMigration.ACTOR);
+        final List<String> said = new ArrayList<>();
+        final String waitingId = waiting.getId().getValue();
+        for (final Assert.ThrowingRunnable run : List.<Assert.ThrowingRunnable>of(
+                () -> blind.plan(SOMEONE_ELSES),
+                () -> blind.verify(Set.of(doneId), said::add),
+                () -> blind.repair(Set.of(doneId), said::add),
+                () -> blind.apply(SOMEONE_ELSES, Map.of(waitingId, ready.get(waitingId)), NO_LIMIT,
+                        Path.of("unused"), said::add))) {
+            Assert.assertEquals(Assert.expectThrows(IllegalStateException.class, run).getMessage(),
+                    PersonFinishMigration.BLIND);
+        }
+        Assert.assertTrue(said.isEmpty(), said.toString());
+        Assert.assertNotNull(dao.getStoredPerson(waiting.getId()).orElseThrow().getEmail(), "nothing was removed");
+    }
+
+    /**
+     * The trips are read side by side, and one read that fails fails the walk: a plan is not made from a walk with
+     * a hole in it, and an apply stops on that record with its row as it was.
+     */
+    @Test
+    public void aTripThatCannotBeReadStopsThePlanAndTheApply() throws IOException {
+        final Person waiting = trashIcon(detailed("Unread"));
+        final Trip trip = trip(TenancyFixtures.org("Unread", TestPeople.savedPerson("unreadmember")), -40, -30);
+        final PersonFinishMigration.Reads reads = stored(Set.of(), waiting.getId());
+        final String id = waiting.getId().getValue();
+        final String line = PersonFinishMigration.readyLines(
+                PersonFinishMigration.reading(reads, dao).planned(SOMEONE_ELSES, NOW)).get(id);
+
+        final DAO failing = Mockito.spy(dao);
+        Mockito.doThrow(new IllegalStateException("the store did not answer")).when(failing)
+                .getRegistrations(Mockito.eq(trip.getId()), Mockito.any());
+        final PersonFinishMigration migration = new PersonFinishMigration(reads, failing, removal(),
+                PersonFinishMigration.ACTOR);
+        Assert.assertEquals(Assert.expectThrows(IllegalStateException.class, () -> migration.plan(SOMEONE_ELSES))
+                .getMessage(), "the store did not answer");
+        final Ran ran = apply(migration, Map.of(id, line), NO_LIMIT);
+        Assert.assertEquals(ran.status(), PersonFinishMigration.STOPPED, ran.text());
+        Assert.assertEquals(ran.lines(), List.of("FAILED   " + id + " | stopped on an error (IllegalStateException);"
+                + " the record may be half done. " + PersonFinishMigration.HALF_DONE,
+                "Finished: 0. Left: 0. STOPPED on the failure above."));
+        Assert.assertEquals(dao.getStoredPerson(waiting.getId()).orElseThrow(), waiting, "the row is as it was");
+    }
+
     /** Bound to a person, a run is handed no trips: it stops and says so, where it would otherwise see nothing. */
     @Test
     public void aRunThatCannotSeeTheTripsStops() throws IOException {

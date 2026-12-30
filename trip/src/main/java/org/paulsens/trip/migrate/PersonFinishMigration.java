@@ -16,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
@@ -37,6 +38,7 @@ import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.TripWindow;
 import org.paulsens.trip.migrate.PersonOrphanReport.Store;
 import org.paulsens.trip.migrate.PersonOrphanReport.Tally;
+import org.paulsens.trip.migrate.PersonOrphanReport.TripRows;
 import org.paulsens.trip.model.AuditAction;
 import org.paulsens.trip.model.AuditOutcome;
 import org.paulsens.trip.model.Creds;
@@ -81,6 +83,12 @@ import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
  * list the trips of every organization and such a list is empty on a person's request ({@code OrgSet.background}).
  * Only the removal itself is run as the operator, so that its audit rows name them. A run that sees no trip or no
  * organization stops before it does anything: blind, it would call every record clean.
+ *
+ * <p>From an operator's machine every read is a round trip of tens to hundreds of milliseconds, and a walk of
+ * every trip asks a handful of questions a trip. So the scans read the trips side by side ({@link ParallelReads}),
+ * and a plan looks at a few records at once. An apply stays one record after another, and the removal itself (the
+ * page's code, written for a server beside the tables) still walks the trips one by one: that is most of an
+ * apply's time.
  *
  * <p>A record one of the removal's own checks refuses (a live registration on a trip to come, a balance owed, a family
  * or an organization that would be left with nobody) is left too.
@@ -129,6 +137,12 @@ public final class PersonFinishMigration {
     private static final String NOTE_MARK = "#";
     private static final String SEPARATOR = " | ";
     private static final String SITE_ADMIN_ROLE = "admin";
+    /**
+     * How many records a plan looks at together. Each one walks every trip and reads a trip's events side by side,
+     * which nothing here bounds, so this stays small: the store client's connection pool is shared by all of
+     * them, and a read that waits too long for a connection fails the plan loudly.
+     */
+    private static final int RECORDS_AT_ONCE = 6;
     /** Reads a number as it is written, so that an event's other fields go back exactly as they were stored. */
     private static final ObjectMapper JSON = new ObjectMapper()
             .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
@@ -387,22 +401,34 @@ public final class PersonFinishMigration {
     List<Row> plan(final Pictures pictures) {
         requireSight();
         final Set<String> payers = reads.payers();
-        final List<Row> rows = new ArrayList<>();
+        // Read before the records are looked at side by side, so that they share one list.
+        live();
         // One scan for everyone: the trips and organizations are walked once, as for the orphan report.
-        for (final Tally tally : sighted(new PersonOrphanReport(dao, reads).scan()).tallies()) {
-            final Person record = removal.oldRecord(tally.id());
-            if (record != null) {
-                rows.add(row(record, tally, pictures, payers));
-            }
-        }
+        final List<Tally> tallies = sighted(new PersonOrphanReport(dao, reads).scan()).tallies();
+        // The removal's own checks walk every trip for each record, one question after another. A plan only reads,
+        // so a few records are asked side by side; an apply never is.
+        final List<Row> rows = new ArrayList<>(
+                ParallelReads.map(tallies, RECORDS_AT_ONCE, tally -> planRow(tally, pictures, payers)));
+        rows.removeIf(Objects::isNull);
         return rows;
     }
 
+    /** The plan's line for one soft-deleted person, or null when they are no old record. */
+    private Row planRow(final Tally tally, final Pictures pictures, final Set<String> payers) {
+        final Person record = removal.oldRecord(tally.id());
+        return record == null ? null : row(record, tally, pictures, payers);
+    }
+
     private Row row(final Person record, final Tally tally, final Pictures pictures, final Set<String> payers) {
+        return row(record, tally, pictures, payers, removal.inventory(record.getId()));
+    }
+
+    /** The same over an inventory already taken: an apply takes it first, since that walk is the slow one. */
+    private Row row(final Person record, final Tally tally, final Pictures pictures, final Set<String> payers,
+            final PersonInventory inventory) {
         final String id = record.getId().getValue();
         final String deleted = record.getDeleted().toLocalDate().toString();
         final List<String> holds = holds(tally);
-        final PersonInventory inventory = removal.inventory(record.getId());
         if (inventory == null || inventory.isBlocked()) {
             holds.add("refused by " + (inventory == null ? "an unreadable record" : refusing(inventory)));
             return new Row(id, deleted, State.BLOCKED, holds);
@@ -533,6 +559,11 @@ public final class PersonFinishMigration {
     int apply(final Pictures pictures, final Map<String, String> planned, final int limit, final Path saved,
             final Consumer<String> out) {
         requireSight();
+        // Before the first record, where a refusal still means "nothing ran": inside the loop a walk that finds
+        // no trip is a failure of that record, said as "may be half done".
+        if (dao.listTrips(OrgSet.background(), TripWindow.recent(0), Cached.NO).isEmpty()) {
+            throw new IllegalStateException(BLIND);
+        }
         final Set<String> payers = reads.payers();
         int finished = 0;
         int left = 0;
@@ -575,14 +606,19 @@ public final class PersonFinishMigration {
             out.accept("PASSED   " + id + SEPARATOR + "not waiting: finished already, or not an old record");
             return Step.PASSED;
         }
-        final Tally before = tally(record);
-        final Row now = row(record, before, pictures, payers);
+        // The removal's own checks first: they walk every trip one question after another, which takes the
+        // longest. Then the trips are read once, side by side and right before the removal, for the count, the
+        // fingerprint and the saved copy: what is deleted is what was just read, and what the copy holds.
+        final PersonInventory inventory = removal.inventory(personId);
+        final List<TripRows> trips = new PersonOrphanReport(dao, reads).tripRows();
+        final Tally before = tallies(List.of(record), trips).get(personId);
+        final Row now = row(record, before, pictures, payers, inventory);
         if (now.state() != State.READY || !now.line().equals(plannedLine)) {
             out.accept("LEFT     " + id + SEPARATOR + (now.state() == State.READY
                     ? "changed since the plan; it reads now: " + now.line() : now.state().label()));
             return Step.LEFT;
         }
-        save(record, before, saved);
+        save(record, before, trips, saved);
         final PersonRemovalCommands.Outcome outcome = removeAsOperator(personId);
         if (!outcome.isOk()) {
             // The removal's own words for a refusal or a failure; only its success text holds a name.
@@ -617,8 +653,9 @@ public final class PersonFinishMigration {
      * bound to a person is handed none, without an error, and would then call every record clean.
      */
     private void requireSight() {
-        if (dao.getOrganizations(Cached.NO).isEmpty()
-                || dao.listTrips(OrgSet.background(), TripWindow.recent(0), Cached.NO).isEmpty()) {
+        // Asked of the authority itself, not by listing the trips: that walk costs a read a trip, and every scan
+        // after this refuses a walk that found none (sighted).
+        if (dao.getOrganizations(Cached.NO).isEmpty() || OrgSet.background().isEmpty()) {
             throw new IllegalStateException(BLIND);
         }
     }
@@ -639,11 +676,16 @@ public final class PersonFinishMigration {
 
     /** One scan for all of them: the trips and organizations are walked once, however many rows are asked for. */
     private Map<Person.Id, Tally> tallies(final List<Person> records) {
+        return tallies(records, null);
+    }
+
+    /** The same over trips already read ({@code PersonOrphanReport.tripRows}); null walks them now. */
+    private Map<Person.Id, Tally> tallies(final List<Person> records, final List<TripRows> trips) {
         final Map<Person.Id, Tally> tallies = new LinkedHashMap<>();
         if (!records.isEmpty()) {
             final List<Person> people = new ArrayList<>(live());
             people.addAll(records);
-            sighted(new PersonOrphanReport(dao, new Fixed(people, reads.families())).scan()).tallies()
+            sighted(new PersonOrphanReport(dao, new Fixed(people, reads.families())).scan(trips)).tallies()
                     .forEach(tally -> tallies.put(tally.id(), tally));
         }
         return tallies;
@@ -663,7 +705,8 @@ public final class PersonFinishMigration {
      * lists) the ids behind the count. {@link #NOT_SAVED} names what is left out. Never over an earlier copy:
      * after a run that stopped half way the first copy is the fuller one.
      */
-    private void save(final Person record, final Tally tally, final Path dir) throws IOException {
+    private void save(final Person record, final Tally tally, final List<TripRows> trips, final Path dir)
+            throws IOException {
         final Path file = LedgerFiles.dir(dir).resolve(record.getId().getValue() + ".json");
         if (Files.exists(file)) {
             return;
@@ -685,7 +728,7 @@ public final class PersonFinishMigration {
                 .map(person -> person.getId().getValue()).toList());
         kept.put("globalPrivileges", privilegeIds(dao.getGlobalPrivileges(Cached.NO), me));
         organizations(me, kept);
-        trips(me, kept);
+        trips(me, trips, kept);
         LedgerFiles.write(file, dao.getMapper().writerWithDefaultPrettyPrinter().writeValueAsString(kept) + "\n");
     }
 
@@ -708,26 +751,27 @@ public final class PersonFinishMigration {
         kept.put("organizationPrivileges", privileges);
     }
 
-    private void trips(final Person.Id me, final Map<String, Object> kept) {
+    private static void trips(final Person.Id me, final List<TripRows> walked, final Map<String, Object> kept) {
         final List<Registration> registrations = new ArrayList<>();
         final List<Map<String, Object>> events = new ArrayList<>();
         final List<String> rosters = new ArrayList<>();
         final List<String> staff = new ArrayList<>();
         final List<String> rooms = new ArrayList<>();
         final List<String> privileges = new ArrayList<>();
-        // Every organization: the copy must hold what the removal takes, whoever owns the trip.
-        for (final Trip trip : dao.listTrips(OrgSet.background(), TripWindow.recent(0), Cached.NO)) {
-            dao.getRegistration(trip.getId(), me, Cached.NO).ifPresent(registrations::add);
-            trip.getTripEvents().forEach(event -> held(trip, event, me, events));
+        // Every organization's trips, as the count just read them: the copy holds what the removal takes.
+        for (final TripRows rows : walked) {
+            final Trip trip = rows.trip();
+            rows.registrations().stream().filter(row -> me.equals(row.getUserId())).forEach(registrations::add);
+            rows.events().forEach(event -> held(trip, event, me, events));
             if (names(trip.getPeople(), me)) {
                 rosters.add(trip.getId());
             }
             if (names(trip.getDirectorIds(), me) || names(trip.getFacilitatorIds(), me)) {
                 staff.add(trip.getId());
             }
-            dao.getReservations(trip.getId(), Cached.NO).stream().filter(res -> names(res.getOccupants(), me))
+            rows.rooms().stream().filter(res -> names(res.getOccupants(), me))
                     .forEach(res -> rooms.add(res.getId().getValue()));
-            privileges.addAll(privilegeIds(dao.getTripPrivileges(trip.getId(), Cached.NO), me));
+            privileges.addAll(privilegeIds(rows.privileges(), me));
         }
         kept.put("registrations", registrations);
         kept.put("events", events);

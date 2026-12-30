@@ -29,6 +29,7 @@ import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Passport;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Privilege;
+import org.paulsens.trip.model.Registration;
 import org.paulsens.trip.model.Reservation;
 import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
@@ -191,11 +192,26 @@ public final class PersonOrphanReport {
         }
     }
 
+    /**
+     * Everything one trip holds that can name a person, read in one go so that many trips can be read side by
+     * side ({@link ParallelReads}); the tallying afterwards is plain arithmetic over these.
+     */
+    record TripRows(Trip trip, List<Registration> registrations, List<TripEvent> events, List<Reservation> rooms,
+            List<ChatMembership> chat, List<Privilege> privileges) {
+    }
+
     /** The scan's answer: how many people rows were read, what was walked, and each soft-deleted person's tally. */
     record Result(int scanned, Walked walked, List<Tally> tallies) {
     }
 
     private static final TransactionsCommands SHARES = new TransactionsCommands();
+    /**
+     * How many trips are read together. Kept small: each trip also reads its events side by side, and nothing here
+     * bounds those ({@code Trip.getTripEvents}). When the store client's connection pool runs out, a read waits
+     * for a connection and then fails the scan loudly; it never answers "nothing".
+     */
+    private static final int TRIPS_AT_ONCE = 6;
+    private static final int PEOPLE_AT_ONCE = 8;
 
     private final DAO dao;
     private final Source source;
@@ -251,6 +267,30 @@ public final class PersonOrphanReport {
     // ------------------------------------------------------------------ the scan
 
     Result scan() {
+        return scan(null);
+    }
+
+    /**
+     * Every trip of every organization with what it holds, the trips read {@link #TRIPS_AT_ONCE} at a time. One
+     * failed read fails the whole walk.
+     */
+    List<TripRows> tripRows() {
+        return ParallelReads.map(dao.listTrips(OrgSet.background(), TripWindow.recent(0), Cached.NO), TRIPS_AT_ONCE,
+                this::rowsOf);
+    }
+
+    private TripRows rowsOf(final Trip trip) {
+        return new TripRows(trip, dao.getRegistrations(trip.getId(), Cached.NO), trip.getTripEvents(),
+                dao.getReservations(trip.getId(), Cached.NO),
+                dao.listChatMembers(ChatChannel.Id.forTrip(trip.getId()), Cached.NO),
+                dao.getTripPrivileges(trip.getId(), Cached.NO));
+    }
+
+    /**
+     * The scan over trips somebody already read ({@link #tripRows}), or with {@code null} over a walk of its own:
+     * a caller that needs the same rows for something else (the finish migration's saved copy) reads them once.
+     */
+    Result scan(final List<TripRows> walkedTrips) {
         final List<Person> people = source.people();
         final Map<Person.Id, Tally> tallies = new LinkedHashMap<>();
         people.stream()
@@ -281,17 +321,17 @@ public final class PersonOrphanReport {
             organization(tallies, org);
             walked.organizations++;
         }
-        for (final Trip trip : dao.listTrips(OrgSet.background(), TripWindow.recent(0), Cached.NO)) {
-            trip(tallies, trip, walked);
+        for (final TripRows rows : walkedTrips == null ? tripRows() : walkedTrips) {
+            trip(tallies, rows, walked);
         }
         // Whole lists, read once and failing loudly: the per-person point reads of these two answer EMPTY when the
         // store fails (they serve pages), which here would read as "nothing left".
         count(tallies, joined(dao.listChatMembers(ChatChannel.Id.forSupport(), Cached.NO)), Store.SUPPORT_CHAT);
         final Set<String> problems = new HashSet<>();
         dao.getMailProblems(Cached.NO).forEach(problem -> problems.add(problem.address()));
-        for (final Tally tally : tallies.values()) {
-            ownRows(tally, liveAddresses, problems);
-        }
+        // Each person's own rows touch that person's tally alone, so the people are read side by side.
+        ParallelReads.map(List.copyOf(tallies.values()), PEOPLE_AT_ONCE,
+                tally -> ownRows(tally, liveAddresses, problems));
         return new Result(people.size(), walked, List.copyOf(tallies.values()));
     }
 
@@ -302,31 +342,30 @@ public final class PersonOrphanReport {
         privileges(tallies, dao.getTripPrivileges(org.getId().getValue(), Cached.NO), Store.PRIVILEGES_ORG);
     }
 
-    private void trip(final Map<Person.Id, Tally> tallies, final Trip trip, final Walked walked) {
+    private static void trip(final Map<Person.Id, Tally> tallies, final TripRows rows, final Walked walked) {
+        final Trip trip = rows.trip();
         walked.trips++;
         count(tallies, trip.getPeople(), Store.ROSTERS);
         count(tallies, trip.getDirectorIds(), Store.DIRECTORS);
         count(tallies, trip.getFacilitatorIds(), Store.FACILITATORS);
-        count(tallies, dao.getRegistrations(trip.getId(), Cached.NO).stream().map(r -> r.getUserId()).toList(),
-                Store.REGISTRATIONS);
-        final List<TripEvent> events = trip.getTripEvents();
+        count(tallies, rows.registrations().stream().map(r -> r.getUserId()).toList(), Store.REGISTRATIONS);
+        final List<TripEvent> events = rows.events();
         for (final TripEvent event : events) {
             count(tallies, event.getParticipants(), Store.EVENT_PARTICIPANTS);
             count(tallies, event.getPrivNotes().keySet(), Store.EVENT_NOTES);
         }
         walked.events += events.size();
         walked.unresolvedEvents += trip.getTripEventIds().size() - events.size();
-        for (final Reservation res : dao.getReservations(trip.getId(), Cached.NO)) {
+        for (final Reservation res : rows.rooms()) {
             count(tallies, res.getOccupants(), Store.ROOMS);
         }
         // A removal LEAVES the chat (the row stays, marked left), so only a row still joined is a leftover.
-        count(tallies, joined(dao.listChatMembers(ChatChannel.Id.forTrip(trip.getId()), Cached.NO)),
-                Store.TRIP_CHATS);
-        privileges(tallies, dao.getTripPrivileges(trip.getId(), Cached.NO), Store.PRIVILEGES_TRIP);
+        count(tallies, joined(rows.chat()), Store.TRIP_CHATS);
+        privileges(tallies, rows.privileges(), Store.PRIVILEGES_TRIP);
     }
 
     /** The rows read by the person's own key (login, passkeys, person data, guest rows, money), and the address. */
-    private void ownRows(final Tally tally, final Set<String> liveAddresses, final Set<String> problems) {
+    private Tally ownRows(final Tally tally, final Set<String> liveAddresses, final Set<String> problems) {
         final Person.Id me = tally.id();
         final String email = tally.person.getEmail();
         if (hasText(email)) {
@@ -347,6 +386,7 @@ public final class PersonOrphanReport {
         tally.add(Store.TRANSACTIONS, txs.size());
         tally.transactionCents = txs.stream().mapToLong(PersonOrphanReport::shareCents).sum();
         tally.add(Store.STORE_ORDERS, dao.getStoreOrdersOfBuyer(me).size());
+        return tally;
     }
 
     private static long shareCents(final Transaction tx) {
