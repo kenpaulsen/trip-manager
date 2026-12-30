@@ -33,7 +33,8 @@ public final class RichTextRules {
 
     /** Quill's alignment classes; left is its default and carries no class. */
     private static final Pattern ALIGN_CLASS = Pattern.compile("ql-align-(center|right|justify)");
-    private static final Pattern CLASS_ATTR = Pattern.compile("(?i)\\s*class=([\"'])(.*?)\\1");
+    /** The attribute with all the white space before it, looked for once per run of white space. */
+    private static final Pattern CLASS_ATTR = Pattern.compile("(?i)(?<!\\s)\\s*+class=([\"'])(.*?)\\1");
     private static final Pattern STYLE_ATTR = Pattern.compile("(?i)style=([\"'])(.*?)\\1");
     /**
      * One paragraph holding nothing but breaks and blanks, and the white space after it -- at the end of a value,

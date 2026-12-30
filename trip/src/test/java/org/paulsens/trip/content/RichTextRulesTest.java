@@ -116,6 +116,20 @@ public class RichTextRulesTest {
                 null, null));
     }
 
+    /** An emptied class attribute goes with all the space before it; a kept one is left one space. */
+    @Test(timeOut = 10_000)
+    public void theSpaceBeforeAClassGoesWithIt() {
+        final String wide = " \t\n".repeat(50_000);
+        for (final String space : List.of(" ", "  ", "\n\t", wide)) {
+            Assert.assertEquals(RichTextRules.normalize("<p" + space + "class=\"ql-align-center\">x</p>"),
+                    "<p style=\"text-align:center\">x</p>");
+            Assert.assertEquals(RichTextRules.normalize("<p id=\"a\"" + space + "CLASS='b ql-align-right'>x</p>"),
+                    "<p id=\"a\" class='b' style=\"text-align:right\">x</p>");
+        }
+        Assert.assertEquals(RichTextRules.normalize("<p" + wide + "ql-align-center>x</p>"),
+                "<p" + wide + "ql-align-center style=\"text-align:center\">x</p>", "no class attribute to take out");
+    }
+
     /** Blank paragraphs at the end go, whatever their number and content; the same ones earlier are the author's. */
     @Test(timeOut = 10_000)
     public void everyTrailingBlankParagraphGoesAndNoEarlierOne() {
