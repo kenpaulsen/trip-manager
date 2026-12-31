@@ -372,12 +372,18 @@ public class HtmlCleanMigrationTest {
                 new ContentInstance(id, PAGE, "Raw", "text", 1, Map.of("body", RESPELLED), null, 0, 0, null, "tester"),
                 5));
         final HtmlCleanCli.DaoRows live = new HtmlCleanCli.DaoRows();
-        final String before = live.read("content").get(id);
-        Assert.assertEquals(mapper.readTree(before).path("current").path("values").path("body").asText(), RESPELLED);
-        final String after = before.replace("Tom", "Tim");
-        Assert.assertFalse(live.replace("content", id, "not what it holds", after));
-        Assert.assertTrue(live.replace("content", id, before, after));
-        Assert.assertEquals(live.read("content").get(id), after);
+        try {
+            final String before = live.read("content").get(id);
+            Assert.assertEquals(mapper.readTree(before).path("current").path("values").path("body").asText(),
+                    RESPELLED);
+            final String after = before.replace("Tom", "Tim");
+            Assert.assertFalse(live.replace("content", id, "not what it holds", after));
+            Assert.assertTrue(live.replace("content", id, before, after));
+            Assert.assertEquals(live.read("content").get(id), after);
+        } finally {
+            // Its template does not exist, and the shared store must hold no such row for the classes that follow.
+            DAO.getInstance().deleteContent(id);
+        }
         Assert.assertThrows(IllegalArgumentException.class, () -> live.read("people"));
         Assert.assertThrows(IllegalArgumentException.class, () -> live.replace("todo_items", "no-slash", "a", "b"));
         // The local store keeps no to-do rows, so this writes nothing; it is the key's two parts being read.

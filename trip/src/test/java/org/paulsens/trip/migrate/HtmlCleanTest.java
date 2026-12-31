@@ -35,6 +35,8 @@ public class HtmlCleanTest {
     private static final String TRIP_B = "22222222-2222-4222-8222-222222222222";
     private static final String ORG = "33333333-3333-4333-8333-333333333333";
     private static final String CLEAN = "<p><strong>Welcome</strong> pilgrims</p>";
+    /** A section FakeData seeds on the landing page. */
+    private static final String SEEDED_ROW = "fake-title";
 
     /** The seeds, for the one test that reads through the real DAO: another class may have cleared them. */
     @BeforeClass
@@ -194,7 +196,10 @@ public class HtmlCleanTest {
         Assert.assertFalse(live.contentRecords().isEmpty(), "the seeded pages have sections");
         Assert.assertNotNull(live.todos(FakeData.FAKE_TRIP_ID));
         Assert.assertTrue(live.template("no-such-template", 1).isEmpty());
-        final ContentInstance seeded = live.contentRecords().get(0).getCurrent();
+        // By its id, never "the first row": the scan has no order, and other classes keep rows in this store too,
+        // some on a template that does not exist.
+        final ContentInstance seeded = live.contentRecords().stream()
+                .filter(row -> SEEDED_ROW.equals(row.getId())).findFirst().orElseThrow().getCurrent();
         Assert.assertTrue(live.template(seeded.getTemplateId(), seeded.getTemplateVersion()).isPresent());
         Assert.assertTrue(live.template(seeded.getTemplateId(), 9_999).isPresent(),
                 "a version that aged out answers the template's latest");

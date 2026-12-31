@@ -622,13 +622,20 @@ public class PageTranslateCommandsTest {
 
     @Test
     public void aRowWhoseTemplateIsGoneStillCopies() {
-        saved(pageKey(), "pt-no-such-template", "Orphan", 0, Map.of("body", "<p>Hi</p>"));
-        final ContentCommands content = new ContentCommands();
-        content.setCallerSource(() -> caller(EDITOR));
-        Assert.assertTrue(content.copyPage(pageKey(), spanish()));
-        final ContentInstance copy = rows(spanish()).get(0);
-        Assert.assertEquals(copy.getTitle(), "Orphan");
-        Assert.assertFalse(editor().correctedByHand(copy.getId()));
+        final ContentInstance source =
+                saved(pageKey(), "pt-no-such-template", "Orphan", 0, Map.of("body", "<p>Hi</p>"));
+        try {
+            final ContentCommands content = new ContentCommands();
+            content.setCallerSource(() -> caller(EDITOR));
+            Assert.assertTrue(content.copyPage(pageKey(), spanish()));
+            final ContentInstance copy = rows(spanish()).get(0);
+            Assert.assertEquals(copy.getTitle(), "Orphan");
+            Assert.assertFalse(editor().correctedByHand(copy.getId()));
+        } finally {
+            // The shared store must hold no row on a missing template for the classes that follow.
+            rows(spanish()).forEach(row -> DAO.getInstance().deleteContent(row.getId()));
+            DAO.getInstance().deleteContent(source.getId());
+        }
     }
 
     // ------------------------------------------------------------------ any direction (owner, 2026-12-15)
