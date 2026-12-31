@@ -317,6 +317,10 @@ public class AuthResourceTest extends ResourceTestSupport {
         Assert.assertFalse(flags.containsKey(ApiPrivileges.PEOPLE_ADMIN));
         Assert.assertFalse(flags.containsKey(ApiPrivileges.EMAIL_ADMIN));
         Assert.assertTrue(flags.containsKey(ApiPrivileges.SITE_DEPLOYER));
+        // No privilege administers privileges: the apps read the absent flag as false.
+        Assert.assertEquals(flags.keySet(), java.util.Set.of(ApiPrivileges.CONFIG_ADMIN, ApiPrivileges.AUDIT_ADMIN,
+                ApiPrivileges.MEDIA_ADMIN, ApiPrivileges.SITE_DEPLOYER));
+        Assert.assertFalse(flags.containsKey("privilegeAdmin"));
     }
 
     @Test

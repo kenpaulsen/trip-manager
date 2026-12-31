@@ -1,6 +1,9 @@
 package org.paulsens.trip.action;
 
 import java.util.List;
+import org.mockito.ArgumentMatchers;
+import org.mockito.MockedStatic;
+import org.mockito.Mockito;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
 import org.paulsens.trip.model.Person;
@@ -243,20 +246,20 @@ public class PrivilegeCommandsTest {
         assertEquals(privCmds.getOrCreate("tripMgr", tripId, "x").getPeople(), List.of(hasAccess1));
     }
 
-    /**
-     * {@code lodgingManager} folded into the Hotel Operator on 2026-10-25: the constant stays (an inert
-     * production row carries the name) but no editor, roster or allow-list may offer it again.
-     */
+    /** The retired ids are in no base list, so no editor, roster or allow-list offers one, and none is described. */
     @Test
-    @SuppressWarnings("deprecation")
-    public void theRetiredLodgingManagerIsInNoBaseListAndTheHotelOperatorIsNamed() {
-        for (final String kind : List.of("GLOBAL", "TRIP", "ORG", "ACCOMMODATION")) {
-            assertFalse(privCmds.knownBases(kind).contains(PrivilegeCommands.LODGING_MANAGER),
-                    "lodgingManager must not be offered for scope kind " + kind);
+    public void theRetiredIdsAreInNoBaseListAndTheHotelOperatorIsNamed() {
+        for (final String retired : List.of("lodgingManager", "privilegeAdmin", "eventAdmin")) {
+            for (final String kind : List.of("GLOBAL", "TRIP", "ORG", "ACCOMMODATION")) {
+                assertFalse(privCmds.knownBases(kind).contains(retired), retired + " is offered for " + kind);
+            }
+            assertEquals(privCmds.baseDescription(retired), "", retired + ": no canonical copy");
+            assertFalse(PrivilegeCommands.isKnown(retired, null), retired);
+            assertFalse(PrivilegeCommands.isKnown(retired, java.util.UUID.randomUUID().toString()), retired);
+            assertEquals(privCmds.displayName(retired, "GLOBAL"), retired, "unnamed: shown as stored");
         }
-        assertFalse(PrivilegeCommands.ORG_HUB_BASES.contains(PrivilegeCommands.LODGING_MANAGER));
-        assertEquals(privCmds.baseDescription(PrivilegeCommands.LODGING_MANAGER), "", "retired: no canonical copy");
         assertEquals(PrivilegeCommands.ACCOMMODATION_ROLE_NAME, "Hotel Operator");
+        assertEquals(privCmds.displayName(PrivilegeCommands.ACCOMMODATION_ADMIN, "ACCOMMODATION"), "Hotel Operator");
         assertTrue(privCmds.baseDescription(PrivilegeCommands.ACCOMMODATION_ADMIN).startsWith("Operate this hotel"),
                 "the description says what the operator does, every trip included");
         assertEquals(PrivilegeCommands.ACCOMMODATION_ADMIN, "accommodationAdmin", "the stored base name is unchanged");
@@ -303,6 +306,172 @@ public class PrivilegeCommandsTest {
                 "Manage the store's products and their pictures");
         assertEquals(PrivilegeCommands.canonicalDescription(" storeItems "),
                 privCmds.baseDescription(PrivilegeCommands.STORE_ITEMS), "trimmed, with or without an instance");
+    }
+
+    /**
+     * A row is created only under a name known at its scope: site-wide, the site-wide bases; at a trip, an
+     * organization or a hotel, the bases scoped to one. A trip role stored site-wide would answer a page that
+     * asks with a blank trip id.
+     */
+    @Test
+    public void aNameIsKnownOnlyAtTheScopeItBelongsTo() {
+        final String scope = java.util.UUID.randomUUID().toString();
+        for (final String base : PrivilegeCommands.GLOBAL_BASES) {
+            assertTrue(PrivilegeCommands.isKnown(base, null), base);
+            assertTrue(PrivilegeCommands.isKnown(base, " "), base + ": blank is site-wide");
+        }
+        for (final String base : List.of(PrivilegeCommands.TRIP_VIEW, PrivilegeCommands.PEOPLE_ADMIN,
+                PrivilegeCommands.ACCOMMODATION_ADMIN, PrivilegeCommands.VIEW_FINANCES)) {
+            assertFalse(PrivilegeCommands.isKnown(base, null), base + " has no site-wide form");
+            assertTrue(PrivilegeCommands.isKnown(base, scope), base);
+        }
+        for (final String base : List.of(PrivilegeCommands.CONFIG_ADMIN, PrivilegeCommands.CHAT_ADMIN,
+                PrivilegeCommands.JS_WEB_DEV)) {
+            assertFalse(PrivilegeCommands.isKnown(base, scope), base + " is site-wide only");
+        }
+        assertTrue(PrivilegeCommands.isKnown(PrivilegeCommands.LODGING_ADMIN, scope), "both site-wide and scoped");
+        assertFalse(PrivilegeCommands.isKnown("someTypedName", null));
+        assertFalse(PrivilegeCommands.isKnown("someTypedName", scope));
+        assertFalse(PrivilegeCommands.isKnown(null, scope));
+        assertTrue(privCmds.knownName(PrivilegeCommands.CONFIG_ADMIN, ""), "the page's spelling of the same rule");
+        assertFalse(privCmds.knownName("", ""), "a blank create names nothing");
+    }
+
+    /** The privilege editor's name menu: the display name, then the stored id. */
+    @Test
+    public void theEditorsMenuShowsTheDisplayNameBesideTheStoredId() {
+        assertEquals(privCmds.menuLabel(PrivilegeCommands.LODGING_ADMIN, "GLOBAL"),
+                "Hotel Directory Admin (lodgingAdmin)");
+        assertEquals(privCmds.menuLabel(PrivilegeCommands.LODGING_ADMIN, "ORG"), "Lodging Admin (lodgingAdmin)");
+        assertEquals(privCmds.menuLabel(PrivilegeCommands.CHAT_ADMIN, null), "Chat Admin (chatAdmin)");
+        assertEquals(privCmds.menuLabel(PrivilegeCommands.CHAT_MGR, "TRIP"), "Chat Moderator (chatMgr)");
+        assertEquals(privCmds.menuLabel("someTypedName", "TRIP"), "someTypedName");
+        assertEquals(privCmds.menuLabel("someTypedName", "ACCOMMODATION"), "someTypedName");
+        assertTrue(privCmds.baseDescription(PrivilegeCommands.CHAT_ADMIN)
+                .startsWith("Moderate any trip's chat (remove"));
+    }
+
+    /**
+     * A page with no trip to name asks about a trip role with a blank id (the trip photos and contacts pages).
+     * A row of the role's name stored site-wide must not answer that: it would open the page for every trip.
+     */
+    @Test
+    public void aTripRoleAskedAboutWithNoTripIsHeldByNobody() {
+        final Person.Id holder = Person.Id.newInstance();
+        final String trip = java.util.UUID.randomUUID().toString();
+        for (final String role : PrivilegeCommands.TRIP_SCOPED_BASES) {
+            assertTrue(privCmds.savePrivilege(privCmds.createPrivilege(role, "site-wide", null, List.of(holder))));
+            try {
+                assertTrue(privCmds.holds(role, null, holder), role + ": the row is there, and still lists");
+                for (final String noTrip : java.util.Arrays.asList(null, "", " ")) {
+                    assertFalse(privCmds.check(role, noTrip, holder), role + " with no trip named");
+                    assertFalse(privCmds.isAuthorized(null, null, role, noTrip), role + ": a page's own gate");
+                }
+                assertFalse(privCmds.check(role, trip, holder), role + ": and it is no grant on a trip");
+            } finally {
+                assertTrue(privCmds.deletePrivilege(role, null));
+            }
+        }
+        final Person.Id manager = TestCallers.grant(PrivilegeCommands.TRIP_MGR, trip);
+        assertTrue(privCmds.check(PrivilegeCommands.TRIP_VIEW, trip, manager), "a role on a trip still answers");
+        assertFalse(privCmds.check(PrivilegeCommands.TRIP_VIEW, null, manager));
+        // A site-wide privilege is asked about with no scope, and is not touched by the rule.
+        final String siteWide = "site" + RandomData.genAlpha(8);
+        final Person.Id global = TestCallers.grant(siteWide, null);
+        assertTrue(privCmds.check(siteWide, null, global));
+        assertTrue(privCmds.deletePrivilege(siteWide, null));
+        assertTrue(privCmds.deletePrivilege(PrivilegeCommands.TRIP_MGR, trip));
+    }
+
+    /**
+     * The privilege editor's Save on a stored row whose name is not known at its scope (a retired id, a trip role
+     * stored site-wide): holders can be taken away, and nobody can be added.
+     */
+    @Test
+    public void aStoredRowOfAnUnknownNameOnlyLosesHolders() {
+        final Person.Id newcomer = Person.Id.newInstance();
+        for (final String unknown : List.of("old" + RandomData.genAlpha(8), PrivilegeCommands.TRIP_FIN_VIEW)) {
+            assertFalse(PrivilegeCommands.isKnown(unknown, null));
+            assertFalse(privCmds.saveKeepingKnown(unknown, "made up", null, List.of()),
+                    "a row of an unknown name is never created, even with nobody in it");
+            assertEquals(privCmds.getPrivilege(unknown, null), Privilege.NONE);
+            assertTrue(privCmds.savePrivilege(
+                    privCmds.createPrivilege(unknown, "stored", null, List.of(hasAccess1, hasAccess2))));
+
+            assertFalse(privCmds.saveKeepingKnown(unknown, "x", null, List.of(hasAccess1, hasAccess2, newcomer)),
+                    "the stored holders plus one more");
+            assertFalse(privCmds.saveKeepingKnown(unknown, "x", null, List.of(newcomer)), "one swapped in");
+            assertEquals(privCmds.getPrivilege(unknown, null).getPeople(), List.of(hasAccess1, hasAccess2),
+                    "a refusal writes nothing");
+            assertEquals(privCmds.getPrivilege(unknown, null).getDescription(), "stored");
+
+            assertTrue(privCmds.saveKeepingKnown(unknown, "fewer", null, List.of(hasAccess2)), "a removal");
+            assertEquals(privCmds.getPrivilege(unknown, null).getPeople(), List.of(hasAccess2));
+            assertEquals(privCmds.getPrivilege(unknown, null).getDescription(), "fewer");
+            assertTrue(privCmds.saveKeepingKnown(unknown, "nobody", null, null), "emptied");
+            assertTrue(privCmds.getPrivilege(unknown, null).getPeople().isEmpty());
+            assertFalse(privCmds.saveKeepingKnown(unknown, "x", null, List.of(hasAccess1)), "and not refilled");
+            assertTrue(privCmds.deletePrivilege(unknown, null));
+        }
+    }
+
+    /** The same Save on a name known at its scope is an ordinary save: it creates the row and takes new holders. */
+    @Test
+    public void aKnownNameSavesWithNewHolders() {
+        final String trip = java.util.UUID.randomUUID().toString();
+        final Person.Id newcomer = Person.Id.newInstance();
+        assertTrue(privCmds.saveKeepingKnown(PrivilegeCommands.TRIP_VIEW, "created", trip, List.of(hasAccess1)));
+        assertTrue(privCmds.saveKeepingKnown(PrivilegeCommands.TRIP_VIEW, "grown", trip,
+                List.of(hasAccess1, newcomer)));
+        assertEquals(privCmds.getPrivilege(PrivilegeCommands.TRIP_VIEW, trip).getPeople(),
+                List.of(hasAccess1, newcomer));
+        assertTrue(privCmds.deletePrivilege(PrivilegeCommands.TRIP_VIEW, trip));
+    }
+
+    /**
+     * The Save's three endings on real rows, told apart: the page has a sentence for each failure, and showed
+     * "removals only" for a removal the store did not take.
+     */
+    @Test
+    public void saveOutcomeTellsSavedRefusedAndFailedApart() {
+        final String unknown = "old" + RandomData.genAlpha(8);
+        final String trip = java.util.UUID.randomUUID().toString();
+        final List<Person.Id> both = List.of(hasAccess1, hasAccess2);
+        assertTrue(privCmds.savePrivilege(privCmds.createPrivilege(unknown, "stored", null, both)));
+
+        assertEquals(privCmds.saveOutcome(unknown, "x", null, List.of(hasAccess1, noAccess)),
+                PrivilegeCommands.SaveOutcome.REFUSED, "an unknown name would gain a holder");
+        assertEquals(failingSave(unknown, null, List.of(hasAccess1)), PrivilegeCommands.SaveOutcome.FAILED,
+                "a removal the rule allows, which the store did not take, is the store's failure");
+        assertEquals(privCmds.getPrivilege(unknown, null).getPeople(), both, "neither wrote anything");
+        assertEquals(failingSave(PrivilegeCommands.TRIP_VIEW, trip, both), PrivilegeCommands.SaveOutcome.FAILED,
+                "and so is a known name's save");
+        assertEquals(privCmds.getPrivilege(PrivilegeCommands.TRIP_VIEW, trip), Privilege.NONE);
+        assertEquals(failingSave(unknown, null, List.of(noAccess)), PrivilegeCommands.SaveOutcome.REFUSED,
+                "a refusal never reaches the store, failing or not");
+
+        assertEquals(privCmds.saveOutcome(unknown, "fewer", null, List.of(hasAccess1)),
+                PrivilegeCommands.SaveOutcome.SAVED);
+        assertEquals(privCmds.getPrivilege(unknown, null).getPeople(), List.of(hasAccess1));
+        assertFalse(privCmds.saveKeepingKnown(unknown, "x", null, both), "the boolean form: saved or not");
+        assertEquals(privCmds.saveOutcomeName(unknown, "x", null, both), "REFUSED", "the word the page compares");
+        assertEquals(privCmds.saveOutcomeName(unknown, "none", null, List.of()), "SAVED");
+        assertTrue(privCmds.deletePrivilege(unknown, null));
+    }
+
+    /**
+     * {@code saveOutcome} against a store whose privilege write throws. A bean made inside the mocked scope: it
+     * takes its store when it is constructed, so {@code privCmds} would write to the real one.
+     */
+    private static PrivilegeCommands.SaveOutcome failingSave(final String name, final String scopeId,
+            final List<Person.Id> people) {
+        final DAO failing = Mockito.spy(DAO.getInstance());
+        Mockito.doThrow(new IllegalStateException(StoreFailures.STORE_WORDS)).when(failing)
+                .savePrivilege(ArgumentMatchers.any());
+        try (MockedStatic<DAO> statics = Mockito.mockStatic(DAO.class, Mockito.CALLS_REAL_METHODS)) {
+            statics.when(DAO::getInstance).thenReturn(failing);
+            return new PrivilegeCommands().saveOutcome(name, "x", scopeId, people);
+        }
     }
 
     private Privilege getTestPriv() {

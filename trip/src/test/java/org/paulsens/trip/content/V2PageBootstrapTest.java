@@ -28,7 +28,7 @@ public class V2PageBootstrapTest {
         // single effective choice makes the Add flow skip the template picker).
         Assert.assertTrue(ids.contains("events"));
         Assert.assertTrue(ids.contains("docs"));
-        Assert.assertEquals(byId(rows, "events").getEditorPrivileges(), java.util.List.of("eventAdmin"));
+        Assert.assertNull(byId(rows, "events").getEditorPrivileges(), "Events names no editors of its own");
         Assert.assertEquals(byId(rows, "docs").getEditorPrivileges(), java.util.List.of("mediaAdmin"));
         Assert.assertNull(byId(rows, "reflection").getEditorPrivileges());
         Assert.assertEquals(byId(rows, "docs").getAllowedChildTemplateIds(),

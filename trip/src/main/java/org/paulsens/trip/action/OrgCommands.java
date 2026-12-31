@@ -1007,9 +1007,9 @@ public class OrgCommands {
     }
 
     /**
-     * Whether this person holds a privilege that is not tied to one organization or trip ({@code privilegeAdmin},
-     * {@code configAdmin}, the site deployer, ...). Such a login is an ordinary "user" row, so the site-admin
-     * check does not see it, yet {@code privilegeAdmin} alone can grant anything on the platform. Read fresh,
+     * Whether this person holds a privilege that is not tied to one organization or trip ({@code configAdmin},
+     * the site deployer, ...): a row in the site-wide partition, whatever its name. Such a login is an ordinary
+     * "user" row, so the site-admin check does not see it, yet it reaches every organization. Read fresh,
      * and a read that fails counts as "yes": this decides whether an account may be re-keyed.
      */
     private boolean holdsSiteWidePrivilege(final Person.Id subjectId) {

@@ -613,7 +613,7 @@ public class SitePageTreeCommandsTest {
         final String menu = admin.treeOf(orgId).get(5).name();
 
         assertFalse(admin.setAccess(orgId, "staff", "PRIVILEGE", null), "a privilege must be named");
-        assertFalse(admin.setAccess(orgId, "staff", "PRIVILEGE", "privilegeAdmin"), "an org-scoped one");
+        assertFalse(admin.setAccess(orgId, "staff", "PRIVILEGE", "configAdmin"), "an org-scoped one");
         assertEquals(TestFaces.growlsOf(new HashMap<>(),
                 () -> assertFalse(admin.setAccess(orgId, "staff", "PRIVILEGE", "nope"))),
                 List.of("Privilege needed: Choose one of the privileges this organization grants."));

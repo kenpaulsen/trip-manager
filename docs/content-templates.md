@@ -563,9 +563,10 @@ organization keeps it reachable: clear that listing's picks too.
 - **Privileges**: contentAdmin (or a site admin) edits everything. A container instance may name
   `editorPrivileges` (only a site admin can set them since 2026-12-02 -- the save path guards the field): holders of ANY
   listed privilege may add/edit/reorder/delete that container's CHILDREN (the landing page grants
-  `eventAdmin` on `events` and `mediaAdmin` on `docs`). The dialog renders them as autocomplete CHIPS
-  fed by the stored global privilege names; free-typed names matching no stored privilege turn red and
-  are silently DROPPED on save (`guardContainerConfig`/`sanitizeEditorPrivileges`). The old
+  `mediaAdmin` on `docs`). Only a site-wide privilege the build knows names anybody: a stored name that is
+  not one names nobody (`docs/privileges.md`). The dialog renders them as autocomplete CHIPS
+  fed by the site-wide privileges that have a row; any other typed name turns red and
+  is silently DROPPED on save (`guardContainerConfig`/`sanitizeEditorPrivileges`). The old
   SECTION_EDIT_PRIVS map is gone. `canEdit(section)` resolves the section as a container id; pages must
   keep it BEHIND `viewScope.editMode and ...` so anonymous renders never reach its uncached lookup.
 - **Per-container child restriction**: a container INSTANCE may carry its own `allowedChildTemplateIds`
@@ -1441,7 +1442,7 @@ is the datastore).
 
 1. Privilege rows (hand-created in `/admin/editPrivs.jsf`): `contentAdmin` (writes template BODIES,
    which reach pages as stored: grant like script access; typed values go through the allowlist),
-   `eventAdmin`, `mediaAdmin`.
+   `mediaAdmin`.
 2. `install-starter-templates.sh` -- the starters as of its last generation (`StarterTemplates.IDS` less
    `bank-verify` and the ten notices and chat emails, with all their versions; `install-bank-verify-template.sh`
    adds the English `bank-verify` row, and the Templates page's Install button adds every missing one. JSON

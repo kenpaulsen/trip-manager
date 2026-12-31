@@ -126,6 +126,7 @@ caveat, is `.claude/rules/dependencies.md` (it loads with any `pom.xml`).
 | `page-state-and-identity.md` (required) | a new page, a scope variable, a row command, a bean reading view state |
 | `caching.md` | any cache or DAO read path |
 | `payments.md` | organizations and org members, processor configs, `Payment`, `PaymentCommands`, the Stripe webhook |
+| `privileges.md` | any privilege id, gate, grant list or privilege page: the one inventory of ids, names, scopes, what each opens, who grants it |
 | `org-admin.md` | `OrgCommands`, org-scoped privileges, `SiteCommands` and org sites, branding and its uploads |
 | `lodging.md` | anything lodging; "Price vs cost" before any money field; "Roles"; "Rate plans" |
 | `family-accounts.md` | anything family-related |

@@ -48,7 +48,7 @@ public class ApiPrivilegesTest {
         final ApiPrivileges privileges = privilegesFor(Caller.of(null));
 
         Assert.assertFalse(privileges.isSiteAdmin());
-        Assert.assertFalse(privileges.has(ApiPrivileges.PRIVILEGE_ADMIN));
+        Assert.assertFalse(privileges.has(ApiPrivileges.CONFIG_ADMIN));
     }
 
     @Test

@@ -345,8 +345,9 @@ public class ContentCommands {
     /**
      * A container's config. Its Editors chips (who else may edit its children) are a SITE admin's (owner,
      * 2026-12-02: the shared privileges are being phased out, so no global grant reaches them); its Allowed items
-     * are a site admin's or the section's org's Org Editor's. Chips are free-typed, so they are sanitized: names
-     * matching no stored privilege are IGNORED on save by design (the dialog flags them red while editing).
+     * are a site admin's or the section's org's Org Editor's. Chips are free-typed, so they are sanitized: a name
+     * that is not a site-wide privilege with a stored row ({@link #namesEditors}) is IGNORED on save by design
+     * (the dialog flags it red while editing).
      * Whatever the caller may not change keeps its stored value.
      */
     private void guardContainerConfig(final Caller caller, final ContentInstance instance) {
@@ -383,13 +384,14 @@ public class ContentCommands {
                 .map(String::trim)
                 .filter(name -> !name.isEmpty())
                 .distinct()
-                .filter(this::privilegeExists)
+                .filter(this::namesEditors)
                 .toList();
         instance.setEditorPrivileges(valid.isEmpty() ? null : valid);
     }
 
-    private boolean privilegeExists(final String name) {
-        return priv.getPrivilege(name, null) != Privilege.NONE;
+    /** Whether an Editors chip names somebody: a site-wide privilege this build knows, with a stored row. */
+    private boolean namesEditors(final String name) {
+        return PrivilegeCommands.GLOBAL_BASES.contains(name) && priv.getPrivilege(name, null) != Privilege.NONE;
     }
 
     /**
@@ -2197,8 +2199,18 @@ public class ContentCommands {
     }
 
     private static List<String> editorPrivilegesOf(final ContentInstance container) {
-        return container == null || container.getEditorPrivileges() == null
-                ? List.of() : container.getEditorPrivileges();
+        return container == null || container.getEditorPrivileges() == null ? List.of()
+                : container.getEditorPrivileges().stream().filter(ContentCommands::isEditorsName).toList();
+    }
+
+    /**
+     * The one rule for what a stored Editors name means. Only a site-wide privilege this build knows names
+     * anybody; any other stored name names NOBODY, so the section is edited by those who may edit its page and
+     * by no one else. That is the safe reading of a name whose privilege is gone: reading it as "everybody", or
+     * honoring a row that still carries the name, would hand the section to people nobody chose.
+     */
+    private static boolean isEditorsName(final String name) {
+        return name != null && PrivilegeCommands.GLOBAL_BASES.contains(name);
     }
 
     /**
@@ -2232,8 +2244,7 @@ public class ContentCommands {
     }
 
     private boolean holdsEditorPrivilege(final ContentInstance section, final Person.Id userId) {
-        return section.getEditorPrivileges() != null && section.getEditorPrivileges().stream()
-                .anyMatch(name -> priv.check(name, null, userId));
+        return editorPrivilegesOf(section).stream().anyMatch(name -> priv.check(name, null, userId));
     }
 
     /**
@@ -2797,11 +2808,12 @@ public class ContentCommands {
         return label.isEmpty() ? id : label;
     }
 
-    /** Autocomplete for the Editors chips: global privilege names matching the query (all on empty). */
+    /** Autocomplete for the Editors chips: the site-wide privileges with a row, matching the query (all on empty). */
     public List<String> completeEditorPriv(final String query) {
         final String match = query == null ? "" : query.trim().toLowerCase();
         return priv.getGlobalPrivileges().stream()
                 .map(Privilege::getName)
+                .filter(ContentCommands::isEditorsName)
                 .filter(name -> name.toLowerCase().contains(match))
                 .sorted(String.CASE_INSENSITIVE_ORDER)
                 .toList();
@@ -2811,6 +2823,7 @@ public class ContentCommands {
     public String getEditorPrivNamesJson() {
         return priv.getGlobalPrivileges().stream()
                 .map(Privilege::getName)
+                .filter(ContentCommands::isEditorsName)
                 .map(ContentCommands::jsString)
                 .collect(Collectors.joining(",", "[", "]"));
     }

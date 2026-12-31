@@ -36,10 +36,9 @@ public final class PrivilegeSummaries {
      * org-scoped name from {@link OrgPrivNames#orgPrivName}.
      */
     private static final Map<String, String> GLOBAL_NAMES = Map.of(
-            PrivilegeCommands.PRIVILEGE_ADMIN, "feedback.privilegeSummaries.privilegeAdmin",
             PrivilegeCommands.CONFIG_ADMIN, "feedback.privilegeSummaries.configAdmin",
             PrivilegeCommands.SITE_DEPLOYER, "feedback.privilegeSummaries.siteDeployer",
-            PrivilegeCommands.EVENT_ADMIN, "feedback.privilegeSummaries.eventAdmin",
+            PrivilegeCommands.CHAT_ADMIN, "feedback.privilegeSummaries.chatAdmin",
             PrivilegeCommands.CONTENT_ADMIN, "feedback.privilegeSummaries.contentAdmin",
             PrivilegeCommands.MEDIA_ADMIN, "feedback.privilegeSummaries.mediaAdmin",
             PrivilegeCommands.JS_WEB_DEV, "feedback.privilegeSummaries.jsWebDev",

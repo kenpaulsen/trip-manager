@@ -1316,7 +1316,6 @@ public final class FakeData {
      */
     private static void addFakePrivileges() {
         savePrivilege(new Privilege("contentAdmin", "Authors templates + edits every section", List.of()));
-        savePrivilege(new Privilege("eventAdmin", "Edits the home-page Events section", List.of()));
         savePrivilege(new Privilege("mediaAdmin", "Edits Documents + the media library", List.of()));
         savePrivilege(new Privilege("jsWebDev", "Saves script in templates (site admins grant this)", List.of()));
     }
@@ -1451,11 +1450,11 @@ public final class FakeData {
                 StarterTemplates.TEXT_ONLY_ID, 1,
                 new HashMap<>(Map.of("body", "<p>Welcome to Visit Queen of Peace (fake local intro).</p>")),
                 null, 1, 0, null, "fake-seed"));
-        // The Events container: eventAdmin may manage its CHILDREN; the container row itself lives under
-        // the page key, so retitling or deleting the container stays contentAdmin-only.
+        // The Events container names no editors of its own: whoever edits the page edits its children. The
+        // container row itself lives under the page key, so retitling or deleting it stays contentAdmin-only.
         saveContent(new ContentInstance("events", PAGE_KEY, "Events",
                 StarterTemplates.CONTAINER_ID, 1, new HashMap<>(),
-                null, 2, 0, null, "fake-seed", List.of("eventAdmin"), null));
+                null, 2, 0, null, "fake-seed", null, null));
         saveContent(new ContentInstance("fake-event-future", "events", "Monthly Prayer Group Meeting",
                 StarterTemplates.TEXT_ONLY_ID, 1,
                 new HashMap<>(Map.of("body", "First Saturday of every month at 10am. All are welcome.")),

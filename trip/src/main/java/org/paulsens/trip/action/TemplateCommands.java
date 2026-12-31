@@ -52,8 +52,8 @@ import org.paulsens.trip.util.Util;
  * Content-template management, exposed to the template-manager page as {@code #{contentTemplate}}.
  *
  * <p>Everything here requires {@code contentAdmin}: template bodies are raw HTML rendered unescaped on
- * public pages, so authoring one is script access. The narrower section privileges ({@code eventAdmin})
- * only ever fill placeholder values through {@code ContentCommands}.
+ * public pages, so authoring one is script access. A section's Editors (a container's
+ * {@code editorPrivileges}) only ever fill placeholder values through {@code ContentCommands}.
  */
 @Slf4j
 @Named("contentTemplate")

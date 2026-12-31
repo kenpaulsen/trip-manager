@@ -64,7 +64,7 @@ public class PrivilegeTest {
         final String scopeId = java.util.UUID.randomUUID().toString();
         final Privilege scoped = new Privilege("tripMgr" + scopeId, "desc", List.of());
         assertEquals(scoped.getTripId(), scoped.getScopeId());
-        final Privilege global = new Privilege("privilegeAdmin", "desc", List.of());
+        final Privilege global = new Privilege("configAdmin", "desc", List.of());
         assertNull(global.getScopeId());
         assertEquals(global.getTripId(), global.getScopeId());
     }

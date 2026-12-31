@@ -136,6 +136,10 @@ card. The separate "Email Templates" entry is gone -- it was the same page with 
 
 ## Privilege names and descriptions (2026-12-30)
 
+**The inventory is `docs/privileges.md`**: every id, its display name, scope, what it opens, what carries what,
+when it is inert, who grants it, and what an organization's admin holds. This file keeps the rules and their
+history; where the two could say the same thing, the inventory says it.
+
 Stored ids never change; what people read does. The display names are message keys (`OrgPrivNames` for what an
 organization grants, `PrivilegeSummaries.GLOBAL_NAMES` for the site-wide ones), and what each privilege lets its
 holder do is one verb phrase per base in the bundles (`feedback.privDesc.<base>`, read through `PrivilegeText`;
@@ -158,6 +162,7 @@ Names in older sections of this file predate the renames:
 | `storeItems` | Store Catalog Editor (Store Items) |
 | `contentAdmin`, `mediaAdmin`, `jsWebDev` | Site Content Editor, Site Media Editor, JS Web Dev (raw ids) |
 | `lodgingAdmin`, site-wide | Hotel Directory Admin (Lodging Admin; the org-scoped one keeps that name) |
+| `chatAdmin` | Chat Admin (raw id, in no list) |
 
 User-facing text says "role" for a trip's and "privilege" for an organization's or the site's.
 
@@ -254,7 +259,7 @@ Privileges page once verified:
 | `storeItems` | That org's Store products and their pictures, nothing else; the same opt-in rule; chip name "Store Catalog Editor" |
 
 `addTx` was deleted outright (its one button now uses `tripFinAdmin@trip`, like its destination always
-did). `privilegeAdmin`, `configAdmin`, `siteDeployer`, and `eventAdmin` remain global-only.
+did). The site-wide privileges, and the ids that are retired, are listed in `docs/privileges.md`.
 
 ### Finance viewers: `viewFinances@org` (2026-11)
 
@@ -359,10 +364,11 @@ editor as from REST, and takes the roster along: everyone on it who is not yet a
 (`TripMoveJoins`, owner 2026-12-01).
 
 **Trip pickers are tenancy-bound too** (2026-11-14). A trip menu lists `TripCommands.getRecentTripsFor(privilege,
-n)`, never the unfiltered `getRecentTrips(n)`: a site admin, and a GLOBAL holder of a global base (`privilegeAdmin`),
-get every trip the host reaches; anyone else only the recent trips on which they hold the trip-scoped `privilege`,
-which is the page's own gate. The Batch Transactions Trip menu passes `tripFinAdmin`, the Trip Privileges page
-`privilegeAdmin`, and `selectPeople.xhtml`'s trip filter its host page's `viewScope.reqPriv`. They listed the whole
+n)`, never the unfiltered `getRecentTrips(n)`: a site admin gets every trip the host reaches; anyone else only
+the recent trips on which they hold the trip-scoped `privilege`, which is the page's own gate, and no site-wide
+privilege lists them all. The Batch Transactions Trip menu passes `tripFinAdmin`, the Trip Privileges page (a
+site admin's) passes none, and `selectPeople.xhtml`'s trip filter its host page's `viewScope.reqPriv`. They
+listed the whole
 site before, so on a shared host one org's trip Finance Admin read every sharing tenant's trip titles, and through
 a picked trip, its roster. A picked trip's roster and events load through `getPickableTrip(privilege, id)`, which
 answers the blank trip for one the caller may not pick (the menu's validation already refuses an id it did not
@@ -435,9 +441,9 @@ never through the Trip roles roster or any privilege editor. An operator gets th
 EVERY trip with a lodging option or an active stay at their hotel (`LodgingAccess.canAssign`, scoped per
 hotel by `canAssignAt`), the hotel's inventory and blocks, and the hotel page's Trips tab with the guests
 named; the Offers and Reservations tabs, every price and bill, and every other hotel stay closed to them.
-The trip-scoped `lodgingManager@trip` ("Lodging Manager", 2026-09-07) that used to grant one trip's board
-is RETIRED: it is in no base list, `OrgCommands.tripRoleName` answers null for it, the one inert production
-row no longer renders, and an org's `grantablePrivileges` allow-list no longer needs it. Why: the hotel is
+The trip-scoped "Lodging Manager" role (2026-09-07), which granted one trip's board, is RETIRED
+(`docs/privileges.md`, "Retired ids"): it has no constant and is in no base list, `OrgCommands.tripRoleName`
+answers null for it, and an org's `grantablePrivileges` allow-list does not list it. Why: the hotel is
 the constant and the trips come and go, so a per-trip grant was one more step somebody forgot for every new
 trip at the same hotel. Details and the tenancy extension that comes with naming guests: `lodging.md`
 "Roles".
@@ -561,9 +567,9 @@ themselves and for a site admin. For anyone else, ALL of:
 - `canAdminPerson(subject)`;
 - the subject is not a site admin (the role on their own stored login row; a login that cannot be read counts
   as one);
-- the subject holds no site-wide privilege (a GLOBAL row such as `privilegeAdmin`, `configAdmin` or the site
+- the subject holds no site-wide privilege (a GLOBAL row of any name, such as `configAdmin` or the site
   deployer; rows that cannot be read count as held). Those sit on an ordinary "user" login, and whoever signs
-  in as a privilege admin can grant themselves anything;
+  in as one of them reaches every organization;
 - the caller is an admin of, AND holds `peopleAdmin` in, EVERY organization the subject belongs to
   (`PeopleReach.runsEveryOrgOf`), so another tenant's member is never one organization's to re-key, and People
   Admin alone re-keys nobody: its holder can add any account to the organization, so on that privilege alone
@@ -802,12 +808,15 @@ People, and only a site admin gets the link to the raw row editor below, with th
 none of those checks. (The hub's Privileges card that used to open it directly is gone.)
 
 `admin/editPrivs.jsf` (Global) / `editTripPrivs.jsf` / `editOrgPrivs.jsf` -- three structurally identical
-pages (shared `WEB-INF/privEditor.xhtml`, nav via `WEB-INF/privTabs.xhtml`), all site-admin/privilegeAdmin
-gated. Names come from a canonical dropdown per scope kind (+ an "Other…" escape for content-container
-`editorPrivileges` names); picking a canonical name pre-fills its one-line description
-(`PrivilegeCommands.baseDescription`, also defaulted at save when left blank); a picked row's name+scope
-are locked (renaming used to orphan rows silently); **Delete** hard-deletes a row, auditing its holder
-list.
+pages (shared `WEB-INF/privEditor.xhtml`, nav via `WEB-INF/privTabs.xhtml`), all a site admin's alone
+(`reqRole = "admin"`, no privilege), like `/api/privileges`: whoever edits these rows can grant themselves
+anything. A name comes from a dropdown of the known ids of that kind of scope and from nowhere else, each
+shown as its display name with the stored id (`PrivilegeCommands.menuLabel`); the save asks
+`PrivilegeCommands.isKnown` again, as the REST save and grant do. A name of one's own would match no gate, and
+a trip role stored site-wide would answer a page that asks with a blank trip id. Picking a name pre-fills
+its one-line description (`PrivilegeCommands.stampedDescription`, also defaulted at save when left blank); a
+picked row's name+scope are locked (a rename would orphan its row silently); a stored row of any other name
+still lists, and **Delete** hard-deletes a row, auditing its holder list.
 
 ## REST changes (deliberate breaks)
 

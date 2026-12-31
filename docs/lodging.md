@@ -266,16 +266,15 @@ show room numbers is a trip presentation setting, not a rooming one. `place`, "+
 bill. "Switch room mid-stay" is an operator's too, since a split changes neither the option nor the total
 nights.
 
-**`lodgingManager` is retired (2026-10-25), folded into the Hotel Operator.** The trip-scoped role added
+**The trip-scoped Lodging Manager role is retired (2026-10-25), folded into the Hotel Operator.** The role
+added
 2026-09-07 gave a hotel's staff the Assignments board of ONE trip, granted trip by trip on the Trip Managers
 roster -- which is backwards: the hotel is the constant, the trips come and go, and every new trip at the
 same hotel needed a grant somebody forgot. An operator now rooms every trip with an option or a stay at
-their hotel, with no per-trip step. The constant `PrivilegeCommands.LODGING_MANAGER` stays `@Deprecated` with
-a note, but it is in no base list (`TRIP_SCOPED_BASES`, the `feedback.privDesc.*` descriptions,
-`OrgCommands.TRIP_ROLE_NAMES`), so no page offers or renders it; `heldTripRoles` iterates the base list, so the
-ONE inert production row simply stopped rendering and nothing reads it.
-`PrivilegeCommandsTest.theRetiredLodgingManagerIsInNoBaseListAndTheHotelOperatorIsNamed` and
-`OrgCommandsTest` pin that. `W/trip/edit.xhtml` needed no edit. An org's `grantablePrivileges`
+their hotel, with no per-trip step. Its id has no constant and is in no base list (`docs/privileges.md`,
+"Retired ids"), so no page offers or renders it and nothing reads a leftover row.
+`PrivilegeCommandsTest.theRetiredIdsAreInNoBaseListAndTheHotelOperatorIsNamed` and `OrgCommandsTest` pin that.
+`W/trip/edit.xhtml` needed no edit. An org's `grantablePrivileges`
 allow-list no longer needs the entry.
 
 **The naming rule for anything that crosses trips is `mayNameTrip(tripId, accId)`.** A trip is NAMED when the

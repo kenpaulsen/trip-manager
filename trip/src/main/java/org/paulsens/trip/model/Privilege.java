@@ -15,7 +15,7 @@ import lombok.Value;
  * A named privilege granting its {@link #people} some capability.
  *
  * <p><b>Why the identity field is called {@code id} and maps to DynamoDB's {@code name}:</b> a privilege is either
- * <em>global</em> (e.g. {@code "privilegeAdmin"}) or <em>scoped</em> to a Trip or an Organization, and scoped ones
+ * <em>global</em> (e.g. {@code "configAdmin"}) or <em>scoped</em> to a Trip or an Organization, and scoped ones
  * are stored with the scope's id appended to the base name (e.g. {@code "tripMgr" + tripId} or
  * {@code "peopleAdmin" + orgId}). That concatenated string is the DynamoDB partition key (the {@code name}
  * attribute) and this class's {@link #id}. We deliberately expose the two logical parts as first-class attributes

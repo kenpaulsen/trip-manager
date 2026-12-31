@@ -340,7 +340,7 @@ public class TripPageCloneTest {
         final ContentInstance speakers = dao.getContentForSection(OrgPageBootstrap.tripPageKey(source.getId()),
                 Cached.NO).stream().filter(row -> StarterTemplates.PEOPLE_LIST_ID.equals(row.getTemplateId()))
                 .findFirst().orElseThrow();
-        speakers.setEditorPrivileges(new java.util.ArrayList<>(List.of(PrivilegeCommands.EVENT_ADMIN)));
+        speakers.setEditorPrivileges(new java.util.ArrayList<>(List.of(PrivilegeCommands.MEDIA_ADMIN)));
         assertTrue(dao.saveContent(speakers, 3), "as a contentAdmin's save would leave it");
 
         assertTrue(pages.clonePage(dao.getTrip(target.getId(), Cached.NO).orElseThrow(), source.getId(), false,

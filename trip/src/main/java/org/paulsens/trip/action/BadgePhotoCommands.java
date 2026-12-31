@@ -94,7 +94,7 @@ public class BadgePhotoCommands extends PhotoUploadBean {
         if (!caller.isAuthenticated()) {
             return false;
         }
-        return caller.isSiteAdmin() || priv.check("tripMgr", trip.getId(), caller.personId());
+        return caller.isSiteAdmin() || priv.check(PrivilegeCommands.TRIP_MGR, trip.getId(), caller.personId());
     }
 
     @Override

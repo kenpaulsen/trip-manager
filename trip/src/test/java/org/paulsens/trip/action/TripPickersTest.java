@@ -95,8 +95,8 @@ public class TripPickersTest {
         Assert.assertEquals(onSite(SHARED, () -> mine.getRecentTripsFor(PrivilegeCommands.TRIP_MGR, 0)), List.of());
         Assert.assertEquals(onSite(SHARED, () -> mine.getRecentTripsFor(null, 0)), List.of(), "no privilege, no trips");
         Assert.assertEquals(onSite(SHARED, () -> mine.getRecentTripsFor("noSuchPrivilege", 0)), List.of());
-        Assert.assertEquals(onSite(SHARED, () -> mine.getRecentTripsFor(PrivilegeCommands.PRIVILEGE_ADMIN, 0)),
-                List.of(), "a global base the caller does not hold offers nothing");
+        Assert.assertEquals(onSite(SHARED, () -> mine.getRecentTripsFor(PrivilegeCommands.CONFIG_ADMIN, 0)),
+                List.of(), "a site-wide base offers nothing");
 
         final TripCommands nobody = as(TestCallers.person(Person.Id.newInstance()));
         Assert.assertEquals(onSite(SHARED, () -> nobody.getRecentTripsFor(FIN_ADMIN, 0)), List.of());
@@ -125,23 +125,23 @@ public class TripPickersTest {
     }
 
     @Test
-    public void aGlobalPrivilegeAdminIsOfferedTheSitesTrips() throws Exception {
-        // The privilege editors are gated by the GLOBAL privilegeAdmin, a site-wide grant that edits every
-        // trip's privileges; their trip picker lists what the site reaches, as for a site admin.
-        final Person.Id holder = Person.Id.newInstance();
-        final PrivilegeCommands priv = new PrivilegeCommands();
-        final String name = PrivilegeCommands.PRIVILEGE_ADMIN;
-        Assert.assertTrue(priv.savePrivilege(priv.getOrCreate(name, null, name).withNewPerson(holder)));
-        try {
+    public void noSiteWidePrivilegeIsOfferedTheSitesTrips() throws Exception {
+        // The privilege editors, the one page family whose picker listed every trip for a privilege, are a
+        // site admin's alone. A holder of a site-wide row, a leftover Privilege Admin row included, is offered
+        // only the trips whose role they hold: none.
+        for (final String name : List.of(PrivilegeCommands.CONFIG_ADMIN, PrivilegeCommands.CHAT_ADMIN,
+                "privilegeAdmin")) {
+            final Person.Id holder = TestCallers.grant(name, null);
             final TripCommands global = as(TestCallers.person(holder));
-            final List<String> offered = ids(onSite(SHARED, () -> global.getRecentTripsFor(name, 0)));
-            Assert.assertTrue(offered.contains(otherOrgTrip.getId()));
-            Assert.assertTrue(offered.contains(ownTrip.getId()));
-            Assert.assertEquals(onSite(SHARED, () -> global.getRecentTripsFor(FIN_ADMIN, 0)), List.of(),
-                    "a global privilegeAdmin is no Finance Admin anywhere");
-        } finally {
-            priv.remove(name, null, holder);
+            Assert.assertEquals(onSite(SHARED, () -> global.getRecentTripsFor(name, 0)), List.of(), name);
+            Assert.assertEquals(onSite(SHARED, () -> global.getRecentTripsFor(FIN_ADMIN, 0)), List.of(), name);
+            Assert.assertNull(onSite(SHARED, () -> global.getPickableTrip(name, ownTrip.getId())).getTitle(),
+                    name + ": and a picked trip comes back blank");
         }
+        final TripCommands admin = as(TestCallers.siteAdmin());
+        final List<String> offered = ids(onSite(SHARED, () -> admin.getRecentTripsFor(null, 0)));
+        Assert.assertTrue(offered.contains(otherOrgTrip.getId()) && offered.contains(ownTrip.getId()),
+                "a site admin, whose page passes no privilege, is offered what the site reaches");
     }
 
     @Test

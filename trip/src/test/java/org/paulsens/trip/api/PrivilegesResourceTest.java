@@ -7,7 +7,10 @@ import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import org.paulsens.trip.action.PersonCommands;
 import org.paulsens.trip.action.PrivilegeCommands;
+import org.paulsens.trip.action.TenancyFixtures;
+import org.paulsens.trip.action.TestCallers;
 import org.paulsens.trip.audit.AuditActor;
+import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Privilege;
 import org.testng.Assert;
@@ -26,6 +29,8 @@ public class PrivilegesResourceTest extends ResourceTestSupport {
 
     private static final Person.Id ADMIN = Person.Id.from("priv-admin");
     private static final Person.Id SUBJECT = Person.Id.from("priv-subject");
+    /** A name known site-wide: only such a name is saved or granted. A row of any name is still read and revoked. */
+    private static final String KNOWN = PrivilegeCommands.CONFIG_ADMIN;
 
     private PrivilegeCommands commands;
     private PrivilegesResource resource;
@@ -42,15 +47,67 @@ public class PrivilegesResourceTest extends ResourceTestSupport {
     }
 
     @Test
-    public void everyEndpointNeedsPrivilegeAdmin() {
+    public void everyEndpointIsASiteAdministrators() {
         signedInAs(ADMIN);
+        assertEveryRouteRefuses(null);
+    }
 
-        assertError(resource.list(null), 403, ApiErrors.FORBIDDEN);
-        assertError(resource.get("x", null), 403, ApiErrors.FORBIDDEN);
-        assertError(resource.check("x", SUBJECT.getValue(), null), 403, ApiErrors.FORBIDDEN);
-        assertError(resource.save("x", CSRF_OK, null, null), 403, ApiErrors.FORBIDDEN);
-        assertError(resource.add("x", SUBJECT.getValue(), CSRF_OK, null), 403, ApiErrors.FORBIDDEN);
-        assertError(resource.remove("x", SUBJECT.getValue(), CSRF_OK, null), 403, ApiErrors.FORBIDDEN);
+    /**
+     * No privilege opens these routes, with REAL rows: not a site-wide grant, not a leftover row of the retired
+     * Privilege Admin (it keeps its holders until it is cleaned up), and not being an organization's admin,
+     * asked about that organization or about another one.
+     */
+    @Test
+    public void noGrantAndNoOrganizationAdminOpensThem() {
+        final Person orgAdmin = TenancyFixtures.savedPerson("privres-admin");
+        final Organization mine = TenancyFixtures.orgWithAdmin(orgAdmin);
+        final Organization other = TenancyFixtures.orgWithAdmin(TenancyFixtures.savedPerson("privres-other"));
+        final List<Person.Id> refused = List.of(
+                TestCallers.grant("privilegeAdmin", null),
+                TestCallers.grant(PrivilegeCommands.CONFIG_ADMIN, null),
+                TestCallers.grant(PrivilegeCommands.CHAT_ADMIN, null),
+                TestCallers.grant(PrivilegeCommands.PEOPLE_ADMIN, mine.getId().getValue()),
+                orgAdmin.getId());
+        for (final Person.Id who : refused) {
+            for (final String scope : new String[] {null, mine.getId().getValue(), other.getId().getValue()}) {
+                resource = resource(new PrivilegesResource());
+                signedInAs(who);
+                assertEveryRouteRefuses(scope);
+            }
+        }
+    }
+
+    private void assertEveryRouteRefuses(final String scope) {
+        final String name = PrivilegeCommands.PEOPLE_ADMIN;
+        assertError(resource.list(scope), 403, ApiErrors.FORBIDDEN);
+        assertError(resource.get(name, scope), 403, ApiErrors.FORBIDDEN);
+        assertError(resource.check(name, SUBJECT.getValue(), scope), 403, ApiErrors.FORBIDDEN);
+        assertError(resource.save(name, CSRF_OK, scope, null), 403, ApiErrors.FORBIDDEN);
+        assertError(resource.add(name, SUBJECT.getValue(), CSRF_OK, scope), 403, ApiErrors.FORBIDDEN);
+        assertError(resource.remove(name, SUBJECT.getValue(), CSRF_OK, scope), 403, ApiErrors.FORBIDDEN);
+        Mockito.verifyNoInteractions(commands);
+    }
+
+    /**
+     * A row is created, and a holder added, only under a name known at that scope: a typed name matches no gate,
+     * and a trip role stored site-wide would answer a page that asks with a blank trip id.
+     */
+    @Test
+    public void aNameUnknownAtThatScopeIsNeitherCreatedNorGranted() {
+        signedInAsSiteAdmin(ADMIN);
+        final String tripId = java.util.UUID.randomUUID().toString();
+        final PrivilegesResource.PrivilegeBody body =
+                new PrivilegesResource.PrivilegeBody("desc", List.of(SUBJECT.getValue()));
+
+        assertError(resource.save("someTypedName", CSRF_OK, null, body), 422, ApiErrors.VALIDATION_FAILED);
+        assertError(resource.save(PrivilegeCommands.TRIP_VIEW, CSRF_OK, " ", body), 422, ApiErrors.VALIDATION_FAILED);
+        assertError(resource.save(PrivilegeCommands.CONFIG_ADMIN, CSRF_OK, tripId, body), 422,
+                ApiErrors.VALIDATION_FAILED);
+        assertError(resource.save("privilegeAdmin", CSRF_OK, null, body), 422, ApiErrors.VALIDATION_FAILED);
+        assertError(resource.add("eventAdmin", SUBJECT.getValue(), CSRF_OK, null), 422,
+                ApiErrors.VALIDATION_FAILED);
+        assertError(resource.add(PrivilegeCommands.TRIP_VIEW, SUBJECT.getValue(), CSRF_OK, null), 422,
+                ApiErrors.VALIDATION_FAILED);
         Mockito.verifyNoInteractions(commands);
     }
 
@@ -117,7 +174,7 @@ public class PrivilegesResourceTest extends ResourceTestSupport {
     public void aSaveIsAttributedToTheSignedInActorNotToNobody() {
         signedInAsSiteAdmin(ADMIN);
         session("loginEmail", "admin@example.com");
-        final Privilege saved = privilege("mail");
+        final Privilege saved = privilege(KNOWN);
         Mockito.when(commands.getOrCreate(ArgumentMatchers.anyString(), ArgumentMatchers.any(),
                 ArgumentMatchers.anyString())).thenReturn(saved);
         Mockito.when(commands.createPrivilege(ArgumentMatchers.anyString(), ArgumentMatchers.anyString(),
@@ -125,7 +182,7 @@ public class PrivilegesResourceTest extends ResourceTestSupport {
         Mockito.when(commands.savePrivilege(ArgumentMatchers.any(Privilege.class),
                 ArgumentMatchers.any(AuditActor.class))).thenReturn(true);
 
-        assertOk(resource.save("mail", CSRF_OK, null,
+        assertOk(resource.save(KNOWN, CSRF_OK, null,
                 new PrivilegesResource.PrivilegeBody("desc", List.of(SUBJECT.getValue()))));
 
         // The overload IS the assertion: the no-arg savePrivilege would compile equally well and record nothing.
@@ -137,22 +194,22 @@ public class PrivilegesResourceTest extends ResourceTestSupport {
     @Test
     public void aSaveWithNoBodyKeepsTheStoredDescription() {
         signedInAsSiteAdmin(ADMIN);
-        final Privilege existing = privilege("mail");
-        Mockito.when(commands.getOrCreate("mail", null, "")).thenReturn(existing);
-        Mockito.when(commands.createPrivilege(ArgumentMatchers.eq("mail"), ArgumentMatchers.anyString(),
+        final Privilege existing = privilege(KNOWN);
+        Mockito.when(commands.getOrCreate(KNOWN, null, "")).thenReturn(existing);
+        Mockito.when(commands.createPrivilege(ArgumentMatchers.eq(KNOWN), ArgumentMatchers.anyString(),
                 ArgumentMatchers.any(), ArgumentMatchers.anyList())).thenReturn(existing);
         Mockito.when(commands.savePrivilege(ArgumentMatchers.any(Privilege.class),
                 ArgumentMatchers.any(AuditActor.class))).thenReturn(true);
 
-        assertOk(resource.save("mail", CSRF_OK, null, null));
+        assertOk(resource.save(KNOWN, CSRF_OK, null, null));
 
-        Mockito.verify(commands).createPrivilege("mail", "a privilege", null, List.of());
+        Mockito.verify(commands).createPrivilege(KNOWN, "a privilege", null, List.of());
     }
 
     @Test
     public void aFailedSaveIsReported() {
         signedInAsSiteAdmin(ADMIN);
-        final Privilege existing = privilege("mail");
+        final Privilege existing = privilege(KNOWN);
         Mockito.when(commands.getOrCreate(ArgumentMatchers.anyString(), ArgumentMatchers.any(),
                 ArgumentMatchers.anyString())).thenReturn(existing);
         Mockito.when(commands.createPrivilege(ArgumentMatchers.anyString(), ArgumentMatchers.anyString(),
@@ -160,18 +217,18 @@ public class PrivilegesResourceTest extends ResourceTestSupport {
         Mockito.when(commands.savePrivilege(ArgumentMatchers.any(Privilege.class),
                 ArgumentMatchers.any(AuditActor.class))).thenReturn(false);
 
-        assertError(resource.save("mail", CSRF_OK, null, null), 500, ApiErrors.STORE_FAILED);
+        assertError(resource.save(KNOWN, CSRF_OK, null, null), 500, ApiErrors.STORE_FAILED);
     }
 
     /** add() answering false means "already held", which satisfies the caller's intent: 200, not an error. */
     @Test
     public void grantingAnAlreadyHeldPrivilegeIsSuccessWithTheDistinctionReported() {
         signedInAsSiteAdmin(ADMIN);
-        Mockito.when(commands.getPrivilege("mail", null))
-                .thenReturn(new org.paulsens.trip.model.Privilege("mail", "d", java.util.List.of(SUBJECT)));
-        Mockito.when(commands.add("mail", null, SUBJECT)).thenReturn(false);
+        Mockito.when(commands.getPrivilege(KNOWN, null))
+                .thenReturn(new org.paulsens.trip.model.Privilege(KNOWN, "d", java.util.List.of(SUBJECT)));
+        Mockito.when(commands.add(KNOWN, null, SUBJECT)).thenReturn(false);
 
-        final Response response = resource.add("mail", SUBJECT.getValue(), CSRF_OK, null);
+        final Response response = resource.add(KNOWN, SUBJECT.getValue(), CSRF_OK, null);
 
         assertOk(response);
         @SuppressWarnings("unchecked")
@@ -201,10 +258,10 @@ public class PrivilegesResourceTest extends ResourceTestSupport {
     @Test
     public void grantingAgainstANonexistentPrivilegeIs404NotAlreadyHeld() {
         signedInAsSiteAdmin(ADMIN);
-        Mockito.when(commands.getPrivilege("neverCreated", null))
+        Mockito.when(commands.getPrivilege(KNOWN, null))
                 .thenReturn(org.paulsens.trip.model.Privilege.NONE);
 
-        final Response response = resource.add("neverCreated", SUBJECT.getValue(), CSRF_OK, null);
+        final Response response = resource.add(KNOWN, SUBJECT.getValue(), CSRF_OK, null);
 
         assertError(response, 404, ApiErrors.NOT_FOUND);
         Mockito.verify(commands, Mockito.never())
@@ -214,11 +271,11 @@ public class PrivilegesResourceTest extends ResourceTestSupport {
     @Test
     public void grantingANewHolderReportsGranted() {
         signedInAsSiteAdmin(ADMIN);
-        Mockito.when(commands.getPrivilege("mail", "t1"))
-                .thenReturn(new org.paulsens.trip.model.Privilege("mail", "d", java.util.List.of()));
-        Mockito.when(commands.add("mail", "t1", SUBJECT)).thenReturn(true);
+        Mockito.when(commands.getPrivilege("tripMgr", "t1"))
+                .thenReturn(new org.paulsens.trip.model.Privilege("tripMgr", "d", java.util.List.of()));
+        Mockito.when(commands.add("tripMgr", "t1", SUBJECT)).thenReturn(true);
 
-        final Response response = resource.add("mail", SUBJECT.getValue(), CSRF_OK, "t1");
+        final Response response = resource.add("tripMgr", SUBJECT.getValue(), CSRF_OK, "t1");
 
         assertOk(response);
         @SuppressWarnings("unchecked")

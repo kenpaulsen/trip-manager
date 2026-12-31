@@ -82,10 +82,11 @@ public final class ContentInstance implements Serializable {
     private String modifiedBy;
     /**
      * CONTAINER instances only: additional privileges whose holders may add/edit/reorder/delete this
-     * container's CHILDREN (e.g. {@code eventAdmin} on the Events container) -- holding ANY listed
-     * privilege is enough. Null/empty elsewhere and by default. Settable only by a contentAdmin --
-     * {@code ContentCommands.saveContent} guards the field and silently drops names that match no stored
-     * privilege (the dialog's chips flag those red while editing).
+     * container's CHILDREN (e.g. {@code mediaAdmin} on the Documents container) -- holding ANY listed
+     * privilege is enough. Null/empty elsewhere and by default. Only a site-wide privilege the build knows
+     * names anybody: a stored name that is not one names nobody. Settable only by a site admin --
+     * {@code ContentCommands.saveContent} guards the field and silently drops names that are not a known
+     * site-wide privilege with a stored row (the dialog's chips flag those red while editing).
      */
     @JsonProperty("editorPrivileges")
     private List<String> editorPrivileges;

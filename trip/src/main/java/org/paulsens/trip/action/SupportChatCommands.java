@@ -75,7 +75,7 @@ public class SupportChatCommands {
     private final Supplier<Caller> callerSource;
 
     /** Privilege name, mirrored from ChatCommands' private constant: global chat administration. */
-    private static final String CHAT_ADMIN_PRIV = "chatAdmin";
+    private static final String CHAT_ADMIN_PRIV = PrivilegeCommands.CHAT_ADMIN;
 
     public SupportChatCommands() {
         this(new ChatRateLimiter(DAO.getInstance().getCacheClient()), new ConfigCommands(),

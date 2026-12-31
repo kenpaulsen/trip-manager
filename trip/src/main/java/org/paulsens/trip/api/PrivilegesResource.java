@@ -28,8 +28,9 @@ import org.paulsens.trip.model.Privilege;
  * record answers "who did this", and these answer "who was able to". {@code savePrivilege} is called through
  * its {@code AuditActor} overload so a grant made over the API is attributed to a person rather than to nobody.
  *
- * <p>Gated on {@code privilegeAdmin}. Note what that means: anyone holding it can grant themselves anything
- * else, so it is effectively site-admin-adjacent and should be given out accordingly.
+ * <p>A site administrator's, every route: whoever edits these rows can grant themselves anything, so no
+ * privilege opens them. A row is created, and a holder added, only under a name this build knows at that scope
+ * ({@link PrivilegeCommands#isKnown}); a stored row of any other name can still be read, emptied and revoked.
  */
 @Slf4j
 @Path("privileges")
@@ -47,7 +48,7 @@ public class PrivilegesResource extends BaseResource {
     @GET
     @Produces({V1, MediaType.APPLICATION_JSON})
     public Response list(@QueryParam("trip") final String tripId) {
-        if (!privileges().has(ApiPrivileges.PRIVILEGE_ADMIN)) {
+        if (!privileges().isSiteAdmin()) {
             return error(403, ApiErrors.FORBIDDEN, Text.get("api.privileges.adminRequired"));
         }
         final PrivilegeCommands commands = Beans.get(PrivilegeCommands.class);
@@ -60,7 +61,7 @@ public class PrivilegesResource extends BaseResource {
     @Path("{name}")
     @Produces({V1, MediaType.APPLICATION_JSON})
     public Response get(@PathParam("name") final String name, @QueryParam("trip") final String tripId) {
-        if (!privileges().has(ApiPrivileges.PRIVILEGE_ADMIN)) {
+        if (!privileges().isSiteAdmin()) {
             return error(403, ApiErrors.FORBIDDEN, Text.get("api.privileges.adminRequired"));
         }
         final Privilege privilege = Beans.get(PrivilegeCommands.class).getPrivilege(name, tripId);
@@ -78,7 +79,7 @@ public class PrivilegesResource extends BaseResource {
             @PathParam("name") final String name,
             @PathParam("personId") final String personIdParam,
             @QueryParam("trip") final String tripId) {
-        if (!privileges().has(ApiPrivileges.PRIVILEGE_ADMIN)) {
+        if (!privileges().isSiteAdmin()) {
             return error(403, ApiErrors.FORBIDDEN, Text.get("api.privileges.adminRequired"));
         }
         // "held" is the ROW: an editor of rows must see a grant that is inert, or carried by a stronger one.
@@ -97,11 +98,9 @@ public class PrivilegesResource extends BaseResource {
             @HeaderParam(CSRF_HEADER) final String csrf,
             @QueryParam("trip") final String tripId,
             final PrivilegeBody body) {
-        if (csrfMissing(csrf)) {
-            return error(403, ApiErrors.CSRF, Text.get("api.shared.csrfMissing", CSRF_HEADER));
-        }
-        if (!privileges().has(ApiPrivileges.PRIVILEGE_ADMIN)) {
-            return error(403, ApiErrors.FORBIDDEN, Text.get("api.privileges.adminRequired"));
+        final Response refusal = refusalToGrant(csrf, name, tripId);
+        if (refusal != null) {
+            return refusal;
         }
         final PrivilegeCommands commands = Beans.get(PrivilegeCommands.class);
         final String description = (body == null || body.description() == null)
@@ -126,11 +125,9 @@ public class PrivilegesResource extends BaseResource {
             @PathParam("personId") final String personIdParam,
             @HeaderParam(CSRF_HEADER) final String csrf,
             @QueryParam("trip") final String tripId) {
-        if (csrfMissing(csrf)) {
-            return error(403, ApiErrors.CSRF, Text.get("api.shared.csrfMissing", CSRF_HEADER));
-        }
-        if (!privileges().has(ApiPrivileges.PRIVILEGE_ADMIN)) {
-            return error(403, ApiErrors.FORBIDDEN, Text.get("api.privileges.adminRequired"));
+        final Response refusal = refusalToGrant(csrf, name, tripId);
+        if (refusal != null) {
+            return refusal;
         }
         final PrivilegeCommands commands = Beans.get(PrivilegeCommands.class);
         // Existence is checked FIRST because add() answers false for two opposite reasons: "already held"
@@ -161,12 +158,29 @@ public class PrivilegesResource extends BaseResource {
         if (csrfMissing(csrf)) {
             return error(403, ApiErrors.CSRF, Text.get("api.shared.csrfMissing", CSRF_HEADER));
         }
-        if (!privileges().has(ApiPrivileges.PRIVILEGE_ADMIN)) {
+        if (!privileges().isSiteAdmin()) {
             return error(403, ApiErrors.FORBIDDEN, Text.get("api.privileges.adminRequired"));
         }
         final boolean removed = Beans.get(PrivilegeCommands.class)
                 .remove(name, tripId, Person.Id.from(personIdParam));
         return ok(Map.of("revoked", removed, "didNotHold", !removed));
+    }
+
+    /**
+     * Why this caller may not create a row or add a holder under {@code name} at this scope, or null: the CSRF
+     * header, a site administrator, and a name known at that scope, in that order.
+     */
+    private Response refusalToGrant(final String csrf, final String name, final String scopeId) {
+        if (csrfMissing(csrf)) {
+            return error(403, ApiErrors.CSRF, Text.get("api.shared.csrfMissing", CSRF_HEADER));
+        }
+        if (!privileges().isSiteAdmin()) {
+            return error(403, ApiErrors.FORBIDDEN, Text.get("api.privileges.adminRequired"));
+        }
+        if (!PrivilegeCommands.isKnown(name, scopeId)) {
+            return error(422, ApiErrors.VALIDATION_FAILED, Text.get("api.privileges.unknownName", name));
+        }
+        return null;
     }
 
     /** A privilege and its membership. */

@@ -12,6 +12,7 @@ import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.audit.AuditEventBuilder;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.AuditAction;
 import org.paulsens.trip.model.AuditOutcome;
 import org.paulsens.trip.model.Organization;
@@ -43,7 +44,6 @@ public class PrivilegeCommands {
      * out; new code authorizes by name.
      */
     public static final String PEOPLE_ADMIN = "peopleAdmin";
-    public static final String PRIVILEGE_ADMIN = "privilegeAdmin";
     public static final String CONFIG_ADMIN = "configAdmin";
     public static final String AUDIT_ADMIN = "auditAdmin";
     /** GLOBAL only: the shared site's media library. An organization's library is {@link #EDITOR}'s. */
@@ -74,8 +74,13 @@ public class PrivilegeCommands {
      * {@code content/TemplateScript}.
      */
     public static final String JS_WEB_DEV = "jsWebDev";
-    /** Edits the home-page Events section (fills placeholder values only; cannot author templates). */
-    public static final String EVENT_ADMIN = "eventAdmin";
+    /**
+     * Chat Admin, GLOBAL only: moderates any trip's chat ({@code ChatCommands.canAdminister}) and its photo
+     * comments, and reads and answers the support channel. It is no standing in a chat ({@code ChatStanding})
+     * and does not open a chat's Admin Settings page; both stay with the trip's own roles. Distinct from
+     * {@link #CHAT_MGR}, the Chat Moderator of ONE trip.
+     */
+    public static final String CHAT_ADMIN = "chatAdmin";
     public static final String EMAIL_ADMIN = "emailAdmin";
     public static final String SITE_DEPLOYER = "siteDeployer";
     public static final String TRIP_MGR = "tripMgr";
@@ -99,15 +104,6 @@ public class PrivilegeCommands {
      * {@link #TRIP_MGR}. See {@code docs/checkin.md}.
      */
     public static final String CHECKIN_STAFF = "checkinStaff";
-    /**
-     * Retired 2026-10-25: folded into the Hotel Operator ({@link #ACCOMMODATION_ADMIN}), who rooms every trip
-     * staying at their hotel instead of being granted trip by trip. In no base list, so no page offers or
-     * renders it; one inert production row exists, nothing reads it.
-     *
-     * @deprecated grant {@link #ACCOMMODATION_ADMIN} on the hotel instead.
-     */
-    @Deprecated
-    public static final String LODGING_MANAGER = "lodgingManager";
     public static final String ADD_TRIP = "addTrip";
     /**
      * Creates CONFERENCES for the organization, and makes a trip one or turns one back (docs/conference.md,
@@ -148,8 +144,8 @@ public class PrivilegeCommands {
      * The scope each base name is used with. A privilege row does not record what kind of thing its scope UUID
      * names ({@link Privilege}'s suffix parse is kind-blind), so these lists ARE the authority: org pages offer
      * {@link #ORG_SCOPED_BASES}, the trip-manager panel offers {@link #TRIP_SCOPED_BASES}, and an
-     * {@code Organization}'s allow-list draws from both. {@link #GLOBAL_BASES} exists for the privilege editor's
-     * name dropdown -- content containers may still reference arbitrary names beyond it.
+     * {@code Organization}'s allow-list draws from both. {@link #GLOBAL_BASES} are the site-wide ones: the
+     * privilege editor's name dropdown, and the only names a content section's Editors setting may hold.
      */
     public static final List<String> TRIP_SCOPED_BASES = List.of(TRIP_MGR, TRIP_FIN_ADMIN, TRIP_FIN_VIEW,
             TRIP_VIEW, CHAT_MGR, REGISTRATION_ADMIN, CHECKIN_STAFF);
@@ -189,8 +185,8 @@ public class PrivilegeCommands {
      * The global grants the privilege editor offers by name. {@link #VIEW_FINANCES} is deliberately absent: it
      * is org-scoped only, and offering it here would mint a row that grants nothing.
      */
-    public static final List<String> GLOBAL_BASES = List.of(PRIVILEGE_ADMIN, CONFIG_ADMIN, AUDIT_ADMIN,
-            SITE_DEPLOYER, CONTENT_ADMIN, MEDIA_ADMIN, EVENT_ADMIN, LODGING_ADMIN, JS_WEB_DEV);
+    public static final List<String> GLOBAL_BASES = List.of(CONFIG_ADMIN, AUDIT_ADMIN, SITE_DEPLOYER,
+            CONTENT_ADMIN, MEDIA_ADMIN, LODGING_ADMIN, JS_WEB_DEV, CHAT_ADMIN);
 
     /**
      * The canonical description for a base name in the reader's language, or "" for custom names. The words are
@@ -387,9 +383,103 @@ public class PrivilegeCommands {
     }
 
     /**
-     * Hard-deletes one privilege row, holders and all -- how the editor retires an obsolete or mistyped row
-     * (and, post-org-migration, the inert global rows of the migrated names). The audit record names every
-     * holder at deletion time, because "who LOST access" is exactly what the trail gets asked later.
+     * Whether {@code name} is a privilege this build knows at that scope ({@code scopeId} null/blank == site-wide;
+     * otherwise a trip's, an organization's or a hotel's). A row may only be CREATED under a known name: any other
+     * matches no gate, and a scoped base stored site-wide would be read by a page that asks with a blank scope.
+     * A stored row of another name can still be listed, emptied and deleted ({@link #saveKeepingKnown}).
+     *
+     * <p>Kind-blind for a scoped name: a row does not record what its scope id names, so ANY scoped id passes at
+     * ANY scope id. A trip role handed an organization's id is "known" here, and so is an organization's
+     * privilege handed a trip's. Such a row matches no gate (each asks with the id of its own kind); what keeps
+     * one from being made is the page, which offers each scope kind its own names.
+     */
+    public static boolean isKnown(final String name, final String scopeId) {
+        if (name == null) {
+            return false;
+        }
+        if (Util.blankToNull(scopeId) == null) {
+            return GLOBAL_BASES.contains(name);
+        }
+        return TRIP_SCOPED_BASES.contains(name) || ORG_SCOPED_BASES.contains(name)
+                || ACCOMMODATION_SCOPED_BASES.contains(name);
+    }
+
+    /** {@link #isKnown} for a page, which reaches an instance method only. */
+    public boolean knownName(final String name, final String scopeId) {
+        return isKnown(name, scopeId);
+    }
+
+    /**
+     * The privilege editor's Save: stores the row with these holders, for a name known at its scope. A stored
+     * row of any OTHER name is saved only to take holders away: the new list must hold nobody the stored row
+     * does not, so a name no gate reads (or one a page reads with a blank scope) never gains a holder. A row
+     * of an unknown name that is not stored is never created.
+     *
+     * @return false when it was refused or the save failed ({@link #saveOutcome} tells which); nothing is
+     *         written on a refusal
+     */
+    public boolean saveKeepingKnown(final String name, final String description, final String scopeId,
+            final List<Person.Id> people) {
+        return saveOutcome(name, description, scopeId, people) == SaveOutcome.SAVED;
+    }
+
+    /** How a {@link #saveKeepingKnown} ended. The page tells the two failures apart: each has its own sentence. */
+    public enum SaveOutcome {
+        /** The row was stored. */
+        SAVED,
+        /** The rule refused it (an unknown name that is not stored, or would gain a holder); nothing written. */
+        REFUSED,
+        /** The rule allowed it and the store did not take the write. */
+        FAILED
+    }
+
+    /** {@link #saveKeepingKnown}, answering which of the three happened. */
+    public SaveOutcome saveOutcome(final String name, final String description, final String scopeId,
+            final List<Person.Id> people) {
+        final List<Person.Id> holders = people == null ? List.of() : people;
+        if (!isKnown(name, scopeId)) {
+            final Privilege stored = getPrivilege(name, scopeId);
+            if (stored == Privilege.NONE || !stored.getPeople().containsAll(holders)) {
+                return SaveOutcome.REFUSED;
+            }
+        }
+        return savePrivilege(createPrivilege(name, description, scopeId, holders))
+                ? SaveOutcome.SAVED : SaveOutcome.FAILED;
+    }
+
+    /** {@link #saveOutcome} as {@code SAVED}, {@code REFUSED} or {@code FAILED}: a string a page can compare. */
+    public String saveOutcomeName(final String name, final String description, final String scopeId,
+            final List<Person.Id> people) {
+        return saveOutcome(name, description, scopeId, people).name();
+    }
+
+    /**
+     * The display name of a base at one kind of scope ({@link #knownBases}), in the reader's language, or the
+     * base itself when it has none: what the privilege editor's name menu shows beside the stored id.
+     */
+    public String displayName(final String base, final String scopeKind) {
+        if ("TRIP".equalsIgnoreCase(scopeKind)) {
+            return OrgPrivNames.roleLabel(base);
+        }
+        if ("ORG".equalsIgnoreCase(scopeKind)) {
+            return OrgPrivNames.orgPrivName(base);
+        }
+        if ("ACCOMMODATION".equalsIgnoreCase(scopeKind)) {
+            return ACCOMMODATION_ADMIN.equals(base) ? Text.get("feedback.privilegeSummaries.hotelOperator") : base;
+        }
+        return PrivilegeSummaries.siteName(base);
+    }
+
+    /** {@link #displayName} with the stored id after it, as the privilege editor's name menu labels a choice. */
+    public String menuLabel(final String base, final String scopeKind) {
+        final String name = displayName(base, scopeKind);
+        return name == null || name.equals(base) ? base : name + " (" + base + ")";
+    }
+
+    /**
+     * Hard-deletes one privilege row, holders and all -- how the editor retires a row whose name no gate reads.
+     * The audit record names every holder at deletion time, because "who LOST access" is exactly what the trail
+     * gets asked later.
      */
     public boolean deletePrivilege(final String name, final String scopeId) {
         if (name == null || name.isBlank()) {
@@ -426,7 +516,8 @@ public class PrivilegeCommands {
     /**
      * True if the named privilege is in EFFECT for {@code personId} ({@code scopeId} null/blank == global): they
      * hold its row or the row of a stronger privilege that carries it, and that grant is not inert
-     * ({@link PrivilegeRules}). This is the question every gate asks. To show a grant, or to take it away, ask
+     * ({@link PrivilegeRules}). A trip role asked about with no trip is held by nobody, whatever row exists.
+     * This is the question every gate asks. To show a grant, or to take it away, ask
      * {@link #holds} instead: an inert grant is still held.
      */
     public boolean check(final String name, final String scopeId, final Person.Id personId) {
@@ -434,6 +525,11 @@ public class PrivilegeCommands {
             return false;
         }
         final String scope = Util.blankToNull(scopeId);
+        if (scope == null && TRIP_SCOPED_BASES.contains(name)) {
+            // A trip role is ONE trip's. A page that has no trip to name asks with a blank id, and a row of the
+            // role's name stored site-wide would answer it for every trip at once.
+            return false;
+        }
         return PrivilegeRules.carriers(name).stream()
                 .anyMatch(base -> holds(base, scope, personId) && !PrivilegeRules.inert(base, scope));
     }

@@ -1369,14 +1369,14 @@ public class OrgCommandsTest {
         assertEquals(priv.ticked(null), List.of());
     }
 
-    /** Retired 2026-10-25: the trip editor neither offers nor names the old hotel-staff role any more. */
+    /** The trip editor neither offers nor names a base that is no trip role. */
     @Test
-    @SuppressWarnings("deprecation")
-    public void theRetiredLodgingManagerIsNoTripRole() {
-        assertEquals(OrgPrivNames.tripRoleName(PrivilegeCommands.LODGING_MANAGER), null);
+    public void aBaseThatIsNoTripRoleIsNeitherNamedNorOffered() {
+        final String retired = "lodgingManager";
+        assertEquals(OrgPrivNames.tripRoleName(retired), null);
         assertEquals(OrgPrivNames.tripRoleName(PrivilegeCommands.REGISTRATION_ADMIN), "Registration Admin");
-        assertFalse(admin().allTripRoleBases().contains(PrivilegeCommands.LODGING_MANAGER));
-        assertFalse(admin().allGrantableBases().contains(PrivilegeCommands.LODGING_MANAGER));
+        assertFalse(admin().allTripRoleBases().contains(retired));
+        assertFalse(admin().allGrantableBases().contains(retired));
     }
 
     @Test

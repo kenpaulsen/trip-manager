@@ -36,6 +36,8 @@ public class ContentCommandsTest {
 
     private static final Person.Id ADMIN = Person.Id.from("content-admin-person");
     private static final Person.Id EVENTS_ONLY = Person.Id.from("event-admin-person");
+    /** The site-wide privilege this class names as the Events container's Editors: any known one would do. */
+    static final String EVENTS_EDITORS = PrivilegeCommands.CONFIG_ADMIN;
     private static final Person.Id NOBODY = Person.Id.from("no-priv-person");
 
     private final PrivilegeCommands priv = new PrivilegeCommands();
@@ -54,12 +56,25 @@ public class ContentCommandsTest {
                 .forEach(current -> DAO.getInstance().saveContent(current, 5));
         priv.savePrivilege(priv.createPrivilege(PrivilegeCommands.CONTENT_ADMIN, "content admins", null,
                 List.of(ADMIN)));
-        priv.savePrivilege(priv.createPrivilege(PrivilegeCommands.EVENT_ADMIN, "event admins", null,
-                List.of(EVENTS_ONLY)));
+        nameEventsEditor(EVENTS_ONLY);
         // A template to author against.
         final ContentTemplate tpl = new ContentTemplate("cc-test-tpl", 0, "CC Test", null, "<p>{{msg}}</p>",
                 List.of(new Placeholder("msg", Placeholder.Type.TEXT, "Msg", null, true)), null, null);
         Assert.assertTrue(DAO.getInstance().saveTemplate(tpl, 5));
+    }
+
+    /**
+     * Makes {@code who} an editor of the seeded Events container: the container names {@link #EVENTS_EDITORS}
+     * as its Editors (the seed names none) and {@code who} joins that privilege's row. Added to the row, never
+     * replacing it, so the classes that call this do not undo each other.
+     */
+    static void nameEventsEditor(final Person.Id who) {
+        final PrivilegeCommands rows = new PrivilegeCommands();
+        Assert.assertTrue(rows.savePrivilege(rows.getOrCreate(EVENTS_EDITORS, null, "events editors")
+                .withNewPerson(who)));
+        final ContentInstance events = DAO.getInstance().getContent("events", Cached.NO).orElseThrow();
+        events.setEditorPrivileges(List.of(EVENTS_EDITORS));
+        Assert.assertTrue(DAO.getInstance().saveContent(events, 5));
     }
 
     private static ContentCommands as(final Person.Id who, final boolean siteAdmin) {
@@ -387,7 +402,7 @@ public class ContentCommandsTest {
 
     @Test
     public void privilegeChecksGateEveryMutation() {
-        // 'events' is the seeded CONTAINER instance whose editorPrivilege is eventAdmin: its id is the
+        // 'events' is the seeded CONTAINER instance this class named an Editors privilege on: its id is the
         // section key of its children, and holding the privilege grants exactly that scope.
         final ContentCommands nobody = as(NOBODY, false);
         final ContentInstance denied = nobody.createContent("events", "cc-test-tpl");
@@ -398,9 +413,9 @@ public class ContentCommandsTest {
         final ContentInstance event = eventsOnly.createContent("events", "cc-test-tpl");
         event.setTitle("cc-event-admin-save");
         event.getValues().put("msg", "an event");
-        Assert.assertTrue(eventsOnly.saveContent(event), "eventAdmin may edit the events container");
+        Assert.assertTrue(eventsOnly.saveContent(event), "its Editors may edit the events container");
         final ContentInstance pageRow = eventsOnly.createContent(FakeData.PAGE_KEY, "cc-test-tpl");
-        Assert.assertFalse(eventsOnly.saveContent(pageRow), "eventAdmin may NOT edit page-level sections");
+        Assert.assertFalse(eventsOnly.saveContent(pageRow), "but NOT page-level sections");
         Assert.assertFalse(eventsOnly.deleteContent("fake-intro"), "nor delete them");
 
         final ContentCommands admin = as(ADMIN, false);
@@ -466,7 +481,7 @@ public class ContentCommandsTest {
         final ContentInstance sneak = eventsOnly.createContent("events", "cc-test-tpl");
         sneak.setTitle("sneaky");
         sneak.getValues().put("msg", "x");
-        sneak.setEditorPrivileges(List.of("eventAdmin"));   // an editor may not mint privileges
+        sneak.setEditorPrivileges(List.of(EVENTS_EDITORS));   // an editor may not mint privileges
         sneak.setAllowedChildTemplateIds(List.of("cc-test-tpl"));
         Assert.assertTrue(eventsOnly.saveContent(sneak));
         final ContentInstance stored = as(ADMIN, false).getContent(sneak.getId());
@@ -476,7 +491,7 @@ public class ContentCommandsTest {
                 "nor a child allow-list");
 
         final ContentCommands contentAdmin = as(ADMIN, false);
-        stored.setEditorPrivileges(List.of(PrivilegeCommands.EVENT_ADMIN));
+        stored.setEditorPrivileges(List.of(EVENTS_EDITORS));
         stored.setAllowedChildTemplateIds(List.of("cc-test-tpl"));
         Assert.assertTrue(contentAdmin.saveContent(stored), "a contentAdmin edits the section itself");
         final ContentInstance afterContentAdmin = contentAdmin.getContent(sneak.getId());
@@ -488,11 +503,11 @@ public class ContentCommandsTest {
         final ContentCommands siteAdmin = as(ADMIN, true);
         Assert.assertTrue(siteAdmin.canSetAllowedItems("events"));
         final ContentInstance latest = siteAdmin.getContent(sneak.getId());
-        latest.setEditorPrivileges(List.of(PrivilegeCommands.EVENT_ADMIN));
+        latest.setEditorPrivileges(List.of(EVENTS_EDITORS));
         latest.setAllowedChildTemplateIds(List.of("cc-test-tpl"));
         Assert.assertTrue(siteAdmin.saveContent(latest));
         final ContentInstance afterSiteAdmin = siteAdmin.getContent(sneak.getId());
-        Assert.assertEquals(afterSiteAdmin.getEditorPrivileges(), List.of(PrivilegeCommands.EVENT_ADMIN));
+        Assert.assertEquals(afterSiteAdmin.getEditorPrivileges(), List.of(EVENTS_EDITORS));
         Assert.assertEquals(afterSiteAdmin.getAllowedChildTemplateIds(), List.of("cc-test-tpl"));
         Assert.assertTrue(as(ADMIN, false).deleteContent(sneak.getId()));
     }
@@ -508,7 +523,7 @@ public class ContentCommandsTest {
         Assert.assertFalse(editor.canSetAllowedItems(" "));
         final ContentInstance holder = editor.createContent(acmePage, StarterTemplates.CONTAINER_ID);
         holder.setTitle("Org holder");
-        holder.setEditorPrivileges(List.of(PrivilegeCommands.EVENT_ADMIN));
+        holder.setEditorPrivileges(List.of(EVENTS_EDITORS));
         holder.setAllowedChildTemplateIds(List.of(StarterTemplates.TEXT_ONLY_ID));
         Assert.assertTrue(editor.saveContent(holder));
         final ContentInstance stored = editor.getContent(holder.getId());
@@ -525,10 +540,10 @@ public class ContentCommandsTest {
                 StarterTemplates.CONTAINER_ID);
         holder.setTitle("Chips holder");
         // Chips are free-typed: names with no stored privilege row (and blanks/dupes) are IGNORED.
-        holder.setEditorPrivileges(List.of("eventAdmin", "noSuchPrivilege", " ", "eventAdmin"));
+        holder.setEditorPrivileges(List.of(EVENTS_EDITORS, "noSuchPrivilege", " ", EVENTS_EDITORS));
         Assert.assertTrue(admin.saveContent(holder));
         Assert.assertEquals(admin.getContent(holder.getId()).getEditorPrivileges(),
-                List.of("eventAdmin"), "unknown, blank, and duplicate names are dropped");
+                List.of(EVENTS_EDITORS), "unknown, blank, and duplicate names are dropped");
 
         final ContentInstance cleared = admin.getContent(holder.getId());
         cleared.setEditorPrivileges(List.of("noSuchPrivilege"));
@@ -562,13 +577,54 @@ public class ContentCommandsTest {
     @Test
     public void editorChipHelpersAnswerPrivilegeNames() {
         final ContentCommands admin = as(ADMIN, false);
-        Assert.assertTrue(admin.completeEditorPriv("event").contains("eventAdmin"));
-        Assert.assertTrue(admin.completeEditorPriv("EVENT").contains("eventAdmin"), "match ignores case");
+        Assert.assertTrue(admin.completeEditorPriv("config").contains(EVENTS_EDITORS));
+        Assert.assertTrue(admin.completeEditorPriv("CONFIG").contains(EVENTS_EDITORS), "match ignores case");
         Assert.assertTrue(admin.completeEditorPriv(null).contains("contentAdmin"), "empty query lists all");
         Assert.assertTrue(admin.completeEditorPriv("zzz-no-such").isEmpty());
         final String json = admin.getEditorPrivNamesJson();
         Assert.assertTrue(json.startsWith("[") && json.endsWith("]"), json);
-        Assert.assertTrue(json.contains("\"eventAdmin\""), json);
+        Assert.assertTrue(json.contains("\"" + EVENTS_EDITORS + "\""), json);
+    }
+
+    /**
+     * A name that is not a site-wide privilege names NOBODY, even while a row of that name still has holders: the
+     * retired Events Editor's row stays in the store until it is cleaned up, and a container may still carry
+     * its name. The section then answers only to those who may edit its page.
+     */
+    @Test
+    public void aStoredEditorsNameThatIsNoPrivilegeNamesNobody() {
+        final String retired = "eventAdmin";
+        final Person.Id leftover = TestCallers.grant(retired, null);
+        final Person.Id tripView = TestCallers.grant(PrivilegeCommands.TRIP_VIEW, null);
+        final ContentCommands siteAdmin = as(ADMIN, true);
+        final ContentInstance holder = siteAdmin.createContent(FakeData.PAGE_KEY, StarterTemplates.CONTAINER_ID);
+        holder.setTitle("Retired editors");
+        Assert.assertTrue(siteAdmin.saveContent(holder));
+        final ContentInstance stored = DAO.getInstance().getContent(holder.getId(), Cached.NO).orElseThrow();
+        // Written past the save path, as a row saved while the name was a privilege would be.
+        stored.setEditorPrivileges(List.of(retired, PrivilegeCommands.TRIP_VIEW));
+        Assert.assertTrue(DAO.getInstance().saveContent(stored, 5));
+
+        for (final Person.Id who : List.of(leftover, tripView)) {
+            final ContentCommands content = as(who, false);
+            Assert.assertFalse(content.canEdit(holder.getId(), who), "the page gate");
+            Assert.assertFalse(content.canEditPage(FakeData.PAGE_KEY, who), "no Edit-page button either");
+            final ContentInstance child = content.createContent(holder.getId(), "cc-test-tpl");
+            child.setTitle("refused");
+            child.getValues().put("msg", "x");
+            Assert.assertFalse(content.saveContent(child), "and the save re-checks");
+        }
+        Assert.assertTrue(siteAdmin.canEdit(holder.getId(), ADMIN), "whoever edits the page still edits it");
+        Assert.assertTrue(as(ADMIN, false).canEdit(holder.getId(), ADMIN), "the global contentAdmin too");
+        Assert.assertFalse(siteAdmin.completeEditorPriv(null).contains(retired), "never offered");
+        Assert.assertFalse(siteAdmin.getEditorPrivNamesJson().contains(retired), "and flagged red if typed");
+        Assert.assertFalse(siteAdmin.completeEditorPriv(null).contains(PrivilegeCommands.TRIP_VIEW));
+
+        final ContentInstance resaved = siteAdmin.getContent(holder.getId());
+        Assert.assertTrue(siteAdmin.saveContent(resaved));
+        Assert.assertNull(siteAdmin.getContent(holder.getId()).getEditorPrivileges(),
+                "a site admin's next save drops the names that name nobody");
+        Assert.assertTrue(siteAdmin.deleteContent(holder.getId()));
     }
 
     @Test
@@ -2006,10 +2062,10 @@ public class ContentCommandsTest {
         final ContentCommands admin = as(ADMIN, true);
         final ContentInstance group = admin.createContent(page, StarterTemplates.CONTAINER_ID);
         group.setTitle("Speakers");
-        group.setEditorPrivileges(new ArrayList<>(List.of(PrivilegeCommands.EVENT_ADMIN)));
+        group.setEditorPrivileges(new ArrayList<>(List.of(EVENTS_EDITORS)));
         Assert.assertTrue(admin.saveContent(group));
         Assert.assertEquals(admin.getContent(group.getId()).getEditorPrivileges(),
-                List.of(PrivilegeCommands.EVENT_ADMIN), "a site admin sets them");
+                List.of(EVENTS_EDITORS), "a site admin sets them");
 
         final String byContentAdmin = as(ADMIN, false).cloneContent(group.getId());
         Assert.assertTrue(admin.wasCloned(byContentAdmin), "the global contentAdmin may clone the section");
@@ -2022,7 +2078,7 @@ public class ContentCommandsTest {
         Assert.assertTrue(carried == null || carried.isEmpty(), "but its editors are not theirs to grant: " + carried);
 
         final String byAdmin = admin.cloneContent(group.getId());
-        Assert.assertEquals(admin.getContent(byAdmin).getEditorPrivileges(), List.of(PrivilegeCommands.EVENT_ADMIN),
+        Assert.assertEquals(admin.getContent(byAdmin).getEditorPrivileges(), List.of(EVENTS_EDITORS),
                 "a site admin's clone keeps them");
     }
 
@@ -2040,14 +2096,14 @@ public class ContentCommandsTest {
         final ContentCommands admin = as(ADMIN, true);
         final ContentInstance group = admin.createContent(page, StarterTemplates.CONTAINER_ID);
         group.setTitle("Speakers");
-        group.setEditorPrivileges(new ArrayList<>(List.of(PrivilegeCommands.EVENT_ADMIN)));
+        group.setEditorPrivileges(new ArrayList<>(List.of(EVENTS_EDITORS)));
         Assert.assertTrue(admin.saveContent(group));
 
         final String spanish = page + "@es";
         Assert.assertTrue(as(manager, false).copyPage(page, spanish), "a trip manager starts the Spanish version");
         final List<ContentInstance> copied = admin.getAllForSection(spanish);
         Assert.assertEquals(copied.size(), 1);
-        Assert.assertEquals(copied.get(0).getEditorPrivileges(), List.of(PrivilegeCommands.EVENT_ADMIN),
+        Assert.assertEquals(copied.get(0).getEditorPrivileges(), List.of(EVENTS_EDITORS),
                 "the version keeps the group's editors");
     }
 

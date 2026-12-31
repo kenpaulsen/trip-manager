@@ -85,7 +85,7 @@ public class SupportChatCommandsTest {
         assertTrue(commands.canReadSupport(callerFor(member, false)), "A JOINED row grants access");
 
         final PrivilegeCommands chatAdmin = Mockito.mock(PrivilegeCommands.class);
-        Mockito.when(chatAdmin.check(Mockito.eq("chatAdmin"), Mockito.any(), Mockito.any()))
+        Mockito.when(chatAdmin.check(Mockito.eq(PrivilegeCommands.CHAT_ADMIN), Mockito.any(), Mockito.any()))
                 .thenReturn(true);
         assertTrue(commands.canReadSupport(
                 new Caller(stranger.getId(), false, actorOf(stranger), chatAdmin)),

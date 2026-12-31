@@ -2211,9 +2211,9 @@ public class TripCommands {
 
     /**
      * The trips a trip PICKER on a page gated by {@code privilege} may offer the signed-in caller, newest first.
-     * A site admin gets {@link #getRecentTrips}, and so does a GLOBAL holder of a global base (the privilege
-     * editors' {@code privilegeAdmin}, a site-wide grant); anyone else gets only the recent trips on which they
-     * hold the trip-scoped {@code privilege} themselves (the group transaction editor's {@code tripFinAdmin}).
+     * A site admin gets {@link #getRecentTrips} (the privilege editors are a site admin's); anyone else gets
+     * only the recent trips on which they hold the trip-scoped {@code privilege} themselves (the group
+     * transaction editor's {@code tripFinAdmin}). No site-wide privilege lists every trip.
      * Organization is the tenancy boundary and a picker is a read path: listing the whole site let one org's
      * trip Finance Admin read every sharing tenant's trip titles, and through a picked trip, its roster (review
      * 2026-11-14). Like {@code OrgCommands.mailableTrips} the filter runs over the recent {@code limit}, so a
@@ -2223,7 +2223,7 @@ public class TripCommands {
     public List<Trip> getRecentTripsFor(final String privilege, final int limit) {
         final List<Trip> recent = getRecentTrips(limit);
         final Caller caller = callerSource.get();
-        if (seesEveryTrip(caller, privilege)) {
+        if (caller.isSiteAdmin()) {
             return recent;
         }
         return recent.stream().filter(trip -> holdsOnTrip(caller, privilege, trip.getId())).toList();
@@ -2292,7 +2292,7 @@ public class TripCommands {
     public Trip getPickableTrip(final String privilege, final String tripId) {
         final Caller caller = callerSource.get();
         if (TransactionsCommands.isNoTrip(tripId)
-                || !(seesEveryTrip(caller, privilege) || holdsOnTrip(caller, privilege, tripId))) {
+                || !(caller.isSiteAdmin() || holdsOnTrip(caller, privilege, tripId))) {
             return Trip.builder().build();
         }
         return getTrip(tripId);
@@ -2351,15 +2351,6 @@ public class TripCommands {
     /** Whether this request's site serves pages about {@code trip} ({@link #reachesHere}), for a page's links. */
     public boolean reachesThisSite(final Trip trip) {
         return trip != null && reachesHere(trip);
-    }
-
-    /**
-     * A site admin, or a holder of {@code privilege} site-wide where it is a global base. (The base lists are
-     * {@code List.of}, whose {@code contains(null)} throws, hence the null check.)
-     */
-    private static boolean seesEveryTrip(final Caller caller, final String privilege) {
-        return caller.isSiteAdmin() || (privilege != null
-                && PrivilegeCommands.GLOBAL_BASES.contains(privilege) && caller.has(privilege));
     }
 
     /** Whether the caller holds the trip-scoped {@code privilege} on this trip. */

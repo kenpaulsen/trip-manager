@@ -69,7 +69,7 @@ import org.paulsens.trip.util.ScopeUtil;
 @ApplicationScoped
 public class ChatCommands {
 
-    private static final String CHAT_ADMIN_PRIV = "chatAdmin";
+    private static final String CHAT_ADMIN_PRIV = PrivilegeCommands.CHAT_ADMIN;
     private static final String CHAT_MGR_PRIV = PrivilegeCommands.CHAT_MGR;
 
     public static final String MEDIA_TYPE_V1 = "application/vnd.trip.chat.v1+json";

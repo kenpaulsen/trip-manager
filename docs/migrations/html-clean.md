@@ -10,7 +10,7 @@ rewritten yet, so rows stored earlier are cleaned only as shown.
 
 Trip descriptions, the rich-text values and markup titles of content sections, to-do details and speaker bios
 were written to pages unescaped and uncleaned, and people below the top tier can write them: a trip manager
-(anyone who creates a trip), a global `eventAdmin` or `mediaAdmin` on the landing page, any REST caller with
+(anyone who creates a trip), a container's Editors (a global `mediaAdmin`) on the landing page, any REST caller with
 `tripMgr`. One login cookie covers every `*.unitetrip.com` site and a shared host serves many organizations from
 one origin, so a script in one trip's page acts as whoever opens it, in every organization.
 

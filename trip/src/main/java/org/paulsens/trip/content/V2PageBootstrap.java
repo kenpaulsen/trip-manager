@@ -9,8 +9,8 @@ import org.paulsens.trip.model.ContentInstance;
  * The production skeleton of the v2 landing page ({@code page:trip-index}): the section rows
  * {@code bootstrap-home-v2.sh} conditionally installs on a fresh environment. The SOURCE OF TRUTH for that
  * script's payloads -- regenerate the script rather than hand-editing its JSON. Container ids are the
- * page's anchor targets ({@code events}, {@code docs}), so deep links keep working; editor privileges
- * mirror the v1 grants (eventAdmin runs Events, mediaAdmin runs Documents).
+ * page's anchor targets ({@code events}, {@code docs}), so deep links keep working; mediaAdmin runs
+ * Documents, and Events names no editors of its own (whoever edits the page edits it).
  *
  * <p>Bodies here are real page content, not fake data: the title block is the site header; the intro is a
  * placeholder an admin replaces in edit mode. Version 0 -- the save path (or the script's generated row)
@@ -31,7 +31,7 @@ public final class V2PageBootstrap {
                                 + "<span style=\"font-size:1.3em\">by Center for Peace West</span></div>"),
                 text("home-intro", PAGE_KEY, "Introduction", 1,
                         "<p>Welcome! Edit this introduction from the page's edit mode.</p>"),
-                container("events", "Events", 2, "eventAdmin", null, StarterTemplates.CONTAINER_ID),
+                container("events", "Events", 2, null, null, StarterTemplates.CONTAINER_ID),
                 programmatic("home-pilgrimages-en", "English Medjugorje Pilgrimages", 3,
                         StarterTemplates.PILGRIMAGES_ID,
                         Map.of("language", "English", "cfpwOnly", "false")),

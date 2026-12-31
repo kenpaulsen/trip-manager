@@ -46,7 +46,7 @@ every stored value never change with the language, so a client branches on codes
 | `POST token/refresh` | `{refreshToken}` | grant; `refreshToken` omitted = keep the presented one |
 | `POST token/revoke` | `{refreshToken}` | `{revoked:true}` |
 | `POST code/request` | `{email}` | `{sent:true}` (local code `424242`) |
-| `GET me` | | `{person: PersonDto, siteAdmin, privileges:{privilegeAdmin, configAdmin, auditAdmin, mediaAdmin, siteDeployer}}`; 401 `NOT_AUTHENTICATED` only when the account is confirmed gone (its tokens are revoked); 503 `STORE_FAILED` when the server could not load it right now: keep the tokens and retry (2026-11-12, before that a failed read answered the 401 and revoked everything) |
+| `GET me` | | `{person: PersonDto, siteAdmin, privileges:{configAdmin, auditAdmin, mediaAdmin, siteDeployer}}` (a flag an app knows and the answer lacks reads as false; nobody holds a privilege that administers privileges, `docs/privileges.md`); 401 `NOT_AUTHENTICATED` only when the account is confirmed gone (its tokens are revoked); 503 `STORE_FAILED` when the server could not load it right now: keep the tokens and retry (2026-11-12, before that a failed read answered the 401 and revoked everything) |
 | `GET sessions` / `DELETE sessions/{selector}` | | signed-in devices; 403 `FORBIDDEN` on a website session that is an administrator viewing as somebody (never a bearer caller) |
 
 `Authorization: Bearer <selector>:<validator>`. Bearer requests need no CSRF header. 401 ⇒ refresh once.

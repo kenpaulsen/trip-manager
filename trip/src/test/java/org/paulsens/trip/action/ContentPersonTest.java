@@ -55,8 +55,7 @@ public class ContentPersonTest {
         priv.savePrivilege(priv.getOrCreate(PrivilegeCommands.EDITOR, FakeData.ACME_ORG_ID, "person-card acme")
                 .withNewPerson(ACME_EDITOR));
         // The class owns its people: the seeded personas' cells and memberships are other tests' to change.
-        priv.savePrivilege(priv.createPrivilege(PrivilegeCommands.EVENT_ADMIN, "person-card events", null,
-                List.of(EVENTS_EDITOR)));
+        ContentCommandsTest.nameEventsEditor(EVENTS_EDITOR);
         kevin = ownPerson("Kevin", "Cardholder", "(555) 010-0103");
         ann = ownPerson("Ann", "Cardholder", null);
         ken = ownPerson("Ken", "Outsider", null);

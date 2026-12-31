@@ -140,11 +140,11 @@ public class SignInChangeRuleTest {
         assertTrue(scene.asDeputy().canChangeSignInOf(helper.getId()), "an ordinary member, before the grant");
 
         final PrivilegeCommands privileges = new PrivilegeCommands();
-        assertTrue(privileges.savePrivilege(privileges.getOrCreate(PrivilegeCommands.PRIVILEGE_ADMIN, null,
-                "See and edit privileges").withNewPerson(helper.getId())));
+        assertTrue(privileges.savePrivilege(privileges.getOrCreate(PrivilegeCommands.CONFIG_ADMIN, null,
+                "Manage site settings").withNewPerson(helper.getId())));
         assertTrue(scene.asDeputy().canAdminPerson(helper.getId()), "the profile is still theirs to edit");
         assertFalse(scene.asDeputy().canChangeSignInOf(helper.getId()),
-                "re-keying this login would hand over every privilege on the site");
+                "re-keying this login would hand over a site-wide privilege");
     }
 
     @Test
