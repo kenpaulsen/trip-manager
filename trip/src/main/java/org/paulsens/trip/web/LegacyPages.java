@@ -11,6 +11,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import lombok.extern.slf4j.Slf4j;
@@ -24,6 +25,7 @@ import org.paulsens.trip.dynamo.LocalMode;
 import org.paulsens.trip.model.Language;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.SitePage;
+import org.paulsens.trip.site.SharedSiteOrg;
 import org.paulsens.trip.site.SiteContext;
 import org.paulsens.trip.util.Util;
 
@@ -43,6 +45,11 @@ import org.paulsens.trip.util.Util;
  *       organization the data names (its custom domain, else its subdomain), so the shared site no longer keeps a
  *       second copy of that organization's pages. While that organization holds no such page, the hand-written
  *       page keeps rendering: a link out never lands on a 404.</li>
+ *   <li>On the host of the ONE organization whose own site answers on a shared host
+ *       ({@link org.paulsens.trip.site.SharedSiteOrg}, named in the same data) an address the data lists for it,
+ *       one by one, renders its hand-written page when that organization has no Editable Page of the mapped
+ *       name. Nothing links out there, and every other hand-written address is a 404, as on any organization's
+ *       host.</li>
  *   <li>Everything else passes through untouched.</li>
  * </ul>
  */
@@ -76,7 +83,8 @@ public final class LegacyPages {
     }
 
     /** No hand-written pages at all: what a deployment without the data file gets (every request passes). */
-    public static final LegacyPages NONE = new LegacyPages(List.of(), Map.of(), Map.of(), null, null);
+    public static final LegacyPages NONE = new LegacyPages(List.of(), Map.of(), Map.of(), null, null, null,
+            List.of());
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String[] PAGE_SUFFIXES = {".jsf", ".xhtml", ".faces"};
@@ -91,9 +99,16 @@ public final class LegacyPages {
     private final Map<String, String> linkOut;
     private final String linkOutSlug;
     private final String localLinkOutSlug;
+    /** The subdomain of the organization whose own site answers on a shared host; null for none. */
+    private final String sharedOrgSlug;
+    /** The hand-written addresses that render on that organization's host: each one exactly, never what is under it. */
+    private final Set<String> sharedOrgAddresses;
 
     LegacyPages(final List<String> prefixes, final Map<String, String> sitePages, final Map<String, String> linkOut,
-            final String linkOutSlug, final String localLinkOutSlug) {
+            final String linkOutSlug, final String localLinkOutSlug, final String sharedOrgSlug,
+            final List<String> sharedOrgAddresses) {
+        this.sharedOrgSlug = sharedOrgSlug;
+        this.sharedOrgAddresses = Set.copyOf(sharedOrgAddresses);
         this.prefixes = List.copyOf(prefixes);
         this.sitePages = Map.copyOf(sitePages);
         this.linkOut = Map.copyOf(linkOut);
@@ -124,7 +139,16 @@ public final class LegacyPages {
         final JsonNode out = root.path("linkOut");
         final Map<String, String> linkOut = new HashMap<>();
         out.path("paths").forEach(node -> linkOut.put(address(node.asText()), mappedName(sitePages, node.asText())));
-        return new LegacyPages(prefixes, sitePages, linkOut, text(out.path("slug")), text(out.path("localSlug")));
+        final JsonNode sharedOrg = root.path("sharedSiteOrg");
+        final List<String> kept = new ArrayList<>();
+        sharedOrg.path("handWritten").forEach(node -> kept.add(keptAddress(prefixes, node.asText())));
+        return new LegacyPages(prefixes, sitePages, linkOut, text(out.path("slug")), text(out.path("localSlug")),
+                text(sharedOrg.path("slug")), kept);
+    }
+
+    /** The subdomain the data names for the organization whose own site answers on a shared host; null for none. */
+    String sharedOrgSlug() {
+        return sharedOrgSlug;
     }
 
     /** Makes {@code pages} the data the menu reads (the filter calls this once it has loaded the file). */
@@ -181,11 +205,19 @@ public final class LegacyPages {
             return Decision.PASS;
         }
         final String name = sitePages.get(path);
-        return name != null && siteHasPage.test(name) ? Decision.redirect(SitePage.pathOf(name)) : Decision.NOT_FOUND;
+        if (name != null && siteHasPage.test(name)) {
+            return Decision.redirect(SitePage.pathOf(name));
+        }
+        // The exact address only: a page under a listed address is another page, and it stays off that host.
+        return sharedOrgAddresses.contains(path) && SharedSiteOrg.isSiteOf(site) ? Decision.PASS : Decision.NOT_FOUND;
     }
 
     /** Whether {@code path} (canonical) is one of the hand-written pages: it is, or is under, a prefix. */
     boolean handWritten(final String path) {
+        return under(prefixes, path);
+    }
+
+    private static boolean under(final List<String> prefixes, final String path) {
         return prefixes.stream().anyMatch(prefix -> path.equals(prefix) || path.startsWith(prefix + "/"));
     }
 
@@ -287,6 +319,18 @@ public final class LegacyPages {
     private static String pageName(final String raw) {
         if (raw == null || !OrgPageBootstrap.isPageName(raw)) {
             throw new IllegalArgumentException("legacy pages: '" + raw + "' is not an Editable Page name");
+        }
+        return raw;
+    }
+
+    /**
+     * An address kept on the shared-host organization's host must be a hand-written one: only such an address
+     * reaches the rule, so any other entry would be a line of data that does nothing.
+     */
+    private static String keptAddress(final List<String> prefixes, final String raw) {
+        if (!under(prefixes, address(raw))) {
+            throw new IllegalArgumentException("legacy pages: '" + raw
+                    + "' is kept for the shared-site organization but is not under a handWritten prefix");
         }
         return raw;
     }

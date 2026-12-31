@@ -31,7 +31,7 @@ test (below).
 
 | Role | What it is | How it is given |
 |---|---|---|
-| Site administrator | Passes every privilege check, in every organization. Alone edits privilege rows directly (the privilege editor pages and `/api/privileges`), sets each organization's allow-list and turns its add-ons on. | The sign-in's role is `admin`. Viewing as somebody drops it for the duration. |
+| Site administrator | Passes every privilege check, in every organization. Alone edits privilege rows directly (the privilege editor pages and `/api/privileges`), sets each organization's allow-list, turns its add-ons on, and opens the site-wide pages (below). | The sign-in's role is `admin`. Viewing as somebody drops it for the duration. |
 | Organization admin | Runs one organization. What that includes with no grant is listed under "What an organization admin holds". | The admin checkbox on the organization's People page (`Organization.adminIds`), ticked by one of its admins or a site administrator. |
 | Organization member | Nothing by itself. Only a member can be given an organization privilege or a trip role in that organization. | Joining on the organization's site, registering for one of its trips, or being added. |
 
@@ -43,16 +43,21 @@ No scope. Granted by a site administrator on the Global Privileges page (`admin/
 | Id | Shown as | Opens |
 |---|---|---|
 | `configAdmin` | Settings Admin | Site settings (`admin/settings.jsf`, `/api/config`), clearing caches, choosing who reads the support channel. |
-| `auditAdmin` | Audit Viewer | Every audit trail, read and export (`admin/audit.jsf`, `/api/audit`). Read-only. Also an organization privilege, below. |
+| `auditAdmin` | Audit Viewer | Read and export of ONE organization's audit trail at a time (`AuditViewCommands.canView`): on an organization's own site that organization's trail and no other (`admin/audit.jsf`, the Admin menu's Audit Trail there; `/api/audit`); on a host that is no organization's any one organization's trail, only by naming it (`admin/audit.jsf?orgId=`, `/api/audit?org=`; no menu entry there). Read-only. Not the site trail, from any host. Also an organization privilege, below. |
 | `siteDeployer` | Site Deployer | Starting and watching a production deploy and the full browser-test run (`admin/deploy.jsf`, `/api/deploy`). |
 | `contentAdmin` | Site Content Editor | Page content and page templates on the shared site and on every organization's site (`ContentCommands.mayEdit`, `TemplateCommands`). Not script in a template. |
-| `mediaAdmin` | Site Media Editor | The media library of the site being visited, any trip's photo album, deleting photo comments. |
+| `mediaAdmin` | Site Media Editor | Managing the media items of the site being visited where a page offers them (the landing page's "Upload to library", the Documents container and the pickers; an organization's library, page and API, on its host), any trip's photo album, deleting photo comments. Not the site library: neither its page nor, on a host that is no organization's, `/api/media` as a library (`docs/org-admin.md`, "Site-wide pages", lists the paths). |
 | `lodgingAdmin` | Hotel Directory Admin | Every hotel in the shared directory, and lodging on every trip. The same id per organization is "Lodging Admin", below. |
 | `jsWebDev` | JS Web Dev | Saving script in a template the person may already edit (`content/TemplateScript`). Opens nothing alone. |
 | `chatAdmin` | Chat Admin | Moderating any trip's chat (`ChatCommands.canAdminister`: remove any message or photo, hide or turn a photo, mute, remove or add a member, make an invite link, post where only admins may) and its photo comments (`PhotoChatCommands.canModerate`); reading and answering the support channel (`SupportChatCommands.canReadSupport`). It is no standing in a chat (`ChatStanding`): reading one, and its export, still take the roster, Trip Viewer or Chat Moderator. Not the chat's Admin Settings page (its settings, the list of invite links and revoking one), which is the trip's Chat Moderator's. Not the same as a trip's Chat Moderator. |
 
-The sign-in answer (`GET /api/auth/me`) carries a flag for `configAdmin`, `auditAdmin`, `mediaAdmin` and
-`siteDeployer`; a flag a client knows and the answer does not carry reads as false.
+The sign-in answer (`GET /api/auth/me`) carries a flag for `configAdmin`, `auditAdmin` and `siteDeployer`; a
+flag a client knows and the answer does not carry reads as false.
+
+**Site-wide pages.** The people search over every organization (`admin/people.jsf`), the site media library
+(`admin/media.jsf`, the rows with no organization) and the site audit trail (`admin/audit.jsf`, the records of
+no organization with a site) are a site administrator's alone, from any host: no row in this table opens one
+(`SiteWidePages`; `docs/org-admin.md`, "Site-wide pages").
 
 ## Organization privileges
 

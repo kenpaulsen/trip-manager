@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.model.Organization;
+import org.paulsens.trip.site.SharedSiteOrg;
 import org.paulsens.trip.site.SiteContext;
 
 /**
@@ -19,7 +20,8 @@ import org.paulsens.trip.site.SiteContext;
  * {@code /board} does (that org's Editable Page of the same name, else 404), and on a shared host the ones another
  * organization now holds as Editable Pages redirect there. The data is the deployment's
  * {@code WEB-INF/legacy-pages.json} (init-param {@code config} names another resource); without it every request
- * passes.
+ * passes. On the host of the organization whose own site answers on a shared host it also sends a link to a trip
+ * partner's trip on to that partner's own site ({@link OldTripLinks}).
  *
  * <p>Mapped after {@code SessionRecoveryFilter}, which binds the request's {@link SiteContext}, and
  * {@code SecurityHeadersFilter}, so the redirects carry the headers too; ahead of {@code RememberMeFilter}, so a
@@ -46,6 +48,7 @@ public class LegacyPageFilter implements Filter {
                 pages = LegacyPages.parse(in);
                 log.info("Hand-written shared pages read from {}", resource);
             }
+            SharedSiteOrg.install(pages.sharedOrgSlug());
         } catch (final IOException | IllegalArgumentException ex) {
             throw new ServletException("Unreadable hand-written page data " + resource, ex);
         }
@@ -60,6 +63,11 @@ public class LegacyPageFilter implements Filter {
             return;
         }
         final SiteContext site = SiteContext.current();
+        final String onward = OldTripLinks.ownerAddress(req, site);
+        if (onward != null) {
+            resp.sendRedirect(onward);
+            return;
+        }
         final String path = LegacyPages.canonical(req.getServletPath(), req.getPathInfo());
         final LegacyPages.Decision decision = pages.decide(path, site, name -> hasPage(site, name),
                 pages.linkOutUrl(req));

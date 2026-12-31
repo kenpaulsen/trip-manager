@@ -38,8 +38,9 @@ import org.paulsens.trip.util.Util;
  * <p><b>Whose trail.</b> Every read carries an {@link AuditScope} decided by {@link #scopeFor}: an
  * organization's own records on its site or its dashboard card, and on a shared host everything except the
  * hosted organizations' (their activity is not the shared site's business). Reading is gated by
- * {@link #canView}: site admins and global {@code auditAdmin} holders everywhere, and an organization's own
- * {@code auditAdmin@org} holders for that organization's trail only.
+ * {@link #canView}: the site trail (the records of no hosted organization) is a site administrator's alone,
+ * from any host; an organization's trail is read by site admins, global {@code auditAdmin} holders and that
+ * organization's own {@code auditAdmin@org} holders.
  */
 @Slf4j
 @Named("auditView")
@@ -50,6 +51,12 @@ public class AuditViewCommands {
     @lombok.Setter
     private Supplier<Caller> callerSource = Caller::current;
 
+    /**
+     * What a page or a REST call names instead of an organization to read the SITE trail from any host: the
+     * records of no organization with a site of its own ({@link AuditScope#shared}).
+     */
+    public static final String SITE_TRAIL = "site";
+
     /** Filters and cursors are per-user, so the bean is stateless and the page holds the state in viewScope. */
     public AuditQuery.AuditQueryBuilder query() {
         return AuditQuery.builder();
@@ -57,10 +64,11 @@ public class AuditViewCommands {
 
     /**
      * Whether the signed-in user may read the trail {@code orgId} names (null = this site's own view).
-     * Site admins and global {@code auditAdmin} holders may read any; an organization's own
-     * {@code auditAdmin@org} holders may read that organization's -- which on its own site IS the site's
-     * view. On an organization's site no OTHER organization's trail is readable by anyone: that site
-     * serves one tenant.
+     * The site trail ({@link #isSiteTrail}) is a site administrator's alone, from any host
+     * ({@link SiteWidePages#admits}): no grant opens it. An organization's trail is read by site admins, global
+     * {@code auditAdmin} holders, and that organization's own {@code auditAdmin@org} holders -- which on its own
+     * site IS the site's view. On an organization's site no OTHER organization's trail is readable by anyone:
+     * that site serves one tenant.
      */
     public boolean canView(final String orgId) {
         return canView(callerSource.get(), orgId);
@@ -72,6 +80,9 @@ public class AuditViewCommands {
             return false;
         }
         final SiteContext site = SiteContext.current();
+        if (isSiteTrail(orgId, site)) {
+            return SiteWidePages.admits(caller);
+        }
         if (site.isOrg() && orgId != null && !orgId.isBlank() && !site.isSiteOf(orgId)) {
             return false;
         }
@@ -83,11 +94,33 @@ public class AuditViewCommands {
     }
 
     /**
+     * Whether {@code orgId} asks for the site trail on {@code site}: {@link #SITE_TRAIL} from any host, or no
+     * organization at all on a host that is no organization's own.
+     */
+    static boolean isSiteTrail(final String orgId, final SiteContext site) {
+        return SITE_TRAIL.equals(orgId) || (orgId == null || orgId.isBlank()) && !site.isOrg();
+    }
+
+    /** Whether {@code orgId} names ONE organization, for the page's heading: not blank, and not the site trail. */
+    public boolean namesOrg(final String orgId) {
+        return orgId != null && !orgId.isBlank() && !SITE_TRAIL.equals(orgId);
+    }
+
+    /** {@link #isSiteTrail} for this request, for the page: the site trail has an organization column. */
+    public boolean siteTrail(final String orgId) {
+        return isSiteTrail(orgId, SiteContext.current());
+    }
+
+    /**
      * The scope a read from this request gets: {@code orgId}'s own trail when one is named (the dashboard
-     * card, a REST {@code org=}), else the current site's -- an org site's own organization, a shared host's
-     * everything-but-the-hosted-orgs, and no boundary at all off a request (the system context).
+     * card, a REST {@code org=}), the site trail for {@link #SITE_TRAIL}, else the current site's -- an org
+     * site's own organization, a shared host's everything-but-the-hosted-orgs, and no boundary at all off a
+     * request (the system context).
      */
     public static AuditScope scopeFor(final String orgId) {
+        if (SITE_TRAIL.equals(orgId)) {
+            return AuditScope.shared(hostedOrgIds());
+        }
         if (orgId != null && !orgId.isBlank()) {
             return AuditScope.org(orgId);
         }

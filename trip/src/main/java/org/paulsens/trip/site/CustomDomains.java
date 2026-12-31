@@ -63,7 +63,8 @@ public final class CustomDomains {
      * @param domain     the {@link #normalize normalized} domain
      * @param baseDomain the org-site base domain ({@code unitetrip.com}): it and every name under it are the
      *                   platform's, served by slugs
-     * @param shared     the shared sending domains: shared sites and shared mail, never one tenant's
+     * @param shared     the shared sending domains this organization may not claim ({@link #closedTo}): shared
+     *                   sites and shared mail, never one tenant's
      */
     public static String problem(final String domain, final String baseDomain, final List<String> shared) {
         if (domain == null || domain.length() > MAX_LENGTH || !isHostName(domain)) {
@@ -82,6 +83,15 @@ public final class CustomDomains {
             }
         }
         return null;
+    }
+
+    /**
+     * The shared sending domains that {@code org} may not claim, out of {@code shared}: all of them, except for the
+     * one organization whose own site answers on a shared host ({@link SharedSiteOrg}), which may claim any. The
+     * list itself is untouched: every organization still sends from those domains.
+     */
+    public static List<String> closedTo(final Organization org, final List<String> shared) {
+        return SharedSiteOrg.is(org) ? List.of() : shared;
     }
 
     /**

@@ -246,6 +246,41 @@ public class MediaUploadServletTest {
         Assert.assertEquals(body.get("key").asText(), expected);
     }
 
+    /**
+     * The landing page's "Upload to library" is a page flow the site-wide {@code mediaAdmin} keeps on a host that
+     * is no organization's (docs/org-admin.md, "Site-wide pages"), so this endpoint stays theirs there, on a REAL
+     * grant; an organization's Org Editor is refused there and uploads on that organization's own site only.
+     */
+    @Test
+    public void theSiteWideGrantStillUploadsFromTheLandingPageAndAnOrgEditorOnlyAtHome() throws Exception {
+        org.paulsens.trip.dynamo.DAO.getInstance();
+        org.paulsens.trip.dynamo.FakeData.addFakeData();
+        final org.paulsens.trip.site.SiteContext shared = org.paulsens.trip.site.SiteContext.shared("localhost");
+        final org.paulsens.trip.site.SiteContext acme = org.paulsens.trip.site.SiteContext.org(
+                org.paulsens.trip.model.Organization.Id.from(org.paulsens.trip.dynamo.FakeData.ACME_ORG_ID),
+                "acme", "acme.localhost");
+        // A store that keeps whatever it is handed: this test is about who gets as far as the store.
+        final Part fine = part("guide.pdf", 5);
+        Mockito.when(req.getPart("file")).thenReturn(fine);
+        servlet.setMedia(Mockito.mock(MediaCommands.class,
+                call -> call.getMethod().getReturnType() == boolean.class ? Boolean.TRUE : null));
+
+        caller = org.paulsens.trip.action.TestCallers.person(
+                org.paulsens.trip.action.TestCallers.grant(PrivilegeCommands.MEDIA_ADMIN, null));
+        Assert.assertEquals(onSite(shared, this::post).get("key").asText(), "downloads/guide.pdf");
+        Assert.assertEquals(status.get(), 200);
+
+        out.reset();
+        caller = org.paulsens.trip.action.TestCallers.person(org.paulsens.trip.action.TestCallers.grant(
+                PrivilegeCommands.EDITOR, org.paulsens.trip.dynamo.FakeData.ACME_ORG_ID));
+        Assert.assertEquals(onSite(shared, this::post).get("error").asText(), "forbidden");
+        Assert.assertEquals(status.get(), 403);
+
+        out.reset();
+        Assert.assertTrue(onSite(acme, this::post).get("key").asText().startsWith(MediaCommands.ORG_KEY_PREFIX));
+        Assert.assertEquals(status.get(), 200);
+    }
+
     @Test
     public void safeFileNameHygiene() {
         Assert.assertEquals(MediaUploadServlet.safeFileName("My Guide (v2).pdf"), "My-Guide-v2.pdf");

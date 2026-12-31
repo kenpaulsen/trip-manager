@@ -39,6 +39,7 @@ public class OrgSendingAddressTest {
     public void reset() {
         orgs.clear();
         routed = Set.of();
+        mail.setSharedDomains(() -> List.of("unitetrip.com", "visitqueenofpeace.com"));
     }
 
     private Organization org(final String name, final String slug, final String contact) {
@@ -66,6 +67,50 @@ public class OrgSendingAddressTest {
         assertEquals(mail.sendingAddress(cfpw), "Center for Peace West <cfpw@unitetrip.com>", "a choice wins");
         cfpw.setMailFromMode(OrgSendingAddress.NOREPLY);
         assertEquals(mail.sendingAddress(cfpw), "Center for Peace West <no-reply@unitetrip.com>");
+    }
+
+    /**
+     * Keyed on the DOMAIN, with no shared-host organization named anywhere: a deployment that names none, or an
+     * organization that came to hold such a domain some other way, gets the same answer.
+     */
+    @Test
+    public void aSharedDomainTakenAsACustomDomainStillOwnsNoMailbox() {
+        assertNull(org.paulsens.trip.site.SharedSiteOrg.slug(), "no organization is named");
+        mail.setSharedDomains(() -> List.of("unitetrip.com", " VisitQueenOfPeace.com "));
+        final Organization host = org("Shared Host", "sharedhost", "anyone@visitqueenofpeace.com");
+        host.setCustomDomain("visitqueenofpeace.com");
+        assertFalse(mail.isContactSendable(host),
+                "other organizations send from that domain: holding it as a site address owns none of it");
+        host.setMailAddresses(List.of("anyone@visitqueenofpeace.com"));
+        assertTrue(mail.isContactSendable(host), "a site administrator vouches for the address, as for anybody");
+        host.setMailAddresses(null);
+        mail.setSharedDomains(List::of);
+        assertTrue(mail.isContactSendable(host), "a domain that is not shared is the organization's own");
+    }
+
+    /**
+     * The other term alone: the organization is the shared-host one, and the shared list is EMPTY (it is a
+     * setting, and somebody emptied it). Its custom domain still owns no mailbox; an ordinary organization
+     * holding the same domain under the same empty list owns its own, as it always did.
+     */
+    @Test
+    public void theSharedHostOrganizationsDomainOwnsNoMailboxWithTheSharedListEmptied() {
+        mail.setSharedDomains(List::of);
+        final Organization host = org("Shared Host", "sharedhost", "anyone@visitqueenofpeace.com");
+        host.setCustomDomain("visitqueenofpeace.com");
+        final Organization ordinary = org("Ordinary", "ordinary", "anyone@visitqueenofpeace.com");
+        ordinary.setCustomDomain("visitqueenofpeace.com");
+        org.paulsens.trip.site.SharedSiteOrg.install("sharedhost");
+        try {
+            assertFalse(mail.isContactSendable(host), "the emptied setting opens nothing for the one named");
+            assertTrue(mail.isContactSendable(ordinary), "nobody else is narrowed by the name");
+            host.setMailAddresses(List.of("anyone@visitqueenofpeace.com"));
+            assertTrue(mail.isContactSendable(host), "a site administrator still vouches for an exact address");
+        } finally {
+            org.paulsens.trip.site.SharedSiteOrg.install(null);
+        }
+        host.setMailAddresses(null);
+        assertTrue(mail.isContactSendable(host), "premise: with no organization named the domain was its own");
     }
 
     @Test

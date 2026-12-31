@@ -15,6 +15,7 @@ import org.paulsens.trip.dynamo.FakeData;
 import org.paulsens.trip.model.Language;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.SitePage;
+import org.paulsens.trip.site.SharedSiteOrg;
 import org.paulsens.trip.site.SiteContext;
 import org.testng.Assert;
 import org.testng.annotations.AfterMethod;
@@ -23,7 +24,8 @@ import org.testng.annotations.Test;
 /**
  * The hand-written page rule ({@link LegacyPages}): on an organization's host a hand-written page is that org's
  * Editable Page of the same name or a 404, never the shared text in the org's look; on a shared host a link-out page
- * redirects to the link-out organization's Editable Page; everything else passes.
+ * redirects to the link-out organization's Editable Page; on the host of the organization whose own site answers on
+ * a shared host only the addresses the data lists for it render, and nothing links out; everything else passes.
  */
 public class LegacyPagesTest {
 
@@ -66,6 +68,88 @@ public class LegacyPagesTest {
     @AfterMethod
     public void uninstall() {
         LegacyPages.install(null);
+        SharedSiteOrg.install(null);
+    }
+
+    /**
+     * {@link #DATA} naming Acme's subdomain as the organization whose own site answers on a shared host, with the
+     * prefixes and link-out addresses the rule on that host is asked about.
+     */
+    private static LegacyPages withSharedOrg(final String kept) throws IOException {
+        return LegacyPages.parse(stream(DATA
+                .replace("\"/board\"],", "\"/board\", \"/passport\", \"/5stones\"],")
+                .replace("\"/dm\": \"dm\",", "\"/dm\": \"dm\", \"/medjugorje/links\": \"links\",")
+                .replace("\"paths\": [", "\"paths\": [\"/medjugorje/links\", ")
+                .replace("\"linkOut\"",
+                        "\"sharedSiteOrg\": {\"slug\": \"acme\", \"handWritten\": [" + kept + "]}, \"linkOut\"")));
+    }
+
+    private static LegacyPages.Decision onAcme(final LegacyPages pages, final String request,
+            final Predicate<String> hasPage) {
+        return pages.decide(LegacyPages.canonical(request, null), ACME, hasPage, CFPW);
+    }
+
+    @Test
+    public void theSharedHostOrganizationsHostRendersOnlyTheExactAddressesListedForIt() throws IOException {
+        final LegacyPages pages = withSharedOrg("\"/medjugorje\"");
+        Assert.assertEquals(pages.sharedOrgSlug(), "acme");
+        SharedSiteOrg.install(pages.sharedOrgSlug());
+        for (final String listed : List.of("/medjugorje/index.jsf", "/medjugorje/index.xhtml", "/medjugorje/",
+                "/medjugorje")) {
+            Assert.assertEquals(onAcme(pages, listed, HAS_NONE), LegacyPages.Decision.PASS, listed);
+        }
+        // CFPW answers every name, so each 404 below is one a link out was there for and was not taken.
+        for (final String gone : List.of("/medjugorje/about/index.jsf", "/medjugorje/about/mission.jsf",
+                "/medjugorje/links.jsf", "/passport.jsf", "/dm/day1.jsf", "/dm/index.jsf", "/5stones.jsf",
+                "/medjugorje/trips/may2022.jsf", "/board/index.jsf")) {
+            Assert.assertEquals(onAcme(pages, gone, HAS_NONE), LegacyPages.Decision.NOT_FOUND, gone);
+        }
+        Assert.assertEquals(onAcme(pages, "/dm/day1.jsf", HAS_ALL), LegacyPages.Decision.redirect("/p/dm-day1"),
+                "its OWN Editable Page of the name");
+        Assert.assertEquals(onAcme(pages, "/passport.jsf", HAS_ALL), LegacyPages.Decision.redirect("/p/passport"));
+        Assert.assertEquals(onAcme(pages, "/board", HAS_ALL), LegacyPages.Decision.redirect("/p/board"));
+        Assert.assertEquals(onAcme(pages, "/trip/details.jsf", HAS_NONE), LegacyPages.Decision.PASS,
+                "not a hand-written address");
+    }
+
+    @Test
+    public void aListedAddressGoesToTheOrganizationsOwnEditablePageWhenItHasOne() throws IOException {
+        final LegacyPages pages = withSharedOrg("\"/dm\"");
+        SharedSiteOrg.install(pages.sharedOrgSlug());
+        Assert.assertEquals(onAcme(pages, "/dm", HAS_ALL), LegacyPages.Decision.redirect("/p/dm"));
+        Assert.assertEquals(onAcme(pages, "/dm", HAS_NONE), LegacyPages.Decision.PASS);
+        Assert.assertEquals(onAcme(pages, "/dm/day1", HAS_NONE), LegacyPages.Decision.NOT_FOUND,
+                "a page under a listed address is not listed");
+    }
+
+    @Test
+    public void theSharedAndEveryOtherOrganizationsHostAnswerAsWithNoOrganizationNamed() throws IOException {
+        final LegacyPages pages = withSharedOrg("\"/medjugorje\"");
+        SharedSiteOrg.install(pages.sharedOrgSlug());
+        for (final String path : List.of("/medjugorje/about/mission", "/medjugorje/links", "/dm", "/dm/day1",
+                "/passport")) {
+            Assert.assertEquals(pages.decide(path, SHARED, HAS_NONE, CFPW).kind(), LegacyPages.Kind.REDIRECT, path);
+        }
+        Assert.assertEquals(pages.decide("/medjugorje/links", SHARED, HAS_NONE, CFPW).location(),
+                "https://cfpw.example.org/p/links");
+        Assert.assertEquals(pages.decide("/medjugorje", SHARED, HAS_NONE, CFPW), LegacyPages.Decision.PASS);
+        final SiteContext beta = SiteContext.org(Organization.Id.from(FakeData.BETA_ORG_ID), "beta", "beta.localhost");
+        Assert.assertEquals(pages.decide("/medjugorje", beta, HAS_NONE, CFPW), LegacyPages.Decision.NOT_FOUND,
+                "listed for the named organization's host, and for no other");
+        Assert.assertEquals(pages.decide("/dm", beta, HAS_NONE, CFPW), LegacyPages.Decision.NOT_FOUND);
+        Assert.assertEquals(pages.decide("/dm", beta, HAS_ALL, CFPW), LegacyPages.Decision.redirect("/p/dm"));
+        SharedSiteOrg.install(null);
+        Assert.assertEquals(pages.decide("/medjugorje", ACME, HAS_NONE, CFPW), LegacyPages.Decision.NOT_FOUND,
+                "nor on the named one's until the name is installed");
+    }
+
+    @Test
+    public void anAddressListedForThatHostMustBeAHandWrittenAddressInCanonicalForm() throws IOException {
+        Assert.assertNotNull(withSharedOrg("\"/medjugorje/about\""), "under a prefix: an address of its own");
+        Assert.assertThrows(IllegalArgumentException.class, () -> withSharedOrg("\"/trip\""));
+        Assert.assertThrows(IllegalArgumentException.class, () -> withSharedOrg("\"/medjugorje/index\""));
+        Assert.assertThrows(IllegalArgumentException.class, () -> withSharedOrg("\"/medjugorje/\""));
+        Assert.assertThrows(IllegalArgumentException.class, () -> withSharedOrg("\"medjugorje\""));
     }
 
     @Test

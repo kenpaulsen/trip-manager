@@ -73,7 +73,6 @@ public class AuditViewCommandsTest {
     @Test
     public void globalHoldersAndSiteAdminsReadEverythingExceptAcrossTenantSites() throws Exception {
         final AuditViewCommands global = viewAs(GLOBAL_AUDITOR);
-        Assert.assertTrue(onSite(SHARED, () -> global.canView(null)));
         Assert.assertTrue(onSite(SHARED, () -> global.canView(FakeData.ACME_ORG_ID)));
         Assert.assertTrue(onSite(ACME_SITE, () -> global.canView(null)));
         Assert.assertFalse(onSite(ACME_SITE, () -> global.canView(FakeData.BETA_ORG_ID)),
@@ -83,6 +82,45 @@ public class AuditViewCommandsTest {
         admin.setCallerSource(TestCallers::siteAdmin);
         Assert.assertTrue(onSite(SHARED, () -> admin.canView(FakeData.BETA_ORG_ID)));
         Assert.assertTrue(admin.canView(null), "off a request too");
+    }
+
+    @Test
+    public void theSiteTrailIsASiteAdministratorsAloneFromAnyHost() throws Exception {
+        final AuditViewCommands admin = new AuditViewCommands();
+        admin.setCallerSource(TestCallers::siteAdmin);
+        Assert.assertTrue(onSite(SHARED, () -> admin.canView(null)), "a shared host's own view is the site trail");
+        Assert.assertTrue(onSite(ACME_SITE, () -> admin.canView(AuditViewCommands.SITE_TRAIL)),
+                "and it is asked for by name on an organization's host");
+        Assert.assertTrue(onSite(ACME_SITE, () -> admin.siteTrail(AuditViewCommands.SITE_TRAIL)));
+        Assert.assertFalse(onSite(ACME_SITE, () -> admin.siteTrail(null)), "an org host's own view is the org's");
+        Assert.assertTrue(onSite(SHARED, () -> admin.siteTrail(" ")));
+        Assert.assertTrue(admin.namesOrg(FakeData.ACME_ORG_ID));
+        Assert.assertFalse(admin.namesOrg(AuditViewCommands.SITE_TRAIL) || admin.namesOrg(" ") || admin.namesOrg(null),
+                "the site trail and no organization at all have no organization heading");
+        Assert.assertFalse(onSite(SHARED, () -> admin.siteTrail(FakeData.ACME_ORG_ID)));
+
+        final AuditViewCommands global = viewAs(GLOBAL_AUDITOR);
+        Assert.assertFalse(onSite(SHARED, () -> global.canView(null)), "the site-wide grant does not open it");
+        Assert.assertFalse(onSite(SHARED, () -> global.canView(AuditViewCommands.SITE_TRAIL)));
+        Assert.assertFalse(onSite(ACME_SITE, () -> global.canView(AuditViewCommands.SITE_TRAIL)));
+        Assert.assertFalse(global.canView(null), "nor off a request");
+
+        final AuditViewCommands acme = viewAs(ACME_AUDITOR);
+        Assert.assertFalse(onSite(ACME_SITE, () -> acme.canView(AuditViewCommands.SITE_TRAIL)),
+                "an organization's own Audit Viewer reads its organization's trail and never the site's");
+        Assert.assertFalse(onSite(BETA_SITE, () -> acme.canView(AuditViewCommands.SITE_TRAIL)));
+        final Person orgAdmin = TenancyFixtures.savedPerson("audit-org-admin");
+        final AuditViewCommands asOrgAdmin = viewAs(orgAdmin.getId());
+        final Organization theirs = TenancyFixtures.orgWithAdmin(orgAdmin);
+        Assert.assertFalse(onSite(SHARED, () -> asOrgAdmin.canView(AuditViewCommands.SITE_TRAIL)),
+                "being an organization's admin opens nothing site-wide");
+        Assert.assertFalse(onSite(TenancyFixtures.siteOf(theirs.getId().getValue()),
+                () -> asOrgAdmin.canView(AuditViewCommands.SITE_TRAIL)));
+
+        final AuditScope named = onSite(ACME_SITE, () -> AuditViewCommands.scopeFor(AuditViewCommands.SITE_TRAIL));
+        Assert.assertFalse(named.isOrg(), "asked for by name, the scope is the site trail's, not the host's");
+        Assert.assertTrue(named.admits(null));
+        Assert.assertFalse(named.admits(FakeData.ACME_ORG_ID), "and still holds no hosted organization's records");
     }
 
     @Test

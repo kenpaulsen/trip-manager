@@ -544,6 +544,190 @@ public class MediaResourceTest extends ResourceTestSupport {
         }
     }
 
+    private static final org.paulsens.trip.site.SiteContext SHARED_HOST =
+            org.paulsens.trip.site.SiteContext.shared("localhost");
+    private static final String SITE_ROW = "fake-doc-4";
+
+    /** A resource over the REAL media bean and the real privilege store, as {@code who} (null: a site admin). */
+    private MediaResource libraryAs(final Person.Id who) {
+        org.paulsens.trip.dynamo.DAO.getInstance();
+        org.paulsens.trip.dynamo.FakeData.addFakeData();
+        final MediaCommands real = new MediaCommands();
+        if (who == null) {
+            signedInAsSiteAdmin(ADMIN);
+            real.setCallerSource(TestCallers::siteAdmin);
+        } else {
+            signedInAs(who);
+            real.setCallerSource(() -> TestCallers.person(who));
+        }
+        bind(MediaCommands.class, real);
+        return resource(new MediaResource());
+    }
+
+    private List<?> rows(final Response response) {
+        assertOk(response);
+        return (List<?>) response.getEntity();
+    }
+
+    /** A hidden row of the site library (no organization, a library slot), saved for one test. */
+    private static MediaItem hiddenSiteRow() {
+        final MediaItem row = new MediaItem("site-row-" + TenancyFixtures.unique(),
+                "downloads/site-" + TenancyFixtures.unique() + ".pdf", "A site document", "desc",
+                "application/pdf", 9L, "home-docs", 1, LocalDateTime.of(2026, 8, 1, 12, 0), "who@example.com", null,
+                true);
+        Assert.assertTrue(org.paulsens.trip.dynamo.DAO.getInstance().saveMedia(row));
+        return row;
+    }
+
+    /**
+     * The site library AS A LIBRARY (list it, read a hidden row, edit, delete, upload into it) is a site
+     * administrator's alone over this API, whoever else may edit media on the host: on REAL grants, a site-wide
+     * {@code mediaAdmin}, an organization's Org Editor and another organization's admin are each refused on a host
+     * that is no organization's, and nothing of the row changes.
+     */
+    @Test
+    public void theSiteLibraryIsRefusedToEveryoneButASiteAdministrator() throws Exception {
+        final Person orgAdmin = TenancyFixtures.savedPerson("media-org-admin");
+        TenancyFixtures.orgWithAdmin(orgAdmin, org.paulsens.trip.action.PrivilegeCommands.EDITOR);
+        final Map<String, Person.Id> refused = Map.of(
+                "a site-wide mediaAdmin", TestCallers.grant(org.paulsens.trip.action.PrivilegeCommands.MEDIA_ADMIN,
+                        null),
+                "an organization's Org Editor", TestCallers.grant(org.paulsens.trip.action.PrivilegeCommands.EDITOR,
+                        org.paulsens.trip.dynamo.FakeData.ACME_ORG_ID),
+                "another organization's admin", orgAdmin.getId());
+        final MediaItem hidden = hiddenSiteRow();
+        final MediaResource.UpdateRequest edit = new MediaResource.UpdateRequest(null, "Changed", null, null, null,
+                false);
+        for (final Map.Entry<String, Person.Id> who : refused.entrySet()) {
+            final MediaResource asThem = libraryAs(who.getValue());
+            final String why = who.getKey();
+            Assert.assertEquals(onSite(SHARED_HOST, asThem::list).getStatus(), 403, why);
+            Assert.assertEquals(onSite(SHARED_HOST, () -> asThem.uploadUrl(CSRF_OK,
+                    new MediaResource.UploadUrlRequest("downloads/a.pdf", "application/pdf", 1L))).getStatus(), 403,
+                    why);
+            Assert.assertEquals(onSite(SHARED_HOST, () -> asThem.confirm(CSRF_OK,
+                    new MediaResource.ConfirmRequest("downloads/a.pdf", null, null, null, null, null))).getStatus(),
+                    403, why);
+            Assert.assertEquals(onSite(SHARED_HOST, () -> asThem.refresh(CSRF_OK)).getStatus(), 403, why);
+            Assert.assertEquals(onSite(SHARED_HOST, () -> asThem.get(hidden.getId())).getStatus(), 404,
+                    why + ": a hidden row of the site library reads as absent");
+            Assert.assertTrue(java.util.Set.of(403, 404).contains(
+                    onSite(SHARED_HOST, () -> asThem.update(CSRF_OK, hidden.getId(), edit)).getStatus()), why);
+            Assert.assertTrue(java.util.Set.of(403, 404).contains(
+                    onSite(SHARED_HOST, () -> asThem.delete(CSRF_OK, hidden.getId())).getStatus()), why);
+            Assert.assertTrue(java.util.Set.of(403, 404).contains(
+                    onSite(SHARED_HOST, () -> asThem.update(CSRF_OK, SITE_ROW, edit)).getStatus()), why);
+            final List<?> inSlot = (List<?>) onSite(SHARED_HOST, () -> asThem.inSlot("home-docs")).getEntity();
+            Assert.assertTrue(inSlot.stream().map(MediaItemDto.class::cast)
+                    .noneMatch(dto -> hidden.getId().equals(dto.id())), why + ": the slot shows what a page shows");
+        }
+        final MediaItem after = org.paulsens.trip.dynamo.DAO.getInstance()
+                .getMedia(hidden.getId(), org.paulsens.trip.cache.Cached.NO).orElseThrow();
+        Assert.assertEquals(after.getTitle(), "A site document");
+        Assert.assertTrue(after.getHidden());
+    }
+
+    /**
+     * The site-wide {@code mediaAdmin} is refused the row, not the door: a 404 for a row of the site library,
+     * where an ordinary caller gets the 403.
+     */
+    @Test
+    public void aSiteWideMediaAdminFindsNoSiteLibraryRowToChange() throws Exception {
+        final MediaItem hidden = hiddenSiteRow();
+        final MediaResource asHolder =
+                libraryAs(TestCallers.grant(org.paulsens.trip.action.PrivilegeCommands.MEDIA_ADMIN, null));
+        assertError(onSite(SHARED_HOST, () -> asHolder.update(CSRF_OK, hidden.getId(),
+                new MediaResource.UpdateRequest(null, "Changed", null, null, null, null))), 404, ApiErrors.NOT_FOUND);
+        assertError(onSite(SHARED_HOST, () -> asHolder.delete(CSRF_OK, hidden.getId())), 404, ApiErrors.NOT_FOUND);
+    }
+
+    /** A site administrator lists, reads, edits and deletes the site library on a host that is no organization's. */
+    @Test
+    public void aSiteAdministratorAdministersTheSiteLibrary() throws Exception {
+        final MediaItem hidden = hiddenSiteRow();
+        final MediaResource asAdmin = libraryAs(null);
+        final List<?> listed = rows(onSite(SHARED_HOST, asAdmin::list));
+        Assert.assertTrue(listed.stream().map(MediaItemDto.class::cast)
+                .anyMatch(dto -> hidden.getId().equals(dto.id())), "hidden rows included");
+        assertOk(onSite(SHARED_HOST, () -> asAdmin.get(hidden.getId())));
+        final List<?> inSlot = rows(onSite(SHARED_HOST, () -> asAdmin.inSlot("home-docs")));
+        Assert.assertTrue(inSlot.stream().map(MediaItemDto.class::cast)
+                .anyMatch(dto -> hidden.getId().equals(dto.id())));
+        assertOk(onSite(SHARED_HOST, () -> asAdmin.update(CSRF_OK, hidden.getId(),
+                new MediaResource.UpdateRequest(null, "Changed", null, null, null, null))));
+        Assert.assertEquals(org.paulsens.trip.dynamo.DAO.getInstance()
+                .getMedia(hidden.getId(), org.paulsens.trip.cache.Cached.NO).orElseThrow().getTitle(), "Changed");
+        assertOk(onSite(SHARED_HOST, () -> asAdmin.delete(CSRF_OK, hidden.getId())));
+        Assert.assertTrue(org.paulsens.trip.dynamo.DAO.getInstance()
+                .getMedia(hidden.getId(), org.paulsens.trip.cache.Cached.NO).isEmpty());
+        // Past the door: the refusal is the missing bucket of a test run, not the caller.
+        Assert.assertNotEquals(onSite(SHARED_HOST, () -> asAdmin.uploadUrl(CSRF_OK,
+                new MediaResource.UploadUrlRequest("downloads/a.pdf", "application/pdf", 1L))).getStatus(), 403);
+    }
+
+    /**
+     * What stays with the grant: on an organization's own site that organization's library, for a site-wide
+     * {@code mediaAdmin} as for its Org Editors, and a trip's album photo that carries no organization (an album
+     * row is its trip's, never the site library's).
+     */
+    @Test
+    public void anOrganizationsLibraryAndATripsAlbumStayWithTheGrant() throws Exception {
+        final org.paulsens.trip.site.SiteContext acme = org.paulsens.trip.site.SiteContext.org(
+                org.paulsens.trip.model.Organization.Id.from(org.paulsens.trip.dynamo.FakeData.ACME_ORG_ID), "acme",
+                "acme.localhost");
+        final MediaResource asHolder =
+                libraryAs(TestCallers.grant(org.paulsens.trip.action.PrivilegeCommands.MEDIA_ADMIN, null));
+        final List<?> acmeRows = rows(onSite(acme, asHolder::list));
+        Assert.assertTrue(acmeRows.stream().map(MediaItemDto.class::cast)
+                .anyMatch(dto -> "fake-acme-doc".equals(dto.id())));
+        assertOk(onSite(acme, () -> asHolder.update(CSRF_OK, "fake-acme-doc",
+                new MediaResource.UpdateRequest(null, "Acme Brochure", null, null, null, null))));
+
+        final MediaItem albumPhoto = new MediaItem("album-row-" + TenancyFixtures.unique(),
+                "chat/some-trip/" + TenancyFixtures.unique() + ".jpg", "A photo", null, "image/jpeg", 9L,
+                "tripChat-some-trip", 1, LocalDateTime.of(2026, 8, 1, 12, 0), "who@example.com", null, true);
+        Assert.assertTrue(org.paulsens.trip.dynamo.DAO.getInstance().saveMedia(albumPhoto));
+        assertOk(onSite(SHARED_HOST, () -> asHolder.get(albumPhoto.getId())));
+        assertOk(onSite(SHARED_HOST, () -> asHolder.update(CSRF_OK, albumPhoto.getId(),
+                new MediaResource.UpdateRequest(null, "A photo", null, null, null, false))));
+    }
+
+    private static String storedSlot(final String id) {
+        return org.paulsens.trip.dynamo.DAO.getInstance()
+                .getMedia(id, org.paulsens.trip.cache.Cached.NO).orElseThrow().getSlot();
+    }
+
+    /**
+     * An album photo stays in its album over this API: a PUT that names another slot, or a blank one, is 422 and
+     * stores nothing (it would make the photo a row of the site library, which an upload refuses this caller), a
+     * PUT silent on the slot keeps the stored one, and so does one that repeats it.
+     */
+    @Test
+    public void anAlbumPhotoKeepsItsSlotWhateverAnEditSays() throws Exception {
+        final String album = "tripChat-some-trip";
+        final MediaItem photo = new MediaItem("album-slot-" + TenancyFixtures.unique(),
+                "chat/some-trip/" + TenancyFixtures.unique() + ".jpg", "A photo", null, "image/jpeg", 9L, album, 1,
+                LocalDateTime.of(2026, 8, 1, 12, 0), "who@example.com", null, true);
+        Assert.assertTrue(org.paulsens.trip.dynamo.DAO.getInstance().saveMedia(photo));
+        final MediaResource asHolder =
+                libraryAs(TestCallers.grant(org.paulsens.trip.action.PrivilegeCommands.MEDIA_ADMIN, null));
+        for (final String moved : List.of("home-docs", "", "  ", "tripChat-another-trip")) {
+            final Response refused = onSite(SHARED_HOST, () -> asHolder.update(CSRF_OK, photo.getId(),
+                    new MediaResource.UpdateRequest(null, "Moved", null, moved, null, null)));
+            assertError(refused, 422, ApiErrors.VALIDATION_FAILED);
+            Assert.assertEquals(storedSlot(photo.getId()), album, "refused, so still in its album: [" + moved + "]");
+        }
+        assertOk(onSite(SHARED_HOST, () -> asHolder.update(CSRF_OK, photo.getId(),
+                new MediaResource.UpdateRequest(null, "Retitled", null, null, null, null))));
+        Assert.assertEquals(storedSlot(photo.getId()), album, "a body silent on the slot keeps the stored one");
+        assertOk(onSite(SHARED_HOST, () -> asHolder.update(CSRF_OK, photo.getId(),
+                new MediaResource.UpdateRequest(null, "Retitled again", null, " TripChat-some-trip ", null, null))));
+        Assert.assertEquals(storedSlot(photo.getId()), album, "the same slot, however it is spelled, is no move");
+        Assert.assertEquals(org.paulsens.trip.dynamo.DAO.getInstance()
+                .getMedia(photo.getId(), org.paulsens.trip.cache.Cached.NO).orElseThrow().getTitle(),
+                "Retitled again");
+    }
+
     /** Expense receipts are served only by their own gated servlet: absent here even to a media admin. */
     @Test
     public void receiptsAreAbsentEvenToAnAdmin() {

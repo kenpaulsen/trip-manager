@@ -2000,7 +2000,7 @@ public class OrgCommands {
         }
         final String problem = CustomDomains.claimProblem(wanted, org.getId(), DAO.getInstance().getOrganizations(
                 Cached.NO), new ConfigCommands().getString(KnownSettings.SITE_ORGSITES_BASE_DOMAIN),
-                sharedSendingDomains());
+                CustomDomains.closedTo(org, sharedSendingDomains()));
         if (problem != null) {
             return fail(Text.get("feedback.orgCommands.invalidDomain"), problem);
         }

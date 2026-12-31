@@ -49,6 +49,51 @@ public class CustomDomainsTest {
     }
 
     @Test
+    public void oneNamedOrganizationAloneMayClaimASharedSendingDomain() {
+        final Organization named = new Organization();
+        named.setSlug("sharedhost");
+        final Organization other = new Organization();
+        other.setSlug("acme");
+        final Organization siteless = new Organization();
+        Assert.assertEquals(CustomDomains.closedTo(named, SHARED), SHARED, "nobody is named: closed to everybody");
+        SharedSiteOrg.install("sharedhost");
+        try {
+            Assert.assertTrue(SharedSiteOrg.is(named));
+            Assert.assertEquals(SharedSiteOrg.slug(), "sharedhost");
+            Assert.assertEquals(CustomDomains.closedTo(named, SHARED), List.of());
+            Assert.assertEquals(CustomDomains.closedTo(other, SHARED), SHARED, "another organization is refused");
+            Assert.assertEquals(CustomDomains.closedTo(siteless, SHARED), SHARED);
+            Assert.assertEquals(CustomDomains.closedTo(null, SHARED), SHARED);
+            final List<Organization> orgs = List.of(named, other);
+            Assert.assertNull(CustomDomains.claimProblem("visitqueenofpeace.com", named.getId(), orgs,
+                    "unitetrip.com", CustomDomains.closedTo(named, SHARED)));
+            Assert.assertTrue(CustomDomains.claimProblem("visitqueenofpeace.com", other.getId(), orgs,
+                    "unitetrip.com", CustomDomains.closedTo(other, SHARED)).contains("shared"));
+            Assert.assertTrue(CustomDomains.claimProblem("unitetrip.com", named.getId(), orgs, "unitetrip.com",
+                    CustomDomains.closedTo(named, SHARED)).contains("subdomain"),
+                    "the base domain stays the platform's, for the named organization too");
+            named.setCustomDomain("visitqueenofpeace.com");
+            Assert.assertTrue(CustomDomains.claimProblem("visitqueenofpeace.com", other.getId(), orgs,
+                    "unitetrip.com", List.of()).contains("Another organization"), "and one holder at a time");
+            Assert.assertTrue(SharedSiteOrg.isSiteOf(SiteContext.org(named.getId(), "sharedhost",
+                    "visitqueenofpeace.com")), "on its custom domain as on its subdomain");
+            Assert.assertFalse(SharedSiteOrg.isSiteOf(SiteContext.org(other.getId(), "acme", "acme.unitetrip.com")));
+            Assert.assertFalse(SharedSiteOrg.isSiteOf(SiteContext.shared("visitqueenofpeace.com")));
+            Assert.assertFalse(SharedSiteOrg.isSiteOf(null));
+        } finally {
+            SharedSiteOrg.install(" ");
+        }
+        Assert.assertNull(SharedSiteOrg.slug());
+        Assert.assertFalse(SharedSiteOrg.is(named));
+        Assert.assertFalse(SharedSiteOrg.isSiteOf(SiteContext.org(named.getId(), "sharedhost", "x.example")));
+    }
+
+    @Test(expectedExceptions = IllegalArgumentException.class)
+    public void theProductsOwnOrganizationIsNeverTheOne() {
+        SharedSiteOrg.install(Organization.PLATFORM_SLUG);
+    }
+
+    @Test
     public void claimProblemAlsoRefusesAnotherOrgsDomain() {
         final Organization mine = new Organization();
         final Organization other = new Organization();

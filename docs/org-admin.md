@@ -126,9 +126,89 @@ apart, and are the FIRST items of the Admin submenu, inserted before the static 
 plain "Dashboard".
 
 On an organization's own site the Admin menu's **People** entry (renamed from "Manage People") opens the
-org People page (`orgPeople.jsf?orgId=`, gated by `canViewOrgPeople`); on a shared host it stays the
-site-wide manager. **Media** and **Audit Trail** are shared-host entries only: on an org site both are
-cards on the Dashboard (below), so every org-level page is reached from one place.
+org People page (`orgPeople.jsf?orgId=`, gated by `canViewOrgPeople`); on a shared host it is the
+site-wide manager. An organization's own **Media** and **Audit Trail** are cards on its Dashboard (below), so
+every org-level page is reached from one place.
+
+### Site-wide pages
+
+Three pages show what belongs to no single organization, and each is a **site administrator's alone, from any
+host** (`action/SiteWidePages`, EL `siteWide`; `SiteWidePages.admits` is the one rule the pages, the beans and
+the REST API ask). No privilege row opens one, a site-wide grant included, and neither does being an
+organization's admin:
+
+| Page | What it shows | How a site administrator reaches it | Gate |
+|------|---------------|-------------------------------------|------|
+| `admin/people.jsf` | the people search over every organization | the Admin menu's People on a shared host, "People (all organizations)" on an organization's site | the page asks `siteWide.isOpen()` |
+| `admin/media.jsf` as the SITE library | the media rows with no organization | the Admin menu's Media; on an organization's host `?library=site` ("Media (no organization)") | `MediaCommands.openLibrary` / `openSiteLibrary` |
+| `admin/audit.jsf` as the SITE trail | the audit records of no organization with a site of its own | the Admin menu's Audit Trail; from any host `?orgId=site` ("Audit Trail (no organization)"), REST `org=site` | `AuditViewCommands.canView` / `isSiteTrail` |
+
+On an organization's site the two entries are named "(no organization)" so that neither reads as that
+organization's own Media or Audit Trail.
+
+- **People.** An organization's People Admin works on that organization's own People page
+  (`orgPeople.jsf?orgId=`, from its Dashboard) and on a person's record (`person.jsf`,
+  `adminManagePerson.jsf`, gated per subject by `canAdminPerson`); the search across organizations is not
+  theirs. So a person's record sends its reader back to the People list that reader may open
+  (`action/PeoplePages`, EL `peoplePages`): the search for a site administrator; for anybody else the People
+  page of an organization in which they hold People Admin for that person, else of the organization whose
+  site this is, else (on a host that is no organization's) of the first organization whose people they may
+  view, and never an organization the site does not serve. A person out of reach lands there with the reason
+  (`feedback.peoplePages.outOfReach`); a removal reads its way back before it removes, while the person's
+  organizations can still be read. Somebody with no People page to open gets the signed-in refusal
+  (`TripUtilCommands.notAllowedUrl`), except after a removal that succeeded: that goes home
+  (`/index.jsf`, a view a navigation outcome can name) with no error.
+- **Media.** One page, two libraries. On a host that is no organization's the page IS the site library. On an
+  organization's host it is that organization's library for its Org Editors, and `?library=site` asks for the
+  site library instead: the page keeps that choice as a scalar in its view and calls `media.openLibrary` on
+  every request, which for the site library marks the REQUEST (never the view or the session) so that
+  `MediaCommands.discoverable` shows the rows with no organization for the rest of it. A refused ask marks
+  nothing. The site library is shown INSTEAD of the organization's, never mixed with it, an upload made there
+  belongs to no organization, and another organization's rows stay out of reach from any host. Off a page
+  request (the REST API, the upload servlet) nothing is ever opened: those keep the host's own library, so
+  from an organization's host they never reach a row with no organization.
+
+  On a host that is no organization's the host's own library IS the site library, and there the rule is asked
+  per path. **Closed to everybody but a site administrator** (`MediaResource.libraryAdminHere` /
+  `mayAdminister`): `GET /api/media` (the listing), `POST /api/media/upload-url` and `POST /api/media` (an
+  upload), `POST /api/media/refresh`, the hidden rows of a library slot in `GET /api/media/slots/{slot}`, and
+  for a row with no organization that is not a trip's album photo: `PUT` and `DELETE /api/media/{id}` and its
+  hidden view in `GET /api/media/{id}` (the row reads as absent). **Still open to a site-wide `mediaAdmin`**,
+  because each is a page that USES such rows and not the library:
+  - the landing page's "Upload to library" (`POST /media-upload`, `MediaUploadServlet`: one allow-listed slot,
+    `home-docs`, always under `downloads/`), since the landing page's edit mode is theirs and has no other way
+    to bring a document in. It is not only an add: a file name that an existing `downloads/` row of the site
+    library already holds is accepted (`MediaCommands.claimRefusal` admits a key whose row the caller
+    `mayManage`), so the upload REPLACES that row's stored file, and records a further row for the same key;
+  - "Choose from Albums" (`AlbumLibrary.copy`, gate `AlbumLibrary.mayAdd`): a copy of an album photo becomes a
+    new row with no organization under `album-photos/`. The same gate also admits a site-wide `contentAdmin`;
+  - "Choose a Photo" from a device (`POST /org-photo-upload`, `OrgPhotoUploadServlet`, the same
+    `AlbumLibrary.mayAdd` through `OrgPhotos.mayUpload`): a new row with no organization under `org-photos/`,
+    in the `org-photos` slot, which `GET /api/media/slots/{slot}` never lists;
+  - the pickers and the Documents container of a page they edit (`MediaCommands.mayManage`, `assignToSlot`,
+    `setHidden`: placing, hiding and removing a document where the page shows it);
+  - a trip's album from any host (`managesAlbum`; `PUT`/`DELETE /api/media/{id}` on an album photo, which is
+    its trip's whatever organization it carries);
+  - an organization's own library on that organization's host, page and API alike.
+
+  These stay as they are until the second release. Tests: `MediaResourceTest` (real grants: a site-wide
+  `mediaAdmin`, an Org Editor and another organization's admin are refused; a site administrator is not),
+  `MediaUploadServletTest`.
+- **Audit.** With no organization named, a host that is no organization's reads the site trail, so there the
+  rule is the same without the name. An organization's host with no organization named reads that
+  organization's own trail, for its Audit Viewers. A site-wide `auditAdmin` reads exactly this
+  (`AuditViewCommands.canView`): on an organization's own site that organization's trail, named or not, and
+  no other organization's; on a host that is no organization's any ONE organization's trail, and only by
+  naming it (`?orgId=`, `org=`). Never the site trail, from any host. The Admin menu gives them one entry,
+  "Audit Trail" on an organization's site (that organization's trail); on a host that is no organization's
+  there is no organization to name, so there is no entry and a trail is reached by its address.
+
+The Admin menu is drawn only when one of its entries is: its `rendered` is the OR of its items' own terms
+(`WEB-INF/menu/admin.xhtml`), so a grant that opens no entry on a host (a site-wide `mediaAdmin` on a shared
+host) gets no empty menu.
+
+Tests: `SiteWidePagesTest` (every site-wide grant's holder, an organization's admin with its own grants, an
+Org Editor and another organization's Web Dev are each refused), `AuditViewCommandsTest`.
 
 The Admin menu's **Content Templates** entry is the SITE-WIDE manager and is gated on the GLOBAL grant
 (`priv.check('contentAdmin', null, …)`) plus `showAll`; an org's own templates are reached from its hub
@@ -941,8 +1021,10 @@ no script, no DNS step, no deploy (wildcard DNS and the wildcard certificate alr
   shared host's everything EXCEPT the hosted orgs (those with a slug -- an unreadable org list narrows to
   site-level records rather than widening); `?orgId=` / REST `org=` names one org's trail from any host
   (the Dashboard's Audit Trail card). The gate is `AuditViewCommands.canView`: site admins and global
-  `auditAdmin` read any trail (but never another tenant's from an org site), `auditAdmin@org` reads that
-  org's. Records written before the field have no org and stay on the shared hosts' trail. The shared
+  `auditAdmin` read any organization's trail (but never another tenant's from an org site), `auditAdmin@org`
+  reads that org's, and the shared hosts' own trail (the site trail) is a site administrator's alone, from any
+  host ("Site-wide pages" above).
+  Records written before the field have no org and stay on the shared hosts' trail. The shared
   view gains an Org column; the org view names one org throughout. `admin/audit.xhtml` is self-gated
   now (not `defaultAuth`), like `media.xhtml`. Sessions holding an audit page were invalidated once by
   the field (the recovery filter handles it); `AuditEvent`/`AuditPage`/`AuditQuery` now pin
@@ -989,7 +1071,9 @@ about the slug.
   calls `saveOrgProfile`, never `saveOrgEdits`. `site/CustomDomains`
   holds the grammar: `normalize` strips scheme, path, port, trailing dot and `www.`; `problem` refuses a
   non-host, a `.local` or `localhost` name, the org-site base domain and anything under it, and the shared
-  sending domains; `claimProblem` adds uniqueness across orgs. Clearing the slug clears the domain.
+  sending domains; `claimProblem` adds uniqueness across orgs. Clearing the slug clears the domain. ONE
+  organization may take a shared sending domain: the one the deployment names as the organization whose own
+  site answers on a shared host ("The shared-host organization" below; `CustomDomains.closedTo`).
 - **The live probe** (`site/DomainProbe`, owner decision 2026-11-13): a NEW claim (not a re-save of the stored
   domain, not a clear) stands only when `https://{domain}/.well-known/trip-site-check?code={nonce}` answers 200
   with that one-time code, over normal TLS certificate validation, 5-second timeouts (one deadline over the
@@ -1351,9 +1435,58 @@ this repo names no path and no organization):
   (`LegacyPages.langParam`): the choice is a cookie of the shared host, which the other domain never sees. A language
   only inferred here is not sent, because the other site remembers a `lang` it is given as a pick, over the browser's
   own preference.
+- **On the shared-host organization's host** ("The shared-host organization" below) nothing links out. Its
+  own Editable Page of the mapped name comes first, as on any organization's host. After that, an address the
+  data lists for it (`sharedSiteOrg.handWritten`: addresses in the canonical form, each under a `handWritten`
+  prefix, else the start fails; empty unless the deployment lists one) renders its hand-written page. The
+  match is the exact address, in any of its spellings (`/dir`, `/dir/`, `/dir/index.jsf`): a page under a
+  listed address is not listed. Every other hand-written address is a 404 there, the `linkOut.paths` ones
+  included.
 - Everything else passes. The decision is the pure `LegacyPages.decide` (`LegacyPagesTest`); the filter maps
   after `SessionRecoveryFilter` (the site binding) and `SecurityHeadersFilter`, before `RememberMeFilter`, and
   never touches the session, so its redirects and 404s set no cookie. Malformed data fails the start.
+
+### The shared-host organization
+
+A deployment may name ONE organization, by subdomain, whose own site answers on a host the shared sites answer
+on: `sharedSiteOrg.slug` in `WEB-INF/legacy-pages.json`, read once at start into `site/SharedSiteOrg`.
+Deployment data on purpose, not a setting: a Settings Admin could change a setting, and only a site
+administrator assigns a subdomain, so the name designates nobody until a site administrator gives an
+organization that subdomain. The product's own subdomain is refused at start. A deployment that names none has
+none. It is an ordinary organization in every other way (its pages, media, editors, sign-ups, audit trail and
+trip partners are the ordinary machinery); exactly four rules ask `SharedSiteOrg`:
+
+- **Its custom domain may be a shared sending domain** (`CustomDomains.closedTo`, asked by
+  `OrgCommands.applyCustomDomain`): for it the shared list closes nothing; for every other organization it
+  closes what it always did. Still a site administrator's save, still one holder per domain, still the live
+  probe, and never the org-site base domain. The list itself is untouched, so every organization keeps sending
+  from that domain.
+- **Holding such a domain owns none of its mailboxes** (`OrgSendingAddress.isContactSendable`): other
+  organizations send from them, so this organization's Contact Email is sendable only when a site
+  administrator lists the exact address, as for an address on any domain it does not own. Two terms, either
+  one enough: the DOMAIN (a custom domain that is one of `mail.sharedDomains` owns no mailbox, whichever
+  organization holds it, so a deployment that names no shared-host organization cannot open it), or the
+  ORGANIZATION (`SharedSiteOrg.is`: its custom domain owns no mailbox whatever the list says, so emptying
+  that setting opens nothing).
+- **Its host renders the hand-written addresses the data lists for it**, each one exactly, and no other
+  ("Hand-written shared pages" above).
+- **Its host sends a link to a trip partner's trip on to that partner's own site** (`web/OldTripLinks`, called
+  by `LegacyPageFilter`): a GET for a page (`.jsf`) whose `trip` parameter names a stored trip of an
+  organization that grants this one its trips ("Trip partners" below; `ListingScope.partnerShares`, which also
+  requires the owner to have a site) answers a 302 to the same path on the owner's site with that trip id and
+  the few parameters listed for that page (`OldTripLinks.CARRIED`), each only when its value has the shape the
+  application mints, exactly as sent: a ticket's `t`; a chat invitation's `token`; a payment's return on
+  `payment.jsf` and `joinTrip.jsf` (`payment`, `token`, `cancelled`); `photo` on `tripMedia.jsf` and
+  `chat.jsf`; `id` on the three itinerary pages and on `joinTrip.jsf` (who is being registered). Never `to`
+  or any other return target, never a parameter the page is not listed with (the pay pages' `org` included:
+  who is paid is the owner's own answer), never a
+  value of another shape. Every other request is served as usual, so a trip of an organization that granted
+  nothing reads as no trip at all, and no other organization's host ever answers this way. No session is
+  touched.
+
+An account created on its host joins it, like an account created on any organization's site ("Membership from
+the org sites"). Tests: `CustomDomainsTest`, `SharedSiteOrgRulesTest`, `LegacyPagesTest`, `OldTripLinksTest`,
+`OrgSendingAddressTest`.
 
 ## The pay page: an organization's "How to pay" (2026-11-19)
 
@@ -1572,9 +1705,10 @@ older line says the org-scoped `contentAdmin` or `mediaAdmin`.
 - **Media** (`MediaCommands.mayManage/mayUploadHere`, resolved from the request-bound `Caller.bound()`
   so pages, the REST API and the upload servlet answer alike): every write re-checks OWNERSHIP of the
   item (global → any; org editor → the org's items; a trip's manager → its chat album), uploads are
-  allowed on the site whose org the editor holds, and `admin/media.xhtml` / `mediaItem.xhtml` /
-  `templates.xhtml` self-gate with `priv.checkHere(base, userId)` (site admin, global holder, or the
-  holder for THIS site's org) instead of the one-privilege `defaultAuth`.
+  allowed on the site whose org the editor holds, and `templates.xhtml` self-gates with the site's role
+  (site admin, global holder, or the holder for THIS site's org) instead of the one-privilege `defaultAuth`.
+  `admin/media.xhtml` and `mediaItem.xhtml` gate through `media.openLibrary`: an organization's library for
+  its Org Editors on its host, the site library for a site administrator ("Site-wide pages").
 
   **Key layout (2026-09-01).** An upload made on an organization's host -- the admin page's typed path, the
   Documents dialog's XHR (`/media-upload`), or the API's `upload-url`/confirm pair -- is stored under
@@ -1609,7 +1743,7 @@ older line says the org-scoped `contentAdmin` or `mediaAdmin`.
 - The org DASHBOARD stays with the operational grants (`ORG_HUB_BASES`): editors work on the site itself.
   (Later it admitted the editors too, for the org's templates; today it is every org-scoped base except
   `viewFinances`, see "Finance viewers".)
-- Menu entries (Media, Content/Email Templates) and the landing page's upload/edit affordances use
+- Menu entries (Content/Email Templates) and the landing page's upload/edit affordances use
   `priv.checkHere`, so an editor sees them on their org's host only.
 
 ## Per-org settings (the settings ladder, 2026-09)

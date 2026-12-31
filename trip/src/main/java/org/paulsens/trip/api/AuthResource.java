@@ -550,7 +550,6 @@ public class AuthResource extends BaseResource {
         final Map<String, Boolean> flags = new LinkedHashMap<>();
         flags.put(ApiPrivileges.CONFIG_ADMIN, privileges.has(ApiPrivileges.CONFIG_ADMIN));
         flags.put(ApiPrivileges.AUDIT_ADMIN, privileges.has(ApiPrivileges.AUDIT_ADMIN));
-        flags.put(ApiPrivileges.MEDIA_ADMIN, privileges.has(ApiPrivileges.MEDIA_ADMIN));
         flags.put(ApiPrivileges.SITE_DEPLOYER, privileges.has(ApiPrivileges.SITE_DEPLOYER));
         return flags;
     }

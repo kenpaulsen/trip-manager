@@ -19,6 +19,7 @@ import org.paulsens.trip.mail.MailRoutes;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.site.CustomDomains;
+import org.paulsens.trip.site.SharedSiteOrg;
 import org.paulsens.trip.util.EmailAddresses;
 
 /**
@@ -66,6 +67,8 @@ public class OrgSendingAddress {
     private final Supplier<String> baseDomain;
     private final Supplier<List<Organization>> organizations;
     private final Supplier<Set<String>> routedLocalParts;
+    /** The shared sending domains: every organization sends from them, so no organization owns one's mailboxes. */
+    private Supplier<List<String>> sharedDomains = OrgSendingAddress::configuredSharedDomains;
 
     public OrgSendingAddress() {
         this(MailCommands::siteVerifiedDomains, MailCommands::siteVerifiedAddresses,
@@ -157,7 +160,15 @@ public class OrgSendingAddress {
         if (contact == null || !isVerified(contact)) {
             return false;
         }
-        final String own = CustomDomains.normalize(org.getCustomDomain());
+        // A custom domain that is a shared sending domain owns none of that domain's mailboxes: other organizations
+        // send from them, so a contact there needs the allow-list like anybody's. Two terms, either enough. The
+        // DOMAIN is on the shared list: the same answer however an organization came to hold one. Or the
+        // organization is the one that may hold such a domain (SharedSiteOrg): the list is a setting, and emptying
+        // it must not hand that organization every mailbox of the domain it holds.
+        final String custom = CustomDomains.normalize(org.getCustomDomain());
+        final boolean shared = custom != null
+                && (SharedSiteOrg.is(org) || lowered(sharedDomains.get()).contains(custom));
+        final String own = shared ? null : custom;
         final boolean owned = domainOf(contact).equals(own) || lowered(org.getMailAddresses()).contains(contact);
         return owned && fromProblem(org, contact) == null;
     }
@@ -567,6 +578,15 @@ public class OrgSendingAddress {
                 .filter(value -> value != null && !value.isBlank())
                 .map(value -> value.trim().toLowerCase(Locale.ROOT))
                 .toList();
+    }
+
+    private static List<String> configuredSharedDomains() {
+        return MailAddressCommands.sharedDomains(new ConfigCommands());
+    }
+
+    /** Test seam: the shared sending domains. */
+    void setSharedDomains(final Supplier<List<String>> source) {
+        this.sharedDomains = source;
     }
 
     private static String configuredBaseDomain() {

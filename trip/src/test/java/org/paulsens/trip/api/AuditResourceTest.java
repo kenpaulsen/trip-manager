@@ -52,6 +52,34 @@ public class AuditResourceTest extends ResourceTestSupport {
     }
 
     /**
+     * The site trail (no {@code org} on a host that is no organization's, or {@code org=site} from any host) is
+     * a site administrator's alone: the site-wide grant reads an organization's trail by naming it and no more.
+     */
+    @Test
+    public void theSiteWideGrantDoesNotReadTheSiteTrail() {
+        final Person.Id holder = Person.Id.from("site-wide-auditor");
+        final org.paulsens.trip.action.PrivilegeCommands privs = new org.paulsens.trip.action.PrivilegeCommands();
+        privs.savePrivilege(privs.createPrivilege(org.paulsens.trip.action.PrivilegeCommands.AUDIT_ADMIN,
+                "site-wide audit", null, List.of(holder)));
+        signedInAs(holder);
+        final String site = org.paulsens.trip.action.AuditViewCommands.SITE_TRAIL;
+
+        assertError(resource.page(null, null, null, null, null, null, 50), 403, ApiErrors.FORBIDDEN);
+        assertError(resource.page(site, null, null, null, null, null, 50), 403, ApiErrors.FORBIDDEN);
+        assertError(resource.recent(site, 50), 403, ApiErrors.FORBIDDEN);
+        assertError(resource.export(site, null, null, null, null, null), 403, ApiErrors.FORBIDDEN);
+        Mockito.verifyNoInteractions(view);
+    }
+
+    @Test
+    public void aSiteAdministratorReadsTheSiteTrailByName() {
+        signedInAsSiteAdmin(ADMIN);
+        final String site = org.paulsens.trip.action.AuditViewCommands.SITE_TRAIL;
+        Mockito.when(view.getRecent(ArgumentMatchers.eq(site), ArgumentMatchers.anyInt())).thenReturn(emptyPage());
+        assertOk(resource.recent(site, 50));
+    }
+
+    /**
      * {@code org=} scopes a read to one organization's trail, and that organization's OWN auditAdmin
      * holder -- no global grant -- may read it and nothing wider. The gate is the page's
      * ({@code AuditViewCommands.canView}), so the two surfaces cannot drift apart.

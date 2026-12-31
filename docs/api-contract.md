@@ -46,7 +46,7 @@ every stored value never change with the language, so a client branches on codes
 | `POST token/refresh` | `{refreshToken}` | grant; `refreshToken` omitted = keep the presented one |
 | `POST token/revoke` | `{refreshToken}` | `{revoked:true}` |
 | `POST code/request` | `{email}` | `{sent:true}` (local code `424242`) |
-| `GET me` | | `{person: PersonDto, siteAdmin, privileges:{configAdmin, auditAdmin, mediaAdmin, siteDeployer}}` (a flag an app knows and the answer lacks reads as false; nobody holds a privilege that administers privileges, `docs/privileges.md`); 401 `NOT_AUTHENTICATED` only when the account is confirmed gone (its tokens are revoked); 503 `STORE_FAILED` when the server could not load it right now: keep the tokens and retry (2026-11-12, before that a failed read answered the 401 and revoked everything) |
+| `GET me` | | `{person: PersonDto, siteAdmin, privileges:{configAdmin, auditAdmin, siteDeployer}}` (a flag an app knows and the answer lacks reads as false; nobody holds a privilege that administers privileges, `docs/privileges.md`); 401 `NOT_AUTHENTICATED` only when the account is confirmed gone (its tokens are revoked); 503 `STORE_FAILED` when the server could not load it right now: keep the tokens and retry (2026-11-12, before that a failed read answered the 401 and revoked everything) |
 | `GET sessions` / `DELETE sessions/{selector}` | | signed-in devices; 403 `FORBIDDEN` on a website session that is an administrator viewing as somebody (never a bearer caller) |
 
 `Authorization: Bearer <selector>:<validator>`. Bearer requests need no CSRF header. 401 ⇒ refresh once.
@@ -775,9 +775,16 @@ gets its album only when the trip has "Show on homepage" on AND its organization
 slot.". The trip's dates play no part: an album stays open after its trip ends. A library slot (`home-docs`, ...)
 answers an admin with the items of the site the request is for, hidden included, never another organization's; `GET
 /api/media/{id}` shows an admin a hidden item only when it is theirs to manage on that site (otherwise hidden reads as
-404, as for everyone). `POST /api/media` and `PUT /api/media/{id}` answer 422 `VALIDATION_FAILED` for a `slot` that
+404, as for everyone). On a host that is no organization's the library is the SITE library (the rows with no
+organization), a site administrator's alone: `GET /api/media`, `POST /api/media/upload-url`, `POST /api/media` and
+`POST /api/media/refresh` answer 403 `FORBIDDEN` to anybody else, a library slot shows them only its visible items,
+and `GET`/`PUT`/`DELETE /api/media/{id}` treat a row with no organization that is no album photo as absent (404; `GET`
+still shows a visible one). An organization's library on its own host, and album photos, are unchanged. `POST
+/api/media` and `PUT /api/media/{id}` answer 422 `VALIDATION_FAILED` for a `slot` that
 belongs to another feature (`tripChat-...`, `lodging-...`, `receipts-...`) unless a PUT leaves the item's own slot
-unchanged: photos enter an album only through the chat upload. `DELETE /api/media/{id}`, and a `PUT` that changes its
+unchanged: photos enter an album only through the chat upload. Nor does a photo leave one: a `PUT` on an album photo
+answers 422 for any other `slot`, a blank one included, and a body without `slot` keeps the stored one.
+`DELETE /api/media/{id}`, and a `PUT` that changes its
 `key`, answer 409 `CONFLICT` for a stylesheet a page still links (the message names the pages; 2026-11-26), so no page
 links a missing file. `GET
 .../invite` also answers `canAdminister`, the chat-admin signal the apps use for moderator-only items. Refusals: 429
@@ -854,7 +861,9 @@ registration admins). `POST /api/webhooks/stripe/{configId}` is Stripe's, not a 
 the `Stripe-Signature` header; it takes the four `payment_intent.*` events plus `charge.refunded` /
 `charge.refund.updated` (a dashboard refund becomes a ledger row) and `charge.updated` (the processor's fee, posted
 after the charge succeeded, is stored on the payment). Audit: `GET /api/audit?org&before=<ISO
-instant>&actor&action&outcome&text&limit` → `{events[], searchedBackTo, complete, degraded, nextCursor}`. A `body` may
+instant>&actor&action&outcome&text&limit` → `{events[], searchedBackTo, complete, degraded, nextCursor}`; `org` is an
+organization's id, or `site` for the site trail (the records of no organization with a site of its own), which only a
+site administrator reads and which is also what a host that is no organization's answers with no `org`. A `body` may
 carry the formatting markup (`**bold**`, `*italic*`, `__underline__`, `~~strike~~`, `- `/`1. ` list lines; the grammar
 is `trip/docs/chat-formatting.md`) beside `@{personId}` tokens; it is text, never HTML, and the app renders it with
 `ChatMarkup.swift`.

@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -107,6 +108,12 @@ public class MediaCommands {
      */
     public static final String STORE_PICTURES_PREFIX = "storePictures/";
 
+    /** What {@code ?library=} says to ask for the site library on an organization's host. */
+    public static final String SITE_LIBRARY = "site";
+    private static final String SITE_LIBRARY_OPEN = "MediaCommands.siteLibraryOpen";
+    /** The page request's own map, null off a page request; static because {@link #discoverable} is. */
+    private static Supplier<Map<String, Object>> siteLibraryRequest = RequestMemo::facesRequestMap;
+
     private volatile S3Client s3;
     private volatile S3Presigner presigner;
     private volatile CloudFrontClient cloudFront;
@@ -141,13 +148,63 @@ public class MediaCommands {
      */
     static boolean discoverable(final MediaItem item) {
         final SiteContext site = SiteContext.current();
-        return site.isOrg() ? site.isSiteOf(item.getOrgId()) : !item.isOrgOwned();
+        return site.isOrg() && !siteLibraryOpen() ? site.isSiteOf(item.getOrgId()) : !item.isOrgOwned();
     }
 
     /** The organization to stamp on a library upload made on this site: the org's on its site, else none. */
     static String siteOrgId() {
         final SiteContext site = SiteContext.current();
-        return site.isOrg() ? site.orgId().getValue() : null;
+        return site.isOrg() && !siteLibraryOpen() ? site.orgId().getValue() : null;
+    }
+
+    /**
+     * Opens the SITE library for the rest of this page request, on any host: the rows with no organization, which
+     * {@link #discoverable} otherwise shows on a shared host only. A site administrator's alone
+     * ({@link SiteWidePages#admits}); for anybody else it opens nothing and answers false, and the page turns
+     * them away. A page asks on every request, postbacks included: the answer lives in the request, never in
+     * the view. It opens no organization's rows: on an organization's host the request then sees the site
+     * library INSTEAD of that organization's, and another organization's rows stay out of reach from any host.
+     */
+    public boolean openSiteLibrary() {
+        final boolean open = SiteWidePages.admits(callerSource.get());
+        RequestMemo.put(siteLibraryRequest.get(), SITE_LIBRARY_OPEN, open);
+        return open;
+    }
+
+    /**
+     * Which library a page request asks for: the site library when it says so ({@code ?library=site}) or when the
+     * host is no organization's own, where there is no other. The page keeps the answer in its view.
+     */
+    public boolean siteLibraryAsked(final String library) {
+        return SITE_LIBRARY.equals(library) || !SiteContext.current().isOrg();
+    }
+
+    /**
+     * The door of the media pages, asked on every request: {@link #openSiteLibrary} for the site library, else the
+     * library of the organization whose site this is, for its Org Editors ({@link #mayUploadHere}).
+     */
+    public boolean openLibrary(final boolean siteLibrary) {
+        return siteLibrary ? openSiteLibrary() : mayUploadHere();
+    }
+
+    /** The media list's address for the library a page shows: what its item page goes back to. */
+    public String listUrl(final boolean siteLibrary) {
+        return siteLibrary ? "/admin/media.jsf?library=" + SITE_LIBRARY : "/admin/media.jsf";
+    }
+
+    /** One item's edit page, in the library a page shows. */
+    public String itemUrl(final String id, final boolean siteLibrary) {
+        return "/admin/mediaItem.jsf?id=" + id + (siteLibrary ? "&library=" + SITE_LIBRARY : "");
+    }
+
+    /** Seam for tests: the map standing in for the page request's. */
+    static void setSiteLibraryRequest(final Supplier<Map<String, Object>> source) {
+        siteLibraryRequest = source;
+    }
+
+    private static boolean siteLibraryOpen() {
+        final Map<String, Object> request = siteLibraryRequest.get();
+        return request != null && Boolean.TRUE.equals(request.get(SITE_LIBRARY_OPEN));
     }
 
     /**

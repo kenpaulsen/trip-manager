@@ -44,6 +44,9 @@ public class PersonRemovalPage {
     /** The same for a record deleted the old way: named several times per draw, each an uncached read. */
     private final Map<String, Optional<Person>> oldMemo = new HashMap<>();
 
+    /** Which People list a removal goes back to. */
+    private PeoplePages peoplePages = new PeoplePages();
+
     public PersonRemovalPage() {
         this(() -> org.paulsens.trip.api.Beans.get(PersonRemovalCommands.class),
                 () -> FacesContext.getCurrentInstance().getExternalContext().getRequestParameterMap());
@@ -54,6 +57,11 @@ public class PersonRemovalPage {
             final Supplier<Map<String, String>> paramSource) {
         this.removalSource = removalSource;
         this.paramSource = paramSource;
+    }
+
+    /** Test seam: the People list as another caller. */
+    void setPeoplePages(final PeoplePages pages) {
+        this.peoplePages = pages;
     }
 
     private PersonRemovalCommands removal() {
@@ -163,11 +171,15 @@ public class PersonRemovalPage {
 
     /**
      * Removes the person named by {@code removeId}, confirmed by {@code removeChallenge}. On success the page
-     * goes to the People list (the person no longer exists); a refusal stays, with its reason.
+     * goes to the People list this reader may open ({@link PeoplePages}; the person no longer exists); a refusal
+     * stays, with its reason.
      */
     public String remove() {
+        // Asked first: which organization's People page a People Admin goes back to is read off the person's
+        // organizations, and a removed person has none.
+        final String list = peoplePages.listOutcome(param("removeId"));
         final Outcome outcome = removal().remove(id(param("removeId")), param("removeChallenge"), actor());
-        return finish(outcome, "/admin/people.jsf?faces-redirect=true");
+        return finish(outcome, list);
     }
 
     /**

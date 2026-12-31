@@ -22,6 +22,7 @@ import org.paulsens.trip.action.ExpenseReceipts;
 import org.paulsens.trip.action.MediaCommands;
 import org.paulsens.trip.action.OrgPhotos;
 import org.paulsens.trip.action.PageStylesheets;
+import org.paulsens.trip.action.SiteWidePages;
 import org.paulsens.trip.api.dto.MediaBasesDto;
 import org.paulsens.trip.api.dto.MediaItemDto;
 import org.paulsens.trip.cache.Cached;
@@ -51,10 +52,14 @@ import org.paulsens.trip.site.SiteContext;
  * never confirmed leaves an unlisted object reachable at its URL, the same partial state the JSF path already
  * reports as "partly uploaded"; it shows nowhere and an admin can remove it.
  *
- * <p>Everything except the slot and single-item reads needs media editing on this site (the global
- * {@code mediaAdmin}, or an Org Editor on their org's own site), matching the admin page. Those two reads serve
- * any signed-in caller but show only what public pages would show, unless the caller edits media here --
- * redaction by privilege, same rule as everywhere else on this API.
+ * <p>Everything except the slot and single-item reads needs the LIBRARY of this site ({@link #libraryAdminHere}),
+ * matching the admin page: on an organization's own site its Org Editors and the global {@code mediaAdmin}; on a
+ * host that is no organization's, where the library is the site library (the rows with no organization), a site
+ * administrator alone ({@code SiteWidePages}; docs/org-admin.md, "Site-wide pages"). Those two reads serve any
+ * signed-in caller but show only what public pages would show, unless the caller administers the library here
+ * (or, for a trip's album, manages that album) -- redaction by privilege, same rule as everywhere else on this
+ * API. A row of the site library is never changed or shown hidden to anybody else ({@link #mayAdminister}); a
+ * trip's album photo is not a library row, whatever organization it carries.
  *
  * <p>Caller-chosen keys are validated server-side: a key is a public URL path; {@code profilePics/},
  * {@code chat/} and {@code badgeImages/} belong to features that index their prefixes, and {@code org/...}
@@ -81,7 +86,7 @@ public class MediaResource extends BaseResource {
     @GET
     @Produces({V1, MediaType.APPLICATION_JSON})
     public Response list() {
-        if (!mediaAdminHere()) {
+        if (!libraryAdminHere()) {
             return error(403, ApiErrors.FORBIDDEN, Text.get("api.media.adminRequired"));
         }
         final MediaCommands media = Beans.get(MediaCommands.class);
@@ -119,7 +124,8 @@ public class MediaResource extends BaseResource {
      *
      * <p>An administrator's listing is still a TENANT's listing. A library slot is a shared name
      * ({@code home-docs} exists on every site), so the admin gets this site's items in it, hidden included
-     * ({@code MediaCommands.getDiscoverableInSlot}), never every organization's. A chat slot is one trip's
+     * ({@code MediaCommands.getDiscoverableInSlot}), never every organization's; the admin of a library slot is
+     * whoever administers the library here ({@link #libraryAdminHere}). A chat slot is one trip's
      * album: being a media admin of the site the request came to opens it only for whoever manages THAT
      * album ({@link #managesSlotAlbum}); anyone else is an ordinary caller there.
      */
@@ -135,7 +141,7 @@ public class MediaResource extends BaseResource {
         // Membership first: it is the apps' ordinary case and already answers "everything" for an album, so
         // only a non-member's request pays for the album-manager question.
         final boolean member = isMemberOfSlotTrip(slot);
-        final boolean admin = ChatPhotos.isChatSlot(slot) ? (!member && managesSlotAlbum(slot)) : mediaAdminHere();
+        final boolean admin = ChatPhotos.isChatSlot(slot) ? (!member && managesSlotAlbum(slot)) : libraryAdminHere();
         // A receipt slot is no one's to browse here, admins included: receipts go out only through the
         // expense report's own gated servlet. Same answer as an unknown slot. Nor is the slot of an
         // organization's own photos: those are listed only by the "Choose a Photo" dialog, to whoever may add
@@ -201,6 +207,31 @@ public class MediaResource extends BaseResource {
     }
 
     /**
+     * Administering the LIBRARY the request's site has: on an organization's own site that organization's, for
+     * {@link #mediaAdminHere}; on any other host the site library (the rows with no organization), which is a
+     * site administrator's alone. A request here never opens the site library from an organization's host:
+     * that is the page's {@code ?library=site}.
+     */
+    private boolean libraryAdminHere() {
+        return SiteContext.current().isOrg() ? mediaAdminHere() : SiteWidePages.admits(caller());
+    }
+
+    /**
+     * Whether a row this caller may manage ({@code MediaCommands.getManageable}) is theirs to administer through
+     * this API: every such row, except a row of the site library (no organization, and not a trip's album photo,
+     * which is its trip's whatever it carries), which takes a site administrator.
+     */
+    private boolean mayAdminister(final MediaItem item) {
+        return item.isOrgOwned() || ChatPhotos.isChatSlot(item.getSlot()) || SiteWidePages.admits(caller());
+    }
+
+    /** The row {@code id} names when it is this caller's to administer here ({@link #mayAdminister}), else null. */
+    private MediaItem administered(final MediaCommands media, final String id) {
+        final MediaItem item = mediaAdminHere() ? media.getManageable(id) : null;
+        return item != null && mayAdminister(item) ? item : null;
+    }
+
+    /**
      * Whether the caller is on the roster of the trip a chat slot names; false for any other slot. A reader of
      * the trip's chat who is not on its roster is NOT a member here: they get the chat's rows
      * ({@link #rowsThroughChat}), not the whole album.
@@ -248,17 +279,17 @@ public class MediaResource extends BaseResource {
     }
 
     /**
-     * One item by row id. An admin sees the items that are theirs to manage here, hidden or not
-     * ({@code getManageable}: the ownership rule every write re-checks, so a known id does not reach
-     * another tenant's hidden row); everything else, for everyone, is what a public page would show
-     * (hidden reads as absent).
+     * One item by row id. An admin sees the items that are theirs to administer here, hidden or not
+     * ({@link #administered}: the ownership rule every write re-checks, so a known id does not reach
+     * another tenant's hidden row, and a hidden row of the site library shows to a site administrator
+     * only); everything else, for everyone, is what a public page would show (hidden reads as absent).
      */
     @GET
     @Path("{id}")
     @Produces({V1, MediaType.APPLICATION_JSON})
     public Response get(@PathParam("id") final String id) {
         final MediaCommands media = Beans.get(MediaCommands.class);
-        final MediaItem managed = mediaAdminHere() ? media.getManageable(id) : null;
+        final MediaItem managed = administered(media, id);
         final MediaItem item = managed != null ? managed : media.getVisible(id);
         // A receipt's DTO would carry its CDN URL: it reads as absent here (see inSlot). So does one of an
         // organization's own photos, to anybody who does not manage it.
@@ -289,7 +320,7 @@ public class MediaResource extends BaseResource {
         if (csrfMissing(csrf)) {
             return error(403, ApiErrors.CSRF, Text.get("api.shared.csrfMissing", CSRF_HEADER));
         }
-        if (!mediaAdminHere()) {
+        if (!libraryAdminHere()) {
             return error(403, ApiErrors.FORBIDDEN, Text.get("api.media.adminRequired"));
         }
         if (body == null || body.key() == null || body.key().isBlank()) {
@@ -353,7 +384,7 @@ public class MediaResource extends BaseResource {
         if (csrfMissing(csrf)) {
             return error(403, ApiErrors.CSRF, Text.get("api.shared.csrfMissing", CSRF_HEADER));
         }
-        if (!mediaAdminHere()) {
+        if (!libraryAdminHere()) {
             return error(403, ApiErrors.FORBIDDEN, Text.get("api.media.adminRequired"));
         }
         if (body == null || body.key() == null || body.key().isBlank()) {
@@ -394,7 +425,9 @@ public class MediaResource extends BaseResource {
     /**
      * Saves edited metadata, moving the stored object when the key changed. {@code uploaded} is preserved --
      * it records when the bytes were written; who edited what is the audit trail's job. A row this caller
-     * may not manage on THIS site (another tenant's, or the shared site's from an org host) reads as absent.
+     * may not administer on THIS site (another tenant's, the shared site's from an org host, or a row of the site
+     * library for anybody but a site administrator) reads as absent. A trip's album photo keeps its slot: 422 for
+     * another one, and a body without {@code slot} leaves it where it is.
      */
     @PUT
     @Path("{id}")
@@ -412,7 +445,7 @@ public class MediaResource extends BaseResource {
             return error(400, ApiErrors.BAD_REQUEST, Text.get("api.shared.bodyRequired"));
         }
         final MediaCommands media = Beans.get(MediaCommands.class);
-        final MediaItem existing = media.getManageable(id);
+        final MediaItem existing = administered(media, id);
         if (existing == null) {
             return error(404, ApiErrors.NOT_FOUND, Text.get("api.media.noSuchItem"));
         }
@@ -420,6 +453,14 @@ public class MediaResource extends BaseResource {
         final String slotProblem = MediaCommands.slotRefusal(body.slot(), existing.getSlot());
         if (slotProblem != null) {
             return error(422, ApiErrors.VALIDATION_FAILED, slotProblem);
+        }
+        // An album photo stays in its album. Named into another slot, or into none, it would become a row of the
+        // site library, which the upload above refuses this same caller; a body silent on the slot keeps the
+        // stored one, where the commands would clear it.
+        final boolean albumPhoto = ChatPhotos.isChatSlot(existing.getSlot());
+        final String slot = albumPhoto && body.slot() == null ? existing.getSlot() : body.slot();
+        if (albumPhoto && !existing.getSlot().equals(MediaCommands.slotName(slot))) {
+            return error(422, ApiErrors.VALIDATION_FAILED, Text.get("api.media.albumSlotFixed"));
         }
         // The rename target as the commands will store it: an org's file stays in the org's namespace.
         final String target = MediaCommands.keyForOwner(existing.getOrgId(), body.key());
@@ -439,7 +480,7 @@ public class MediaResource extends BaseResource {
             }
         }
         final boolean hidden = body.hidden() == null ? existing.getHidden() : body.hidden();
-        if (!media.update(id, body.key(), body.title(), body.description(), body.slot(), body.position(),
+        if (!media.update(id, body.key(), body.title(), body.description(), slot, body.position(),
                 hidden, requestedBy())) {
             return error(500, ApiErrors.STORE_FAILED, Text.get("api.media.saveFailed"));
         }
@@ -461,7 +502,7 @@ public class MediaResource extends BaseResource {
             return error(403, ApiErrors.FORBIDDEN, Text.get("api.media.adminRequired"));
         }
         final MediaCommands media = Beans.get(MediaCommands.class);
-        final MediaItem existing = media.getManageable(id);
+        final MediaItem existing = administered(media, id);
         if (existing == null) {
             return error(404, ApiErrors.NOT_FOUND, Text.get("api.media.noSuchItem"));
         }
@@ -488,7 +529,7 @@ public class MediaResource extends BaseResource {
         if (csrfMissing(csrf)) {
             return error(403, ApiErrors.CSRF, Text.get("api.shared.csrfMissing", CSRF_HEADER));
         }
-        if (!mediaAdminHere()) {
+        if (!libraryAdminHere()) {
             return error(403, ApiErrors.FORBIDDEN, Text.get("api.media.adminRequired"));
         }
         return ok(Map.of("items", Beans.get(MediaCommands.class).refreshFromDatabase(actor())));

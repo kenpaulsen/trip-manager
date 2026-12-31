@@ -62,7 +62,9 @@ public class MediaUploadServlet extends HttpServlet {
             return;
         }
         // Global media admins upload anywhere; an org's Org Editors only on that org's own site (the
-        // upload is stamped with the site's org -- see MediaCommands.siteOrgId).
+        // upload is stamped with the site's org -- see MediaCommands.siteOrgId). Deliberately not the site
+        // library's door (SiteWidePages) on a host that is no organization's: this endpoint is the landing
+        // page's "Upload to library", a page flow the site-wide grant keeps, and it writes one allowlisted slot.
         if (!caller.isEditorHere(PrivilegeCommands.MEDIA_ADMIN)) {
             error(resp, 403, "forbidden", Text.get("api.media.adminRequired"));
             return;

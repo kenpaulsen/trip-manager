@@ -253,6 +253,15 @@ price, cover picture, the registration chip, and the owner's name), with no staf
 owner's own site; no page about the trip is served on the partner's host. Both consents are explicit and
 per-organization, and neither Shared sites nor Discover changes because of it.
 
+One more answer rests on the same grant. On the host of the one organization a deployment names as answering on
+a shared host (`org-admin.md`, "The shared-host organization") a signed-out GET for a page about a trip of an
+organization that GRANTS that organization answers a redirect to the same page on the owner's site
+(`web/OldTripLinks`). It says of an id only that it is a trip of an organization that asked to be listed on
+that site, it carries the id and, per page, the short allow-list of parameters a link to that page needs (a
+ticket's code, an invitation's token, a payment's return, a photo, whose itinerary; each checked against the
+shape the application mints, never a return target), and it reads no session. A trip of an organization
+that granted nothing is served as usual there (no trip at all), and no other host ever answers this way.
+
 ## Storefront: the second anonymous surface (2026-12, `docs/store.md`)
 
 `StorefrontResource` (`/api/storefront/{orgId}`, `.../products/{id}`, `.../quote`) answers anyone too, and is
