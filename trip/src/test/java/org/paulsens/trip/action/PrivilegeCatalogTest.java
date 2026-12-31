@@ -56,7 +56,7 @@ public class PrivilegeCatalogTest {
      * whatever the receiver is called (a {@code Caller} is as often {@code current}) and with none at all
      * ({@code orgsWithPriv} is called inside its own class).
      */
-    private static final String GATE_CALL = "(?<![\\w])(?:check|checkHere|has|hasHere|holds|holdsAnywhere|hasPriv"
+    private static final String GATE_CALL = "(?<![\\w])(?:check|checkHere|has|holds|holdsAnywhere|hasPriv"
             + "|isInert|isEditorHere|orgsWithPriv)\\(\\s*";
     /** A gate handed a string literal. */
     private static final Pattern LITERAL_GATE = Pattern.compile(GATE_CALL + "\"[^\"]*\"");
@@ -220,7 +220,7 @@ public class PrivilegeCatalogTest {
         for (final String literal : List.of("priv.check(\"tripMgr\", tripId, me)", "caller.has(\"chatAdmin\")",
                 "privileges().has(\"configAdmin\")", "commands.holds( \"tripView\", id, who)",
                 "priv.checkHere(\"mediaAdmin\", me)", "org.holdsAnywhere(\"peopleAdmin\")",
-                "current.has(\"chatAdmin\")", "caller().hasHere(\"emailAdmin\")",
+                "current.has(\"chatAdmin\")",
                 "caller.isEditorHere(\"mediaAdmin\")", "return !orgsWithPriv(\"peopleAdmin\").isEmpty();")) {
             Assert.assertEquals(literalGates(literal, false).size(), 1, literal);
         }

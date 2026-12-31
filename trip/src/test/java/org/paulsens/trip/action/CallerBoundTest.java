@@ -49,7 +49,6 @@ public class CallerBoundTest {
                 Caller::bound);
         Assert.assertNull(nobody.personId(), "an anonymous request has no caller id");
         Assert.assertFalse(nobody.isAuthenticated());
-        Assert.assertFalse(nobody.hasHere("mediaAdmin"), "hasHere on an org site: still nobody");
 
         Assert.assertNull(Caller.bound().personId(), "unbound (scheduler, test): nobody");
         Assert.assertFalse(Caller.bound().isSiteAdmin());

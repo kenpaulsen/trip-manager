@@ -184,20 +184,6 @@ public final class Caller {
     }
 
     /**
-     * Whether this caller holds the named privilege for the SITE this request is for: the global grant
-     * anywhere, or -- on an organization's own site -- the grant scoped to that org. On a shared site an
-     * org-scoped grant counts for nothing: it is a grant on the org's site, not on the org. The site comes
-     * from the request's host ({@code SiteContext.current()}), never from the session.
-     */
-    public boolean hasHere(final String privilegeName) {
-        if (has(privilegeName)) {
-            return true;
-        }
-        final SiteContext site = SiteContext.current();
-        return site.isOrg() && has(privilegeName, site.orgId().getValue());
-    }
-
-    /**
      * Org Editor of this organization: {@code editor@org}, or {@code webdev@org}, which implies it. The ONE place
      * that implication is written (docs/org-admin.md, "Org-site roles"); a site admin passes, as with every
      * privilege. A null or blank org is nobody's.
@@ -215,7 +201,7 @@ public final class Caller {
     /**
      * {@link #isOrgEditor} for the organization whose own site this request is for, or the GLOBAL grant named
      * (the shared site's editor: {@code mediaAdmin} or {@code contentAdmin}). An org role counts for nothing on
-     * a shared site, as with {@link #hasHere}.
+     * a shared site.
      */
     public boolean isEditorHere(final String globalName) {
         if (has(globalName)) {

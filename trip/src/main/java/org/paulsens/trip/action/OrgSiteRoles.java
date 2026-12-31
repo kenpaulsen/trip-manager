@@ -4,6 +4,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
 import java.util.function.Supplier;
+import org.paulsens.trip.site.SiteContext;
 
 /**
  * The org-site roles as pages and beans ask for them (docs/org-admin.md, "Org-site roles", 2026-12): Org Editor
@@ -52,9 +53,16 @@ public class OrgSiteRoles {
         return callerSource.get().isWebDevHere();
     }
 
-    /** {@code emailAdmin} of the organization whose own site this is (org-scoped only; site admins pass). */
+    /**
+     * {@code emailAdmin} of the organization whose own site this is; site admins pass. The organization's row
+     * alone: a site-wide {@code emailAdmin} row opens no site's templates page, and on a shared host nobody but
+     * a site admin passes.
+     */
     public boolean emailAdminHere() {
-        return callerSource.get().hasHere(PrivilegeCommands.EMAIL_ADMIN);
+        final Caller caller = callerSource.get();
+        final SiteContext site = SiteContext.current();
+        return caller.isSiteAdmin()
+                || (site.isOrg() && caller.has(PrivilegeCommands.EMAIL_ADMIN, site.orgId().getValue()));
     }
 
     /** Documents Admin of this organization: the Administrative Documents page. */

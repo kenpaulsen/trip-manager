@@ -170,15 +170,14 @@ the privilege editor. Site-wide rows of `peopleAdmin`, `addTrip`, `paymentsAdmin
 nothing either, since those ids are an organization's and their gates ask with the organization's id; the same
 goes for an organization-scoped `contentAdmin` or `mediaAdmin`. A site-wide row of a trip role (`tripView`,
 `tripMgr` and the others) opens nothing either: a page with no trip to name asks with a blank id
-(`trip/tripMedia.jsf`, `trip/tripContacts.jsf`), and `PrivilegeCommands.check` answers that with no. Two things
-still read a leftover SITE-WIDE row:
+(`trip/tripMedia.jsf`, `trip/tripContacts.jsf`), and `PrivilegeCommands.check` answers that with no. A site-wide
+`emailAdmin` row opens nothing either: the templates page of an organization's site asks for that
+organization's row (`OrgSiteRoles.emailAdminHere`). One thing still reads a leftover SITE-WIDE row:
 
 - whatever its name, nobody but a site administrator may change the sign-in of somebody who holds one
   (`OrgCommands.canChangeSignInOf`), nor remove or merge that account when it has a login. Without such a row
   that falls to an admin of, and People Admin in, every organization the person belongs to, who also manages
-  every organization the person administers;
-- a site-wide `emailAdmin` row passes `OrgSiteRoles.emailAdminHere` (`Caller.hasHere` asks the site-wide row
-  first), which is the page gate of an organization site's email templates.
+  every organization the person administers.
 
 So such rows are worth deleting.
 

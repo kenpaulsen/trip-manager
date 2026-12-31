@@ -130,6 +130,11 @@ public class OrgSiteRolesTest {
         assertFalse(onSite(other, () -> rolesOf(mailer).emailAdminHere()));
         assertFalse(onSite(shared, () -> rolesOf(mailer).emailAdminHere()));
         assertFalse(onSite(own, () -> rolesOf(webDev).emailAdminHere()), "email is the emailAdmin's");
+        final Caller siteWideMailer = holdingGlobal(PrivilegeCommands.EMAIL_ADMIN);
+        assertFalse(onSite(own, () -> rolesOf(siteWideMailer).emailAdminHere()),
+                "a site-wide emailAdmin row opens no organization's templates page");
+        assertFalse(onSite(shared, () -> rolesOf(siteWideMailer).emailAdminHere()), "nor a shared host's");
+        assertTrue(onSite(shared, () -> rolesOf(TestCallers.siteAdmin()).emailAdminHere()), "a site admin passes");
 
         assertTrue(onSite(shared, () -> rolesOf(holdingGlobal(PrivilegeCommands.MEDIA_ADMIN)).mediaEditorHere()),
                 "the global mediaAdmin");
