@@ -16,6 +16,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import org.paulsens.trip.action.OrgSet;
 import org.paulsens.trip.action.TransactionsCommands;
@@ -36,6 +37,7 @@ import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripEvent;
 import org.paulsens.trip.model.chat.ChatChannel;
 import org.paulsens.trip.model.chat.ChatMembership;
+import org.paulsens.trip.util.ParallelReads;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 
 /**
@@ -279,6 +281,15 @@ public final class PersonOrphanReport {
                 this::rowsOf);
     }
 
+    /** The same for the trips with these ids, each read again; an id with no trip any more is passed over. */
+    List<TripRows> tripRows(final List<String> tripIds) {
+        return ParallelReads.map(tripIds, TRIPS_AT_ONCE, this::rowsOfTrip).stream().filter(Objects::nonNull).toList();
+    }
+
+    private TripRows rowsOfTrip(final String tripId) {
+        return dao.getTrip(tripId, Cached.NO).map(this::rowsOf).orElse(null);
+    }
+
     private TripRows rowsOf(final Trip trip) {
         return new TripRows(trip, dao.getRegistrations(trip.getId(), Cached.NO), trip.getTripEvents(),
                 dao.getReservations(trip.getId(), Cached.NO),
@@ -340,6 +351,25 @@ public final class PersonOrphanReport {
         count(tallies, dao.getOrgMembers(org.getId(), Cached.NO).stream().map(m -> m.getPersonId()).toList(),
                 Store.ORG_MEMBERS);
         privileges(tallies, dao.getTripPrivileges(org.getId().getValue(), Cached.NO), Store.PRIVILEGES_ORG);
+    }
+
+    /**
+     * Whether one trip's rows name this person in any store {@link #trip} counts. Kept beside the counting: the
+     * finish migration holds the removal's own search for a person's trips against this before it removes anything.
+     */
+    static boolean names(final TripRows rows, final Person.Id me) {
+        final Trip trip = rows.trip();
+        return has(trip.getPeople(), me) || has(trip.getDirectorIds(), me) || has(trip.getFacilitatorIds(), me)
+                || rows.registrations().stream().anyMatch(reg -> me.equals(reg.getUserId()))
+                || rows.events().stream()
+                        .anyMatch(event -> has(event.getParticipants(), me) || event.getPrivNotes().containsKey(me))
+                || rows.rooms().stream().anyMatch(res -> has(res.getOccupants(), me))
+                || has(joined(rows.chat()), me)
+                || rows.privileges().stream().anyMatch(row -> has(row.getPeople(), me));
+    }
+
+    private static boolean has(final Collection<Person.Id> ids, final Person.Id me) {
+        return ids != null && ids.contains(me);
     }
 
     private static void trip(final Map<Person.Id, Tally> tallies, final TripRows rows, final Walked walked) {

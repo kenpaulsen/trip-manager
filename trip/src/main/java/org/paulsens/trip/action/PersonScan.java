@@ -223,7 +223,7 @@ final class PersonScan {
         final Set<ChatChannel.Id> chats = new LinkedHashSet<>();
         int seatsStay = 0;
         boolean seatPasses = false;
-        for (final Trip trip : cascade().everyTrip()) {
+        for (final Trip trip : cascade().tripsToSweep(me)) {
             items.walked(trip);
             final boolean ended = PersonCascade.ended(trip, now);
             final boolean told = told(trip.getOrgId());

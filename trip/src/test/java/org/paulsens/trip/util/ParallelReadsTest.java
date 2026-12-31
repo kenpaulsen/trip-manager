@@ -1,4 +1,4 @@
-package org.paulsens.trip.migrate;
+package org.paulsens.trip.util;
 
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;

@@ -1,4 +1,4 @@
-package org.paulsens.trip.migrate;
+package org.paulsens.trip.util;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -7,7 +7,7 @@ import java.util.concurrent.StructuredTaskScope;
 import java.util.function.Function;
 
 /**
- * Independent READS run side by side, for the scripts that walk every trip from an operator's machine. There a
+ * Independent READS run side by side, for the work that walks every trip from an operator's machine. There a
  * round trip to the tables costs tens to hundreds of milliseconds, and a walk that asks one question after another
  * (every trip, a handful of reads each) spends most of its time waiting; the same reads at once take a fraction of
  * it. Never for a write: the order of writes is part of what a migration promises.
@@ -17,7 +17,7 @@ import java.util.function.Function;
  * one of them forks by itself (a trip's events, {@code Trip.getTripEvents}) is not counted, so callers keep
  * {@code atOnce} small for the sake of the store client's bounded connection pool.
  */
-final class ParallelReads {
+public final class ParallelReads {
 
     private ParallelReads() {
     }
@@ -26,7 +26,7 @@ final class ParallelReads {
      * {@code read} applied to every item, the answers in the items' order. The first read that fails fails the
      * whole call with that failure, loudly: an answer that is missing must never read as "nothing there".
      */
-    static <T, R> List<R> map(final List<T> items, final int atOnce, final Function<T, R> read) {
+    public static <T, R> List<R> map(final List<T> items, final int atOnce, final Function<T, R> read) {
         final Semaphore slots = new Semaphore(atOnce);
         try (var scope = StructuredTaskScope.open()) {
             final List<StructuredTaskScope.Subtask<R>> tasks = new ArrayList<>(items.size());

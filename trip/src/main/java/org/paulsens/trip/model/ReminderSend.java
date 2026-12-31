@@ -7,7 +7,10 @@ import java.io.Serial;
 import java.io.Serializable;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
+import java.util.stream.Collectors;
 import lombok.Builder;
 import lombok.Value;
 import lombok.With;
@@ -146,6 +149,29 @@ public class ReminderSend implements Serializable {
     public boolean isInSlot(final String reminderId, final String ledgerSlot) {
         return reminderId != null && reminderId.equals(this.reminderId) && ledgerSlot != null
                 && ledgerSlot.equals(slot);
+    }
+
+    /**
+     * Whether this row mailed {@code address}: one of its comma-joined addresses, compared whole and without
+     * case, never as a part ("ann@" is not "joann@"). The one rule for whose row a send is by its address: the
+     * scrub of a removed person and the search for the trips that hold something of them both ask it.
+     */
+    public boolean mailed(final String address) {
+        final String wanted = (address == null) ? "" : address.trim();
+        return !wanted.isEmpty() && addresses().stream().anyMatch(wanted::equalsIgnoreCase);
+    }
+
+    /** The addresses mailed without {@code address}, comma-joined; as stored when it was not among them. */
+    public String toEmailWithout(final String address) {
+        final String wanted = (address == null) ? "" : address.trim();
+        return mailed(wanted)
+                ? addresses().stream().filter(one -> !one.equalsIgnoreCase(wanted)).collect(Collectors.joining(", "))
+                : Objects.requireNonNullElse(toEmail, "");
+    }
+
+    private List<String> addresses() {
+        return (toEmail == null || toEmail.isBlank()) ? List.of()
+                : Arrays.stream(toEmail.split(",")).map(String::trim).toList();
     }
 
     public static String sortKey(final String reminderId, final LocalDate sendDate, final Person.Id personId) {

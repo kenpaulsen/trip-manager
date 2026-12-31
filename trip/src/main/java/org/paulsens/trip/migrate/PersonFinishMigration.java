@@ -52,6 +52,7 @@ import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripEvent;
 import org.paulsens.trip.push.PushDevices;
 import org.paulsens.trip.security.TokenService;
+import org.paulsens.trip.util.ParallelReads;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 
 /**
@@ -86,9 +87,10 @@ import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
  *
  * <p>From an operator's machine every read is a round trip of tens to hundreds of milliseconds, and a walk of
  * every trip asks a handful of questions a trip. So the scans read the trips side by side ({@link ParallelReads}),
- * and a plan looks at a few records at once. An apply stays one record after another, and the removal itself (the
- * page's code, written for a server beside the tables) still walks the trips one by one: that is most of an
- * apply's time.
+ * and a plan looks at a few records at once, each through the removal's own walk of every trip (the page's code,
+ * written for a server beside the tables): that walk is most of a plan's time. An apply stays one record after
+ * another, reads every trip once for the run and takes each removal only to the trips that hold something of
+ * that record ({@link #apply}).
  *
  * <p>A record one of the removal's own checks refuses (a live registration on a trip to come, a balance owed, a family
  * or an organization that would be left with nobody) is left too.
@@ -108,7 +110,7 @@ public final class PersonFinishMigration {
     static final int DONE = 0;
     /** Nothing failed, and some records were left on purpose. */
     static final int LEFT_SOME = 2;
-    /** Stopped on a record that did not finish cleanly; the ones before it are finished. */
+    /** Stopped on a record that did not finish cleanly, or on what the look after the removals found. */
     static final int STOPPED = 3;
     /** Stopped at the limit with planned records still to look at: run again. */
     static final int MORE = 4;
@@ -130,6 +132,13 @@ public final class PersonFinishMigration {
     static final String BACK_HELP = "A finished record cannot be opened again. Close every trip editor, clear the"
             + " app's caches, then run repair: it removes event notes and sign-ups that were written back. Anything"
             + " else that came back is the owner's to decide on, by hand.";
+    /**
+     * Said when an apply's own look after its removals finds something under a record it removed: that record is
+     * in no new plan and opens on no page, so {@link #HALF_DONE}'s advice cannot work for it.
+     */
+    static final String REMOVED_HELP = "The record is removed: it is in no new plan and cannot be opened again."
+            + " Clear the app's caches and run verify; repair removes event notes and sign-ups, and anything else"
+            + " that is left is the owner's to decide on, by hand.";
     /** What {@link #repair} removes: the two things a save of a trip from a stale copy writes back. */
     private static final List<Store> WRITTEN_BACK = List.of(Store.EVENT_NOTES, Store.EVENT_PARTICIPANTS);
 
@@ -266,7 +275,7 @@ public final class PersonFinishMigration {
     private record Fixed(List<Person> people, List<Family> families) implements PersonOrphanReport.Source {
     }
 
-    private enum Step { FINISHED, LEFT, PASSED, FAILED }
+    private enum Step { REMOVED, LEFT, PASSED, FAILED }
 
     private final Reads reads;
     private final DAO dao;
@@ -423,7 +432,7 @@ public final class PersonFinishMigration {
         return row(record, tally, pictures, payers, removal.inventory(record.getId()));
     }
 
-    /** The same over an inventory already taken: an apply takes it first, since that walk is the slow one. */
+    /** The same over an inventory already taken: an apply takes it narrowed to the record's own trips. */
     private Row row(final Person record, final Tally tally, final Pictures pictures, final Set<String> payers,
             final PersonInventory inventory) {
         final String id = record.getId().getValue();
@@ -543,13 +552,25 @@ public final class PersonFinishMigration {
 
     /**
      * Finishes the records {@code planned} names (a saved plan's ready lines), in the plan's order, and no other.
-     * Each is read again right before its removal: it must still be an old record, and its line must read exactly
-     * as the plan the owner saw, or it is left. Its rows are saved under {@code saved} first. After the removal
-     * the record is counted again with loud reads: anything that still names it stops the run. Every line goes to
-     * {@code out} as it happens, so an interrupted run still says what it finished.
+     * Every trip is read ONCE, at the start, with all it holds; each record's trips are then found in that, and
+     * the removal visits those trips and no other ({@code PersonRemovalCommands.onTrips}). From an operator's
+     * machine a walk of every trip, one question after another, takes minutes a record, and the removal makes
+     * several. The owner's word stands behind the one read: nothing puts an old deleted record on another trip
+     * while the run goes. Right before its removal a record's own trips ARE read again: it is counted over them,
+     * its line must read exactly as the plan the owner saw, or it is left, and what it holds is saved under
+     * {@code saved}.
      *
-     * <p>The first record that does not finish cleanly stops the run, an error while reading included: a cause
-     * that is not the record's own (credentials that ran out) would only repeat on every one after it. A run again
+     * <p>Two checks stand under that, and neither sees everything. Before each removal the scan's own reading of
+     * every trip, made by other code, must name no trip the removal's search missed, or nothing of the record is
+     * removed; the scan reads the stores it counts ({@code PersonOrphanReport.Store}), so a trip that holds only
+     * a reminder row, a waiting message, a signed document or a reservation the person made for others is the
+     * search's word alone. And at the end ({@link #confirmed}) every record whose removal was started is looked
+     * at again over EVERY trip, read anew: the scan counts what its stores still hold, and the removal's own
+     * reading says whether a reminder row or a waiting message is left. Only then is a record FINISHED. Every line
+     * goes to {@code out} as it happens, so an interrupted run still says what it removed.
+     *
+     * <p>The first record that does not go cleanly stops the run, an error while reading included: a cause that
+     * is not the record's own (credentials that ran out) would only repeat on every one after it. A run again
      * with the same plan passes over what is finished and goes on with the rest; the record that failed, though,
      * may be half done and then no longer reads as its plan line ({@link #HALF_DONE}).
      *
@@ -559,36 +580,62 @@ public final class PersonFinishMigration {
     int apply(final Pictures pictures, final Map<String, String> planned, final int limit, final Path saved,
             final Consumer<String> out) {
         requireSight();
-        // Before the first record, where a refusal still means "nothing ran": inside the loop a walk that finds
-        // no trip is a failure of that record, said as "may be half done".
-        if (dao.listTrips(OrgSet.background(), TripWindow.recent(0), Cached.NO).isEmpty()) {
+        // Before the first record, where a failure still means "nothing ran": a read that fails here throws.
+        final PersonRemovalCommands.TripsRead sweep = removal.readEveryTrip();
+        if (sweep.ids().isEmpty()) {
             throw new IllegalStateException(BLIND);
         }
+        // The same trips by the scan's own reads: a second opinion, from other code, on which trips name a
+        // record. Asked before each removal, while a miss can still be fixed: a finished record opens for nobody.
+        final Run run = new Run(sweep, new PersonOrphanReport(dao, reads).tripRows(sweep.ids()),
+                new LinkedHashMap<>(), new LinkedHashSet<>());
         final Set<String> payers = reads.payers();
-        int finished = 0;
         int left = 0;
+        boolean failed = false;
+        boolean more = false;
         for (final Map.Entry<String, String> entry : planned.entrySet()) {
-            if (finished >= limit) {
-                out.accept(summary(finished, left) + " Stopped at the limit: planned records are still to look at.");
-                return MORE;
+            more = run.saidDone().size() >= limit;
+            if (more) {
+                break;
             }
-            final Step step = guarded(entry.getKey(), entry.getValue(), pictures, payers, saved, out);
-            if (step == Step.FAILED) {
-                out.accept(summary(finished, left) + " STOPPED on the failure above.");
-                return STOPPED;
+            final Step step = guarded(entry.getKey(), entry.getValue(), pictures, payers, run, saved, out);
+            failed = step == Step.FAILED;
+            if (failed) {
+                break;
             }
-            finished += step == Step.FINISHED ? 1 : 0;
             left += step == Step.LEFT ? 1 : 0;
+        }
+        final int finished = confirmed(run, out);
+        if (failed || finished < run.saidDone().size()) {
+            out.accept(summary(finished, left) + " STOPPED on the failure above.");
+            return STOPPED;
+        }
+        if (more) {
+            out.accept(summary(finished, left) + " Stopped at the limit: planned records are still to look at.");
+            return MORE;
         }
         out.accept(summary(finished, left));
         return left == 0 ? DONE : LEFT_SOME;
     }
 
+    /**
+     * One apply as it goes. Every trip as read once at its start: by the removal for its search ({@code sweep}),
+     * and by the scan as a second opinion ({@code scanned}). Then every record whose removal was STARTED, with
+     * the row as stored before it and its plan line, and of those the ones whose removal said done.
+     */
+    private record Run(PersonRemovalCommands.TripsRead sweep, List<TripRows> scanned, Map<String, Started> started,
+            Set<String> saidDone) {
+    }
+
+    /** A record as it stood right before its removal started. */
+    private record Started(Person before, String line) {
+    }
+
     /** One record; whatever is thrown while it is handled is a failure of that record, said and logged. */
     private Step guarded(final String id, final String plannedLine, final Pictures pictures,
-            final Set<String> payers, final Path saved, final Consumer<String> out) {
+            final Set<String> payers, final Run run, final Path saved, final Consumer<String> out) {
         try {
-            return one(id, plannedLine, pictures, payers, saved, out);
+            return one(id, plannedLine, pictures, payers, run, saved, out);
         } catch (final IOException | RuntimeException ex) {
             log.error("The old-record finish stopped on {}", id, ex);
             out.accept("FAILED   " + id + SEPARATOR + "stopped on an error (" + ex.getClass().getSimpleName()
@@ -598,7 +645,7 @@ public final class PersonFinishMigration {
     }
 
     private Step one(final String id, final String plannedLine, final Pictures pictures, final Set<String> payers,
-            final Path saved, final Consumer<String> out) throws IOException {
+            final Run run, final Path saved, final Consumer<String> out) throws IOException {
         final Person.Id personId = Person.Id.from(id);
         // Asked of the stored row, right before the irreversible step: a live person never comes back from here.
         final Person record = removal.oldRecord(personId);
@@ -606,12 +653,28 @@ public final class PersonFinishMigration {
             out.accept("PASSED   " + id + SEPARATOR + "not waiting: finished already, or not an old record");
             return Step.PASSED;
         }
-        // The removal's own checks first: they walk every trip one question after another, which takes the
-        // longest. Then the trips are read once, side by side and right before the removal, for the count, the
-        // fingerprint and the saved copy: what is deleted is what was just read, and what the copy holds.
+        // The removal's own checks, the count, the fingerprint, the saved copy and the removal itself all go to
+        // the trips found to hold something of this person, and each of those is read again there.
+        final List<String> named = removal.tripsNaming(record, run.sweep());
+        final long missed = run.scanned().stream().filter(rows -> PersonOrphanReport.names(rows, personId))
+                .filter(rows -> !named.contains(rows.trip().getId())).count();
+        if (missed > 0) {
+            out.accept("FAILED   " + id + SEPARATOR + "the removal's search found " + named.size() + " trip(s) and"
+                    + " misses " + missed + " that the scan reads as naming this record. Nothing of it was removed.");
+            return Step.FAILED;
+        }
+        return removal.onTrips(record, named, () -> onNamedTrips(record, named, plannedLine, pictures, payers,
+                run, saved, out));
+    }
+
+    private Step onNamedTrips(final Person record, final List<String> named, final String plannedLine,
+            final Pictures pictures, final Set<String> payers, final Run run, final Path saved,
+            final Consumer<String> out) throws IOException {
+        final Person.Id personId = record.getId();
+        final String id = personId.getValue();
         final PersonInventory inventory = removal.inventory(personId);
-        final List<TripRows> trips = new PersonOrphanReport(dao, reads).tripRows();
-        final Tally before = tallies(List.of(record), trips).get(personId);
+        final List<TripRows> trips = new PersonOrphanReport(dao, reads).tripRows(named);
+        final Tally before = talliesOver(record, trips);
         final Row now = row(record, before, pictures, payers, inventory);
         if (now.state() != State.READY || !now.line().equals(plannedLine)) {
             out.accept("LEFT     " + id + SEPARATOR + (now.state() == State.READY
@@ -619,6 +682,9 @@ public final class PersonFinishMigration {
             return Step.LEFT;
         }
         save(record, before, trips, saved);
+        // From here on the record is looked at again when the run ends, whatever happens next: a removal that
+        // throws after its last write has still finished the record.
+        run.started().put(id, new Started(record, plannedLine));
         final PersonRemovalCommands.Outcome outcome = removeAsOperator(personId);
         if (!outcome.isOk()) {
             // The removal's own words for a refusal or a failure; only its success text holds a name.
@@ -626,17 +692,74 @@ public final class PersonFinishMigration {
                     + HALF_DONE);
             return Step.FAILED;
         }
-        final Person after = dao.getStoredPerson(personId).orElse(null);
-        // Read again: the removal changes other people's rows too (a family manager's list of who they manage).
-        live = null;
-        final Tally left = after == null ? null : tally(after);
-        if (removal.oldRecord(personId) != null || left == null || left.leftovers() > 0) {
-            out.accept("FAILED   " + id + SEPARATOR + "the removal said done, but the record still holds: "
-                    + (left == null ? "no row" : String.join(", ", holds(left))) + ". " + HALF_DONE);
+        // Believed only as far as the row shows it: the next record is not started after one that still waits.
+        if (removal.oldRecord(personId) != null) {
+            out.accept("FAILED   " + id + SEPARATOR + "the removal said done, but the record still waits. "
+                    + HALF_DONE);
             return Step.FAILED;
         }
-        out.accept("FINISHED " + now.line());
-        return Step.FINISHED;
+        run.saidDone().add(id);
+        out.accept("REMOVED  " + id + SEPARATOR + "on " + named.size() + " trip(s); looked at again below");
+        return Step.REMOVED;
+    }
+
+    /**
+     * The net under the narrowed removals: every record whose removal was started in this run, looked at again
+     * over EVERY trip, read anew. One that holds nothing gets its FINISHED line; anything else is a failure, said
+     * with what is left. Also a failure: the look itself not running, since then nothing is known.
+     *
+     * @return how many of them are finished and clean.
+     */
+    private int confirmed(final Run run, final Consumer<String> out) {
+        if (run.started().isEmpty()) {
+            return 0;
+        }
+        try {
+            return lookedAtAgain(run, out);
+        } catch (final RuntimeException ex) {
+            log.error("The count after the removals did not run", ex);
+            out.accept("FAILED   the count after " + run.started().size() + " removal(s) did not run ("
+                    + ex.getClass().getSimpleName() + "): nothing is known about what they still hold. Clear the"
+                    + " app's caches and run verify.");
+            return 0;
+        }
+    }
+
+    private int lookedAtAgain(final Run run, final Consumer<String> out) {
+        // One that still waits is still an old record: its step said so, and a new plan lists it.
+        final List<Person> finished = new ArrayList<>();
+        for (final String id : run.started().keySet()) {
+            final Person.Id personId = Person.Id.from(id);
+            if (removal.oldRecord(personId) == null) {
+                finished.add(dao.getStoredPerson(personId).orElseThrow());
+            }
+        }
+        if (finished.isEmpty()) {
+            return 0;
+        }
+        // Read again: a removal changes other people's rows too (a family manager's list of who they manage).
+        live = null;
+        final Map<Person.Id, Tally> after = tallies(finished);
+        final PersonRemovalCommands.TripsRead fresh = removal.readEveryTrip();
+        int clean = 0;
+        for (final Person stored : finished) {
+            final String id = stored.getId().getValue();
+            final Started was = run.started().get(id);
+            final String left = left(after.get(stored.getId()), removal.tripsOwing(was.before(), fresh).size());
+            out.accept(left == null ? "FINISHED " + was.line()
+                    : "FAILED   " + id + SEPARATOR + "removed, but " + left + ". " + REMOVED_HELP);
+            clean += left == null ? 1 : 0;
+        }
+        return clean;
+    }
+
+    /** What a removed record still holds, in words; null when it is clean. */
+    private static String left(final Tally after, final int tripsOwing) {
+        if (after.leftovers() > 0) {
+            return "the record still holds: " + String.join(", ", holds(after));
+        }
+        return tripsOwing == 0 ? null
+                : "a reminder row or a waiting message of theirs is left on " + tripsOwing + " trip(s)";
     }
 
     /**
@@ -669,26 +792,36 @@ public final class PersonFinishMigration {
         return result;
     }
 
-    /** What still names one stored row, counted among everyone live as last read (again after each removal). */
-    private Tally tally(final Person record) {
-        return tallies(List.of(record)).get(record.getId());
-    }
-
-    /** One scan for all of them: the trips and organizations are walked once, however many rows are asked for. */
+    /**
+     * What still names these stored rows, counted among everyone live as last read. One scan for all of them: the
+     * trips and organizations are walked once, however many rows are asked for.
+     */
     private Map<Person.Id, Tally> tallies(final List<Person> records) {
-        return tallies(records, null);
-    }
-
-    /** The same over trips already read ({@code PersonOrphanReport.tripRows}); null walks them now. */
-    private Map<Person.Id, Tally> tallies(final List<Person> records, final List<TripRows> trips) {
         final Map<Person.Id, Tally> tallies = new LinkedHashMap<>();
         if (!records.isEmpty()) {
-            final List<Person> people = new ArrayList<>(live());
-            people.addAll(records);
-            sighted(new PersonOrphanReport(dao, new Fixed(people, reads.families())).scan(trips)).tallies()
-                    .forEach(tally -> tallies.put(tally.id(), tally));
+            sighted(scanOf(records, null)).tallies().forEach(tally -> tallies.put(tally.id(), tally));
         }
         return tallies;
+    }
+
+    /** A scan of these rows among everyone live, over trips already read or, with null, a walk of every trip. */
+    private PersonOrphanReport.Result scanOf(final List<Person> records, final List<TripRows> trips) {
+        final List<Person> people = new ArrayList<>(live());
+        people.addAll(records);
+        return new PersonOrphanReport(dao, new Fixed(people, reads.families())).scan(trips);
+    }
+
+    /**
+     * One record counted over the trips found to hold something of it, which may be none: a count of every trip
+     * would give the same, and the check after the run's removals makes one. So only the organizations must
+     * have been walked.
+     */
+    private Tally talliesOver(final Person record, final List<TripRows> named) {
+        final PersonOrphanReport.Result result = scanOf(List.of(record), named);
+        if (result.walked().organizations() == 0) {
+            throw new IllegalStateException(BLIND);
+        }
+        return result.tallies().get(0);
     }
 
     private List<Person> live() {
@@ -758,7 +891,8 @@ public final class PersonFinishMigration {
         final List<String> staff = new ArrayList<>();
         final List<String> rooms = new ArrayList<>();
         final List<String> privileges = new ArrayList<>();
-        // Every organization's trips, as the count just read them: the copy holds what the removal takes.
+        // The trips that hold something of the record, as the count just read them: the copy holds what the
+        // removal takes.
         for (final TripRows rows : walked) {
             final Trip trip = rows.trip();
             rows.registrations().stream().filter(row -> me.equals(row.getUserId())).forEach(registrations::add);

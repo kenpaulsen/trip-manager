@@ -32,10 +32,13 @@ import org.paulsens.trip.model.PasskeyCredential;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.PrivacySettings;
 import org.paulsens.trip.model.Privilege;
+import org.paulsens.trip.model.Registration;
+import org.paulsens.trip.model.ReminderSend;
 import org.paulsens.trip.model.Reservation;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripEvent;
 import org.paulsens.trip.model.TripReminderPlan;
+import org.paulsens.trip.model.WaiverAcceptance;
 import org.paulsens.trip.model.chat.ChatAttachment;
 import org.paulsens.trip.model.chat.ChatChannel;
 import org.paulsens.trip.model.chat.ChatMembership;
@@ -47,6 +50,7 @@ import org.paulsens.trip.schedule.JobStatus;
 import org.paulsens.trip.schedule.Scheduler;
 import org.paulsens.trip.security.RememberMeService;
 import org.paulsens.trip.security.TokenService;
+import org.paulsens.trip.util.ParallelReads;
 import org.paulsens.trip.util.Util;
 
 /**
@@ -75,6 +79,20 @@ final class PersonCascade {
     private static final int MAX_PAGES = 500;
     /** How many photo threads are read at once: the reads share the DynamoDB connection pool with every request. */
     private static final int THREADS_AT_ONCE = 8;
+    /** How many trips {@link #tripFacts} reads at once; a trip's own reads follow one another. */
+    private static final int TRIPS_AT_ONCE = 8;
+
+    /** One person and the trips their sweeps visit in place of every trip. */
+    private record Named(Person.Id person, List<String> tripIds) {
+    }
+
+    /**
+     * Bound by {@link #onTrips} alone, for a bulk run from an operator's machine, where a sweep that asks every
+     * trip one question after another takes minutes for each person. A request never has it bound, so the page's
+     * removal and every merge walk every trip.
+     */
+    private static final ScopedValue<Named> NAMED = ScopedValue.newInstance();
+    private static final String NOT_THEIRS = "A sweep narrowed to one person's trips was asked about somebody else.";
 
     private final Supplier<ChatCommands> chatSource;
     private final Supplier<PhotoChatCommands> photoChatSource;
@@ -144,7 +162,8 @@ final class PersonCascade {
         final PhotoChatCommands photoChat = photoChatSource.get();
         // Every trip's chat as STORED, never the person's own view (myChats): a chat they left, were removed
         // from or that an admin switched off is one they can no longer read, and still holds their words.
-        for (final Trip trip : everyTrip()) {
+        // Erased words are looked for in every chat: one that holds no row of the writer can still hold them.
+        for (final Trip trip : words == Words.ERASE ? everyTrip() : tripsToSweep(me)) {
             final ChatChannel channel = dao().getChatChannel(ChatChannel.Id.forTrip(trip.getId()), Cached.NO)
                     .orElse(null);
             if (channel != null) {
@@ -397,7 +416,7 @@ final class PersonCascade {
     /** Every privilege row that names this person. */
     List<Privilege> privilegesNaming(final Person.Id me) {
         final List<Privilege> rows = new ArrayList<>(dao().getGlobalPrivileges(Cached.NO));
-        for (final Trip trip : everyTrip()) {
+        for (final Trip trip : tripsToSweep(me)) {
             rows.addAll(dao().getTripPrivileges(trip.getId(), Cached.NO));
         }
         for (final Organization org : dao().getOrganizations(Cached.NO)) {
@@ -422,7 +441,7 @@ final class PersonCascade {
     void leaveTrips(final Person person) throws IOException {
         final Person.Id me = person.getId();
         final String address = ownAddress(person);
-        for (final Trip trip : everyTrip()) {
+        for (final Trip trip : tripsToSweep(me)) {
             // The record of reminder emails (docs/reminders.md) holds a name and the address mailed. Every trip
             // is checked, not only the person's own: a family manager's address is on their dependents' rows.
             dao().scrubReminderSends(trip.getId(), me, address, DELETED_NAME);
@@ -462,12 +481,21 @@ final class PersonCascade {
      */
     private void cancelWaitingSends(final String tripId, final Person.Id me) {
         final Scheduler scheduler = new Scheduler();
-        for (final Job job : scheduler.listFor(TripTriggers.ownerOf(tripId))) {
-            if (job.getStatus() == JobStatus.PENDING && job.getPayload() != null
-                    && me.getValue().equals(job.getPayload().get(TripTriggers.PERSON_ID))) {
+        for (final Job job : waitingSends(tripId)) {
+            if (waitsFor(job, me)) {
                 scheduler.cancel(job.getJobId());
             }
         }
+    }
+
+    /** The trip's messages still waiting to go to somebody. */
+    private static List<Job> waitingSends(final String tripId) {
+        return new Scheduler().listFor(TripTriggers.ownerOf(tripId)).stream()
+                .filter(job -> job.getStatus() == JobStatus.PENDING).toList();
+    }
+
+    private static boolean waitsFor(final Job job, final Person.Id me) {
+        return job.getPayload() != null && me.getValue().equals(job.getPayload().get(TripTriggers.PERSON_ID));
     }
 
     /**
@@ -676,9 +704,148 @@ final class PersonCascade {
         return OrgSet.all(SystemAuthority.accountDeletion());
     }
 
-    /** Every trip of every organization, uncached: what a removal sweep walks. */
+    /** Every trip of every organization, uncached: what a sweep walks. */
     List<Trip> everyTrip() {
         return dao().listTrips(everyOrg(), TripWindow.recent(0), Cached.NO);
+    }
+
+    /**
+     * The trips a removal's sweep of this person walks: every trip, or inside {@link #onTrips} the trips found
+     * to hold something of them, each read again by its id (what a sweep changes, it changes on the row as it
+     * stands now), in the order they were given. Only the steps that an admin's removal runs ask this. A merge
+     * and a self-service deletion walk {@link #everyTrip}: they also read what the other person holds, and words
+     * in a chat that holds no row of the writer.
+     */
+    List<Trip> tripsToSweep(final Person.Id me) {
+        if (!NAMED.isBound()) {
+            return everyTrip();
+        }
+        if (!NAMED.get().person().equals(me)) {
+            throw new IllegalStateException(NOT_THEIRS);
+        }
+        final List<Trip> trips = new ArrayList<>();
+        for (final String tripId : NAMED.get().tripIds()) {
+            dao().getTrip(tripId, Cached.NO).ifPresent(trips::add);
+        }
+        return trips;
+    }
+
+    // ------------------------------------------------------------------ the trips that name a person
+
+    /**
+     * Runs {@code work} with every sweep of {@code person} inside it visiting only {@code tripIds}, which must be
+     * what {@link #tripsNaming} answered for them. A sweep of anybody else inside it is refused
+     * ({@link #requireSweepOf}): the list says nothing about them.
+     */
+    static <T, X extends Throwable> T onTrips(final Person person, final List<String> tripIds,
+            final ScopedValue.CallableOp<T, X> work) throws X {
+        return ScopedValue.where(NAMED, new Named(person.getId(), List.copyOf(tripIds))).call(work);
+    }
+
+    /** Refuses a sweep of {@code subject}, or any merge, inside another person's {@link #onTrips}. */
+    static void requireSweepOf(final Person subject, final Person keeper) {
+        if (NAMED.isBound() && (keeper != null || !NAMED.get().person().equals(subject.getId()))) {
+            throw new IllegalStateException(NOT_THEIRS);
+        }
+    }
+
+    /**
+     * Everything one trip holds, of anybody, that a sweep reads or changes on a trip: read once for a bulk run,
+     * then asked about each person from memory. ONE COMPONENT FOR EACH THING the inventory
+     * ({@code PersonScan.trips}) and the cascade ({@link #erasePresence}, {@link #privilegesNaming},
+     * {@link #leaveTrips}) look at on a trip: whoever adds a per-trip step to either adds what it reads here and
+     * its line to {@link #names}, or a narrowed sweep skips that trip. {@code PersonSweepTripsTest} holds one case
+     * for each line, and a ratchet over the store calls a sweep makes about a trip; the ratchet's own Javadoc says
+     * which reads it cannot see.
+     *
+     * <p>All of it comes from reads that fail loudly. That is why the chat rows and registrations are lists: the
+     * point reads of one person's row answer "none" when the store fails, which here would read as "holds nothing
+     * of them".
+     *
+     * <p>NOT among the facts: what lives in the cache alone, a chat draft and a read mark of somebody with no chat
+     * row. A bulk run works from outside the app, with no cache, and could neither see nor remove either one. A
+     * narrowed sweep does not visit a trip for those alone; a draft expires by itself.
+     */
+    record TripFacts(Trip trip, List<TripEvent> events, List<Registration> registrations, List<Reservation> rooms,
+            List<WaiverAcceptance> waivers, List<ReminderSend> sends, List<Job> waiting, List<ChatMembership> chat,
+            List<Privilege> privileges) {
+
+        /** Whether the trip holds anything of this person. {@code address} is their own address, or null. */
+        boolean names(final Person.Id me, final String address) {
+            // Roster, directors, facilitators, event sign-ups; then an event that could not be read to tell.
+            return PersonRemovalCommands.seated(trip, me)
+                    || events.size() != trip.getTripEventIds().size()
+                    || events.stream().anyMatch(event -> event.getPrivNotes().containsKey(me))
+                    || registrations.stream().anyMatch(reg -> me.equals(reg.getUserId()))
+                    // In a bed, or the one who made the reservation: the inventory lists those too.
+                    || rooms.stream().anyMatch(res -> me.equals(res.getCreatedBy()) || has(res.getOccupants(), me))
+                    || waivers.stream().anyMatch(row -> me.equals(row.getPersonId()) || me.equals(row.getSignerId()))
+                    // Their own reminder rows, and another's that mailed their address: the scrub rewrites both.
+                    || sends.stream().anyMatch(send -> me.equals(send.getPersonId()) || send.mailed(address))
+                    || waiting.stream().anyMatch(job -> waitsFor(job, me))
+                    // A chat row in any state: one who left still wrote.
+                    || chat.stream().anyMatch(row -> me.equals(row.getPersonId()))
+                    || privileges.stream().anyMatch(row -> has(row.getPeople(), me));
+        }
+
+        /**
+         * Whether a removal of this person still has something to do here that no count of stored rows shows: a
+         * message waiting to go to them, a reminder row of theirs that still holds a name or an address, or
+         * another's that still mails theirs. Asked after a narrowed removal, of trips read anew.
+         */
+        boolean owes(final Person.Id me, final String address) {
+            return waiting.stream().anyMatch(job -> waitsFor(job, me))
+                    || sends.stream().anyMatch(send -> send.mailed(address)
+                            || (me.equals(send.getPersonId()) && !erased(send)));
+        }
+
+        private static boolean erased(final ReminderSend send) {
+            return DELETED_NAME.equals(send.getPersonName())
+                    && (send.getToEmail() == null || send.getToEmail().isBlank());
+        }
+
+        private static boolean has(final List<Person.Id> ids, final Person.Id me) {
+            return ids != null && ids.contains(me);
+        }
+    }
+
+    /**
+     * Every trip of every organization with what it holds, {@link #TRIPS_AT_ONCE} trips side by side. One read
+     * that fails fails the whole answer: a trip that did not answer is never "holds nothing".
+     */
+    List<TripFacts> tripFacts() {
+        final List<Trip> trips = dao().listTrips(everyOrg(), TripWindow.recent(0), Cached.NO);
+        return ParallelReads.map(trips, TRIPS_AT_ONCE, this::factsOf);
+    }
+
+    private TripFacts factsOf(final Trip trip) {
+        final String tripId = trip.getId();
+        return new TripFacts(trip, trip.getTripEvents(), dao().getRegistrations(tripId, Cached.NO),
+                dao().getReservations(tripId, Cached.NO), dao().getWaiverAcceptances(tripId),
+                dao().getReminderSends(tripId), waitingSends(tripId),
+                dao().listChatMembers(ChatChannel.Id.forTrip(tripId), Cached.NO),
+                dao().getTripPrivileges(tripId, Cached.NO));
+    }
+
+    /**
+     * Of {@code trips} ({@link #tripFacts}), the ids of those that hold anything of this person, in the given
+     * order: asked from memory, with no read of a trip.
+     */
+    List<String> tripsNaming(final Person person, final List<TripFacts> trips) {
+        final Person.Id me = person.getId();
+        final String address = ownAddress(person);
+        return trips.stream().filter(facts -> facts.names(me, address)).map(facts -> facts.trip().getId()).toList();
+    }
+
+    /**
+     * Of {@code trips}, read anew after a removal of this person, the ids of those where it left something to do
+     * ({@link TripFacts#owes}). {@code before} is the person as stored before the removal: the row holds no
+     * address afterward.
+     */
+    List<String> tripsOwing(final Person before, final List<TripFacts> trips) {
+        final Person.Id me = before.getId();
+        final String address = ownAddress(before);
+        return trips.stream().filter(facts -> facts.owes(me, address)).map(facts -> facts.trip().getId()).toList();
     }
 
     /** Whether a trip has ended, as the checks read it: a trip with no end date has not. */

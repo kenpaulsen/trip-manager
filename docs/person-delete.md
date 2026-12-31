@@ -328,11 +328,36 @@ mail-problem row.
   name or an address.
 - `apply` finishes ONLY the records a saved plan lists as ready, in its order. The plan's line is the record's
   fingerprint: right before its removal the stored row is read again, and a record that is no old record any more (a
-  live person above all) or whose line no longer reads as the plan's is left. After the removal it is counted again,
-  and anything that still names it stops the run, as a refusal or any error does; every line is printed as it
-  happens. A run again with the same plan passes over what is finished. The record a run FAILED on is the exception:
-  it may be half done, so it no longer reads as its plan line and the same plan leaves it; once the cause is fixed it
-  needs a new plan (which lists what is left) or its page. `--limit 1` first is how the rest is trusted.
+  live person above all) or whose line no longer reads as the plan's is left. A refusal or any error stops the run;
+  every line is printed as it happens. A run again with the same plan passes over what is finished. The record a run
+  FAILED on is the exception: it may be half done, so it no longer reads as its plan line and the same plan leaves
+  it; once the cause is fixed it needs a new plan (which lists what is left) or its page. `--limit 1` first is how
+  the rest is trusted.
+- **A run reads every trip once, not once for each record** (owner decision 2026-12-30). The page's removal walks
+  every trip several times, one question after another; from an operator's machine that is minutes for each record.
+  So `apply` reads every trip with all it holds at its start (`PersonRemovalCommands.readEveryTrip`), finds each
+  record's trips in that from memory (`tripsNaming`), and runs the removal inside `onTrips`, where the inventory and
+  the cascade visit those trips and no other, each read again by its id. The owner's word stands behind the one
+  read: nothing puts an old deleted record on another trip while a run goes. Only an admin's removal is ever
+  narrowed, and only by this run: a page's removal, every merge and a self-service deletion walk every trip
+  (`PersonCascade.tripsToSweep` against `everyTrip`).
+- **Two checks stand under the search, and neither sees everything.** Before each removal the orphan report's own
+  reading of every trip, made by other code, must name no trip the search missed, or nothing of that record is
+  removed. The report reads the stores it counts; a trip that holds only a reminder row, a message waiting to be
+  sent, a signed document or a reservation the person made for others is the search's word alone. When the run's
+  removals are done, every record whose removal was started is looked at again over every trip, read anew: the
+  report counts what its stores still hold, and the removal's own reading says whether a reminder row or a waiting
+  message of theirs is left (`tripsOwing`). Only then is a record printed as FINISHED. A record that still holds
+  something there is removed all the same: it is in no new plan and opens on no page, so its line says to clear
+  the caches, run `verify` and `repair`, and leaves anything else to the owner. A chat draft and a read mark of
+  somebody with no chat row live in the app's cache alone; a run from outside the app neither sees nor removes
+  them, with or without the narrowing.
+- **Whoever adds a per-trip step to the inventory or the cascade** adds what it reads to `PersonCascade.TripFacts`
+  and its line to `names`, or a narrowed removal never visits a trip that holds only that.
+  `PersonSweepTripsTest.everythingASweepReadsOfATripIsAccountedFor` fails on a store call about a trip, one of its
+  events or one of its reservations that it does not know. It is a help, not a proof: it sees only calls made
+  through the removal's own store handle (the chat commands and the scheduler use the store's singleton), and only
+  calls that carry one of those ids.
 - A record is LEFT, for its page, when one of the removal's checks refuses, when it has a profile picture, a chat
   seat, or any payment record, and when a family, a manager or an organization names it in a way the cascade would
   not reach (the cascade follows the person's own family id and organization list; finished, such a record would hold
@@ -373,4 +398,5 @@ a re-run, album comments, your own record),
 `PersonRemovalPageTest` (the fields a merge offers, and what its buttons call a person),
 `PersonOldDeleteTest` (a record the old trash icon deleted: merged, finished, refused to anyone but a site admin),
 `PersonDataRegistryTest` (the ratchet), `AccountDeletionCommandsTest` (self-service, unchanged, plus the stores the
-trip walk missed), and the pages repo's `PersonRemovePwIT`, `PersonMergePwIT` and `PersonOldDeletePwIT`.
+trip walk missed), `PersonSweepTripsTest` (a removal narrowed to the trips that hold something of the person), and
+the pages repo's `PersonRemovePwIT`, `PersonMergePwIT` and `PersonOldDeletePwIT`.

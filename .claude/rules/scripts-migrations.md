@@ -39,7 +39,11 @@ links language-version rows written before linking to their sources from an owne
 `migrate/PersonFinishCli` (the private `scripts/finish-old-deleted.sh`) finishes the removal of every person the old
 trash icon soft-deleted, each through `PersonRemovalCommands.remove` as the operator; it cannot be undone. `plan` reads
 only and lists what `PersonOrphanReport` counts; `apply` takes a saved plan's ready lines and no other, re-reads each
-record before and after, and saves a copy first; `verify` looks for anything the running app wrote back from a stale
+record before and after, and saves a copy first. It reads every trip once for a run and narrows each removal to the
+trips that hold something of that person (`PersonRemovalCommands.onTrips`), then looks at everyone it removed over
+every trip again: a per-trip step added to `PersonScan` or `PersonCascade` needs its line in `PersonCascade.TripFacts`
+(`PersonSweepTripsTest` catches a new store call that carries the trip's id, not every way to add one). `verify`
+looks for anything the running app wrote back from a stale
 copy, and `repair` removes event notes and sign-ups that did come back. A record with a profile picture, a chat seat,
 a payment record, a refusing check, or a family or organization row the cascade would not reach is left for its page
 (`docs/person-delete.md`, "Existing orphans"). The

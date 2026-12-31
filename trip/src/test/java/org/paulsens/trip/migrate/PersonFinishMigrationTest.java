@@ -10,12 +10,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -47,6 +49,7 @@ import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.PersonDataValue;
 import org.paulsens.trip.model.Registration;
+import org.paulsens.trip.model.ReminderSend;
 import org.paulsens.trip.model.Reservation;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripEvent;
@@ -201,7 +204,8 @@ public class PersonFinishMigrationTest {
         final List<String> said = new ArrayList<>();
         final String console = TestWaits.captureStdout(
                 () -> said.add(String.valueOf(migration.apply(SOMEONE_ELSES, ready, NO_LIMIT, saved, said::add))));
-        Assert.assertEquals(said, List.of("FINISHED " + row.line(), "Finished: 1. Left: 0.", "0"));
+        Assert.assertEquals(said, List.of("REMOVED  " + me.getValue() + " | on 1 trip(s); looked at again below",
+                "FINISHED " + row.line(), "Finished: 1. Left: 0.", "0"));
         Assert.assertTrue(console.contains("| " + admin.getEmail() + " | PERSON | PERSON_DELETE (admin): "), console);
 
         final String copy = Files.readString(saved.resolve(me.getValue() + ".json"));
@@ -318,9 +322,11 @@ public class PersonFinishMigrationTest {
                 .remove(Mockito.eq(left), Mockito.any(), Mockito.any());
         final Ran held = apply(migration, Map.of(left.getValue(), ready.get(left.getValue())), NO_LIMIT);
         Assert.assertEquals(held.status(), PersonFinishMigration.STOPPED, held.text());
-        Assert.assertEquals(held.lines().get(0), "FAILED   " + left.getValue()
-                + " | the removal said done, but the record still holds: PERSON_DATA=1. "
-                + PersonFinishMigration.HALF_DONE);
+        Assert.assertEquals(held.lines(), List.of(
+                "REMOVED  " + left.getValue() + " | on 0 trip(s); looked at again below",
+                "FAILED   " + left.getValue() + " | removed, but the record still holds: PERSON_DATA=1. "
+                        + PersonFinishMigration.REMOVED_HELP,
+                "Finished: 0. Left: 0. STOPPED on the failure above."));
     }
 
     private Object removedThenHeld(final InvocationOnMock call, final Person.Id id) throws Throwable {
@@ -510,6 +516,19 @@ public class PersonFinishMigrationTest {
         Assert.assertTrue(dao.saveTripEvent(event));
     }
 
+    /** The removal over a store a test watches or breaks: its own reads go there too. */
+    private static PersonRemovalCommands removalOver(final DAO store) {
+        return new PersonRemovalCommands(TenancyFixtures::asSiteAdmin,
+                () -> new ChatCommands(new ChatRateLimiter(new InMemoryCacheClient())),
+                () -> new PhotoChatCommands(new ChatRateLimiter(new InMemoryCacheClient())),
+                () -> Mockito.mock(ProfilePhotoCommands.class), TokenService::getInstance) {
+            @Override
+            protected DAO dao() {
+                return store;
+            }
+        };
+    }
+
     private static PersonRemovalCommands removal() {
         return new PersonRemovalCommands(TenancyFixtures::asSiteAdmin,
                 () -> new ChatCommands(new ChatRateLimiter(new InMemoryCacheClient())),
@@ -696,7 +715,9 @@ public class PersonFinishMigrationTest {
 
         final Ran one = apply(migration, ready, 1);
         Assert.assertEquals(one.status(), PersonFinishMigration.MORE, one.text());
-        Assert.assertEquals(one.lines(), List.of("FINISHED " + ready.get(order.get(0)),
+        Assert.assertEquals(one.lines(), List.of(
+                "REMOVED  " + order.get(0) + " | on 0 trip(s); looked at again below",
+                "FINISHED " + ready.get(order.get(0)),
                 "Finished: 1. Left: 0. Stopped at the limit: planned records are still to look at."));
         final Ran between = verify(migration, ready.keySet());
         Assert.assertEquals(between.status(), PersonFinishMigration.LEFT_SOME, between.text());
@@ -705,7 +726,8 @@ public class PersonFinishMigrationTest {
         final Ran rest = apply(migration, ready, 5);
         Assert.assertEquals(rest.status(), PersonFinishMigration.DONE, rest.text());
         Assert.assertTrue(rest.lines().get(0).startsWith("PASSED   " + order.get(0)), rest.text());
-        Assert.assertEquals(rest.lines().get(3), "Finished: 2. Left: 0.");
+        Assert.assertEquals(rest.lines().size(), 6, "passed, two removed, two finished, the summary: " + rest.text());
+        Assert.assertEquals(rest.lines().get(5), "Finished: 2. Left: 0.");
         Assert.assertEquals(verify(migration, ready.keySet()).status(), PersonFinishMigration.DONE);
     }
 
@@ -729,9 +751,11 @@ public class PersonFinishMigrationTest {
         Mockito.doThrow(new IllegalStateException("the store did not answer")).when(removal).inventory(two);
         final Ran thrown = apply(migration, ready, NO_LIMIT);
         Assert.assertEquals(thrown.status(), PersonFinishMigration.STOPPED, thrown.text());
-        Assert.assertEquals(thrown.lines(), List.of("FINISHED " + ready.get(order.get(0)),
+        Assert.assertEquals(thrown.lines(), List.of(
+                "REMOVED  " + order.get(0) + " | on 0 trip(s); looked at again below",
                 "FAILED   " + order.get(1) + " | stopped on an error (IllegalStateException); the record may be half"
                         + " done. " + PersonFinishMigration.HALF_DONE,
+                "FINISHED " + ready.get(order.get(0)),
                 "Finished: 1. Left: 0. STOPPED on the failure above."));
         Assert.assertNotNull(dao.getStoredPerson(two).orElseThrow().getEmail(), "the second was not touched");
         Mockito.doCallRealMethod().when(removal).inventory(two);
@@ -750,9 +774,9 @@ public class PersonFinishMigrationTest {
                 .remove(Mockito.eq(two), Mockito.any(), Mockito.any());
         final Ran unchanged = apply(migration, ready, NO_LIMIT);
         Assert.assertEquals(unchanged.status(), PersonFinishMigration.STOPPED, unchanged.text());
-        Assert.assertTrue(unchanged.lines().get(1).startsWith("FAILED   " + order.get(1)
-                + " | the removal said done, but the record still holds: ROW="), unchanged.text());
-        Assert.assertTrue(unchanged.lines().get(1).endsWith(PersonFinishMigration.HALF_DONE), unchanged.text());
+        Assert.assertEquals(unchanged.lines().get(1), "FAILED   " + order.get(1)
+                + " | the removal said done, but the record still waits. " + PersonFinishMigration.HALF_DONE);
+        Assert.assertEquals(unchanged.lines().size(), 3, "passed, failed, summary: the third was not started");
         Assert.assertNotNull(dao.getStoredPerson(Person.Id.from(order.get(2))).orElseThrow().getEmail());
     }
 
@@ -980,7 +1004,7 @@ public class PersonFinishMigrationTest {
 
         final DAO noTrips = Mockito.spy(dao);
         Mockito.doReturn(List.of()).when(noTrips).listTrips(Mockito.any(), Mockito.any(), Mockito.any());
-        final PersonFinishMigration blind = new PersonFinishMigration(reads, noTrips, removal(),
+        final PersonFinishMigration blind = new PersonFinishMigration(reads, noTrips, removalOver(noTrips),
                 PersonFinishMigration.ACTOR);
         final List<String> said = new ArrayList<>();
         final String waitingId = waiting.getId().getValue();
@@ -999,30 +1023,176 @@ public class PersonFinishMigrationTest {
 
     /**
      * The trips are read side by side, and one read that fails fails the walk: a plan is not made from a walk with
-     * a hole in it, and an apply stops on that record with its row as it was.
+     * a hole in it, and an apply reads every trip before its first record, so nothing has run.
      */
     @Test
     public void aTripThatCannotBeReadStopsThePlanAndTheApply() throws IOException {
-        final Person waiting = trashIcon(detailed("Unread"));
-        final Trip trip = trip(TenancyFixtures.org("Unread", TestPeople.savedPerson("unreadmember")), -40, -30);
-        final PersonFinishMigration.Reads reads = stored(Set.of(), waiting.getId());
-        final String id = waiting.getId().getValue();
-        final String line = PersonFinishMigration.readyLines(
-                PersonFinishMigration.reading(reads, dao).planned(SOMEONE_ELSES, NOW)).get(id);
-
+        final Waiting one = waiting("Unread", false);
         final DAO failing = Mockito.spy(dao);
         Mockito.doThrow(new IllegalStateException("the store did not answer")).when(failing)
-                .getRegistrations(Mockito.eq(trip.getId()), Mockito.any());
-        final PersonFinishMigration migration = new PersonFinishMigration(reads, failing, removal(),
-                PersonFinishMigration.ACTOR);
+                .getRegistrations(Mockito.eq(one.trip().getId()), Mockito.any());
+        final PersonFinishMigration migration = new PersonFinishMigration(one.reads(), failing,
+                removalOver(failing), PersonFinishMigration.ACTOR);
         Assert.assertEquals(Assert.expectThrows(IllegalStateException.class, () -> migration.plan(SOMEONE_ELSES))
                 .getMessage(), "the store did not answer");
-        final Ran ran = apply(migration, Map.of(id, line), NO_LIMIT);
+        final List<String> said = new ArrayList<>();
+        Assert.assertEquals(Assert.expectThrows(IllegalStateException.class, () -> migration.apply(SOMEONE_ELSES,
+                one.plan(), NO_LIMIT, Path.of("unused"), said::add)).getMessage(), "the store did not answer");
+        Assert.assertTrue(said.isEmpty(), said.toString());
+        one.assertUntouched();
+    }
+
+    /**
+     * A record's own trips are read again right before its removal, for the count, the fingerprint and the saved
+     * copy. When that read fails the record is a failure with its row as it was, and the run stops.
+     */
+    @Test
+    public void aTripThatCannotBeReadRightBeforeTheRemovalStopsOnThatRecord() throws IOException {
+        final Waiting one = waiting("Reread", true);
+        // The run's two reads of every trip answer; the read of this record's trips before its removal does not.
+        final DAO failing = Mockito.spy(dao);
+        Mockito.doCallRealMethod().doCallRealMethod()
+                .doThrow(new IllegalStateException("the store did not answer")).when(failing)
+                .getRegistrations(Mockito.eq(one.trip().getId()), Mockito.any());
+        final Ran ran = apply(new PersonFinishMigration(one.reads(), failing, removalOver(failing),
+                PersonFinishMigration.ACTOR), one.plan(), NO_LIMIT);
         Assert.assertEquals(ran.status(), PersonFinishMigration.STOPPED, ran.text());
-        Assert.assertEquals(ran.lines(), List.of("FAILED   " + id + " | stopped on an error (IllegalStateException);"
-                + " the record may be half done. " + PersonFinishMigration.HALF_DONE,
+        Assert.assertEquals(ran.lines(), List.of("FAILED   " + one.id() + " | stopped on an error"
+                + " (IllegalStateException); the record may be half done. " + PersonFinishMigration.HALF_DONE,
                 "Finished: 0. Left: 0. STOPPED on the failure above."));
-        Assert.assertEquals(dao.getStoredPerson(waiting.getId()).orElseThrow(), waiting, "the row is as it was");
+        one.assertUntouched();
+    }
+
+    /**
+     * Before a removal, the scan's own reading of every trip must name no trip that the removal's search missed:
+     * a narrowed removal would leave what that trip holds, and a finished record opens for nobody. Nothing of the
+     * record is removed, and the run stops.
+     */
+    @Test
+    public void aTripTheSearchMissedStopsTheRecordBeforeAnythingIsRemoved() throws IOException {
+        final Waiting one = waiting("Missed", true);
+        final PersonRemovalCommands shortSighted = Mockito.spy(removal());
+        Mockito.doReturn(List.of()).when(shortSighted).tripsNaming(Mockito.any(), Mockito.any());
+        final Ran ran = apply(new PersonFinishMigration(one.reads(), dao, shortSighted,
+                PersonFinishMigration.ACTOR), one.plan(), NO_LIMIT);
+        Assert.assertEquals(ran.status(), PersonFinishMigration.STOPPED, ran.text());
+        Assert.assertEquals(ran.lines(), List.of("FAILED   " + one.id() + " | the removal's search found 0 trip(s)"
+                + " and misses 1 that the scan reads as naming this record. Nothing of it was removed.",
+                "Finished: 0. Left: 0. STOPPED on the failure above."));
+        one.assertUntouched();
+    }
+
+    /**
+     * The removal visits only the trips found to hold something of the person, so the count of EVERY trip after
+     * the run's removals is the net under it. When that count cannot run, nothing is known: the run stops and
+     * says so, and no record is called finished.
+     */
+    @Test
+    public void whenTheCountAfterTheRemovalsCannotRunTheRunStops() throws IOException {
+        final Waiting one = waiting("Uncounted", false);
+        // The person is on no trip, so nothing reads this one between the run's first read of every trip, which
+        // answers, and the count after the removal, which does not.
+        final DAO failing = Mockito.spy(dao);
+        Mockito.doCallRealMethod().doThrow(new IllegalStateException("the store did not answer")).when(failing)
+                .getRegistrations(Mockito.eq(one.trip().getId()), Mockito.any());
+        final Ran ran = apply(new PersonFinishMigration(one.reads(), failing, removal(),
+                PersonFinishMigration.ACTOR), one.plan(), NO_LIMIT);
+        Assert.assertEquals(ran.status(), PersonFinishMigration.STOPPED, ran.text());
+        Assert.assertEquals(ran.lines(), List.of(
+                "REMOVED  " + one.id() + " | on 0 trip(s); looked at again below",
+                "FAILED   the count after 1 removal(s) did not run (IllegalStateException): nothing is known about"
+                        + " what they still hold. Clear the app's caches and run verify.",
+                "Finished: 0. Left: 0. STOPPED on the failure above."));
+        Assert.assertEquals(verify(PersonFinishMigration.reading(one.reads(), dao), Set.of(one.id())).status(),
+                PersonFinishMigration.DONE, "the removal itself was clean, as a verify that can read shows");
+    }
+
+    /**
+     * A removal that throws after its last write has still finished the record, and a finished record opens for
+     * nobody: it is looked at again with the others when the run ends, though its step failed.
+     */
+    @Test
+    public void aRemovalThatThrowsAfterItFinishedIsStillLookedAtAgain() throws IOException {
+        final Waiting one = waiting("Thrown", true);
+        final PersonRemovalCommands removal = Mockito.spy(removal());
+        Mockito.doAnswer(PersonFinishMigrationTest::removedThenThrew).when(removal)
+                .remove(Mockito.any(), Mockito.any(), Mockito.any());
+        final Ran ran = apply(new PersonFinishMigration(one.reads(), dao, removal, PersonFinishMigration.ACTOR),
+                one.plan(), NO_LIMIT);
+        Assert.assertEquals(ran.status(), PersonFinishMigration.STOPPED, ran.text());
+        Assert.assertEquals(ran.lines(), List.of("FAILED   " + one.id() + " | stopped on an error"
+                + " (IllegalStateException); the record may be half done. " + PersonFinishMigration.HALF_DONE,
+                "FINISHED " + one.line(),
+                "Finished: 1. Left: 0. STOPPED on the failure above."));
+    }
+
+    private static Object removedThenThrew(final InvocationOnMock call) throws Throwable {
+        call.callRealMethod();
+        throw new IllegalStateException("after the last write");
+    }
+
+    /**
+     * No count of stored rows shows a reminder row or a message still waiting to go, and only the removal's search
+     * decides whether their trip is visited. So after the removals every trip is read anew and asked: one that
+     * still holds such a row of a removed person fails that record, with the advice for a record that is gone.
+     */
+    @Test
+    public void aReminderRowLeftBehindFailsTheRecordAfterItsRemoval() throws IOException {
+        final Waiting one = waiting("Reminded", false);
+        final PersonRemovalCommands removal = Mockito.spy(removal());
+        Mockito.doAnswer(call -> removedThenReminded(call, one)).when(removal)
+                .remove(Mockito.any(), Mockito.any(), Mockito.any());
+        final Ran ran = apply(new PersonFinishMigration(one.reads(), dao, removal, PersonFinishMigration.ACTOR),
+                one.plan(), NO_LIMIT);
+        Assert.assertEquals(ran.status(), PersonFinishMigration.STOPPED, ran.text());
+        Assert.assertEquals(ran.lines(), List.of(
+                "REMOVED  " + one.id() + " | on 0 trip(s); looked at again below",
+                "FAILED   " + one.id() + " | removed, but a reminder row or a waiting message of theirs is left on"
+                        + " 1 trip(s). " + PersonFinishMigration.REMOVED_HELP,
+                "Finished: 0. Left: 0. STOPPED on the failure above."));
+    }
+
+    private Object removedThenReminded(final InvocationOnMock call, final Waiting one) throws Throwable {
+        final Object outcome = call.callRealMethod();
+        Assert.assertTrue(dao.saveReminderSend(ReminderSend.builder().tripId(one.trip().getId()).reminderId("r1")
+                .sendDate(LocalDate.of(2026, 3, 3)).personId(one.waiting().getId()).reminderName("One")
+                .personName("Their Name").toEmail("someone@example.com").subject("s").at(NOW).build()));
+        return outcome;
+    }
+
+    /**
+     * One old record with its line of a plan just made, and a past trip of an organization it has no part in,
+     * which holds its canceled registration when {@code registered}.
+     */
+    private record Waiting(Person waiting, Trip trip, PersonFinishMigration.Reads reads, String line, Person stored) {
+        String id() {
+            return waiting.getId().getValue();
+        }
+
+        Map<String, String> plan() {
+            return Map.of(id(), line);
+        }
+
+        /** Nothing of the record was removed: its row and, when it had one, its registration are as they were. */
+        void assertUntouched() {
+            final DAO store = DAO.getInstance();
+            Assert.assertEquals(store.getStoredPerson(waiting.getId()).orElseThrow(), stored, "the row is as it was");
+            Assert.assertEquals(store.getRegistration(trip.getId(), waiting.getId(), Cached.NO).isPresent(),
+                    line.contains("REGISTRATIONS=1"), "the registration is as it was");
+        }
+    }
+
+    private Waiting waiting(final String name, final boolean registered) throws IOException {
+        final Person waiting = trashIcon(detailed(name));
+        final Trip trip = trip(TenancyFixtures.org(name, TestPeople.savedPerson(name.toLowerCase(Locale.ROOT)
+                + "member")), -40, -30);
+        if (registered) {
+            register(trip, waiting, Registration.Status.NOT_REGISTERED);
+        }
+        final PersonFinishMigration.Reads reads = stored(Set.of(), waiting.getId());
+        final String line = PersonFinishMigration.readyLines(PersonFinishMigration.reading(reads, dao)
+                .planned(SOMEONE_ELSES, NOW)).get(waiting.getId().getValue());
+        return new Waiting(waiting, trip, reads, line, dao.getStoredPerson(waiting.getId()).orElseThrow());
     }
 
     /** Bound to a person, a run is handed no trips: it stops and says so, where it would otherwise see nothing. */

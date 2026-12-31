@@ -3,7 +3,6 @@ package org.paulsens.trip.dynamo;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -319,35 +318,16 @@ public class ReminderDAO {
      */
     protected int scrubPerson(final String tripId, final Person.Id personId, final String email,
             final String erasedName) throws IOException {
-        final String address = (email == null) ? "" : email.trim();
         int rewritten = 0;
         for (final ReminderSend send : getSends(tripId)) {
             final boolean theirs = personId != null && personId.equals(send.getPersonId());
-            final String to = (send.getToEmail() == null) ? "" : send.getToEmail();
-            final String kept = theirs ? "" : without(to, address);
-            if (theirs || !kept.equals(to)) {
+            final String kept = theirs ? "" : send.toEmailWithout(email);
+            if (theirs || send.mailed(email)) {
                 saveSend(send.withPersonName(theirs ? erasedName : send.getPersonName()).withToEmail(kept));
                 rewritten++;
             }
         }
         return rewritten;
-    }
-
-    /** The comma-joined addresses of {@code to} minus {@code address}, compared whole and without case. */
-    private static String without(final String to, final String address) {
-        if (address.isEmpty() || to.isBlank()) {
-            return to;
-        }
-        final List<String> kept = new ArrayList<>();
-        boolean removed = false;
-        for (final String one : to.split(",")) {
-            if (one.trim().equalsIgnoreCase(address)) {
-                removed = true;
-            } else {
-                kept.add(one.trim());
-            }
-        }
-        return removed ? String.join(", ", kept) : to;
     }
 
     // ================================================================== trip delete

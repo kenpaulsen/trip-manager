@@ -146,6 +146,77 @@ public class PersonRemovalCommands {
         return new PersonCascade(chatSource, photoChatSource, profilePhotoSource, tokenSource, this::dao);
     }
 
+    // ------------------------------------------------------------------ a bulk run's narrowed sweep
+
+    /** Every trip with what it holds, as {@link #readEveryTrip} read it once for a bulk run. */
+    public static final class TripsRead {
+        private final List<PersonCascade.TripFacts> facts;
+
+        TripsRead(final List<PersonCascade.TripFacts> facts) {
+            this.facts = List.copyOf(facts);
+        }
+
+        List<PersonCascade.TripFacts> facts() {
+            return facts;
+        }
+
+        /** The ids of the trips that were read, in the order they were listed. */
+        public List<String> ids() {
+            return facts.stream().map(each -> each.trip().getId()).toList();
+        }
+    }
+
+    /**
+     * Every trip of every organization with what it holds of anybody, read once and side by side. For the bulk
+     * finish of old records ({@code migrate/PersonFinishMigration}), which runs from an operator's machine, where
+     * the removal's walk of every trip, one question after another, takes minutes for each person. A read that
+     * fails throws. For a site admin only, as an old record is: an empty answer here would read as "no trip".
+     */
+    public TripsRead readEveryTrip() {
+        requireSiteAdmin();
+        return new TripsRead(cascade().tripFacts());
+    }
+
+    /**
+     * Of the trips read, the ids of those that hold anything of {@code person} that a removal reads or changes.
+     * As true as {@code trips} is fresh: the caller answers for nothing having put the person on another trip
+     * since, and checks what the removal left over every trip afterward ({@link #tripsOwing}, and its own count
+     * of the stored rows). Not looked for: a chat draft and a read mark with no chat row, which live in the
+     * app's cache alone. For a site admin only.
+     */
+    public List<String> tripsNaming(final Person person, final TripsRead trips) {
+        requireSiteAdmin();
+        return cascade().tripsNaming(person, trips.facts());
+    }
+
+    /**
+     * Of {@code trips}, read anew AFTER a removal, the ids of those where it left something no count of stored
+     * rows shows: a message still waiting to go to the person, a reminder row of theirs that still holds a name
+     * or an address, another's that still mails their address. {@code before} is the person as stored before the
+     * removal. For a site admin only.
+     */
+    public List<String> tripsOwing(final Person before, final TripsRead trips) {
+        requireSiteAdmin();
+        return cascade().tripsOwing(before, trips.facts());
+    }
+
+    /**
+     * Runs {@code work} with the inventory and the removal of {@code person} inside it visiting only
+     * {@code tripIds}, which must be what {@link #tripsNaming} just answered for them. Asking about anybody else
+     * inside it, or any merge, throws. The pages never use this: a removal from a page walks every trip.
+     */
+    public <T, X extends Throwable> T onTrips(final Person person, final List<String> tripIds,
+            final ScopedValue.CallableOp<T, X> work) throws X {
+        requireSiteAdmin();
+        return PersonCascade.onTrips(person, tripIds, work);
+    }
+
+    private void requireSiteAdmin() {
+        if (!callerIsSiteAdmin()) {
+            throw new IllegalStateException("Only a site admin narrows a removal to the trips that name a person.");
+        }
+    }
+
     // ------------------------------------------------------------------ reach
 
     /**
@@ -263,6 +334,7 @@ public class PersonRemovalCommands {
     }
 
     private PersonInventory build(final Person subject, final Person keeper) {
+        PersonCascade.requireSweepOf(subject, keeper);
         return new PersonScan(this, subject, keeper).inventory();
     }
 
@@ -306,6 +378,7 @@ public class PersonRemovalCommands {
 
     /** The admin cascade: the person's words stay, nobody else is taken along. */
     void runCascade(final Person subject, final AuditActor actor) throws IOException {
+        PersonCascade.requireSweepOf(subject, null);
         final PersonCascade cascade = cascade();
         // Read before any step touches the row: only one opened through leaving() arrives already deleted.
         final boolean oldRecord = subject.getDeleted() != null;
