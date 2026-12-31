@@ -79,5 +79,7 @@ budget and expenses (`getClasses()` is the authoritative list) +
   (with `Retry-After`); `parseSex` reads a sex by name; `ChatResource.requireTripIdOf` is the channel-id 400. The
   `require*` helpers THROW a `WebApplicationException`, and `ChatResource.feed()` catches every `RuntimeException`
   as a 500: inside it, answer the `Response` (`tripIdOf`), never call a helper that throws.
+- A slot name that arrives in a request is normalized ONCE, by `MediaCommands.slotName`, before any rule looks
+  at it, and that same name is the one read: never test the name as sent and read another form of it.
 - Redirect allow-lists: a prefix must end at a URL boundary (`/`, `?`, `#`, end), else
   `https://good.example.evil.example` passes. Test the real function, never a copy of its rule.
