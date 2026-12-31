@@ -640,6 +640,7 @@ final class PersonCascade {
         person.setLast(deletedBefore ? keptName(person.getLast(), DELETED_LAST) : DELETED_LAST);
         person.setNickname(null);
         person.setMiddle(null);
+        person.setSex(null);
         person.setEmail(null);
         person.setCell(null);
         person.setTsa(null);

@@ -450,8 +450,8 @@ public final class PersonOrphanReport {
     }
 
     /**
-     * The personal details still on the row, by field name: everything the cascade's scrub clears. Sex, language
-     * and the default organization are not personal details the scrub clears, so they are not listed.
+     * The personal details still on the row, by field name: everything the cascade's scrub clears. Language and
+     * the default organization are not personal details the scrub clears, so they are not listed.
      */
     static List<String> rowFields(final Person person) {
         final List<String> fields = new ArrayList<>();
@@ -460,6 +460,7 @@ public final class PersonOrphanReport {
         }
         field(fields, "nickname", hasText(person.getNickname()));
         field(fields, "middle", hasText(person.getMiddle()));
+        field(fields, "sex", person.getSex() != null);
         field(fields, "email", hasText(person.getEmail()));
         field(fields, "cell", hasText(person.getCell()));
         field(fields, "tsa", hasText(person.getTsa()));

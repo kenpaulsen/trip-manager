@@ -73,7 +73,7 @@ public class PersonOrphanReportTest {
         home.setStreet("1 Main St");
         final Person built = Person.builder().first("Gone").last("T" + TestPeople.unique())
                 .email(TestPeople.address("gone")).cell("5551234567").notes("a note").address(home)
-                .birthdate(LocalDate.of(1970, 1, 2)).build();
+                .birthdate(LocalDate.of(1970, 1, 2)).sex(Person.Sex.Female).build();
         built.setEmergencyContactName("Mom");
         final Person gone = TestPeople.save(built);
         final Person keeper = TestPeople.savedPerson("keeper");
@@ -124,7 +124,7 @@ public class PersonOrphanReportTest {
         Assert.assertEquals(result.tallies().size(), 1, "only the stamped row is deleted");
         final Tally tally = result.tallies().get(0);
         Assert.assertEquals(tally.id(), me);
-        Assert.assertEquals(tally.rowFields(), List.of("name", "email", "cell", "address", "birthdate",
+        Assert.assertEquals(tally.rowFields(), List.of("name", "sex", "email", "cell", "address", "birthdate",
                 "emergencyContact", "notes", "orgIds"));
         for (final Store store : List.of(Store.LOGIN, Store.PASSKEYS, Store.ORG_MEMBERS, Store.ORG_ADMINS,
                 Store.ROSTERS, Store.DIRECTORS, Store.FACILITATORS, Store.REGISTRATIONS, Store.EVENT_PARTICIPANTS,
@@ -135,12 +135,12 @@ public class PersonOrphanReportTest {
         }
         Assert.assertEquals(tally.count(Store.STORE_ORDERS), 0);
         Assert.assertEquals(tally.transactionCents(), -2500L);
-        Assert.assertEquals(tally.leftovers(), 8 + 21, "eight row fields and one row in each of 21 stores");
+        Assert.assertEquals(tally.leftovers(), 9 + 21, "nine row fields and one row in each of 21 stores");
 
         final String text = PersonOrphanReport.render(result, Instant.parse("2026-12-19T00:00:00Z"));
         Assert.assertTrue(text.contains("### " + me.getValue()), text);
-        Assert.assertTrue(text.contains("- people row: personal details: 8 (name, email, cell, address, "
-                + "birthdate, emergencyContact, notes, orgIds)"), text);
+        Assert.assertTrue(text.contains("- people row: personal details: 9 (name, sex, email, cell, "
+                + "address, birthdate, emergencyContact, notes, orgIds)"), text);
         Assert.assertTrue(text.contains("| trips: rosters | 1 | 1 |"), text);
         Assert.assertTrue(text.contains("- transactions (kept by design): 1, sum -25.00"), text);
         Assert.assertTrue(text.contains("With leftovers (the kept money records aside): 1."), text);
@@ -154,7 +154,8 @@ public class PersonOrphanReportTest {
     @Test
     public void aPersonRemovedThroughTheCascadeShowsOnlyTheScrubbedRowAndMoney() throws IOException {
         final Person leaving = TestPeople.save(Person.builder().first("Leaving").last("T" + TestPeople.unique())
-                .email(TestPeople.address("leaving")).cell("5559876543").notes("note").build());
+                .email(TestPeople.address("leaving")).cell("5559876543").notes("note").sex(Person.Sex.Male)
+                .build());
         final Person.Id me = leaving.getId();
         final Organization org = TenancyFixtures.org("Removed", leaving);
         final Trip past = Trip.builder().id(UUID.randomUUID().toString()).title("Past " + TestPeople.unique())
@@ -211,7 +212,7 @@ public class PersonOrphanReportTest {
     @Test
     public void anOldRecordFinishedByASiteAdminShowsNoLeftovers() throws IOException {
         final Person old = TestPeople.save(Person.builder().first("Olden").last("T" + TestPeople.unique())
-                .email(TestPeople.address("olden")).cell("5550001111").build());
+                .email(TestPeople.address("olden")).cell("5550001111").sex(Person.Sex.Female).build());
         final Person.Id me = old.getId();
         final Organization org = TenancyFixtures.org("Finished", old);
         Assert.assertTrue(dao.savePersonDataValue(PersonDataValue.builder().userId(me).dataId(DataId.newInstance())

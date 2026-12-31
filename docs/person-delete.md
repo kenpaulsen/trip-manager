@@ -43,7 +43,7 @@ line ("a new field that holds a person id or email has an entry in `PersonDataSt
 | Data | Fate |
 |---|---|
 | Login, passkeys, tokens, remember-me, push devices | Deleted, first: nobody signs in mid-way |
-| Profile row | Scrubbed to "Deleted Account", then soft-deleted (money and audit rows still point at the id) |
+| Profile row | Scrubbed to "Deleted Account", every personal detail blanked (sex too), then soft-deleted (money and audit rows still point at the id) |
 | Registrations, roster and staff seats, event sign-ups and notes | Deleted, on every trip |
 | Room occupancy | The person leaves every room; the reservation stays |
 | Chat messages, photos, comments, reactions | Kept, author "Deleted Account" (self-service erases them) |
