@@ -99,8 +99,9 @@ public class RegistrationsResource extends BaseResource {
     }
 
     /**
-     * Replaces the trip's priced-checkout policy. Trip managers (and site admins) only, like the trip editor's
-     * dialog; a policy with problems (overlapping age bands, a duplicate code, a window that closes before it opens)
+     * Replaces the trip's priced-checkout policy. The trip's Registration Admins (and site admins) only, the trip
+     * editor's own rule for its Registration Pricing row, so the page and this endpoint agree;
+     * a policy with problems (overlapping age bands, a duplicate code, a window that closes before it opens)
      * is refused whole with every problem in the message.
      */
     @PUT
@@ -115,7 +116,7 @@ public class RegistrationsResource extends BaseResource {
             return error(403, ApiErrors.CSRF, Text.get("api.shared.csrfMissing", CSRF_HEADER));
         }
         if (!mayManagePricing(tripId)) {
-            return error(403, ApiErrors.FORBIDDEN, Text.get("api.shared.tripManagerRequired"));
+            return error(403, ApiErrors.FORBIDDEN, Text.get("api.registrations.registrationAdminRequired"));
         }
         if (body == null) {
             return error(400, ApiErrors.VALIDATION_FAILED, Text.get("api.registrations.pricingPolicyRequired"));
@@ -134,7 +135,7 @@ public class RegistrationsResource extends BaseResource {
     }
 
     private boolean mayManagePricing(final String tripId) {
-        return privileges().has(ApiPrivileges.TRIP_MGR, tripId);
+        return privileges().has(ApiPrivileges.REGISTRATION_ADMIN, tripId);
     }
 
     /**

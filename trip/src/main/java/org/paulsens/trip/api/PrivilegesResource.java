@@ -81,8 +81,9 @@ public class PrivilegesResource extends BaseResource {
         if (!privileges().has(ApiPrivileges.PRIVILEGE_ADMIN)) {
             return error(403, ApiErrors.FORBIDDEN, Text.get("api.privileges.adminRequired"));
         }
+        // "held" is the ROW: an editor of rows must see a grant that is inert, or carried by a stronger one.
         final boolean held = Beans.get(PrivilegeCommands.class)
-                .check(name, tripId, Person.Id.from(personIdParam));
+                .holds(name, tripId, Person.Id.from(personIdParam));
         return ok(Map.of("name", name, "personId", personIdParam, "held", held));
     }
 
@@ -139,6 +140,11 @@ public class PrivilegesResource extends BaseResource {
             return error(404, ApiErrors.NOT_FOUND, tripId == null || tripId.isBlank()
                     ? Text.get("api.privileges.noneNamed", name)
                     : Text.get("api.privileges.noneNamedForTrip", name));
+        }
+        // Asked before add() for the same reason: a grant the scope's organization may not make would be a row
+        // that does nothing, and add()'s false would read as "already held".
+        if (commands.isInert(name, tripId)) {
+            return error(409, ApiErrors.CONFLICT, Text.get("api.privileges.notOffered", name));
         }
         final boolean added = commands.add(name, tripId, Person.Id.from(personIdParam));
         return ok(Map.of("granted", added, "alreadyHeld", !added));

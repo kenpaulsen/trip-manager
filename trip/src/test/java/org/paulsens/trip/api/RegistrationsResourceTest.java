@@ -571,6 +571,28 @@ public class RegistrationsResourceTest extends ResourceTestSupport {
         assertError(resource.savePricing(TRIP_ID, CSRF_OK, policy), 500, ApiErrors.STORE_FAILED);
     }
 
+    /** The editor's Registration Pricing row is the Registration Admin's, and so is the same write over REST. */
+    @Test
+    public void pricingIsSavedByTheTripsOwnRegistrationAdminAndNobodyElse() {
+        final String tripId = java.util.UUID.randomUUID().toString();
+        final String otherTripId = java.util.UUID.randomUUID().toString();
+        final org.paulsens.trip.model.CheckoutConfig policy = new org.paulsens.trip.model.CheckoutConfig(
+                Boolean.TRUE, null, null, null, List.of(), List.of());
+        final Trip trip = Trip.builder().id(tripId).build();
+        Mockito.when(trips.getTrip(tripId)).thenReturn(trip);
+        Mockito.when(trips.saveTrip(trip)).thenReturn(true);
+
+        assertError(as(holderOf(PrivilegeCommands.TRIP_MGR, tripId)).savePricing(tripId, CSRF_OK, policy),
+                403, ApiErrors.FORBIDDEN);
+        assertError(as(holderOf(PrivilegeCommands.REGISTRATION_ADMIN, otherTripId))
+                .savePricing(tripId, CSRF_OK, policy), 403, ApiErrors.FORBIDDEN);
+        Assert.assertFalse(trip.getCheckout().isOn(), "a refusal writes nothing");
+        Mockito.verify(trips, Mockito.never()).saveTrip(trip);
+
+        assertOk(as(holderOf(PrivilegeCommands.REGISTRATION_ADMIN, tripId)).savePricing(tripId, CSRF_OK, policy));
+        Assert.assertTrue(trip.getCheckout().isOn(), "saved onto the trip");
+    }
+
     // ------------------------------------------------------------------ checkout over REST (docs/checkout.md)
 
     private static final String RETURN_URL = "https://trip.example.org/pay/return";
@@ -922,8 +944,8 @@ public class RegistrationsResourceTest extends ResourceTestSupport {
         // Discount codes: the pricing manager and the registration admin, not the Viewer.
         Assert.assertTrue(((org.paulsens.trip.model.CheckoutConfig) as(viewer).pricing(tripId).getEntity())
                 .getCodes().isEmpty(), "a Viewer is handed no codes");
-        Assert.assertEquals(((org.paulsens.trip.model.CheckoutConfig) as(editor).pricing(tripId).getEntity())
-                .getCodes().size(), 1);
+        Assert.assertTrue(((org.paulsens.trip.model.CheckoutConfig) as(editor).pricing(tripId).getEntity())
+                .getCodes().isEmpty(), "nor a Trip Manager: pricing is the Registration Admin's, as on the page");
         Assert.assertEquals(((org.paulsens.trip.model.CheckoutConfig) as(registrar).pricing(tripId).getEntity())
                 .getCodes().size(), 1);
 

@@ -254,8 +254,10 @@ public final class Organization implements Serializable {
      */
     private Map<String, String> settingsOverrides;
 
-    /** The Store ({@code docs/store.md}): the one opt-in feature so far, a name in {@link #optInFeatures}. */
+    /** The Store ({@code docs/store.md}): an opt-in feature, a name in {@link #optInFeatures}. */
     public static final String FEATURE_STORE = "store";
+    /** Conferences ({@code docs/conference.md}, "Access"): opt-in; its base is Conference Creator. */
+    public static final String FEATURE_CONFERENCES = "conferences";
 
     /**
      * The privilege bases that exist only while a feature is on, each with its feature. Spelled here, not read
@@ -263,7 +265,7 @@ public final class Organization implements Serializable {
      * needs the mapping, and the model does not import the bean layer.
      */
     private static final Map<String, String> FEATURE_OF_BASE =
-            Map.of("storeAdmin", FEATURE_STORE, "storeItems", FEATURE_STORE);
+            Map.of("storeAdmin", FEATURE_STORE, "storeItems", FEATURE_STORE, "addConference", FEATURE_CONFERENCES);
 
     /**
      * The features a SITE administrator has turned on for this organization ({@link #FEATURE_STORE}). Unlike

@@ -1079,7 +1079,7 @@ public class OrgCommandsTest {
      * once a site administrator turned its store on ({@code OrgStorePrivilegesTest} holds that side).
      */
     private static final List<String> ALLOW_LIST_ORG_BASES = PrivilegeCommands.ORG_SCOPED_BASES.stream()
-            .filter(base -> !List.of(PrivilegeCommands.STORE_ADMIN, PrivilegeCommands.STORE_ITEMS).contains(base))
+            .filter(base -> !PrivilegeCommands.OPT_IN_BASES.contains(base))
             .toList();
 
     @Test
@@ -1094,7 +1094,7 @@ public class OrgCommandsTest {
         final List<OrgCommands.OrgPrivilegeRow> rows = realPrivs(orgAdmin).orgPrivilegeRows(orgId);
         assertEquals(rows.stream().map(OrgCommands.OrgPrivilegeRow::base).toList(), ALLOW_LIST_ORG_BASES,
                 "every org base, in order, held or not; the Store's two only where the store is turned on");
-        assertEquals(ALLOW_LIST_ORG_BASES.size(), PrivilegeCommands.ORG_SCOPED_BASES.size() - 2,
+        assertEquals(ALLOW_LIST_ORG_BASES.size(), PrivilegeCommands.ORG_SCOPED_BASES.size() - 3,
                 "and exactly those two are left out");
         final OrgCommands.OrgPrivilegeRow peopleAdmin = rows.get(0);
         assertEquals(peopleAdmin.name(), "People Admin");
@@ -1156,8 +1156,16 @@ public class OrgCommandsTest {
 
         assertFalse(realPrivs(orgAdmin).grantOrgPrivilege(orgId, member.getId(),
                 PrivilegeCommands.PEOPLE_ADMIN), "The allow-list bounds org-side grants");
-        assertTrue(admin().grantOrgPrivilege(orgId, member.getId(), PrivilegeCommands.PEOPLE_ADMIN),
-                "Site admins bypass the allow-list");
+        assertFalse(admin().grantOrgPrivilege(orgId, member.getId(), PrivilegeCommands.PEOPLE_ADMIN),
+                "a site admin too: a grant the organization may not make would be inert");
+        // A grant from before the list was narrowed: held, shown, inert, and still removable.
+        final PrivilegeCommands rows = new PrivilegeCommands();
+        assertTrue(rows.savePrivilege(rows.getOrCreate(PrivilegeCommands.PEOPLE_ADMIN, orgId, "left over")
+                .withNewPerson(member.getId())));
+        assertTrue(rows.holds(PrivilegeCommands.PEOPLE_ADMIN, orgId, member.getId()), "the row is there");
+        assertFalse(rows.check(PrivilegeCommands.PEOPLE_ADMIN, orgId, member.getId()), "and does nothing");
+        assertEquals(realPrivs(orgAdmin).heldOrgPrivs(orgId, member.getId()).get(0).get("inert"), "true",
+                "its chip says so");
         assertTrue(realPrivs(orgAdmin).revokeOrgPrivilege(orgId, member.getId(),
                 PrivilegeCommands.PEOPLE_ADMIN), "Revocation works even when the allow-list forbids granting");
         assertFalse(new PrivilegeCommands().check(PrivilegeCommands.PEOPLE_ADMIN, orgId, member.getId()));
@@ -1318,8 +1326,8 @@ public class OrgCommandsTest {
         trip.setOrgId(orgId);
         assertTrue(dao.saveTrip(TenancyFixtures.tenanted(trip)));
         assertEquals(cmds.grantableTripBases(trip), List.of(PrivilegeCommands.TRIP_MGR));
-        assertEquals(admin().grantableTripBases(trip), PrivilegeCommands.TRIP_SCOPED_BASES,
-                "Site admins are unfiltered");
+        assertEquals(admin().grantableTripBases(trip), List.of(PrivilegeCommands.TRIP_MGR),
+                "a site admin is offered what the organization may grant, like its own admins");
         assertEquals(cmds.allGrantableBases().size(),
                 PrivilegeCommands.TRIP_SCOPED_BASES.size() + ALLOW_LIST_ORG_BASES.size(),
                 "the allow-list checkboxes: every trip role and every org base but the opt-in ones");
@@ -1327,8 +1335,15 @@ public class OrgCommandsTest {
                         "desc", PrivilegeCommands.canonicalDescription(PrivilegeCommands.TRIP_MGR), "base",
                         PrivilegeCommands.TRIP_MGR)),
                 "Role defs mirror the allow-list filter with the editor's display names");
+        assertEquals(admin().tripRoleDefs(trip).size(), 1, "the same list for a site admin");
+        assertTrue(admin().setGrantablePrivileges(orgId, null));
         assertEquals(admin().tripRoleDefs(trip).size(), PrivilegeCommands.TRIP_SCOPED_BASES.size() - 1,
                 "A pilgrimage is offered every role but Check-in Staff");
+        assertTrue(admin().setGrantablePrivileges(orgId, admin().allGrantableBases()));
+        assertNull(dao.getOrganization(acme.getId(), Cached.NO).orElseThrow().getGrantablePrivileges(),
+                "every box ticked is stored as never restricted, so a privilege added later is offered here");
+        assertTrue(admin().setGrantablePrivileges(orgId,
+                List.of(PrivilegeCommands.TRIP_MGR, PrivilegeCommands.ADD_TRIP)));
         assertEquals(cmds.effectiveGrantable(orgId),
                 List.of(PrivilegeCommands.TRIP_MGR, PrivilegeCommands.ADD_TRIP));
         assertEquals(cmds.allTripRoleBases(), PrivilegeCommands.TRIP_SCOPED_BASES);
@@ -1383,8 +1398,8 @@ public class OrgCommandsTest {
         assertTrue(admin().setGrantablePrivileges(orgId, List.of(PrivilegeCommands.TRIP_MGR)));
         assertFalse(realPrivs(orgAdmin).setTripRole(trip.getId(), manager.getId(),
                 PrivilegeCommands.TRIP_FIN_ADMIN, true), "The allow-list bounds trip roles too");
-        assertTrue(admin().setTripRole(trip.getId(), manager.getId(),
-                PrivilegeCommands.TRIP_FIN_ADMIN, true), "Site admins bypass the allow-list");
+        assertFalse(admin().setTripRole(trip.getId(), manager.getId(),
+                PrivilegeCommands.TRIP_FIN_ADMIN, true), "a site admin's grant is bound by it too");
 
         // A trip whose id is not a UUID (the local demo trips) cannot carry a scoped row: a refusal with a
         // message, not the exception that 500-ed trip/edit locally (2026-09-06).
@@ -1424,20 +1439,28 @@ public class OrgCommandsTest {
         assertEquals(held.size(), 1);
         assertEquals(held.get(0).get("name"), "Registration Admin");
         assertEquals(held.get(0).get("base"), PrivilegeCommands.REGISTRATION_ADMIN);
-        assertEquals(held.get(0).get("grantable"), "true");
+        assertEquals(held.get(0).get("inert"), "false");
         assertFalse(cmds.addableTripRoles(trip, manager.getId()).stream()
                         .anyMatch(def -> def.get("base").equals(PrivilegeCommands.REGISTRATION_ADMIN)),
                 "A held role leaves the addable list");
 
-        // Restricting the allow-list must keep the holder VISIBLE but take away the org admin's remove
-        // control (setTripRole would refuse the revoke) -- the flag mirrors that, so no rendered X can 403.
+        // Restricting the allow-list keeps the holder VISIBLE, marks the role inert (it does nothing until the
+        // organization is allowed it again) and leaves it removable, by the org's own admin too.
         assertTrue(admin().setGrantablePrivileges(orgId, List.of(PrivilegeCommands.TRIP_MGR)));
         final List<java.util.Map<String, String>> restricted =
                 realPrivs(orgAdmin).heldTripRoles(trip, manager.getId());
         assertEquals(restricted.size(), 1, "Holders never vanish on an allow-list change");
-        assertEquals(restricted.get(0).get("grantable"), "false");
-        assertEquals(admin().heldTripRoles(trip, manager.getId()).get(0).get("grantable"), "true",
-                "Site admins may always revoke");
+        assertEquals(restricted.get(0).get("inert"), "true");
+        final PrivilegeCommands rows = new PrivilegeCommands();
+        assertFalse(rows.check(PrivilegeCommands.REGISTRATION_ADMIN, trip.getId(), manager.getId()),
+                "the role is not in effect");
+        assertTrue(admin().setGrantablePrivileges(orgId, null));
+        assertTrue(rows.check(PrivilegeCommands.REGISTRATION_ADMIN, trip.getId(), manager.getId()),
+                "and is again the moment the organization may grant it: nothing was deleted");
+        assertTrue(admin().setGrantablePrivileges(orgId, List.of(PrivilegeCommands.TRIP_MGR)));
+        assertTrue(realPrivs(orgAdmin).setTripRole(trip.getId(), manager.getId(),
+                PrivilegeCommands.REGISTRATION_ADMIN, false), "an inert role can still be taken away");
+        assertEquals(realPrivs(orgAdmin).heldTripRoles(trip, manager.getId()), List.of());
 
         assertEquals(cmds.heldTripRoles(null, manager.getId()), List.of());
         assertEquals(cmds.addableTripRoles(trip, null), List.of());
@@ -1471,7 +1494,7 @@ public class OrgCommandsTest {
         assertFalse(offers(admin().tripRoleDefs(trip)), "Not even for a site admin");
         final List<java.util.Map<String, String>> held = cmds.heldTripRoles(trip, staff.getId());
         assertEquals(held.size(), 1, "The holder from the conference days still shows");
-        assertEquals(held.get(0).get("grantable"), "true", "... with its remove control");
+        assertEquals(held.get(0).get("inert"), "false", "... and still in effect for its holder");
 
         final Person other = savedPerson();
         assertTrue(admin().addMember(orgId, other.getId()));

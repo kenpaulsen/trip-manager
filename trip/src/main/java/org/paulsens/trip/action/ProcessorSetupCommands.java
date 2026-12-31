@@ -37,8 +37,9 @@ import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedExce
 /**
  * The organization processor page's setup checklist, its Save, its tests and its Go live, exposed as
  * {@code #{procSetup}} ({@code admin/orgProcessors.xhtml}). The checklist rule is {@link ProcessorSetup}'s; this bean
- * feeds it what is stored, and every read and write checks the caller may manage the organization and goes through
- * the (org, config) composite get, so another organization's config simply misses.
+ * feeds it what is stored, and every read and write checks the caller may manage the organization's processors
+ * ({@link #mayManage}, the one rule of who that is) and goes through the (org, config) composite get, so another
+ * organization's config simply misses.
  *
  * <p>A config's MODE moves only here, through {@link #goLive} and {@link #useTestKeys}: the page's Save never sends
  * it. Going live tests the live keys and the live webhook endpoint at the click and switches only when both pass,
@@ -79,6 +80,34 @@ public class ProcessorSetupCommands {
         this.orgs = new OrgCommands(callerSource);
         this.ping = ping;
         this.keys = new ProcessorKeyGuard(ping);
+    }
+
+    /**
+     * Whether the signed-in person may manage this organization's payment processors: the Payment Processors page
+     * and its Dashboard card, and every read and write behind them (the configs, their stored-secret hints, a Save
+     * with its keys, the tests, Go live and the way back, the wallet domain, the organization's default processor).
+     * An admin of the organization ({@link OrgCommands#canManageOrg}, a site admin among them), or a holder of
+     * {@code paymentsAdmin} scoped to THIS organization: the person an organization names to run its payments, who
+     * need not be an admin of everything else it has.
+     *
+     * <p>THE rule. The pages ask it as {@code #{procSetup.mayManage(orgId)}}, and every command here and on
+     * {@link OrgCommands} asks it again, so changing who manages processors means changing this method alone. A
+     * null or blank organization is manageable by nobody, and that is settled before anything a site admin would
+     * pass. The grant counts for its own organization only. Removing a config is not part of it: that stays a site
+     * admin's ({@link OrgCommands#deleteProcessorConfig}).
+     */
+    public boolean mayManage(final String orgId) {
+        return mayManage(orgs, orgId);
+    }
+
+    /** {@link #mayManage(String)} for {@link OrgCommands}, which sits at the checkstyle line cap. */
+    static boolean mayManage(final OrgCommands orgs, final String orgId) {
+        if (orgId == null || orgId.isBlank()) {
+            return false;
+        }
+        final Caller caller = orgs.caller();
+        return caller.isAuthenticated()
+                && (orgs.canManageOrg(orgId) || caller.has(PrivilegeCommands.PAYMENTS_ADMIN, orgId.trim()));
     }
 
     /** A saved config's checklist, for the page's list of processors. Null config: only the name step. */
@@ -127,11 +156,11 @@ public class ProcessorSetupCommands {
      * What the page shows of one config's stored secrets ({@link SecretHints#mask}: {@code sk_test_…a1b2}), by the
      * page's four names ({@code testSecret}, {@code liveSecret}, {@code testHook}, {@code liveHook}); a name with
      * nothing stored is absent, so it reads null. Empty for a new config, or when the caller may not manage this
-     * organization's config. ONE call per render (the page keeps it in requestScope): each field reads it up to
+     * organization's processors. ONE call per render (the page keeps it in requestScope): each field reads it up to
      * four times. The secrets themselves never leave.
      */
     public Map<String, String> secretHints(final String orgId, final String configId) {
-        if (configId == null || configId.isBlank() || !orgs.canManageOrg(orgId)
+        if (configId == null || configId.isBlank() || !mayManage(orgId)
                 || orgs.findProcessorConfig(orgId, configId) == null) {
             return Map.of();
         }
@@ -268,10 +297,9 @@ public class ProcessorSetupCommands {
                 hook != null && !hook.isBlank());
     }
 
-    /** The config, when the caller may manage its organization; else null, with the refusal growled. */
+    /** The config, when the caller may manage its organization's processors; else null, the refusal growled. */
     private PaymentProcessorConfig managed(final String orgId, final String configId) {
-        final PaymentProcessorConfig config = orgs.canManageOrg(orgId) ? orgs.findProcessorConfig(orgId, configId)
-                : null;
+        final PaymentProcessorConfig config = mayManage(orgId) ? orgs.findProcessorConfig(orgId, configId) : null;
         if (config == null) {
             PageFeedback.error(Text.get("feedback.orgCommands.noConfig"));
         }
@@ -291,13 +319,15 @@ public class ProcessorSetupCommands {
 
     /**
      * Makes {@code configId} the organization's default processor, the one a trip with no processor of its own pays
-     * through, or clears the default when it is blank. Only this organization's admins, and only an ENABLED config
-     * of THIS organization, read uncached at the click (the composite get is the tenancy check). The save audits the
+     * through, or clears the default when it is blank. Only for whoever may manage the organization's processors
+     * ({@link #mayManage}), and only an ENABLED config of THIS organization, read uncached at the click (the
+     * composite get is the tenancy check). The organization's row is saved with nothing else changed
+     * ({@code saveAuthorized} on a fresh read), so the grant reaches no other organization setting. The save audits the
      * change ({@code OrgEditAudit}). A default turned off later takes no payments, like a trip's own processor: the
      * ladder never falls through to another config (docs/payments.md, "Configuration ladder").
      */
     public boolean setDefault(final String orgId, final String configId) {
-        if (!orgs.canManageOrg(orgId)) {
+        if (!mayManage(orgId)) {
             return refuse(Text.get("feedback.orgCommands.payAdminOnly"));
         }
         final boolean clear = configId == null || configId.isBlank();
@@ -352,8 +382,7 @@ public class ProcessorSetupCommands {
 
     /** {@link #openInView} on a given view map: the seam its test uses, since a view map needs a FacesContext. */
     void openInto(final Map<String, Object> view, final String orgId, final String configId) {
-        final PaymentProcessorConfig config = orgs.canManageOrg(orgId) ? orgs.findProcessorConfig(orgId, configId)
-                : null;
+        final PaymentProcessorConfig config = mayManage(orgId) ? orgs.findProcessorConfig(orgId, configId) : null;
         viewValues(config).forEach((key, value) -> putOrRemove(view, key, value));
     }
 
@@ -480,8 +509,7 @@ public class ProcessorSetupCommands {
             final String liveSecret,
             final String testSecret, final String liveWebhookSecret, final String testWebhookSecret) {
         final Map<String, String> fields = secretFields(liveSecret, testSecret, liveWebhookSecret, testWebhookSecret);
-        final PaymentProcessorConfig before = orgs.canManageOrg(orgId) ? orgs.findProcessorConfig(orgId, configId)
-                : null;
+        final PaymentProcessorConfig before = mayManage(orgId) ? orgs.findProcessorConfig(orgId, configId) : null;
         final String refusal = (before == null) ? null : keys.check(before, fields);
         if (refusal != null) {
             return refuseNull(refusal);

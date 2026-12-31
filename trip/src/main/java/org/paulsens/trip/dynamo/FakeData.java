@@ -669,6 +669,17 @@ public final class FakeData {
         seedOrg(PLATFORM_ORG_ID, "UniteTrip", "UniteTrip", Organization.PLATFORM_SLUG, admin.getId());
         seedOrg(EXTERNAL_ORG_ID, "Queen of Peace Medjugorje Centre", "QPMC", null, admin.getId());
         seedOrg(GAMMA_ORG_ID, "Gamma Guild", "Gamma", GAMMA_SLUG, admin.getId());
+        // Conferences are an add-on a site administrator turns on: on for the three organizations the demo
+        // conferences and their tests live in, off for the rest (the fixture for "off").
+        final org.paulsens.trip.action.OrgFeatures features = new org.paulsens.trip.action.OrgFeatures(
+                () -> new org.paulsens.trip.action.Caller(admin.getId(), true,
+                        org.paulsens.trip.audit.AuditActor.system(),
+                        new org.paulsens.trip.action.PrivilegeCommands()));
+        for (final String orgId : List.of(CFPW_ORG_ID, ACME_ORG_ID, BETA_ORG_ID)) {
+            if (!features.setConferences(orgId, true)) {
+                throw new IllegalStateException("Fake org seed: could not turn conferences on for " + orgId);
+            }
+        }
         final org.paulsens.trip.action.OrgCommands commands = seedAdmin(admin);
         addFakePeopleToCfpw(commands);
         if (!commands.setOrgAdmin(CFPW_ORG_ID, admin.getId(), true)) {

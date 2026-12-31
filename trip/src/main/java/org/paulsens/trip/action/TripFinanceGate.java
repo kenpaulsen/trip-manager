@@ -105,8 +105,8 @@ public final class TripFinanceGate {
 
     /**
      * May open a traveler's Balance page with this trip named ({@code trip/transactions.jsf?trip=}), as the trip's
-     * staff: a site admin, or a finance viewer of THIS trip (an exact {@code tripFinView@trip}, which Finance
-     * Admin does not imply). Narrower than {@link #seesMoney}: an organization's finance viewer opens the trip's
+     * staff: a site admin, or a finance viewer of THIS trip ({@code tripFinView@trip} in effect, which Trip
+     * Finance Admin carries). Narrower than {@link #seesMoney}: an organization's finance viewer opens the trip's
      * ledger, not a traveler's page through it. THE rule the pages that link to that page ask (the trip ledger,
      * Trip Contacts) and the page itself, so a link is never shown to a viewer the page then refuses.
      */

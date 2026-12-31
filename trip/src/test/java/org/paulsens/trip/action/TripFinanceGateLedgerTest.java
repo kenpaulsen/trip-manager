@@ -113,8 +113,10 @@ public class TripFinanceGateLedgerTest {
         final Person.Id withdrawn = Person.Id.newInstance();
         final Trip trip = ledgerTrip(traveler);
         Assert.assertTrue(gateFor(PrivilegeCommands.TRIP_FIN_VIEW, trip).opensTripLedger(trip.getId()));
-        Assert.assertFalse(gateFor(PrivilegeCommands.TRIP_FIN_ADMIN, trip).opensTripLedger(trip.getId()),
-                "Finance Admin does not imply the viewer role");
+        Assert.assertTrue(gateFor(PrivilegeCommands.TRIP_FIN_ADMIN, trip).opensTripLedger(trip.getId()),
+                "a Trip Finance Admin is a Trip Finance Viewer: it opens the ledger it records in");
+        Assert.assertFalse(gateFor(PrivilegeCommands.TRIP_MGR, trip).opensTripLedger(trip.getId()),
+                "a Trip Manager is not: managing a trip never opened its travelers' payments");
         Assert.assertFalse(gateFor(PrivilegeCommands.TRIP_FIN_VIEW, trip).opensTripLedger(null));
         Assert.assertFalse(gateFor(PrivilegeCommands.TRIP_FIN_VIEW, trip).opensTripLedger(" "));
         Assert.assertTrue(TripFinanceGate.forCaller(TenancyFixtures::siteAdminCaller).opensTripLedger(null));

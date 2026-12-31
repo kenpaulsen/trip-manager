@@ -117,10 +117,11 @@ public class TripNavCommandsTest {
     }
 
     @Test
-    public void aRegistrationAdminGetsExactlyRegistrations() {
+    public void aRegistrationAdminGetsRegistrationsAndTheEditorThatHoldsItsRows() {
         trip = Trip.builder().id(TRIP_ID).people(List.of()).build();
         reach.held.add(PrivilegeCommands.REGISTRATION_ADMIN);
-        Assert.assertEquals(ids(nav.of(trip, null)), List.of("registrations"));
+        Assert.assertEquals(ids(nav.of(trip, null)), List.of("edit", "registrations"),
+                "registration options, pricing and documents are rows of the editor");
     }
 
     @Test

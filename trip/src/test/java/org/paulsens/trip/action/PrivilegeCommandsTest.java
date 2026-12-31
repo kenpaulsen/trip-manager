@@ -49,17 +49,16 @@ public class PrivilegeCommandsTest {
                 && PrivilegeCommands.GLOBAL_BASES.contains(PrivilegeCommands.LODGING_ADMIN)
                 && PrivilegeCommands.ORG_HUB_BASES.contains(PrivilegeCommands.LODGING_ADMIN),
                 "lodgingAdmin is both org-scoped (offers, reservations) and global (every hotel), like auditAdmin");
-        // viewFinances MOVED to org scope (2026-11): offered for an organization, never as a global grant, and
-        // it opens no org dashboard (a finance viewer has no card there).
+        // viewFinances MOVED to org scope (2026-11): offered for an organization, never as a global grant. It
+        // opens the org dashboard like every org grant since its Trips card lists the trips whose money it reads.
         assertTrue(privCmds.knownBases("ORG").contains(PrivilegeCommands.VIEW_FINANCES));
         assertFalse(privCmds.knownBases("GLOBAL").contains(PrivilegeCommands.VIEW_FINANCES));
         assertFalse(privCmds.knownBases("TRIP").contains(PrivilegeCommands.VIEW_FINANCES));
-        assertFalse(PrivilegeCommands.ORG_HUB_BASES.contains(PrivilegeCommands.VIEW_FINANCES));
-        final List<String> hubless = new java.util.ArrayList<>(PrivilegeCommands.ORG_SCOPED_BASES);
-        hubless.remove(PrivilegeCommands.VIEW_FINANCES);
-        assertEquals(PrivilegeCommands.ORG_HUB_BASES, hubless, "every other org-scoped base opens the dashboard");
+        assertEquals(PrivilegeCommands.ORG_HUB_BASES, PrivilegeCommands.ORG_SCOPED_BASES,
+                "every org-scoped base opens the dashboard");
         assertEquals(privCmds.baseDescription(PrivilegeCommands.VIEW_FINANCES),
-                "Read the money of every trip of the organization: ledgers, reports, budgets and expenses");
+                "Read the money of every trip of the organization (ledgers, reports, budgets and expenses), "
+                        + "listed on the organization's Trips page");
         for (final String base : privCmds.knownBases("ACCOMMODATION")) {
             assertFalse(privCmds.baseDescription(base).isBlank(), "Missing description: " + base);
         }
@@ -271,7 +270,9 @@ public class PrivilegeCommandsTest {
     public void theStoresPrivilegesAreOrgScopedOptInAndNowhereElse() {
         final List<String> store = List.of(PrivilegeCommands.STORE_ADMIN, PrivilegeCommands.STORE_ITEMS);
         assertEquals(store, List.of("storeAdmin", "storeItems"), "the stored base names");
-        assertEquals(PrivilegeCommands.OPT_IN_BASES, store, "the opt-in bases are exactly these two, in this order");
+        assertEquals(PrivilegeCommands.OPT_IN_BASES, List.of(PrivilegeCommands.ADD_CONFERENCE,
+                PrivilegeCommands.STORE_ADMIN, PrivilegeCommands.STORE_ITEMS),
+                "the opt-in bases: Conference Creator (the Conferences add-on) and the Store's two");
         assertEquals(PrivilegeCommands.ORG_SCOPED_BASES.subList(PrivilegeCommands.ORG_SCOPED_BASES.size() - 2,
                 PrivilegeCommands.ORG_SCOPED_BASES.size()), store, "the last two org-scoped bases");
         assertTrue(PrivilegeCommands.ORG_HUB_BASES.containsAll(store), "a store grant opens the org dashboard");
@@ -285,7 +286,8 @@ public class PrivilegeCommandsTest {
             assertFalse(PrivilegeCommands.ORG_EDITOR_BASES.contains(base), "a store grant edits no site");
         }
         for (final String base : PrivilegeCommands.ORG_SCOPED_BASES) {
-            assertEquals(PrivilegeCommands.OPT_IN_BASES.contains(base), store.contains(base),
+            assertEquals(PrivilegeCommands.OPT_IN_BASES.contains(base),
+                    store.contains(base) || PrivilegeCommands.ADD_CONFERENCE.equals(base),
                     base + ": no other org base is opt-in");
         }
         // A base that is both site-wide and per organization is stamped with what it means at that scope.

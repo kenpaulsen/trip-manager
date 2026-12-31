@@ -313,7 +313,7 @@ public class TripNavCommands {
         final boolean money = reach.seesMoney(id);
         final boolean messages = reach.managesMessages(id);
         final List<Entry> pages = new ArrayList<>();
-        if (admin || manager || reach.managesOrg(trip.getOrgId())) {
+        if (reach.opensEditor(trip)) {
             pages.add(entry("edit", "common.editTrip", "pi-pencil", "/trip/edit.jsf?id=" + id));
         }
         if (admin || reach.holds(PrivilegeCommands.REGISTRATION_ADMIN, id)) {

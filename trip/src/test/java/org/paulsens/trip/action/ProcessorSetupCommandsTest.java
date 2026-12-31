@@ -162,8 +162,9 @@ public class ProcessorSetupCommandsTest {
     }
 
     /**
-     * A saved secret shows as its kind and last four, for this organization's admin only; the page names one of four
-     * fields, never an arbitrary one, and the secret itself never comes back.
+     * A saved secret shows as its kind and last four, only to somebody who manages this organization's processors
+     * (who that is: {@code ProcessorManagersTest}); the page names one of four fields, never an arbitrary one, and
+     * the secret itself never comes back.
      */
     @Test
     public void aSavedSecretShowsItsKindAndLastFourToItsOwnAdminOnly() throws IOException {
@@ -345,9 +346,10 @@ public class ProcessorSetupCommandsTest {
     }
 
     /**
-     * The organization's default processor: only its admins set it, only to an ENABLED config of their own
-     * organization, and a trip with no processor of its own then inherits it, by name in the dialog. A default turned
-     * off later is still the default (the page warns), and the dialog says it is off; clearing it leaves none.
+     * The organization's default processor: only somebody who manages its processors sets it (an admin here; the
+     * rule is {@code ProcessorManagersTest}'s), only to an ENABLED config of their own organization, and a trip
+     * with no processor of its own then inherits it, by name in the dialog. A default turned off later is still the
+     * default (the page warns), and the dialog says it is off; clearing it leaves none.
      */
     @Test
     public void anOrgAdminSetsTheDefaultProcessor() throws IOException {

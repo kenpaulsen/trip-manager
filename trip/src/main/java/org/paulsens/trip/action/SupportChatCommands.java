@@ -29,6 +29,7 @@ import org.paulsens.trip.model.AuditAction;
 import org.paulsens.trip.model.AuditOutcome;
 import org.paulsens.trip.model.Family;
 import org.paulsens.trip.model.Person;
+import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.chat.ChatChannel;
 import org.paulsens.trip.model.chat.ChatMembership;
 import org.paulsens.trip.model.chat.ChatMessage;
@@ -439,15 +440,32 @@ public class SupportChatCommands {
         final String chatBody = TRIP_ROLES_MARKER + "\n@all " + describe(me) + " created trip '" + title
                 + "' (" + orgName + ") but could not be granted: " + roles
                 + " -- withheld by the organization's grantable-privileges allow-list."
-                + "\n\nAdmin: grant the roles on /trip/edit.jsf?id=" + tripId
-                + " or adjust the allow-list on /admin/organizations.jsf.";
+                + "\n\nAdmin: a role the organization may not grant has no effect. First allow it on"
+                + " " + privilegesPath(tripId) + ", then grant it on /trip/edit.jsf?id="
+                + tripId + ".";
         return postRequest(me, caller, TRIP_ROLES_MARKER, chatBody,
                 locale -> Text.forLocale(locale, "mail.support.tripRoles.subject", title),
                 locale -> "<p>" + html(locale, "mail.support.tripRoles.intro", describe(me), title, orgName, roles)
                         + "</p><p>" + html(locale, "mail.support.tripRoles.action",
-                                baseUrl() + "/trip/edit.jsf?id=" + tripId, baseUrl() + "/admin/organizations.jsf")
+                                baseUrl() + "/trip/edit.jsf?id=" + tripId,
+                                baseUrl() + privilegesPath(tripId))
                         + "</p>",
                 false);
+    }
+
+    /**
+     * Where a site administrator allows a privilege for the trip's organization: its Privileges tab, or the
+     * Organizations page for a trip whose organization cannot be read (the notice must still go out).
+     */
+    private static String privilegesPath(final String tripId) {
+        try {
+            return DAO.getInstance().getTrip(tripId, Cached.YES).map(Trip::getOrgId)
+                    .filter(orgId -> !orgId.isBlank())
+                    .map(orgId -> "/admin/orgConfig.jsf?orgId=" + orgId + "&tab=privileges")
+                    .orElse("/admin/organizations.jsf");
+        } catch (final RuntimeException ex) {
+            return "/admin/organizations.jsf";
+        }
     }
 
     // ------------------------------------------------------------------ internals

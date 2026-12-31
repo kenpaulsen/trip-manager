@@ -126,7 +126,8 @@ public class CheckinCommandsTest {
         assertGates(manager, tripId, true, true, true, false, true);
         assertGates(viewer, tripId, false, false, true, false, true);
         assertGates(finance, tripId, false, false, true, true, false);
-        assertGates(finAdmin, tripId, false, false, true, false, false);
+        // A Trip Finance Admin is a Trip Finance Viewer (PrivilegeRules): it reads the money it records.
+        assertGates(finAdmin, tripId, false, false, true, true, false);
         // viewFinances is ORG-scoped: the trip's own organization (newTrip: CFPW) reads the counts and the money
         // row, another organization's holder and a leftover global row read nothing.
         assertGates(as(grant(PrivilegeCommands.VIEW_FINANCES, FakeData.CFPW_ORG_ID)), tripId,

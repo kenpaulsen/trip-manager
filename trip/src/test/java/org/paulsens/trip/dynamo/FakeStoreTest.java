@@ -3,7 +3,6 @@ package org.paulsens.trip.dynamo;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import org.paulsens.trip.action.Caller;
 import org.paulsens.trip.action.PrivilegeCommands;
 import org.paulsens.trip.action.StoreAccess;
@@ -255,8 +254,8 @@ public class FakeStoreTest {
             assertFalse(siteAdmin.canManageStore(orgId), other.getKey() + ": not even for a site administrator");
             assertTrue(dao.getStoreSettings(orgId, Cached.NO).isEmpty(), other.getKey() + " has no settings");
             assertEquals(dao.getStoreProducts(orgId, Cached.NO), List.of(), other.getKey() + " has no product");
-            assertEquals(dao.getOrganization(Organization.Id.from(orgId), Cached.NO).orElseThrow()
-                    .getOptInFeatures(), Set.of(), other.getKey());
+            assertFalse(dao.getOrganization(Organization.Id.from(orgId), Cached.NO).orElseThrow()
+                    .hasFeature(Organization.FEATURE_STORE), other.getKey());
         }
     }
 

@@ -112,6 +112,16 @@ public class OrganizationDAO {
         cache.invalidate();
     }
 
+    /**
+     * The organization's row read from the table itself, past the cache, and a store failure PROPAGATES. For a
+     * caller that must tell "there is no such organization" from "it could not be read" (the rule that takes a
+     * grant out of effect): {@link #getOrganization} answers both as empty.
+     */
+    protected Optional<Organization> readOrganizationOrThrow(final Organization.Id id) {
+        final Map<String, AttributeValue> key = Map.of(ID, AttributeValue.builder().s(id.getValue()).build());
+        return Optional.ofNullable(rows.get(persistence, ORG_TABLE, key, Organization.class));
+    }
+
     private Optional<Organization> pointReadOrganization(final Organization.Id id) {
         final Map<String, AttributeValue> key = Map.of(ID, AttributeValue.builder().s(id.getValue()).build());
         return rows.tryGet(persistence, ORG_TABLE, key, Organization.class);

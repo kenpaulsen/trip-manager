@@ -135,7 +135,13 @@ public final class PrivilegeSummaries {
 
     private OrgPrivs orgPrivs(final OrgView view, final Person.Id personId) {
         return new OrgPrivs(view.org().getName(), view.org().isAdmin(personId),
-                namesHeld(view.privs(), personId, OrgPrivNames::orgPrivName));
+                namesHeld(view.privs(), personId, base -> orgNameOf(view.org(), base)));
+    }
+
+    /** The privilege's name as this organization holds it: marked when the organization may not grant it now. */
+    private static String orgNameOf(final Organization org, final String base) {
+        final String name = OrgPrivNames.orgPrivName(base);
+        return org.mayGrant(base) ? name : Text.get("feedback.privilegeSummaries.inert", name);
     }
 
     /** The org's view, read once per request; null when hidden from the caller or unknown. */

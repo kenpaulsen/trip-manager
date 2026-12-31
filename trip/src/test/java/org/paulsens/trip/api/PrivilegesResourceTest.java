@@ -102,7 +102,7 @@ public class PrivilegesResourceTest extends ResourceTestSupport {
     @Test
     public void checkReportsWhetherThePersonHoldsIt() {
         signedInAsSiteAdmin(ADMIN);
-        Mockito.when(commands.check("mail", null, SUBJECT)).thenReturn(true);
+        Mockito.when(commands.holds("mail", null, SUBJECT)).thenReturn(true);
 
         final Response response = resource.check("mail", SUBJECT.getValue(), null);
 
@@ -178,6 +178,19 @@ public class PrivilegesResourceTest extends ResourceTestSupport {
         final Map<String, Object> body = (Map<String, Object>) response.getEntity();
         Assert.assertEquals(body.get("granted"), false);
         Assert.assertEquals(body.get("alreadyHeld"), true);
+    }
+
+    /** A grant its organization may not make is refused in words, not stored as a row that does nothing. */
+    @Test
+    public void grantingWhatTheOrganizationMayNotGrantIsRefused() {
+        signedInAsSiteAdmin(ADMIN);
+        final String tripId = java.util.UUID.randomUUID().toString();
+        Mockito.when(commands.getPrivilege("tripView", tripId))
+                .thenReturn(new org.paulsens.trip.model.Privilege("tripView" + tripId, "d", java.util.List.of()));
+        Mockito.when(commands.isInert("tripView", tripId)).thenReturn(true);
+
+        assertError(resource.add("tripView", SUBJECT.getValue(), CSRF_OK, tripId), 409, ApiErrors.CONFLICT);
+        Mockito.verify(commands, Mockito.never()).add(Mockito.anyString(), Mockito.any(), Mockito.any());
     }
 
     /**

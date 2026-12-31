@@ -35,8 +35,12 @@ final class ChatStanding {
         if (tripId == null || roster == null || id == null) {
             return false;
         }
+        // A Chat Moderator stands in the chat it moderates: it could configure and moderate a chat it could
+        // neither read nor post in (2026-12-30).
+        final PrivilegeCommands privileges = new PrivilegeCommands();
         return throughPeople(roster, id, person)
-                || new PrivilegeCommands().check(PrivilegeCommands.TRIP_VIEW, tripId, id);
+                || privileges.check(PrivilegeCommands.TRIP_VIEW, tripId, id)
+                || privileges.check(PrivilegeCommands.CHAT_MGR, tripId, id);
     }
 
     /**

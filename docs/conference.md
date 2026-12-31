@@ -37,17 +37,22 @@ the plain key, as before.
 the staff pages (the trip editor, lodging, reports, registrations, check-in, the trip's ledger), the messages
 beans raise, the scripts' own words, mail, push, PDFs, starter templates and both apps.
 
-## Access: Create Conferences
+## Access: Conference Creator
 
-Conferences are a separately granted feature (owner decision 2026-11-02, an upsell). One org-scoped privilege,
-`addConference` ("Create Conferences"), does both jobs, exactly as `addTrip` does for trips:
+Conferences are a separately sold feature (owner decision 2026-11-02, an upsell), and an ADD-ON
+like the Store. One org-scoped privilege, `addConference` ("Conference Creator"), is what a person holds:
 
-- **The entitlement** is the org's allow-list (`Organization.grantablePrivileges`, `admin/orgConfig.jsf`, Privileges
-  tab, site admins only). An org whose list is unset offers everything, so the owner configures each org. The offer
-  is checked AT USE (`OrgCommands.canCreateConferenceFor`), so withdrawing it stops new conferences at once even
-  though existing grants stand.
-- **The privilege** is granted by the org's admins to members (`admin/orgPeople.jsf`, "Create Conferences"). Org
-  admins are NOT implied: they grant it to themselves. Site admins always pass.
+- **The entitlement** is the add-on: `Organization.FEATURE_CONFERENCES` in the organization's `optInFeatures`,
+  turned on by a SITE administrator (`admin/orgConfig.jsf`, Privileges tab, Add-ons; `OrgFeatures.setConferences`).
+  It is off for every organization until then, and no allow-list box decides it, so no organization is
+  entitled without somebody deciding it. The add-on is checked AT USE
+  (`OrgCommands.canCreateConferenceFor`, through `Organization.mayGrant`), so turning it off stops new
+  conferences at once; a grant made while it was on stays and is inert (`PrivilegeRules.inert`), and conferences
+  already created stay what they are.
+- **The privilege** is granted by the org's admins to members (`admin/orgPeople.jsf`, "Conference Creator"), and
+  only while the add-on is on. Org admins are NOT implied: they grant it to themselves. Site admins always pass.
+- **Off is the default.** A Conference Creator of an organization whose add-on is off holds the grant to no
+  effect; `../medjugorje/scripts/privileges/set-conferences.sh` lists each organization and switches it.
 - **Create only.** It lets a person create a conference (the org Trips page's "New Conference",
   `trip/edit.jsf?orgId=&kind=CONFERENCE`, or `POST /api/trips` with `"kind":"CONFERENCE"`); the creator gets the
   usual creator trip roles, and running a conference is the trip roles' job as before. It is not a trip grant

@@ -72,6 +72,17 @@ interface TripNavReach {
     /** {@code org.canManageOrg} for the trip's organization. */
     boolean managesOrg(String orgId);
 
+    /**
+     * Whether the trip editor opens for this person ({@link TripEditorDoor#mayOpen}): whoever owns one of its
+     * rows. The default spells out the trip-scoped part for a reach with no caller; the live one asks the door.
+     */
+    default boolean opensEditor(final Trip trip) {
+        return siteAdmin() || managesOrg(trip.getOrgId())
+                || holds(PrivilegeCommands.TRIP_MGR, trip.getId())
+                || holds(PrivilegeCommands.REGISTRATION_ADMIN, trip.getId())
+                || holds(PrivilegeCommands.CHAT_MGR, trip.getId());
+    }
+
     /** The person the person-scoped pages show: an explicit {@code ?id=}, else the sticky selection, else me. */
     Person.Id subject(String idParam);
 
@@ -172,6 +183,11 @@ interface TripNavReach {
         }
 
         @Override
+        public boolean opensEditor(final Trip trip) {
+            return TripEditorDoor.mayOpen(caller, trip);
+        }
+
+        @Override
         public Optional<Set<String>> rolesOn(final String tripId) {
             // A null scope would read the GLOBAL privileges: no trip, no roles.
             if (!caller.isAuthenticated() || tripId == null || tripId.isBlank()) {
@@ -181,7 +197,9 @@ interface TripNavReach {
                 final List<Privilege> rows = roleRows.of(tripId);
                 // Asked AFTER the read: a cache that was only cold has just been loaded by it and says yes. One
                 // that is off, or refusing writes, says no, and this read was a scan of the whole table.
-                return roleRows.servedFromCache() ? Optional.of(heldAmong(rows)) : Optional.empty();
+                // In effect, as priv.check answers: an inert role lists nothing, a stronger one carries a weaker.
+                return roleRows.servedFromCache()
+                        ? Optional.of(PrivilegeRules.inEffect(heldAmong(rows), tripId)) : Optional.empty();
             } catch (final RuntimeException ex) {
                 // The menu is on every page: a failed read lists less, it never breaks the page.
                 log.error("Failed to read the roles held on a trip", ex);

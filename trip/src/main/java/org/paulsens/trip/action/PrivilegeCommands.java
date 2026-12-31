@@ -111,8 +111,9 @@ public class PrivilegeCommands {
     public static final String ADD_TRIP = "addTrip";
     /**
      * Creates CONFERENCES for the organization, and makes a trip one or turns one back (docs/conference.md,
-     * "Access"). A separately sold feature: an org has it only while its allow-list offers it, and its admins are
-     * NOT implied -- they grant it to members, themselves included. Running a conference is the trip roles' job.
+     * "Access"). An add-on: an org has it only while a site admin has Conferences turned on for it (in no
+     * allow-list; a grant is inert while it is off), and its admins are NOT implied -- they grant it to members,
+     * themselves included. Running a conference is the trip roles' job.
      */
     public static final String ADD_CONFERENCE = "addConference";
     /** Chooses a trip's Payment Settings in the trip editor, and may flip the payment page into SANDBOX mode
@@ -179,17 +180,11 @@ public class PrivilegeCommands {
      */
     public static final List<String> ACCOMMODATION_SCOPED_BASES = List.of(ACCOMMODATION_ADMIN);
     /**
-     * The org-scoped bases that open the org DASHBOARD (hub) to their holders. It was the operational grants
-     * alone while an editor's whole job was the org's site in edit mode; the hub is now also where the org's
-     * TEMPLATES are managed, and the site-wide Templates entry is global-only, so an editor whose only grant
-     * is content or media would otherwise have no route to their own work. Opening the hub grants nothing by
-     * itself: every card on it is gated separately, so an editor arrives at a page showing only their own.
-     *
-     * <p>Every org-scoped base but {@link #VIEW_FINANCES}: a finance viewer's pages are each trip's Reports tab,
-     * and no card on the hub is theirs, so the grant alone would open an empty dashboard.
+     * The org-scoped bases that open the org DASHBOARD (hub) to their holders: all of them. Opening the hub
+     * grants nothing by itself: every card on it is gated separately, so a holder arrives at a page showing only
+     * their own. (Org Finance Viewer was left out while no card was theirs; the Trips card now is.)
      */
-    public static final List<String> ORG_HUB_BASES =
-            ORG_SCOPED_BASES.stream().filter(base -> !VIEW_FINANCES.equals(base)).toList();
+    public static final List<String> ORG_HUB_BASES = ORG_SCOPED_BASES;
     /**
      * The global grants the privilege editor offers by name. {@link #VIEW_FINANCES} is deliberately absent: it
      * is org-scoped only, and offering it here would mint a row that grants nothing.
@@ -428,14 +423,37 @@ public class PrivilegeCommands {
                 && ORG_EDITOR_BASES.stream().anyMatch(base -> check(base, orgId, personId));
     }
 
-    /** True if {@code personId} holds the named privilege ({@code scopeId} null/blank == global). */
+    /**
+     * True if the named privilege is in EFFECT for {@code personId} ({@code scopeId} null/blank == global): they
+     * hold its row or the row of a stronger privilege that carries it, and that grant is not inert
+     * ({@link PrivilegeRules}). This is the question every gate asks. To show a grant, or to take it away, ask
+     * {@link #holds} instead: an inert grant is still held.
+     */
     public boolean check(final String name, final String scopeId, final Person.Id personId) {
+        if (name == null || personId == null) {
+            return false;
+        }
+        final String scope = Util.blankToNull(scopeId);
+        return PrivilegeRules.carriers(name).stream()
+                .anyMatch(base -> holds(base, scope, personId) && !PrivilegeRules.inert(base, scope));
+    }
+
+    /**
+     * True if the row of exactly this privilege names {@code personId}, in effect or not: what a chip shows,
+     * what a grant list leaves out, and what a revoke removes. Never a gate.
+     */
+    public boolean holds(final String name, final String scopeId, final Person.Id personId) {
         if (name == null || personId == null) {
             return false;
         }
         return getPrivilegeById(Privilege.idFor(name, Util.blankToNull(scopeId)))
                 .map(priv -> priv.getPeople().contains(personId))
                 .orElse(false);
+    }
+
+    /** Whether a grant of this base at this scope is held but does nothing ({@link PrivilegeRules#inert}). */
+    public boolean isInert(final String name, final String scopeId) {
+        return PrivilegeRules.inert(name, Util.blankToNull(scopeId));
     }
 
     /**
@@ -479,10 +497,21 @@ public class PrivilegeCommands {
      */
     public boolean add(final String name, final String scopeId, final Person.Id personId) {
         Privilege.requireStorableScope(Util.blankToNull(scopeId));
-        if (check(name, scopeId, personId)) {
+        // The ROW, not the effect: a Trip Manager is a Trip Viewer in effect and may still be granted the row.
+        if (holds(name, scopeId, personId)) {
             return false;
         }
         final String id = Privilege.idFor(name, Util.blankToNull(scopeId));
+        if (isInert(name, scopeId)) {
+            // A grant the scope's organization may not make would be a row that does nothing, answered as
+            // "granted". Refused like a grant against a privilege nobody saved: logged and audited as a failure.
+            log.error("Grant of '{}' to {} refused: its organization may not grant it now.", id, personId);
+            Audit.builder(AuditAction.PRIVILEGE, AuditOutcome.FAILURE)
+                    .target(AuditEventBuilder.TARGET_PRIVILEGE, id)
+                    .message("Grant to " + personId.getValue() + " refused: the organization may not grant it")
+                    .log();
+            return false;
+        }
         final Privilege stored = getPrivilegeById(id).orElse(null);
         if (stored == null) {
             log.error("Grant of '{}' to {} did NOT happen: no privilege named '{}' has been saved.",

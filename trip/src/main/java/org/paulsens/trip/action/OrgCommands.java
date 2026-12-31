@@ -859,8 +859,8 @@ public class OrgCommands {
     /**
      * Whether the signed-in user may create a CONFERENCE for this org, or make a trip one or turn one back
      * (docs/conference.md, "Access"). Unlike trips, being an org admin is not enough: it takes
-     * {@code addConference@org}, AND the org's allow-list must still offer it at the moment of use, so a site
-     * admin withdrawing the feature takes effect at once rather than when each grant is revoked. Site admins may.
+     * {@code addConference@org}, AND the org's Conferences add-on must be on at the moment of use (it is in no
+     * allow-list), so a site admin turning it off takes effect at once, the grants kept inert. Site admins may.
      */
     public boolean canCreateConferenceFor(final String orgId) {
         final Caller current = caller();
@@ -885,9 +885,18 @@ public class OrgCommands {
         return PrivilegeCommands.ORG_HUB_BASES.stream().anyMatch(base -> current.has(base, orgId));
     }
 
-    /** The org Trips page: admins, plus addTrip and addConference holders (their buttons live on it). */
+    /**
+     * The org Trips page: admins, the addTrip and addConference holders (their buttons live on it), and the two
+     * org-wide grants whose work is on every trip of the organization, for whom this is the list of them:
+     * Payments Admin (each trip's Payment Settings) and Org Finance Viewer (each trip's money pages).
+     */
     public boolean canViewOrgTrips(final String orgId) {
-        return canCreateTripFor(orgId) || canCreateConferenceFor(orgId);
+        if (orgId == null || orgId.isBlank()) {
+            return false;   // a blank scope would ask the retired site-wide rows
+        }
+        return canCreateTripFor(orgId) || canCreateConferenceFor(orgId)
+                || caller().has(PrivilegeCommands.PAYMENTS_ADMIN, orgId)
+                || caller().has(PrivilegeCommands.VIEW_FINANCES, orgId);
     }
 
     /**
@@ -1133,7 +1142,7 @@ public class OrgCommands {
     public List<Map<String, String>> tripRoleDefs(final Trip trip) {
         return grantableTripBases(trip).stream()
                 .filter(base -> offeredOn(trip, base))
-                .map(this::roleDef)
+                .map(OrgPrivNames::roleDef)
                 .toList();
     }
 
@@ -1147,10 +1156,6 @@ public class OrgCommands {
         return !PrivilegeCommands.CHECKIN_STAFF.equals(base) || trip.isConference();
     }
 
-    private Map<String, String> roleDef(final String base) {
-        return Map.of("name", OrgPrivNames.roleLabel(base), "desc", PrivilegeText.description(base), "base", base);
-    }
-
     /** ALL trip-scoped role bases, unfiltered -- the display list for who-holds-what (never a grant list). */
     public List<String> allTripRoleBases() {
         return PrivilegeCommands.TRIP_SCOPED_BASES;
@@ -1158,25 +1163,19 @@ public class OrgCommands {
 
     /**
      * The roles this person holds on the trip, spanning ALL bases (a role outside the org's allow-list must
-     * still show on its holder), each as a role-def map plus a {@code grantable} flag ("true"/"false") --
-     * the flag drives whether the manager roster renders the chip's remove control, mirroring
-     * {@link #setTripRole}'s enforcement so a rendered X can never be a refused click.
+     * still show on its holder), each as a role-def map plus an {@code inert} flag ("true"/"false"): held, but
+     * doing nothing while the organization may not grant it ({@link PrivilegeRules}). Every chip is removable:
+     * {@link #setTripRole} takes any role away, whatever the allow-list says.
      */
     public List<Map<String, String>> heldTripRoles(final Trip trip, final Person.Id personId) {
         if (trip == null || personId == null) {
             return List.of();
         }
         final PrivilegeCommands priv = privCommands();
-        final List<String> grantable = grantableTripBases(trip);
         return allTripRoleBases().stream()
-                .filter(base -> priv.check(base, trip.getId(), personId))
-                .map(base -> heldRoleDef(base, grantable.contains(base)))
+                .filter(base -> priv.holds(base, trip.getId(), personId))
+                .map(base -> OrgPrivNames.heldRoleDef(base, priv.isInert(base, trip.getId())))
                 .toList();
-    }
-
-    private Map<String, String> heldRoleDef(final String base, final boolean grantable) {
-        return Map.of("name", OrgPrivNames.roleLabel(base), "desc", PrivilegeText.description(base), "base", base,
-                "grantable", Boolean.toString(grantable));
     }
 
     /**
@@ -1190,8 +1189,8 @@ public class OrgCommands {
         final PrivilegeCommands priv = privCommands();
         return grantableTripBases(trip).stream()
                 .filter(base -> offeredOn(trip, base))
-                .filter(base -> !priv.check(base, trip.getId(), personId))
-                .map(this::roleDef)
+                .filter(base -> !priv.holds(base, trip.getId(), personId))
+                .map(OrgPrivNames::roleDef)
                 .toList();
     }
 
@@ -1223,7 +1222,7 @@ public class OrgCommands {
         final List<String> missing = new ArrayList<>();
         // The names here are STORED (a row's description, the support notice): English for any requester.
         for (final String base : CREATOR_TRIP_BASES) {
-            if (current.isSiteAdmin() || owner.mayGrant(base)) {
+            if (owner.mayGrant(base)) {
                 final Privilege row = priv.getOrCreate(base, trip.getId(),
                         trip.getTitle() + " - " + OrgPrivNames.englishRoleName(base));
                 priv.savePrivilege(row.withNewPerson(current.personId()), current.auditActor());
@@ -1279,16 +1278,20 @@ public class OrgCommands {
         return (id == null) ? null : DAO.getInstance().getTrip(id.toString(), Cached.YES).orElse(null);
     }
 
-    /** The trip-scoped role bases the given trip's org may grant (site admin: unfiltered). */
+    /**
+     * The trip-scoped role bases the given trip's org may grant. A site admin is bound by the allow-list like
+     * anyone (owner, 2026-12-30): a role granted outside it would be inert, so it is not offered. Only a trip
+     * with no organization, which has no list to ask, is a site admin's unfiltered.
+     */
     public List<String> grantableTripBases(final Trip trip) {
         if (trip == null) {
             return List.of();
         }
-        if (caller().isSiteAdmin()) {
-            return PrivilegeCommands.TRIP_SCOPED_BASES;
-        }
         final Organization owner = (trip.getOrgId() == null) ? null : findOrganization(trip.getOrgId());
-        if (owner == null || !canManageOrg(owner.getId().getValue())) {
+        if (owner == null) {
+            return caller().isSiteAdmin() ? PrivilegeCommands.TRIP_SCOPED_BASES : List.of();
+        }
+        if (!canManageOrg(owner.getId().getValue())) {
             return List.of();
         }
         return PrivilegeCommands.TRIP_SCOPED_BASES.stream().filter(owner::mayGrant).toList();
@@ -1296,7 +1299,7 @@ public class OrgCommands {
 
     /**
      * Grants an org-scoped privilege to an org member. Org-admin only; the base must be one the org's
-     * allow-list permits (site admins bypass the allow-list); the grantee must be a member but need NOT be
+     * allow-list permits (site admins included); the grantee must be a member but need NOT be
      * an org admin. The privilege save itself audits the grant delta.
      */
     public boolean grantOrgPrivilege(final String orgId, final Person.Id personId, final String base) {
@@ -1310,8 +1313,9 @@ public class OrgCommands {
         if (!PrivilegeCommands.ORG_SCOPED_BASES.contains(base)) {
             return fail(Text.get("feedback.orgCommands.grantFailed"), Text.get("feedback.orgCommands.notScoped", base));
         }
-        // Site admins pass the allow-list, never an opt-in feature that is off: turning it on is their own switch.
-        if (!org.mayGrant(base) && (!caller().isSiteAdmin() || Organization.isOptInBase(base))) {
+        // Site admins included: a grant the organization may not make would be inert (PrivilegeRules), so nobody
+        // makes one. Allowing it is the site admin's own switch, on the Privileges tab.
+        if (!org.mayGrant(base)) {
             return fail(Text.get("feedback.orgCommands.unavailable"),
                     Text.get("feedback.orgCommands.noAccess", OrgPrivNames.orgPrivName(base)));
         }
@@ -1344,8 +1348,12 @@ public class OrgCommands {
         return priv.savePrivilege(row.withoutPerson(personId), caller().auditActor());
     }
 
-    /** One org-scoped privilege and who holds it here: a row of the settings page's Privileges tab. */
-    public record OrgPrivilegeRow(String base, String name, String description, List<String> holders) {
+    /**
+     * One org-scoped privilege and who holds it here: a row of the settings page's Privileges tab. {@code inert}
+     * says the organization may not grant it now, so its holders hold it to no effect.
+     */
+    public record OrgPrivilegeRow(String base, String name, String description, List<String> holders,
+            boolean inert) {
     }
 
     /**
@@ -1360,21 +1368,22 @@ public class OrgCommands {
         if (org == null || !canManageOrg(orgId)) {
             return List.of();
         }
-        // An opt-in feature's rows (the Store's) only where the feature is on: elsewhere they name nothing.
+        // An add-on's rows (the Store's, Conferences') only where it is on, or where somebody still holds one:
+        // those holders must not vanish from the one list that says who holds what.
         return PrivilegeCommands.ORG_SCOPED_BASES.stream()
-                .filter(base -> !Organization.isOptInBase(base) || org.mayGrant(base))
-                .map(base -> orgPrivilegeRow(base, orgId))
+                .map(base -> orgPrivilegeRow(base, org))
+                .filter(row -> !row.inert() || !Organization.isOptInBase(row.base()) || !row.holders().isEmpty())
                 .toList();
     }
 
-    private OrgPrivilegeRow orgPrivilegeRow(final String base, final String orgId) {
+    private OrgPrivilegeRow orgPrivilegeRow(final String base, final Organization org) {
         final PersonCommands people = PersonCommands.getPersonCommands();
-        final List<String> holders = privCommands().getPeopleWithPriv(List.of(base), orgId).stream()
+        final List<String> holders = privCommands().getPeopleWithPriv(List.of(base), org.getId().getValue()).stream()
                 .map(people::getPerson)
                 .map(PersonNames::display)
                 .toList();
         return new OrgPrivilegeRow(base, OrgPrivNames.orgPrivName(base),
-                PrivilegeCommands.canonicalDescription(base), holders);
+                PrivilegeCommands.canonicalDescription(base), holders, !org.mayGrant(base));
     }
 
     /**
@@ -1389,8 +1398,8 @@ public class OrgCommands {
         }
         final PrivilegeCommands priv = privCommands();
         return PrivilegeCommands.ORG_SCOPED_BASES.stream()
-                .filter(base -> priv.check(base, orgId, personId))
-                .map(this::orgPrivDef)
+                .filter(base -> priv.holds(base, orgId, personId))
+                .map(base -> OrgPrivNames.heldPrivDef(base, priv.isInert(base, orgId)))
                 .toList();
     }
 
@@ -1405,8 +1414,8 @@ public class OrgCommands {
         }
         final PrivilegeCommands priv = privCommands();
         return grantableOrgPrivileges(orgId).stream()
-                .filter(base -> !priv.check(base, orgId, personId))
-                .map(this::orgPrivDef)
+                .filter(base -> !priv.holds(base, orgId, personId))
+                .map(OrgPrivNames::privDef)
                 .toList();
     }
 
@@ -1424,11 +1433,6 @@ public class OrgCommands {
         return addableOrgPrivs(orgId, Person.Id.from(personId));
     }
 
-    private Map<String, String> orgPrivDef(final String base) {
-        return Map.of("name", OrgPrivNames.orgPrivName(base),
-                "desc", privCommands().baseDescription(base), "base", base);
-    }
-
     /**
      * Grants or revokes a trip-scoped role -- the server-side enforcement behind the trip editor's manager
      * checkboxes. Site admin, or an admin of the trip's org whose allow-list permits the base.
@@ -1443,7 +1447,10 @@ public class OrgCommands {
         if (!caller().isSiteAdmin() && !canManageOrg(trip.getOrgId())) {
             return fail(Text.get("feedback.shared.notAllowed"), Text.get("feedback.orgCommands.rolesNeedAdmin"));
         }
-        if (!grantableTripBases(trip).contains(base)) {
+        // Taking a role away always works (owner, 2026-12-30): a role left over from before the organization's
+        // list was narrowed could be seen and not removed. Only a GRANT asks the allow-list.
+        final List<String> allowed = granted ? grantableTripBases(trip) : PrivilegeCommands.TRIP_SCOPED_BASES;
+        if (!allowed.contains(base)) {
             return fail(Text.get("feedback.orgCommands.unavailable"),
                     Text.get("feedback.orgCommands.notARole", OrgPrivNames.roleLabel(base)));
         }
@@ -2189,12 +2196,15 @@ public class OrgCommands {
         if (bases == null) {
             cleaned = null;
         } else {
-            cleaned = bases.stream().distinct().toList();
-            final List<String> unknown = cleaned.stream().filter(base -> !isGrantableBase(base)).toList();
+            final List<String> listed = bases.stream().distinct().toList();
+            final List<String> unknown = listed.stream().filter(base -> !isGrantableBase(base)).toList();
             if (!unknown.isEmpty()) {
                 return fail(Text.get("feedback.shared.unableToSave"),
                         Text.get("feedback.orgCommands.unknownPrivs", unknown.size(), String.join(", ", unknown)));
             }
+            // Every box ticked IS "never restricted": stored as the explicit list it froze the organization at
+            // today's privileges, and one added later was not offered there (owner, 2026-12-30).
+            cleaned = listed.containsAll(allGrantableBases()) ? null : listed;
         }
         fresh.setGrantablePrivileges(cleaned);
         if (!saveOrgOrWarn(fresh)) {
@@ -2239,9 +2249,9 @@ public class OrgCommands {
         return ProcessorType.configurableTypes().stream().map(Enum::name).toList();
     }
 
-    /** This org's processor configs, label-sorted, for its settings page. Admin-gated like the page. */
+    /** This org's processor configs, label-sorted, for its page. Gated like the page: ProcessorSetupCommands. */
     public List<PaymentProcessorConfig> getProcessorConfigs(final String orgId) {
-        if (!canManageOrg(orgId)) {
+        if (!ProcessorSetupCommands.mayManage(this, orgId)) {
             return List.of();
         }
         return DAO.getInstance()
@@ -2272,7 +2282,7 @@ public class OrgCommands {
         final String clientId = form.clientId();
         final String sandboxClientId = form.sandboxClientId();
         final Caller current = caller();
-        if (!canManageOrg(orgId)) {
+        if (!ProcessorSetupCommands.mayManage(this, orgId)) {
             return failNull(Text.get("feedback.shared.notAllowed"), Text.get("feedback.orgCommands.payAdminOnly"));
         }
         if (label == null || label.isBlank()) {
@@ -2402,7 +2412,7 @@ public class OrgCommands {
     public boolean registerPaymentDomain(final String orgId, final String configId, final boolean sandbox) {
         final Caller current = caller();
         final PaymentProcessorConfig config = findProcessorConfig(orgId, configId);
-        if (config == null || !canManageOrg(orgId)) {
+        if (config == null || !ProcessorSetupCommands.mayManage(this, orgId)) {
             return fail(Text.get("feedback.shared.notAllowed"), Text.get("feedback.orgCommands.noConfig"));
         }
         if (config.getType() != ProcessorType.STRIPE) {
@@ -2437,7 +2447,7 @@ public class OrgCommands {
     /** The Test-connection button: null-success message contract turned into a growl by the page. */
     public boolean testProcessorConnection(final String orgId, final String configId, final boolean sandbox) {
         final PaymentProcessorConfig config = findProcessorConfig(orgId, configId);
-        if (config == null || !canManageOrg(orgId)) {
+        if (config == null || !ProcessorSetupCommands.mayManage(this, orgId)) {
             return fail(Text.get("feedback.shared.notAllowed"), Text.get("feedback.orgCommands.noConfig"));
         }
         final String secret = ProcessorSecrets.getInstance().get(configId.trim())

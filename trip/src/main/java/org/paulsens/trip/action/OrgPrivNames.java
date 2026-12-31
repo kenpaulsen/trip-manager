@@ -62,4 +62,26 @@ final class OrgPrivNames {
     static String orgPrivName(final String base) {
         return KEYS.containsKey(base) ? Text.get(KEYS.get(base)) : base;
     }
+
+    /** A trip role as a page lists it: its name, what it lets the holder do, and its base. */
+    static Map<String, String> roleDef(final String base) {
+        return Map.of("name", roleLabel(base), "desc", PrivilegeText.description(base), "base", base);
+    }
+
+    /** {@link #roleDef} for a role someone HOLDS, with whether it is inert ("true" / "false"). */
+    static Map<String, String> heldRoleDef(final String base, final boolean inert) {
+        return Map.of("name", roleLabel(base), "desc", PrivilegeText.description(base), "base", base,
+                "inert", Boolean.toString(inert));
+    }
+
+    /** An org-scoped privilege as a page lists it: its name, what it lets the holder do, and its base. */
+    static Map<String, String> privDef(final String base) {
+        return Map.of("name", orgPrivName(base), "desc", PrivilegeText.description(base), "base", base);
+    }
+
+    /** {@link #privDef} for a privilege someone HOLDS, with whether it is inert ("true" / "false"). */
+    static Map<String, String> heldPrivDef(final String base, final boolean inert) {
+        return Map.of("name", orgPrivName(base), "desc", PrivilegeText.description(base), "base", base,
+                "inert", Boolean.toString(inert));
+    }
 }

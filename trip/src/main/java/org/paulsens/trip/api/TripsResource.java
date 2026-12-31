@@ -615,6 +615,11 @@ public class TripsResource extends BaseResource {
         if (writesPaymentConfig(body, trip) && !isPaymentsAdminOf(toOrg)) {
             return error(403, ApiErrors.FORBIDDEN, Text.get("api.trips.paymentsAdminRequired"));
         }
+        // The registration questions, prices included, are the Registration Admin's row on the trip editor
+        // (owner, 2026-12-30: the pages' rule holds here too). An echoed, unchanged list is not a write.
+        if (writesRegOptions(body, trip) && !privileges().has(ApiPrivileges.REGISTRATION_ADMIN, trip.getId())) {
+            return error(403, ApiErrors.FORBIDDEN, Text.get("api.registrations.registrationAdminRequired"));
+        }
         final String carried = moved ? carriedPaymentProblem(paymentConfigAfter(body, trip), toOrg) : null;
         if (carried != null) {
             // The overrides named the OLD org's processor account or sending domain; neither follows the trip
@@ -1129,21 +1134,31 @@ public class TripsResource extends BaseResource {
     }
 
     /**
-     * The registration-page questions, settable like the rest of the trip the caller may already edit.
-     * Null means "not sent" (leave them alone); an empty list clears them. A null option id takes the next
-     * index, the same rule the page's Add Row uses, so a client can append without knowing the count.
+     * The registration-page questions, for the trip's Registration Admins ({@code update} refuses a
+     * changed list from anyone else). Null means "not sent" (leave them alone); an empty list clears them.
+     * A null option id takes the next index, the same rule the page's Add Row uses, so a client can append
+     * without knowing the count.
      */
     private static void applyRegOptions(final TripDto body, final Trip trip) {
-        if (body.regOptions() == null) {
-            return;
+        if (body.regOptions() != null) {
+            trip.setRegOptions(regOptionsOf(body));
         }
+    }
+
+    /** The questions the body carries, as they would be stored. Only for a body that sent some. */
+    private static List<RegistrationOption> regOptionsOf(final TripDto body) {
         final List<RegistrationOption> options = new ArrayList<>();
         for (final RegOptionDto dto : body.regOptions()) {
             final int id = dto.id() != null ? dto.id() : options.size();
             options.add(new RegistrationOption(id, dto.shortDesc(), dto.longDesc(), dto.show(),
                     parseQuestionType(dto.type()), dto.required(), choicesOf(dto.choices())));
         }
-        trip.setRegOptions(options);
+        return options;
+    }
+
+    /** Whether the body would CHANGE the trip's registration questions (an absent or echoed list would not). */
+    private static boolean writesRegOptions(final TripDto body, final Trip trip) {
+        return body.regOptions() != null && !regOptionsOf(body).equals(trip.getRegOptions());
     }
 
     /** A question type off the wire, by constant name; blank keeps the free-text default. */

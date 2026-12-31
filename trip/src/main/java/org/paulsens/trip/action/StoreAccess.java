@@ -2,20 +2,13 @@ package org.paulsens.trip.action;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Named;
-import java.io.IOException;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
-import lombok.extern.slf4j.Slf4j;
-import org.paulsens.trip.audit.Audit;
-import org.paulsens.trip.audit.AuditEventBuilder;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.Text;
-import org.paulsens.trip.model.AuditAction;
-import org.paulsens.trip.model.AuditOutcome;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.PaymentProcessorConfig;
 import org.paulsens.trip.model.Person;
@@ -25,7 +18,6 @@ import org.paulsens.trip.site.ListingScope;
 import org.paulsens.trip.site.SiteContext;
 import org.paulsens.trip.store.Viewer;
 import org.paulsens.trip.util.Util;
-import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
 
 /**
  * Who has a store, whether it is open, and who may run it ({@code docs/store.md}, "Access"): the ONE place
@@ -48,7 +40,6 @@ import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedExce
  * are the DAO caches' ({@code Cached.YES}) and {@link #isOpen} is kept for the request: the menu asks it on
  * every page view.
  */
-@Slf4j
 @Named("storeAccess")
 @ApplicationScoped
 public class StoreAccess {
@@ -164,32 +155,12 @@ public class StoreAccess {
             return PageFeedback.refuse(Text.get("feedback.shared.notAllowed"),
                     Text.get("feedback.storeAccess.siteAdminOnly"));
         }
-        final Organization fresh = (orgId == null || orgId.isBlank()) ? null
-                : DAO.getInstance().getOrganization(Organization.Id.from(orgId.trim()), Cached.NO).orElse(null);
-        if (fresh == null) {
-            return PageFeedback.refuse(Text.get("feedback.shared.unableToSave"),
-                    Text.get("feedback.orgCommands.unknownOrg"));
-        }
-        if (fresh.hasFeature(Organization.FEATURE_STORE) == on) {
-            return true;
-        }
-        final Set<String> features = new LinkedHashSet<>(fresh.getOptInFeatures());
-        if (on) {
-            features.add(Organization.FEATURE_STORE);
-        } else {
-            features.remove(Organization.FEATURE_STORE);
-        }
-        fresh.setOptInFeatures(features);
-        if (!saveOrWarn(fresh)) {
+        // The write itself is OrgFeatures', shared with the Conferences add-on: one field on a fresh read.
+        if (!OrgFeatures.write(caller, orgId, Organization.FEATURE_STORE, on, "Store",
+                "feedback.storeAccess.notSaved")) {
             return false;
         }
-        settingsChanged(fresh.getId().getValue());
-        Audit.builder(AuditAction.ORGANIZATION, AuditOutcome.SUCCESS)
-                .actor(caller.auditActor())
-                .target(AuditEventBuilder.TARGET_ORGANIZATION, fresh.getId().getValue())
-                .org(fresh.getId().getValue())
-                .message("Store turned " + (on ? "ON" : "OFF") + " for organization '" + fresh.getName() + "'")
-                .log();
+        settingsChanged(orgId.trim());
         return true;
     }
 
@@ -201,19 +172,6 @@ public class StoreAccess {
     public void settingsChanged(final String orgId) {
         RequestMemo.forget(RequestMemo.facesRequestMap(), OPEN_MEMO + orgId);
         RequestMemo.forget(RequestMemo.facesRequestMap(), SOLE_MEMO);
-    }
-
-    private static boolean saveOrWarn(final Organization org) {
-        try {
-            return Boolean.TRUE.equals(DAO.getInstance().saveOrganization(org));
-        } catch (final ConditionalCheckFailedException ex) {
-            return PageFeedback.refuse(Text.get("feedback.orgCommands.orgChanged"),
-                    Text.get("feedback.orgCommands.orgConflict"));
-        } catch (final RuntimeException | IOException ex) {
-            log.error("Unable to save the store switch of organization {}", org.getId(), ex);
-            return PageFeedback.refuse(Text.get("feedback.shared.unableToSave"),
-                    Text.get("feedback.storeAccess.notSaved"));
-        }
     }
 
     // ------------------------------------------------------------------ which store a request is for

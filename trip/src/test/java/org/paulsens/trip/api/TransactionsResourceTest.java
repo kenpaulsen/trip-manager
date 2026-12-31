@@ -589,6 +589,25 @@ public class TransactionsResourceTest extends ResourceTestSupport {
         assertError(viewer.forTrip(other.getId()), 403, ApiErrors.FORBIDDEN);
     }
 
+    /** The trip ledger page admits an Org Finance Viewer; the same list over REST does too, for that org only. */
+    @Test
+    public void anOrgFinanceViewerReadsTheBooksOfTheirOwnOrganizationsTripsOnly() {
+        final org.paulsens.trip.model.Organization ours = org.paulsens.trip.action.TenancyFixtures.org("Books ours");
+        final org.paulsens.trip.model.Organization theirs =
+                org.paulsens.trip.action.TenancyFixtures.org("Books theirs");
+        final Trip ourTrip = org.paulsens.trip.action.TenancyFixtures.tripOwnedBy(ours);
+        final Trip theirTrip = org.paulsens.trip.action.TenancyFixtures.tripOwnedBy(theirs);
+        Mockito.when(transactions.getTripTransactions(ourTrip.getId())).thenReturn(List.of());
+        final Person.Id viewer = org.paulsens.trip.action.TestCallers.grant(PrivilegeCommands.VIEW_FINANCES,
+                ours.getId().getValue());
+
+        assertOk(as(viewer).forTrip(ourTrip.getId()));
+        assertError(as(viewer).forTrip(theirTrip.getId()), 403, ApiErrors.FORBIDDEN);
+        assertError(as(viewer).create(Person.Id.newInstance().getValue(), CSRF_OK, ourTrip.getId(), null),
+                403, ApiErrors.FORBIDDEN);
+        assertError(as(Person.Id.newInstance()).forTrip(ourTrip.getId()), 403, ApiErrors.FORBIDDEN);
+    }
+
     /** A person acting for themselves keeps their whole ledger, whatever {@code ?trip=} says. */
     @Test
     public void yourOwnLedgerIsWholeEvenWhenYouAreFinanceStaffSomewhere() throws IOException {

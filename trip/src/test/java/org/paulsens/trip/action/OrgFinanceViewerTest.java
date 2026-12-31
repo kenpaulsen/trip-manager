@@ -114,7 +114,7 @@ public class OrgFinanceViewerTest {
 
         final TripFinanceGate finAdmin = gate(holding(PrivilegeCommands.TRIP_FIN_ADMIN, tripId));
         assertTrue(finAdmin.canView(tripId));
-        assertFalse(finAdmin.seesMoney(tripId), "nor did a finance admin, by that role alone");
+        assertTrue(finAdmin.seesMoney(tripId), "a finance admin reads the money it records (PrivilegeRules)");
 
         final TripFinanceGate finView = gate(holding(PrivilegeCommands.TRIP_FIN_VIEW, tripId));
         assertTrue(finView.seesMoney(tripId), "the trip's own finance viewer");
@@ -182,10 +182,18 @@ public class OrgFinanceViewerTest {
         assertEquals(new PrivilegeCommands().grantName(BASE), "Org Finance Viewer", "never the trip role's name");
         assertEquals(PrivilegeSummaries.siteName(BASE), "Org Finance Viewer", "one name for the inert global row too");
 
-        // The grant is no key to the org dashboard: nothing on it is a finance viewer's.
-        assertFalse(TenancyFixtures.orgsFor(member).canViewOrgHub(id(org)));
+        // The grant opens the org dashboard and its Trips page, the list of the trips whose money it reads, and
+        // each trip there leads a finance viewer to its ledger. Another organization's holder gets neither.
+        assertTrue(TenancyFixtures.orgsFor(member).canViewOrgHub(id(org)));
+        assertTrue(TenancyFixtures.orgsFor(member).canViewOrgTrips(id(org)));
+        assertEquals(new TripEditorDoor(() -> TenancyFixtures.callerFor(member)).manageUrl(trip),
+                "/trip/tripTransactions.jsf?trip=" + trip.getId());
+        assertFalse(TenancyFixtures.orgsFor(outsider).canViewOrgTrips(id(org)), "a member holding nothing");
+        final Organization elsewhere = TenancyFixtures.org("Fin elsewhere", member);
+        assertFalse(TenancyFixtures.orgsFor(member).canViewOrgTrips(id(elsewhere)), "another organization's list");
+        assertFalse(TenancyFixtures.orgsFor(member).canViewOrgHub(id(elsewhere)));
         TenancyFixtures.grantPeopleAdmin(org, outsiderJoined(org, outsider));
-        assertTrue(TenancyFixtures.orgsFor(outsider).canViewOrgHub(id(org)), "every other org grant still opens it");
+        assertTrue(TenancyFixtures.orgsFor(outsider).canViewOrgHub(id(org)), "every org grant opens it");
 
         assertTrue(asAdmin.revokeOrgPrivilege(id(org), member.getId(), BASE));
         assertFalse(gate(member).seesMoney(trip.getId()), "revoked");

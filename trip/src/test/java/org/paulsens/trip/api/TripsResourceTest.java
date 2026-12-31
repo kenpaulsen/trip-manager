@@ -544,6 +544,9 @@ public class TripsResourceTest extends ResourceTestSupport {
                 "Conf REST " + ME.getValue(), null, null, null, null, null, 0L);
         Assert.assertTrue(org.paulsens.trip.dynamo.DAO.getInstance().saveOrganization(organization));
         final String orgId = organization.getId().getValue();
+        final org.paulsens.trip.action.OrgFeatures features = new org.paulsens.trip.action.OrgFeatures(
+                org.paulsens.trip.action.TestCallers::siteAdmin);
+        Assert.assertTrue(features.setConferences(orgId, true));
         final PrivilegeCommands priv = new PrivilegeCommands();
         Assert.assertTrue(priv.savePrivilege(priv.createPrivilege("addTrip", "trips", orgId, List.of(ME)), null));
         Mockito.when(trips.createTrip()).thenReturn(trip(java.util.UUID.randomUUID().toString(), ME));
@@ -556,8 +559,7 @@ public class TripsResourceTest extends ResourceTestSupport {
         signedInAs(ME);
         assertOk(resource(new TripsResource()).create(CSRF_OK, conferenceBody(orgId)));
 
-        organization.setGrantablePrivileges(List.of("addTrip"));
-        Assert.assertTrue(org.paulsens.trip.dynamo.DAO.getInstance().saveOrganization(organization));
+        Assert.assertTrue(features.setConferences(orgId, false), "the add-on turned off again");
         signedInAs(ME);
         assertError(resource(new TripsResource()).create(CSRF_OK, conferenceBody(orgId)), 403, ApiErrors.FORBIDDEN);
     }
@@ -1247,6 +1249,39 @@ public class TripsResourceTest extends ResourceTestSupport {
         // A body that merely names the org the trip is already in is not a move.
         assertOk(manager.update(tripId, CSRF_OK, orgBody(home)));
         Assert.assertEquals(existing.getOrgId(), home);
+    }
+
+    /**
+     * The registration questions are the Registration Admin's row on the trip editor, prices included, and the
+     * API keeps the page's rule: the trip's manager alone does not change them, and another trip's Registration
+     * Admin does not either.
+     */
+    @Test
+    public void changingTheRegistrationQuestionsTakesTheTripsRegistrationAdmin() throws IOException {
+        final String tripId = UUID.randomUUID().toString();
+        final Trip existing = trip(tripId, ME);
+        existing.setOrgId(orgAdministeredBy());
+        tripExists(existing);
+        Mockito.when(trips.saveTrip(ArgumentMatchers.eq(existing), ArgumentMatchers.any())).thenReturn(true);
+        final Person.Id managerId = holderOf(PrivilegeCommands.TRIP_MGR, tripId);
+        grant(PrivilegeCommands.REGISTRATION_ADMIN, UUID.randomUUID().toString(), managerId);
+
+        assertError(as(managerId).update(tripId, CSRF_OK, questionsBody("Diet")), 403, ApiErrors.FORBIDDEN);
+        Assert.assertTrue(existing.getRegOptions().isEmpty(), "nothing was applied");
+        Mockito.verify(trips, Mockito.never()).saveTrip(ArgumentMatchers.any(), ArgumentMatchers.any());
+
+        grant(PrivilegeCommands.REGISTRATION_ADMIN, tripId, managerId);
+        assertOk(as(managerId).update(tripId, CSRF_OK, questionsBody("Diet")));
+        Assert.assertEquals(existing.getRegOptions().get(0).getShortDesc(), "Diet");
+
+        // A client that sends back the questions it read is not changing them: the manager alone still saves.
+        assertOk(as(holderOf(PrivilegeCommands.TRIP_MGR, tripId)).update(tripId, CSRF_OK, questionsBody("Diet")));
+    }
+
+    private static TripDto questionsBody(final String shortDesc) {
+        return new TripDto(null, null, null, null, false, null, null, null, null, null, null, null, null, null,
+                null, null, null, null,
+                List.of(new org.paulsens.trip.api.dto.RegOptionDto(null, shortDesc, "", null)), null, null, null);
     }
 
     /** F6, the other side: an administrator of BOTH organizations (or a site admin) may move one. */

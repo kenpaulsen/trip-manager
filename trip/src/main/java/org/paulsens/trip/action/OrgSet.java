@@ -36,7 +36,10 @@ public final class OrgSet {
 
     /** What the caller must hold in an organization for {@link #one}. */
     public enum Need {
-        /** The org's Trips page: its admins and its addTrip / addConference holders. */
+        /**
+         * The org's Trips page: its admins, its addTrip / addConference holders, its Payments Admins and its
+         * Org Finance Viewers ({@code OrgCommands.canViewOrgTrips}).
+         */
         VIEW_TRIPS,
         /** Managing the org itself: its admins and site admins. */
         MANAGE,

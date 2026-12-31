@@ -185,7 +185,9 @@ public class TransactionsResource extends BaseResource {
     @Path("trips/{tripId}")
     @Produces({V1, MediaType.APPLICATION_JSON})
     public Response forTrip(@PathParam("tripId") final String tripId) {
-        if (!gate().canReadLedgers(tripId)) {
+        // The website's rule for the same list (trip/tripTransactions: TripFinanceGate.seesMoney), so the apps and
+        // the pages agree: the trip's finance roles and its organization's Org Finance Viewers.
+        if (!gate().seesMoney(tripId)) {
             return error(403, ApiErrors.FORBIDDEN, Text.get("api.transactions.financeAccessRequired"));
         }
         return ok(Beans.get(TransactionsCommands.class).getTripTransactions(tripId).stream()

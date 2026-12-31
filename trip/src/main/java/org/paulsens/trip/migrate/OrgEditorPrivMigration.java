@@ -392,8 +392,8 @@ final class OrgEditorPrivMigration {
     }
 
     private boolean migrated(final Holder holder) {
-        return privileges.check(PrivilegeCommands.EDITOR, holder.orgId(), holder.personId())
-                || privileges.check(PrivilegeCommands.WEBDEV, holder.orgId(), holder.personId());
+        return privileges.holds(PrivilegeCommands.EDITOR, holder.orgId(), holder.personId())
+                || privileges.holds(PrivilegeCommands.WEBDEV, holder.orgId(), holder.personId());
     }
 
     private int delete(final Organization org, final String base, final boolean dryRun, final List<String> lines) {

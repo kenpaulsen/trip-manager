@@ -2035,8 +2035,51 @@ public class TripCommands {
      * @return whether the trip was saved; a refusal has said why on the page
      */
     public boolean saveWorkingCopy(final Trip draft, final DateSpanForm dates, final String regHosting) {
+        // The page's door, asked again of the STORED trip: the working copy's organization is whatever its editor
+        // chose, and a Save is POSTable by anyone holding the view. A trip not stored yet is a create, which
+        // canCreate gated when the draft was started.
+        // Read ONCE, past the cache, for the door, the create branch and the merge alike: a cached copy of a
+        // trip just deleted would have this Save write it back.
+        final Trip stored;
+        try {
+            stored = draft == null || draft.getId() == null ? null
+                    : DAO.getInstance().getTrip(draft.getId(), Cached.NO).orElse(null);
+        } catch (final RuntimeException ex) {
+            log.error("Could not read trip {} before saving its editor's copy", draft.getId(), ex);
+            return PageFeedback.refuse(Text.get("feedback.shared.unableToSave"));
+        }
+        if (stored != null && !TripEditorDoor.mayOpen(callerSource.get(), stored)) {
+            PageFeedback.warn(Text.get("feedback.shared.notAllowed"));
+            return false;
+        }
+        if (stored == null) {
+            // Nothing stored under this id: a new trip, or one deleted while its editor was open. Either way
+            // this Save CREATES a trip, so it takes what creating one takes, for the copy's organization and
+            // kind. A row owner whose trip was deleted meanwhile must not write it back whole.
+            applyDateSpan(draft, dates);
+            if (!regHostingReady(draft, regHosting)) {
+                return false;
+            }
+            if (draft == null || !canCreate(draft.getOrgId(), String.valueOf(draft.getKind()))) {
+                PageFeedback.warn(Text.get("feedback.shared.notAllowed"));
+                return false;
+            }
+            return saveTrip(draft);
+        }
+        // Each editor saves the rows that are theirs onto the trip as it is stored NOW. The working copy is a
+        // whole trip taken when the page opened, and saving all of it would put back whatever somebody else
+        // saved since: a row owner would undo the trip's editor, and the trip's editor would put back a
+        // processor, a price or the chat switch its owner had just changed.
+        if (!TripEditorDoor.mayEditTrip(callerSource.get(), stored)) {
+            return saveTrip(TripEditorDoor.ownRowsOnto(callerSource.get(), draft, stored));
+        }
         applyDateSpan(draft, dates);
-        return regHostingReady(draft, regHosting) && saveTrip(draft);
+        if (!regHostingReady(draft, regHosting)) {
+            return false;
+        }
+        final Trip merged = TripEditorDoor.othersRowsKept(callerSource.get(), draft, stored);
+        final String carried = TripEditorDoor.carriedPaymentProblem(merged, stored);
+        return carried != null ? PageFeedback.refuse(carried) : saveTrip(merged);
     }
 
     /** The staff dialog's role key for the trip's spiritual director(s) ({@link Trip#getDirectorIds()}). */

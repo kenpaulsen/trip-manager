@@ -296,10 +296,11 @@ public class SupportChatCommandsTest {
         Mockito.verify(mail, Mockito.timeout(3000)).send(Mockito.any(), Mockito.eq(reader.getEmail()),
                 Mockito.any(), Mockito.any(), Mockito.eq("Trip created without full creator roles: Spring & Co"),
                 Mockito.endsWith("</b> created trip <b>Spring &amp; Co</b> (Org) but could not be granted: "
-                        + "<b>Viewer</b>: withheld by the organization's allow-list.</p><p><a href=\""
-                        + "http://test/trip/edit.jsf?id=trip-w\">Grant the roles on the trip</a> or adjust the "
-                        + "allow-list on <a href=\"http://test/admin/organizations.jsf\">the Organizations page</a>."
-                        + "</p>"), Mockito.any());
+                        + "<b>Viewer</b>: withheld by the organization's allow-list.</p><p>A role the "
+                        + "organization may not grant has no effect. First allow it on <a href=\""
+                        + "http://test/admin/organizations.jsf\">the organization's Privileges tab</a>, then "
+                        + "<a href=\"http://test/trip/edit.jsf?id=trip-w\">grant it on the trip</a>.</p>"),
+                Mockito.any());
     }
 
     // ------------------------------------------------------------------ replies

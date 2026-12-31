@@ -16,9 +16,9 @@ has no role or privilege row, so these pages gate themselves in `initPage`, NOT 
 |------|---------------------------|-----------|
 | `orgSettings.jsf` (hub) | `canViewOrgHub` -- admin OR any org-scoped privilege here | -- (cards render per-permission) |
 | `orgConfig.jsf` (Organization Settings, tabbed) | `siteRoles.canConfigureSite` -- admin OR Org Web Dev (who sees Profile, Appearance, Home page, Chat, Email only) | per tab: `saveOrgProfile` (Profile; **the name included**; its contact name and phone go through `saveOrgSettings`), `saveOrgMailDomains` (Email), `saveOrgSettings` (Home page, Trips & money, Chat, Appearance), `setGrantablePrivileges` (Privileges, site admins only) |
-| `orgTrips.jsf` | `canViewOrgTrips` -- admin OR `addTrip@org` OR `addConference@org` | New Trip: `canCreateTripFor`; New Conference: `canCreateConferenceFor` |
+| `orgTrips.jsf` | `canViewOrgTrips` -- admin OR `addTrip@org` OR `addConference@org` (Conferences add-on on) OR `paymentsAdmin@org` OR `viewFinances@org` | New Trip: `canCreateTripFor`; New Conference: `canCreateConferenceFor` |
 | `orgPeople.jsf` | `canViewOrgPeople` -- admin OR `peopleAdmin@org` | **org admins only** (all of them) |
-| `orgProcessors.jsf` | `canManageOrg` | `canManageOrg` |
+| `orgProcessors.jsf` | `procSetup.mayManage` -- admin OR `paymentsAdmin@org` | the same rule on every read and write (`ProcessorSetupCommands.mayManage`); removing a config is a site admin's |
 | `orgWaivers.jsf` (Administrative Documents) | `waiver.canManage` -- admin OR `docAdmin@org` | the org's trip documents ("waivers") and its additions to the Privacy, Terms and Support pages: create, publish the next version, retire (`docs/waivers.md`) |
 | `orgMessages.jsf` (Messages) | `orgMessages.canManage` = `canManageOrg` | the "Can we help you?" email and the suggested messages for new trips (`docs/reminders.md`, "Organization messages") |
 | `orgPages.jsf` (Editable Pages) | `siteRoles.canEditSitePages` -- admin OR Org Editor | the menu list (`OrgSaveScope.SITE_PAGES`) |
@@ -29,7 +29,8 @@ such; links to `{site.hostFor(org)}/admin/media.jsf`, the library being host-sco
 (`auditView.canView(org)`; `audit.jsf?orgId=`, org-keyed so it reads from any host) and Metrics (site admins,
 `metrics.hubUrl`: the org site's `metrics` Editable Page, `docs/metrics.md`), and, for an organization whose store a
 site administrator has turned on, Store (`storeAccess.canManageItems`; "Opt-in features"). "Set up this organization":
-**Organization Settings** (`orgConfig.jsf`, one card for every setting), Payment Processors and Content Templates
+**Organization Settings** (`orgConfig.jsf`, one card for every setting), Payment Processors (the card follows its
+page's gate, `procSetup.mayManage`: the org's admins and the holders of its `paymentsAdmin`) and Content Templates
 (`templates.jsf?orgId=`). The Content Templates card is gated exactly as the page is, `siteRoles.webDevHere() or
 siteRoles.emailAdminHere()`: it used to be offered to every org admin, and the page then bounced one without the grant
 straight home (template bodies are raw HTML, so an org admin is deliberately NOT admitted as such; grant Org Web Dev,
@@ -51,7 +52,7 @@ pattern; absent opens the first):
 | `trips` | Trips & money | `reg.allowEdits`, `lodging.bills.autoRecompute`, `finance.treasurer.email`, `payment.notify.email` |
 | `chat` | Chat | `chat.background.colors`, `chat.background.image`, `chat.reactions.palette` (each trip's chat can still override them in its own settings) |
 | `email` | Email | sending domains (site-admin only; the choices are the shared domains plus the org's own custom domain, "Sending domains"), default domain, a link to the org's email templates |
-| `privileges` | Privileges | the allow-list ("The per-org allow-list"), the Add-ons switch a site administrator turns the Store on with ("Opt-in features"), who holds which org-scoped privilege, pointers to where trip roles and Hotel Operators are granted, and for site admins a link (`toOrgPrivs`) to the raw row editor |
+| `privileges` | Privileges | the allow-list ("The per-org allow-list"), the Add-ons switches a site administrator turns the Store and Conferences on with ("Opt-in features"), who holds which org-scoped privilege, pointers to where trip roles and Hotel Operators are granted, and for site admins a link (`toOrgPrivs`) to the raw row editor |
 
 Each tab has its own Save (`saveProfile`, `saveHome`, `saveTrips`, `saveChat`, `saveEmail`,
 `saveGrantable`; Appearance keeps its preview banner's Save/Reset) that processes that tab alone, so an edit
@@ -113,6 +114,68 @@ Names in older sections of this file predate the renames:
 
 User-facing text says "role" for a trip's and "privilege" for an organization's or the site's.
 
+
+## What a grant does: implication, inert grants, the editor's door (2026-12-30)
+
+Owner decisions of 2026-12-30, the second step of the privileges cleanup. The rules are in ONE class,
+`action/PrivilegeRules`, and `PrivilegeCommands.check` applies them, so every page (`priv.check`), every bean
+(`Caller.has`) and the REST API agree.
+
+- **A stronger role carries the weaker one.** Trip Manager carries Trip Viewer; Trip Finance Admin carries Trip
+  Finance Viewer (`PrivilegeRules.IMPLIED_BY`). So a manager opens the trip's Overview with no second
+  grant. Nothing else is implied: an org admin holds no privilege by being one.
+- **A grant the organization may not make is INERT.** `check` answers no for a base the scope's organization does
+  not offer (`Organization.mayGrant`: its allow-list, or an add-on that is off), whoever granted it and however
+  long ago. The row is not deleted and works again when the offer returns. Unticking a box stops
+  its holders as well as new grants, and a site admin grants only what the list offers.
+- **`holds` is the raw row** (`PrivilegeCommands.holds`): what the People page and the trip editor list, and what
+  a revoke removes. An inert grant is drawn struck out with "Not in effect" under it and can always be removed:
+  revoking never asks the allow-list (`OrgCommands.setTripRole`, `revokeOrgPrivilege`).
+- **Granting follows the allow-list for everybody**, a site administrator included (`grantOrgPrivilege`,
+  `grantableTripBases`, `grantCreatorTripRoles`). A site admin changes the list first, then grants.
+- **All boxes ticked is stored as "everything"** (null), so a base added later is offered too
+  (`setGrantablePrivileges`). A list is stored only when a box is unticked.
+- **Add-ons**: the Store and Conferences (`Organization.optInFeatures`). Their bases are in no allow-list and
+  follow the add-on alone (`PrivilegeCommands.OPT_IN_BASES`).
+
+### The trip editor's door
+
+`action/TripEditorDoor` (`#{tripDoor}`) is the one rule for `trip/edit.jsf`:
+
+- `mayOpen(trip)`: whoever owns a row of the editor. A Trip Manager, an admin of the trip's organization and a
+  site admin, a Registration Admin (registration options, pricing, required documents), a Chat
+  Moderator (the chat switch) and the organization's Payments Admin (Payment Settings): each owns a row here.
+  Required documents answer to a Registration Admin or a Trip Manager (`waiver.canConfigure`).
+- `mayEditTrip(trip)`: the rows with no role of their own (dates, description, cover, public, kind and the like)
+  answer to this, as `requestScope.canEditTrip`: Trip Manager, org admin, site admin. The door alone does
+  not gate them, since it also admits the row owners.
+- `TripCommands.saveWorkingCopy` asks the door again of the STORED trip, so a posted Save from somebody the page
+  would refuse writes nothing. For somebody who opens the editor and may not edit the trip, it writes ONLY their
+  rows onto the trip as stored now (`TripEditorDoor.ownRowsOnto`): the working copy is a whole trip taken when
+  the page opened, and saving all of it would put back whatever others changed since.
+- Every gate on the page that asks about the trip's organization asks about the STORED trip's
+  (`requestScope.gateOrgId`), never the working copy's, which is whatever the Organization row holds. The staff
+  dialogs, the event dialog and the "Give someone a role" dialog are rendered only for whoever may use them.
+- The trip navigation offers Edit by the same rule (`TripNavReach.opensEditor`), and reads roles IN EFFECT
+  (`PrivilegeRules.inEffect`), so the menu never lists a page an inert role cannot open.
+
+Always asked of the stored trip's own organization, never of the host or a parameter: a grant in one
+organization opens nothing of another's (`TripEditorDoorTest`).
+
+### Org-wide grants reach their pages
+
+- **Org Finance Viewer** and **Payments Admin** open the organization's Dashboard and its Trips page
+  (`OrgCommands.canViewOrgTrips`, `PrivilegeCommands.ORG_HUB_BASES` is every org-scoped base). Each trip there
+  links to where that person works: the editor for whoever it opens for, the trip's ledger for a finance viewer,
+  else Details (`TripEditorDoor.manageUrl`): the list of the trips their grant covers.
+- **REST agrees with the pages.** `GET /api/transactions/trips/{id}` uses the trip ledger page's rule
+  (`TripFinanceGate.seesMoney`: the trip's finance roles and its organization's Org Finance Viewers). The
+  registration pricing policy (`PUT .../pricing`, and the discount codes in `GET`) is the Registration Admin's,
+  like the editor's Registration Pricing row, and so is a changed `regOptions` on `PUT /api/trips/{id}`.
+
+Tests: `PrivilegeRulesTest`, `TripEditorDoorTest`, `ConferenceAccessTest`, `OrgFinanceViewerTest`,
+`OrgCommandsTest`, `TripNavCommandsTest`, `TripMenuListingTest`, `RegistrationsResourceTest`.
+
 ## Org-scoped privileges
 
 Lodging (2026-09) adds `lodgingAdmin` (org-scoped AND global; display "Lodging Admin") and the per-hotel
@@ -131,14 +194,14 @@ Privileges page once verified:
 |------|----------------------------|
 | `peopleAdmin` | People pages + Manage People for that org's people only; family admin ops over them |
 | `addTrip` | Creating trips belonging to that org (page and `POST /api/trips` use the same rule) |
-| `addConference` | Creating CONFERENCES for that org, and making or unmaking one; org admins are NOT implied, and the org's allow-list must offer it at use (`docs/conference.md`, "Access"); chip name "Create Conferences" |
+| `addConference` | Creating CONFERENCES for that org, and making or unmaking one; org admins are NOT implied, and the org must have the Conferences add-on at use (in no allow-list; "Opt-in features" below, `docs/conference.md`, "Access"); chip name "Conference Creator" |
 | `emailAdmin` | Mail-merge bounded to that org's members + its trips' rosters (`MailMerge.send`), and that org's email templates (2026-12) |
-| `paymentsAdmin` | The trip editor's Payment Settings row for that org's trips, and the payment page's sandbox toggle (`PaymentCommands.isPaymentsAdmin`) |
+| `paymentsAdmin` | That org's Payment Processors page and Dashboard card: configs, keys, tests, Go live and back, the wallet domain, the default processor (`ProcessorSetupCommands.mayManage`; not removing a config). Also the trip editor's Payment Settings row for that org's trips, and the payment page's sandbox toggle (`PaymentCommands.isPaymentsAdmin`) |
 | `editor`, `webdev`, `docAdmin` | That org's own site and documents: Org Editor, Org Web Dev, Documents Admin (see "Org-site roles"; they replaced the org-scoped `contentAdmin`/`mediaAdmin`, which are global-only now) |
 | `auditAdmin` | That org's own audit trail -- its site's view and its Dashboard card (also global: every trail); chip name "Audit Viewer" |
-| `viewFinances` | Read-only finances of that org's TRIPS: the money pages and the planning money (see "Finance viewers" below); chip name "Finance Viewer". Migrated 2026-11, NOT global, and the one org-scoped base that does not open the Dashboard |
+| `viewFinances` | Read-only finances of that org's TRIPS: the money pages and the planning money (see "Finance viewers" below); chip name "Org Finance Viewer". Migrated 2026-11, NOT global. Opens the Dashboard and the org's Trips page |
 | `storeAdmin` | That org's Store (`docs/store.md`), and only while a site administrator has turned the store on for the org: the open switch, settings, pickup locations and tax, the two store policies, orders, refunds, reports; implies `storeItems`. Org admins are NOT implied. Opt-in, OUTSIDE the allow-list (see "Opt-in features" below); chip name "Store Admin" |
-| `storeItems` | That org's Store products and their pictures, nothing else; the same opt-in rule; chip name "Store Items" |
+| `storeItems` | That org's Store products and their pictures, nothing else; the same opt-in rule; chip name "Store Catalog Editor" |
 
 `addTx` was deleted outright (its one button now uses `tripFinAdmin@trip`, like its destination always
 did). `privilegeAdmin`, `configAdmin`, `siteDeployer`, and `eventAdmin` remain global-only.
@@ -158,19 +221,21 @@ Two read rules live on `action/TripFinanceGate`, and they are deliberately not o
 | `seesMoney(tripId)` | site admin, `tripFinView@trip`, `viewFinances@{the trip's org}` | the MONEY pages: `trip/tripTransactions`, the Reports dashboard's finance cards, `tripPayments`, `billedVsCost`, `roomInvoice` and its PDF servlet, the balances on `trip/tripContacts`, the Reports tab, `CheckinCommands.canSeeMoney` / `canViewCounts` |
 | `canView(tripId)` | `seesMoney`, plus the editors `tripMgr@trip` and `tripFinAdmin@trip` | the planning money: budget, expense report, a balance in a mail merge (`MailMerge` MONEY) or a reminder (`ReminderGate.sight`) |
 
-Merging them would hand every trip manager the travelers' payments. Both answer false for nobody signed in and
+Merging them would hand every trip manager the travelers' payments. (`tripFinAdmin` carries
+`tripFinView`, so a Trip Finance Admin passes `seesMoney` too; a Trip Manager still does not.) Both answer
+false for nobody signed in and
 for a trip that is unknown or that this site does not serve, whoever asks; the organization is read from the
 trip, never from the host or a parameter, and a trip with no organization has no org finance viewers. Pages ask
 `#{txCmds.seesMoney(tripId)}` (`TransactionsCommands`), one arity, never a spelled-out `priv.check` union: the
 old union's `priv.check('viewFinances', null, ...)` was the global row.
 
-What the grant does NOT open: the org Dashboard (`ORG_HUB_BASES` is every org-scoped base but this one, since
-no card there is a finance viewer's; their route is each trip's Reports tab), any trip picker
-(`TripCommands.getRecentTripsFor` lists nothing for it), a traveler's ledger page or the ledger REST API
-(`canReadLedgers` stays `tripFinView` / `tripFinAdmin` on the trip), and any write. The allow-list is checked
-when the grant is MADE, not when it is used (unlike `addConference`), so restricting an org later leaves its
-existing holders in place until someone revokes them. Tests: `OrgFinanceViewerTest`, and
-`TripRoleReachPwIT` in the browser suite.
+What the grant does NOT open: any trip picker (`TripCommands.getRecentTripsFor` lists nothing for it), a
+traveler's ledger page or single ledger rows (`canReadLedgers` stays `tripFinView` / `tripFinAdmin` on the trip;
+the trip's ledger over REST, `GET /api/transactions/trips/{id}`, follows `seesMoney`), and any
+write. It DOES open the org Dashboard and the org's Trips page (`ORG_HUB_BASES` is every org-scoped
+base; each trip there links to its ledger, `tripDoor.manageUrl`), and the allow-list is asked when the grant is USED:
+restricting an org later leaves the rows in place but inert until the box is ticked again ("What a grant does").
+Tests: `OrgFinanceViewerTest`, and `TripRoleReachPwIT` in the browser suite.
 
 **Going live.** The org-scoped row cannot exist before the deploy, so the people who held the global grant
 lose finance viewing from the deploy until they are granted per organization (fail closed). After the deploy,
@@ -199,13 +264,13 @@ description under it and a remove control for whoever may assign roles (`OrgComm
 per-row "+ Add role" chip opening a shared role-picker overlay (`addableTripRoles`/`addableRolesFor`),
 and a "Give someone a role" dialog (person autocomplete + role, with the picked role's description).
 
-**Viewer (`tripView`) no longer opens anyone's FULL itinerary** (2026-11-01, owner decision). The full page
+**Trip Viewer (`tripView`) no longer opens anyone's FULL itinerary** (2026-11-01, owner decision). The full page
 (`trip/itinerary.xhtml` and its print page: private notes, room, stay dates, registration) is for the person,
-their family manager, an Editor Admin (`tripMgr`) and a site admin. A Viewer, like an org admin, sees another
+their family manager, a Trip Manager (`tripMgr`) and a site admin. A Trip Viewer, like an org admin, sees another
 traveler's itinerary as a fellow traveler does: the shared event data on `trip/sharedItinerary.xhtml`, and only
 when the trip shares itineraries and the person has not opted out (`docs/shared-itineraries.md`).
 
-**Tenancy on the manager surfaces** (2026-08-24): the Add Manager autocomplete is
+**Tenancy on the manager surfaces** (2026-08-24): the "Give someone a role" dialog's autocomplete is
 `OrgCommands.completeTripManagerCandidates` -- the trip's org MEMBERS only, resolved from the page's pinned
 `viewScope.theTripId`, and empty for callers who may not manage the trip's roles (the completion endpoint is POSTable
 without the dialog, so authorization lives on the data source). Never wire a people picker on an org-owned page to the
@@ -301,7 +366,7 @@ read gate; it used to gate those writes, which let a Viewer or an Editor Admin a
   unless the caller is a site admin or administers both organizations (`OrgCommands.canManageOrg`).
 - `tripMgr` does not read or write the trip's payment settings; that is `paymentsAdmin@org`
   (`PaymentCommands.isPaymentsAdmin`, `docs/payments.md`).
-- Viewer (`tripView`) is a READ role everywhere on the API: it no longer creates or edits to-do's, edits
+- Trip Viewer (`tripView`) is a READ role everywhere on the API: it no longer creates or edits to-do's, edits
   other people's to-do statuses, changes registrations, assigns rooms or receives discount codes.
 
 `checkinStaff@trip` (display name "Check-in Staff", 2026-11, `docs/conference.md`) is the event check-in role:
@@ -313,7 +378,7 @@ one trip role that edits content; the trip's org's Org Editors edit it too (belo
 
 A hotel's OWN staff are not a trip role at all since 2026-10-25: they are **Hotel Operators**
 (`accommodationAdmin` scoped to the hotel's UUID), granted on the hotel page's "Hotel operators" roster and
-never through the Trip Managers roster or any privilege editor. An operator gets the Assignments board of
+never through the Trip roles roster or any privilege editor. An operator gets the Assignments board of
 EVERY trip with a lodging option or an active stay at their hotel (`LodgingAccess.canAssign`, scoped per
 hotel by `canAssignAt`), the hotel's inventory and blocks, and the hotel page's Trips tab with the guests
 named; the Offers and Reservations tabs, every price and bill, and every other hotel stay closed to them.
@@ -325,30 +390,36 @@ trip at the same hotel. Details and the tenancy extension that comes with naming
 "Roles".
 
 **Creating a trip** stamps `openToPublic=false` (never public until chosen) and auto-grants the creator
-their standard roles on the new trip -- `tripMgr` (Editor Admin), `tripView` (Viewer), and
+their standard roles on the new trip -- `tripMgr` (Trip Manager), `tripView` (Trip Viewer), and
 `registrationAdmin` -- via `OrgCommands.grantCreatorTripRoles`, called only from the create paths (page
 save, REST POST). It deliberately skips the org-admin gate (an `addTrip@org` creator is usually not an org
 admin) but the org's allow-list still bounds it: withheld roles surface in a warning dialog on the create
 page, and a `[support:trip-roles]` notice (no duplicate guard -- one per trip) goes to the support channel
-so a site admin can grant them or adjust the allow-list. A create-save then continues to
-`/trip/edit.jsf?id=` (or the itinerary when Editor Admin itself was withheld). On that editor, the
-settings rows answer to per-trip roles rather than `showAll`: the trip TITLE (`tripMgr`, so a creator can
+so a site admin can adjust the allow-list (a site admin too grants only what it offers, and creating as one
+is bounded the same way). A create-save then continues to
+`/trip/edit.jsf?id=` (or the itinerary when Trip Manager itself was withheld). On that editor, the
+settings rows answer to per-trip roles rather than `showAll` (a row with no role of its own
+answers to `requestScope.canEditTrip`, and the page opens for each row's owner; "The trip editor's
+door"): the trip TITLE (`tripMgr`, so a creator can
 name the trip they just made), "Show on homepage?" (`tripMgr`), Edit Registration Options
 (`registrationAdmin`), Payment Settings (the org's `paymentsAdmin`, since 2026-11-02; it was `tripFinAdmin`),
 "Enable Trip Chat?" (`chatMgr`) -- the dialogs themselves render only for their gate's holders, which is also the
 decode-time refusal for forged submits. Three rows render only when they offer a choice (2026-11-02): Kind for a
-holder of Create Conferences (`TripCommands.canChooseKind`), Organization when the viewer manages more than one org
+Conference Creator while the Conferences add-on is on (`TripCommands.canChooseKind`), Organization
+when the viewer manages more than one org
 (`OrgCommands.canChooseOrg`; never while creating), and Registration Pricing's dialog link once the trip resolves to
 a payment processor (`CheckoutCommands.isPayable`) or already requires payment. Without a processor the pricing
 cell says why and offers a payments admin the Payment Settings dialog; an org with no enabled processor gets a
-note on Payment Settings whose link, for an org admin, leads to `admin/orgProcessors.jsf` behind a leave prompt
-(`payProcGoDlg`), since leaving the editor discards the draft.
+note on Payment Settings whose link, for whoever may manage the org's processors (`procSetup.mayManage`: an org
+admin or the org's `paymentsAdmin`), leads to `admin/orgProcessors.jsf` behind a leave prompt (`payProcGoDlg`),
+since leaving the editor discards the draft.
 
 **Who sees a trip in the Trips menu** (2026-12-30). A trip that is "Show on homepage" (`openToPublic`) is
 listed for everybody. A trip that is not is listed only for somebody with a part in it: a site admin, a person
 on its roster or managing someone who is, an admin of the trip's OWN organization, and a MEMBER of that
-organization who holds any trip role on it (`PrivilegeCommands.TRIP_SCOPED_BASES`: Editor Admin, the two finance
-roles, Viewer, Chat Manager, Registration Admin, Check-in Staff). An org-level grant alone (Payments Admin, Org
+organization who holds any trip role on it (`PrivilegeCommands.TRIP_SCOPED_BASES`: Trip Manager, the two finance
+roles, Trip Viewer, Chat Moderator, Registration Admin, Check-in Staff), counted only while it is in effect
+(an inert role lists nothing). An org-level grant alone (Payments Admin, Org
 Editor, People Admin) is no part in a trip and lists nothing; neither does being an admin of another
 organization. Before this the menu asked only "public, on the roster, or a site admin", so somebody running a
 trip that is not public yet, and not on its roster, could not find it without its link. The rule is ONE method,
@@ -602,7 +673,8 @@ address of its own, and `OrgSendingAddress` (`#{orgMail}`) is the one place that
 
 `Organization.grantablePrivileges` bounds what an org may grant (both trip roles and org-scoped bases):
 
-- `null` (never set) = **everything allowed** -- existing orgs needed no migration; restriction is an
+- `null` (never set, or every box ticked: `setGrantablePrivileges` stores all-ticked as null, so a base added
+  later is offered too) = **everything allowed** -- existing orgs needed no migration; restriction is an
   explicit site-admin act on the organization settings page's **Privileges tab**
   (`orgConfig.jsf?orgId=…&tab=privileges`, moved there from `admin/organizations.jsf` 2026-10-29, which
   now only links to it). An org admin sees the same checkboxes read-only with "Only a site administrator
@@ -612,51 +684,61 @@ address of its own, and `OrgSendingAddress` (`#{orgMail}`) is the one place that
   because that distinction is load-bearing.
 - Enforced server-side in `grantOrgPrivilege` and `setTripRole` and reflected in the same
   `grantableOrgPrivileges`/`grantableTripBases` lists the pages render from, so UI and enforcement cannot
-  drift. Site admins bypass the allow-list; revocation is never allow-list-checked (stale grants must stay
-  removable).
+  drift. A site admin grants only what the list offers too, and the list is asked at USE as
+  well: a grant whose box is unticked is kept but INERT for everyone (`PrivilegeCommands.check`), shown struck
+  out with "Not in effect", and works again when the box is ticked. Revocation is never allow-list-checked
+  (stale grants must stay removable).
+- Before an untick is saved, `AllowListImpact` (`#{allowImpact}`) names who would be stopped and the page asks
+  first (`stopAskDlg` on `orgConfig.xhtml`).
 
 ## Opt-in features (2026-12)
 
-A feature that is OFF for every organization until a site administrator turns it on. Today there is one, the
-Store (`docs/store.md`, "Access").
+A feature (an "add-on") that is OFF for every organization until a site administrator turns it on. Today there
+are two: the Store (`docs/store.md`, "Access") and Conferences (`docs/conference.md`, "Access").
 
-- **`Organization.optInFeatures`** is a set of feature names (`Organization.FEATURE_STORE` = `store`), empty by
+- **`Organization.optInFeatures`** is a set of feature names (`Organization.FEATURE_STORE` = `store`,
+  `FEATURE_CONFERENCES` = `conferences`), empty by
   default: never null from the getter, absent from the row when empty, asked through `hasFeature(feature)`. Unlike
   `grantablePrivileges` it has no "null means everything".
-- **`PrivilegeCommands.OPT_IN_BASES`** are the org-scoped bases that belong to an opt-in feature: `storeAdmin` and
-  `storeItems` (derived from `Organization`'s map of base to feature, `Organization.isOptInBase`). They are in
+- **`PrivilegeCommands.OPT_IN_BASES`** are the org-scoped bases that belong to an opt-in feature: `storeAdmin`,
+  `storeItems` and `addConference` (derived from `Organization`'s map of base to feature,
+  `Organization.isOptInBase`). They are in
   `ORG_SCOPED_BASES`, so the hub, the People page chips and the privilege summaries pick them up like any other.
 - **Why they are outside the allow-list.** A never-set allow-list allows everything, which is nearly every
   organization. Inside the list, the store would have been grantable everywhere the day it shipped. So
   `Organization.mayGrant(base)` answers `hasFeature(...)` for an opt-in base, whatever the list holds;
-  `allGrantableBases()`, the allow-list checkboxes and `setGrantablePrivileges` leave the two out (there is no
+  `allGrantableBases()`, the allow-list checkboxes and `setGrantablePrivileges` leave them out (there is no
   "ticked but off" state); `grantableOrgPrivileges` and the People page's "Add privilege" list offer them exactly
   while the feature is on; and `grantOrgPrivilege` refuses one for an organization without the feature even from a
-  site administrator, the one place the site-admin bypass above does not apply. Revoking stays unchecked.
-- **Who flips it.** `StoreAccess.setStoreAvailable(orgId, on)`, site administrators only: it writes that ONE field
+  site administrator, as it refuses any base the organization does not offer. Revoking stays unchecked.
+- **Who flips it.** `StoreAccess.setStoreAvailable(orgId, on)` for the Store and `OrgFeatures.setConferences(orgId,
+  on)` for Conferences, site administrators only: each writes that ONE field
   on a fresh read of the organization's row (the `setGrantablePrivileges` shape) and audits it as an
-  `ORGANIZATION` change. It is the field's only writer: `saveAuthorized`, the door of every edited-copy save
-  (`OrgSaveScope` included), copies the stored value over whatever the edited copy holds. The switch is on the
-  Privileges tab of `orgConfig.jsf`, in its own "Add-ons" group with its own Save, outside the allow-list's panel
-  so it never rides that list's Save; an org admin sees it read-only.
+  `ORGANIZATION` change. They are the field's only writers: `saveAuthorized`, the door of every edited-copy save
+  (`OrgSaveScope` included), copies the stored value over whatever the edited copy holds. The switches are on the
+  Privileges tab of `orgConfig.jsf`, in their own "Add-ons" group outside the allow-list's panel, each add-on a
+  row with its own Save, so none rides that list's Save or another's; an org admin sees them read-only.
+- **Conferences off stops every Conference Creator at once**: `addConference` follows the add-on alone, so its
+  grants stay, inert. When somebody holds one the page asks first, naming them (`AllowListImpact`, `stopAskDlg`).
 - **Withdrawing it closes the store at once.** `StoreAccess.isAvailable` is asked at every use, with no site-admin
   bypass: the menu row, the storefront and checkout go with the same request, and the page asks before turning
   off a store that is open. Orders, their ledger rows and the grants stay. The grants are inert (the two store
-  gates answer false, and the rows leave the Privileges tab's holder list) but a chip already held still shows on
-  People and stays removable. Two generic readers still see an inert grant, by decision: `canViewOrgHub` opens the
-  hub for its holder, and `PrivilegeSummaries` names it.
+  gates answer false) but a chip already held still shows on People, struck out, and stays removable. The
+  Privileges tab's holder list keeps an add-on's row while somebody holds it, flagged `inert`
+  (`OrgCommands.orgPrivilegeRows`), and no gate reads an inert grant: `canViewOrgHub` does not open the hub for
+  its holder, and `PrivilegeSummaries` names it as not in effect.
 - **Where it shows.** The hub's **Store** card is drawn for whoever `storeAccess.canManageItems(org)`: it says Open
   or Closed in words, tells a Store Admin how many orders wait to be handed out
   (`storeOrderAdmin.countToHandOut`), and links to the Store area (`admin/orgStore.jsf`, its own tabbed page,
   self-gated like the others). The site's menu gets the built-in `@store` row ("The menu tree").
-- A second opt-in feature is a new constant beside `FEATURE_STORE`, its bases in that map, and its own
-  site-administrator switch written the way `setStoreAvailable` writes this one.
+- Another opt-in feature is a new constant beside `FEATURE_STORE`, its bases in that map, and its own
+  site-administrator switch written through `OrgFeatures.write`, as both of today's are.
 
 ## The privilege editors
 
 Where privileges are granted is deliberately CONTEXTUAL, and the Privileges tab says so rather than
 duplicating it: an org-scoped privilege on the org People page (`grantOrgPrivilege`, allow-list checked),
-a trip role on the trip editor's Trip Managers roster (`setTripRole`, allow-list checked), a Hotel Operator
+a trip role on the trip editor's Trip roles roster (`setTripRole`, allow-list checked), a Hotel Operator
 on the hotel's Lodging page. The tab lists who holds each org-scoped privilege (`privHolders`) with a link to
 People, and only a site admin gets the link to the raw row editor below, with the warning that it applies
 none of those checks. (The hub's Privileges card that used to open it directly is gone.)

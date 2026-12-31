@@ -228,7 +228,8 @@ may send `status` on `PUT .../registrations/{personId}`, write somebody ELSE's r
 answer that was paid for (a traveler's own PUT keeps theirs, `docs/checkout.md`), or `PUT .../{personId}/room`;
 everyone else gets 403 `FORBIDDEN` (a Viewer or an Editor Admin used to be let through). A traveler, or their
 family manager, still writes their own `options` as before. `GET .../registrations/pricing` hands the discount
-`codes` to the trip's managers and registration admins only (a Viewer no longer receives them).
+`codes` to the trip's registration admins only, as on the trip editor: a Viewer does not receive them, and
+neither does a Trip Manager without the Registration Admin role.
 
 **Whom staff may register (2026-11-12).** A registration admin's reach stops at the trip's own people: someone
 already on the trip (its roster, or a registration that is not `NOT_REGISTERED`) or a member of the trip's
@@ -239,7 +240,10 @@ and people still register themselves and the family they manage on any trip they
 registration is what makes someone "on the trip", and a trip's staff read the profiles and ledgers of the
 people on it.
 
-**Registration questions (`regOptions[]`, 2026-11).** `type` is `TEXT`, `CHOICE`, `MULTI_CHOICE` or `YES_NO`; the
+**Registration questions (`regOptions[]`, 2026-11).** Changing them on `PUT /api/trips/{id}` takes the trip's
+Registration Admin role, as on the trip editor (403 `FORBIDDEN` otherwise); a body that omits the list, or sends
+back the list it read, changes nothing and needs no such role.
+`type` is `TEXT`, `CHOICE`, `MULTI_CHOICE` or `YES_NO`; the
 server always sends it (a stored question that predates types reads `TEXT`), so a client copy WITHOUT a type was
 cached by an older client build and must be refreshed before it is trusted. `required` absent is optional. The
 answer stored under `options["<id>"]` is free text for `TEXT`, ONE choice `id` for `CHOICE`, choice ids joined with
@@ -282,7 +286,8 @@ the party POST above refuses them `CHECKOUT_REQUIRED` (per traveler, like the ot
 party edit keeps their stored answer to every PRICED question (what they paid for; staff may change it). Prices
 are the trip's typed questions (`regOptions[].choices[].priceCents`); the policy (`enabled`, `autoConfirmPaid`
 (null = off), `opensAt`/`closesAt`, `depositCents`/`balanceDueOn` (null = the full price), `ageBands`, `codes` for
-staff only) is `GET .../pricing`, replaced by `PUT .../pricing` (trip managers). Age bands adjust the admission
+staff only) is `GET .../pricing`, replaced by `PUT .../pricing` (the trip's registration admins, the trip
+editor's rule for its Registration Pricing row). Age bands adjust the admission
 question only; a `regOptions[].ageBandsApply` sent by an older client is ignored.
 
 All three take one body, `{payerId?, travelers:[{personId, options{"<optId>":"choiceId|text"}, code?,
@@ -632,6 +637,10 @@ photos).
   row that is on NO trip is 400 `VALIDATION_FAILED` too (it has no trip to keep): name a real trip of its
   organization to save the edit; `DELETE` still works. `POST /api/transactions/groups` without `?trip=` on a
   stored group that is on no trip is refused the same way. The apps create no transactions.
+- **An Org Finance Viewer reads a trip's books (2026-12-30).** `GET /api/transactions/trips/{tripId}` answers the
+  trip's finance roles and, as the website's trip ledger always did, a holder of `viewFinances` in the trip's OWN
+  organization; a grant in another organization answers 403 `FORBIDDEN`. Reads only: every write still takes
+  `tripFinAdmin`.
 - **A finance role reaches one trip's books (2026-11-12).** `tripFinView` / `tripFinAdmin` are roles on the trip
   named by `?trip=` (or the path's `{tripId}`), and since this date they reach only the rows BOUND to that trip
   (`tripIds` contains it) plus the trip's own ledger; the role alone used to open every person's whole ledger.

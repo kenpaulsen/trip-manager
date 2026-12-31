@@ -148,14 +148,21 @@ public class OrgStorePrivilegesTest {
         assertFalse(StoreTestOrgs.accessFor(storeAdmin).canManageItems(orgId));
         assertFalse(StoreTestOrgs.accessFor(itemsHolder).canManageItems(orgId));
         assertFalse(StoreTestOrgs.asSiteAdmin().canManageStore(orgId), "nobody manages a store that is off");
-        assertTrue(new PrivilegeCommands().check(PrivilegeCommands.STORE_ADMIN, orgId, storeAdmin.getId()),
+        assertTrue(new PrivilegeCommands().holds(PrivilegeCommands.STORE_ADMIN, orgId, storeAdmin.getId()),
                 "but the row was not deleted");
-        assertTrue(new PrivilegeCommands().check(PrivilegeCommands.STORE_ITEMS, orgId, itemsHolder.getId()));
+        assertFalse(new PrivilegeCommands().check(PrivilegeCommands.STORE_ADMIN, orgId, storeAdmin.getId()),
+                "and the one check every gate asks says it is not in effect");
+        assertTrue(new PrivilegeCommands().holds(PrivilegeCommands.STORE_ITEMS, orgId, itemsHolder.getId()));
         assertEquals(basesOf(asOrgAdmin.heldOrgPrivs(orgId, storeAdmin.getId())),
                 List.of(PrivilegeCommands.STORE_ADMIN), "a held chip always shows, so it stays removable");
         assertEquals(storeBasesIn(basesOf(asOrgAdmin.addableOrgPrivs(orgId, itemsHolder.getId()))), List.of(),
                 "nothing of the Store is offered any more");
-        assertEquals(storeBasesIn(rowBases(asOrgAdmin, orgId)), List.of(), "and its rows leave the Privileges tab");
+        assertEquals(storeBasesIn(rowBases(asOrgAdmin, orgId)),
+                List.of(PrivilegeCommands.STORE_ADMIN, PrivilegeCommands.STORE_ITEMS),
+                "its rows stay on the Privileges tab while somebody holds them");
+        assertTrue(asOrgAdmin.orgPrivilegeRows(orgId).stream()
+                .filter(row -> PrivilegeCommands.STORE_ADMIN.equals(row.base()))
+                .allMatch(OrgCommands.OrgPrivilegeRow::inert), "marked as held to no effect");
         assertFalse(asOrgAdmin.grantOrgPrivilege(orgId, itemsHolder.getId(), PrivilegeCommands.STORE_ADMIN));
 
         StoreTestOrgs.turnOn(org);

@@ -104,8 +104,9 @@ public class TripMenuListingTest {
     public void aRoleCountsOnlyForAMemberOfTheTripsOrganization() {
         final Person.Id holder = TestCallers.grant(PrivilegeCommands.TRIP_MGR, trip.getId());
         final TripNavReach reach = TripNavReach.forCaller(() -> TestCallers.person(holder));
-        Assert.assertEquals(reach.rolesOn(trip.getId()), Optional.of(Set.of(PrivilegeCommands.TRIP_MGR)),
-                "test setup: the role is held");
+        Assert.assertEquals(reach.rolesOn(trip.getId()),
+                Optional.of(Set.of(PrivilegeCommands.TRIP_MGR, PrivilegeCommands.TRIP_VIEW)),
+                "test setup: the role is held, and carries the viewer's");
         Assert.assertFalse(reach.memberOf(trip.getOrgId()), "test setup: by a non-member");
         Assert.assertFalse(menuOf(TestCallers.person(holder)).showsInMenu(trip),
                 "a role held from outside the trip's organization lists nothing");
@@ -133,7 +134,8 @@ public class TripMenuListingTest {
                 .withNewPerson(holder)));
         final TripNavReach reach = TripNavReach.forCaller(() -> TestCallers.person(holder));
         Assert.assertEquals(reach.rolesOn(trip.getId()),
-                Optional.of(Set.of(PrivilegeCommands.TRIP_MGR, PrivilegeCommands.CHAT_MGR)));
+                Optional.of(Set.of(PrivilegeCommands.TRIP_MGR, PrivilegeCommands.CHAT_MGR,
+                        PrivilegeCommands.TRIP_VIEW)), "the roles in effect: a Trip Manager is a Trip Viewer");
         Assert.assertEquals(reach.rolesOn(otherOrgsTrip.getId()), Optional.of(Set.of()));
         Assert.assertEquals(reach.rolesOn(null), Optional.of(Set.of()), "no trip is not the global privileges");
         Assert.assertEquals(reach.rolesOn(" "), Optional.of(Set.of()));

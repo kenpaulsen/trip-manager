@@ -29,6 +29,15 @@ Design every new data holder along this boundary.
   and Payment Processors live on their own `admin/org*.jsf` pages behind the same self-gating pattern --
   roster-gated in the page, NOT defaultAuth). See `docs/org-admin.md` for the full org-admin area,
   org-scoped privileges, and the per-org allow-list.
+- **Who manages an org's processors** is ONE rule, `ProcessorSetupCommands.mayManage(orgId)` (pages:
+  `#{procSetup.mayManage(orgId)}`): an admin of the org (a site admin among them) or a holder of
+  `paymentsAdmin@that-org`. It gates the Payment Processors page and its hub card, and every read and write
+  behind them asks it again: the config list, the stored-secret hints, a Save with its pasted keys, Test and
+  Check endpoint, Go live and the way back, the wallet domain, and the org's default processor. The grant counts
+  for its own org only, and a null or blank org is manageable by nobody. REMOVING a config is not part of it
+  (`OrgCommands.deleteProcessorConfig`, site admins only; no page offers it). An org admin is still NOT a
+  payments admin by being an admin: a trip's Payment Settings, sandbox and the payment lookup keep
+  `isPaymentsAdmin`.
 - Org pickers are `p:autoComplete` (contains, case-insensitive) -- never a plain dropdown; 100+ orgs is a
   design constraint.
 
@@ -309,7 +318,8 @@ config's PRIMARY set took test keys, which made the admin paste test keys twice 
 **Secrets never touch DynamoDB.** ONE Secrets Manager secret (`trip/payment-processors`, env
 `TRIP_PAYMENT_SECRET`, both task definitions) holds a JSON object keyed by config id --
 `security/ProcessorSecrets` (Pepper-style resolution; in-memory in local mode; the task role has Get+Put
-because org admins paste credentials through the UI, write-only fields; the page shows a stored one as a Saved tag
+because org admins and the org's payments admins paste credentials through the UI, write-only fields; the page
+shows a stored one as a Saved tag
 with its kind and last four, `security/SecretHints`, read from this store at render and never the secret: no hint is
 kept beside the config, so none can drift from the secret or reach DynamoDB). A write replaces the
 WHOLE secret, so `put` merges into a fresh read of the store and is REFUSED when that read fails or the body is not
@@ -975,7 +985,8 @@ tasks and the webhook, the return page and an admin's Finish can hit different o
 The ORG-scoped `paymentsAdmin` privilege -- `paymentsAdmin@the-trip's-org`, granted on the org People page;
 site admins implicitly qualify, and the retired global variant grants nothing -- shows a toggle on the
 payment page (`PaymentCommands.isSandboxAllowed(trip)`, which is `isPaymentsAdmin(trip)`; an org-less legacy
-trip offers sandbox to site admins only). The same grant opens the trip editor's Payment Settings row (2026-11-02),
+trip offers sandbox to site admins only). The same grant opens the trip editor's Payment Settings row (2026-11-02)
+and the org's Payment Processors page (`ProcessorSetupCommands.mayManage`, "Who manages an org's processors" above),
 and since 2026-11-12 it is also what `POST`/`PUT /api/trips` require to change a trip's `paymentConfig` and what a
 `GET /api/trips/{id}` requires to read it back (a trip manager or an `addTrip` creator without the grant gets 403
 on a changing write and no `paymentConfig` on the read; an unchanged or empty one passes).
@@ -1071,7 +1082,8 @@ Zeffy: a future record-only kind.
   `amount_received` is the ONLY success; `processing` = the settling PENDING; `canceled` = FAILED; a transport
   failure = plain PENDING, never FAILED, because FAILED is terminal and would strand paid money). The fee comes
   from the expanded balance transaction when present.
-- **Keys**: per org, pasted on `admin/orgProcessors.jsf`, a setup checklist per config (`pay/ProcessorSetup`, the
+- **Keys**: per org, pasted on `admin/orgProcessors.jsf` (by whoever `ProcessorSetupCommands.mayManage` admits), a
+  setup checklist per config (`pay/ProcessorSetup`, the
   rule of which step is done, next or not yet; through `#{procSetup}`): Name and type, Test keys, Test webhook, Live
   keys, Live webhook, Go live (locked until the live steps are done, DONE once live), Wallets (optional). The test
   keys are entered once; the live keys can be pasted and tested while still in Sandbox. A Stripe key of the other
@@ -1275,7 +1287,8 @@ Kevin/user3 as its NON-site-admin org admin is the tenant-isolation demo.
 6. Grant org admins on `/admin/organizations.jsf`; enter processor configs + paste credentials on the org
    settings page; Test connection; set the trip/org payment config; Send Test Email.
 7. Grant `paymentsAdmin` to org members on the org People page (`/admin/orgPeople.jsf?orgId=…`) if
-   non-site-admins need sandbox (bounded by the org's allow-list -- `docs/org-admin.md`).
+   non-site-admins need sandbox, or are to manage the org's processors without being its admins (bounded by the
+   org's allow-list -- `docs/org-admin.md`).
 8. Stripe, per organization (2026-11): the numbered steps under "Stripe" in `medjugorje/setup-instructions.txt`
    (keys, the two webhook endpoints with the four `payment_intent.*` events plus `charge.refunded`,
    `charge.refund.updated` and `charge.updated`, wallet

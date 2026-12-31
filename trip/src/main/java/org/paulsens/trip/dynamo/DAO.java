@@ -359,6 +359,12 @@ public final class DAO {
         }
         return saved;
     }
+
+    /** As {@code getOrganization}, from the table and with a store failure thrown, not answered as empty. */
+    public Optional<Organization> readOrganizationOrThrow(final Organization.Id id) {
+        return orgDao.readOrganizationOrThrow(id);
+    }
+
     public Optional<Organization> getOrganization(final Organization.Id id, final Cached cached) {
         return NearCacheContext.call(cached, () -> orgDao.getOrganization(id));
     }

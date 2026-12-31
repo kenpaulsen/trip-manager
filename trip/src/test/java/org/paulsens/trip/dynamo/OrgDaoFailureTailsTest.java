@@ -96,6 +96,25 @@ public class OrgDaoFailureTailsTest {
     }
 
     @Test
+    public void theStrictReadThrowsWhereTheOrdinaryOneAnswersEmpty() {
+        final OrganizationDAO down = new OrganizationDAO(mapper, new StoreDown(), new InMemoryCacheClient());
+        Assert.assertThrows(IllegalStateException.class,
+                () -> down.readOrganizationOrThrow(Organization.Id.newInstance()));
+        final OrganizationDAO up =
+                new OrganizationDAO(mapper, new InMemoryPersistence(), new InMemoryCacheClient());
+        Assert.assertTrue(up.readOrganizationOrThrow(Organization.Id.newInstance()).isEmpty(), "no such row");
+    }
+
+    /** A store whose point reads fail. */
+    private static final class StoreDown implements Persistence {
+        @Override
+        public software.amazon.awssdk.services.dynamodb.model.GetItemResponse getItem(final java.util.function
+                .Consumer<software.amazon.awssdk.services.dynamodb.model.GetItemRequest.Builder> request) {
+            throw new IllegalStateException("store down");
+        }
+    }
+
+    @Test
     public void pointReadOfAnUnknownIdAnswersEmpty() {
         final OrganizationDAO dao =
                 new OrganizationDAO(mapper, new InMemoryPersistence(), new InMemoryCacheClient());
