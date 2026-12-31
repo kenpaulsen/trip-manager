@@ -18,7 +18,7 @@ final class OrgOwnedLists {
 
     /**
      * The guard every write starts with: a fresh, uncached copy of the org when the caller may change its site
-     * settings (its admins or an Org Web Dev, {@link OrgSaveScope#SITE_CONFIG}), else null
+     * settings (an Org Web Dev, {@link OrgSaveScope#SITE_CONFIG}), else null
      * after growling why. {@code refusal} is the whole sentence a caller who may not manage the org is told, so it
      * reads right in every language ({@code docs/i18n.md}: never a noun glued into a sentence).
      */

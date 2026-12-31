@@ -263,7 +263,8 @@ public record SitePage(String name, String title, String url, String placement,
         /** Site admins only; only a site admin may set it, change such an entry, or delete it. */
         SITE_ADMINS,
         /**
-         * The organization's admins and whoever holds the row's {@link SitePage#privilege()} for the organization.
+         * The Org Editor who manages the page and whoever holds the row's {@link SitePage#privilege()} for the
+         * organization; being the organization's admin opens nothing here.
          * Declared last: a build older than it reads the name as {@link #SITE_ADMINS}, which is closed.
          */
         PRIVILEGE;

@@ -1,24 +1,29 @@
 package org.paulsens.trip.action;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.paulsens.trip.config.OrgSettingsTabs;
 import org.paulsens.trip.model.Organization;
 
 /**
- * The part of an organization's row a site role may save (owner, 2026-12-02; docs/org-admin.md, "Org-site
- * roles"). The organization's admins save the whole row through {@link OrgCommands#saveOrganization}; an Org Web
- * Dev saves the site's settings ({@link #SITE_CONFIG}) and an Org Editor its Editable Pages ({@link #SITE_PAGES}),
- * and nothing else. A role save starts from an uncached read of the stored row and carries over ONLY its own fields
- * from the edited copy, so a field this enum does not name (an admin, the allow-list, a processor, one added
- * later) can never ride along. Here rather than on {@code OrgCommands}, which sits at the checkstyle line cap.
+ * The part of an organization's row each of its people may save (docs/org-admin.md, "Org-site roles" and "What
+ * an org admin holds"). Only a site administrator saves the whole row ({@link OrgCommands#saveOrganization}).
+ * An Org Web Dev saves the site's settings ({@link #SITE_CONFIG}), an Org Editor its Editable Pages
+ * ({@link #SITE_PAGES}), an Email Admin the sending address ({@link #SENDING_ADDRESS}), and the organization's
+ * admins the two things about it no privilege covers: its Shared sites consent ({@link #SHARED_SITES}) and its
+ * trip partners ({@link #TRIP_PARTNERS}). Such a save starts from an uncached read of the stored row and carries
+ * over ONLY its own fields from the edited copy, so a field this enum does not name (an admin, the allow-list, a
+ * processor, one added later) can never ride along. Here rather than on {@code OrgCommands}, which sits at the
+ * checkstyle line cap.
  */
 public enum OrgSaveScope {
     /** Organization Settings as an Org Web Dev sees them: Profile (not Shared sites), Appearance, Email. */
     SITE_CONFIG {
         @Override
-        boolean admits(final Caller caller, final String orgId) {
-            return caller.isOrgWebDev(orgId);
+        boolean admits(final OrgCommands orgs, final String orgId) {
+            return orgs.caller().isOrgWebDev(orgId);
         }
 
         @Override
@@ -40,8 +45,8 @@ public enum OrgSaveScope {
     /** The Editable Pages list, its starter seeding and each page's chosen stylesheet: an Org Editor's. */
     SITE_PAGES {
         @Override
-        boolean admits(final Caller caller, final String orgId) {
-            return caller.isOrgEditor(orgId);
+        boolean admits(final OrgCommands orgs, final String orgId) {
+            return orgs.caller().isOrgEditor(orgId);
         }
 
         @Override
@@ -50,9 +55,46 @@ public enum OrgSaveScope {
             to.setSitePagesSeededAt(from.getSitePagesSeededAt());
             to.setPageStylesheets(from.getPageStylesheets());
         }
+    },
+    /** Whether shared sites and Discover may list the organization's trips: its admins' consent to give. */
+    SHARED_SITES {
+        @Override
+        boolean admits(final OrgCommands orgs, final String orgId) {
+            return orgs.canManageOrg(orgId);
+        }
+
+        @Override
+        void carry(final Organization from, final Organization to) {
+            to.setAllowSharedSites(from.getAllowSharedSites());
+        }
+    },
+    /** The organizations this one lets list its trips: its admins' to name. */
+    TRIP_PARTNERS {
+        @Override
+        boolean admits(final OrgCommands orgs, final String orgId) {
+            return orgs.canManageOrg(orgId);
+        }
+
+        @Override
+        void carry(final Organization from, final Organization to) {
+            to.setTripPartnerIds(from.getTripPartnerIds());
+        }
+    },
+    /** The address the organization's mail goes out from: its Email Admin's choice. */
+    SENDING_ADDRESS {
+        @Override
+        boolean admits(final OrgCommands orgs, final String orgId) {
+            return orgs.caller().has(PrivilegeCommands.EMAIL_ADMIN, orgId);
+        }
+
+        @Override
+        void carry(final Organization from, final Organization to) {
+            to.setMailFromMode(from.getMailFromMode());
+            to.setMailFrom(from.getMailFrom());
+        }
     };
 
-    abstract boolean admits(Caller caller, String orgId);
+    abstract boolean admits(OrgCommands orgs, String orgId);
 
     private static void carryOverride(final Organization from, final Organization to, final String key) {
         final String value = from.getSettingsOverrides().get(key);
@@ -63,32 +105,43 @@ public enum OrgSaveScope {
         }
     }
 
-    /** Whether the caller may make this scope's edits: the org's admins (and site admins), or this role's holder. */
+    /**
+     * Whether the caller may make this scope's edits: whoever this scope names, and a site administrator. Being
+     * the organization's admin opens only the scopes that name its admins. A blank organization is nobody's.
+     */
     public boolean allows(final OrgCommands orgs, final String orgId) {
         final Caller caller = orgs.caller();
-        return orgs.canManageOrg(orgId) || caller != null && orgId != null && !orgId.isBlank() && admits(caller, orgId);
+        return caller != null && caller.isAuthenticated() && orgId != null && !orgId.isBlank()
+                && admits(orgs, orgId);
     }
 
     abstract void carry(Organization from, Organization to);
 
     /**
-     * Saves {@code edited}: the whole row for the org's admins (and site admins), this scope's fields alone for a
-     * holder of this scope's role, a refusal for anyone else ({@link OrgCommands#saveOrganization} says why).
+     * Saves {@code edited}: the whole row for a site administrator, this scope's fields alone for whoever it
+     * names, a refusal for anyone else ({@link OrgCommands#saveOrganization} says why).
      */
     public boolean save(final OrgCommands orgs, final Organization edited) {
-        if (edited == null || edited.getId() == null) {
+        return saveAny(orgs, edited, this);
+    }
+
+    /**
+     * {@link #save} for an edit that spans several scopes (the Profile tab holds a web dev's fields and the
+     * admins' Shared sites box): the fields of every scope the caller may edit are stored, the rest are left as
+     * they are stored now, and a caller who may edit none of them is refused.
+     */
+    public static boolean saveAny(final OrgCommands orgs, final Organization edited, final OrgSaveScope... scopes) {
+        if (edited == null || edited.getId() == null || orgs.caller().isSiteAdmin()) {
             return orgs.saveOrganization(edited);
         }
         final String orgId = edited.getId().getValue();
-        if (orgs.canManageOrg(orgId) || !allows(orgs, orgId)) {
-            return orgs.saveOrganization(edited);
-        }
-        final Organization base = orgs.freshOrg(orgId);
+        final List<OrgSaveScope> mine = Stream.of(scopes).filter(scope -> scope.allows(orgs, orgId)).toList();
+        final Organization base = mine.isEmpty() ? null : orgs.freshOrg(orgId);
         if (base == null) {
             return orgs.saveOrganization(edited);
         }
         base.setVersion(edited.getVersion());
-        carry(edited, base);
+        mine.forEach(scope -> scope.carry(edited, base));
         return orgs.saveAuthorized(base);
     }
 }

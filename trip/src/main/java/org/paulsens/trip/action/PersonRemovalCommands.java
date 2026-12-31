@@ -4,7 +4,9 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Named;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -84,19 +86,25 @@ public class PersonRemovalCommands {
         String orgName;
         long beforeCents;
         long movedCents;
+        /** Whether the caller reads this organization's amounts ({@link #callerReadsMoney}). */
+        boolean readable;
 
         public long getAfterCents() {
             return beforeCents + movedCents;
         }
 
-        /** "owed", "credit" or "settled", for the page's chip. */
+        /**
+         * "owed", "credit" or "settled", for the page's chip; "hidden" for a caller who reads no amount there,
+         * since owed or credit is itself the balance's sign.
+         */
         public String getState() {
             final long after = getAfterCents();
-            return after < 0 ? "owed" : after > 0 ? "credit" : "settled";
+            return !readable ? "hidden" : after < 0 ? "owed" : after > 0 ? "credit" : "settled";
         }
 
+        /** The amount, or for a caller who reads none the sentence saying which privilege shows it. */
         public String getAfterText() {
-            return money(Math.abs(getAfterCents()));
+            return readable ? money(Math.abs(getAfterCents())) : amountHidden();
         }
     }
 
@@ -278,8 +286,8 @@ public class PersonRemovalCommands {
     }
 
     /**
-     * Whether the caller manages this trip's organization, and so may give the trip's coordinator seats (the
-     * standing the reminder gate grants a facilitator); no on any doubt.
+     * Whether the caller is an admin of this trip's organization, who assigns its trip roles, and so may pass on
+     * the trip's coordinator roles (the standing the reminder gate grants a facilitator); no on any doubt.
      */
     boolean callerManagesTrip(final Trip trip) {
         return callerIsSiteAdmin()
@@ -292,11 +300,32 @@ public class PersonRemovalCommands {
      */
     boolean callerReachesOrg(final String orgId) {
         try {
-            return callerIsSiteAdmin() || !orgId.isBlank() && orgSource.get().canViewOrgPeople(orgId);
+            return callerIsSiteAdmin() || !orgId.isBlank() && PeopleReach.of(orgSource.get()).admits(orgId);
         } catch (final RuntimeException ex) {
             log.error("Could not decide whether the caller reaches organization {}.", orgId, ex);
             return false;
         }
+    }
+
+    /**
+     * Whether the caller reads this organization's AMOUNTS (a balance, a charge, an order's total): Org Finance
+     * Viewer there, since administering its people shows no money. It only picks the words: the row, its check
+     * and its choice stand for anyone who reaches the organization ({@link #callerReachesOrg}), so a People Admin
+     * still merges and removes. No on any doubt.
+     */
+    boolean callerReadsMoney(final String orgId) {
+        try {
+            return callerIsSiteAdmin()
+                    || orgId != null && !orgId.isBlank() && PeopleReach.ofMoney(orgSource.get()).admits(orgId);
+        } catch (final RuntimeException ex) {
+            log.error("Could not decide whether the caller reads the amounts of organization {}.", orgId, ex);
+            return false;
+        }
+    }
+
+    /** What stands where an amount would, for a caller who reads none: the privilege that shows it. */
+    static String amountHidden() {
+        return t("feedback.personRemoval.amountHidden", t("feedback.orgCommands.privOrgFinanceViewer"));
     }
 
     /** Whether the caller manages this organization (and so may give its admin seat); no on any doubt. */
@@ -307,6 +336,85 @@ public class PersonRemovalCommands {
             log.error("Could not decide whether the caller manages organization {}.", orgId, ex);
             return false;
         }
+    }
+
+    /**
+     * Whether the caller may make someone the manager of {@code handed}: a site admin, or someone who may change
+     * the sign-in of every one of them ({@code OrgCommands.canChangeSignInOf}: an admin who is also the People
+     * Admin of every organization each belongs to). A family manager acts for each member everywhere and may give
+     * a member their first email address, which decides who signs in as that member, so handing people to a
+     * manager is the sign-in rule over each of them, as {@code FamilyCommands.adminLink} asks it
+     * ({@code docs/family-accounts.md}). Reach over the manager who leaves is not enough. No on any doubt.
+     */
+    boolean callerMayHand(final Collection<Person.Id> handed) {
+        try {
+            final OrgCommands orgs = orgSource.get();
+            return orgs.isSiteAdmin() || handed.stream().allMatch(orgs::canChangeSignInOf);
+        } catch (final RuntimeException ex) {
+            log.error("Could not decide whether the caller may hand {} to a family manager.", handed, ex);
+            return false;
+        }
+    }
+
+    /**
+     * Everyone {@code manager} comes to manage by taking the manager role of {@code family} from {@code leaving}:
+     * the family's other members, and whoever else is on the leaving manager's own list, which a merge copies
+     * whole. Never the two people themselves. With no one leaving, the family's other members.
+     */
+    static Set<Person.Id> handedTo(final Person.Id manager, final Family family, final Person leaving) {
+        final Set<Person.Id> handed = new LinkedHashSet<>(family.getMemberIds());
+        if (leaving != null) {
+            handed.addAll(leaving.getManagedUsers());
+            handed.remove(leaving.getId());
+        }
+        handed.remove(manager);
+        return handed;
+    }
+
+    /**
+     * Everyone a merge of {@code leaving} into {@code keeper} would put on the keeper's own list: {@link #handedTo},
+     * and for a keeper who is a manager of the family already, only those they do not manage yet. Two managers of
+     * one family whose lists agree hand nobody over; a keeper who is on the family row as a manager and manages
+     * nobody (a merge that stopped after the family was saved, run again) is handed everyone, as on the first run.
+     */
+    static Set<Person.Id> mergeHands(final Person keeper, final Family family, final Person leaving) {
+        final Set<Person.Id> handed = handedTo(keeper.getId(), family, leaving);
+        if (family.isManager(keeper.getId())) {
+            handed.removeAll(keeper.getManagedUsers());
+        }
+        return handed;
+    }
+
+    /**
+     * Whether a merge passes the manager role {@code leaving} holds in {@code family} to {@code keeper}: the keeper
+     * can be mailed ({@link #seatPasses}), and either is not a manager yet or would still be handed somebody
+     * ({@link #mergeHands}). The sheet and the merge both ask here.
+     */
+    static boolean rolePasses(final Person keeper, final Family family, final Person leaving) {
+        return family.isManager(leaving.getId()) && seatPasses(keeper)
+                && (!family.isManager(keeper.getId()) || !mergeHands(keeper, family, leaving).isEmpty());
+    }
+
+    /**
+     * The managers a merge that puts {@code keeper} in {@code family} in place of {@code leaving} hands the keeper
+     * to: those who stay and do not manage the keeper yet, read fresh. Only for a keeper whose own row names no
+     * family: one who joins, or whose join a stopped merge left half written (on the family row, which is saved
+     * first, and on nobody's list). A keeper already in the family is nobody's gain. The sheet and the merge both
+     * ask here, so they cannot differ; with anyone listed the caller needs {@link #callerMayHand} over the keeper.
+     */
+    List<Person> gainingManagers(final Family family, final Person keeper, final Person.Id leaving) {
+        final List<Person> gaining = new ArrayList<>();
+        if (keeper.getFamilyId() != null) {
+            return gaining;
+        }
+        for (final Person.Id managerId : family.getManagerIds()) {
+            final Person manager = managerId.equals(keeper.getId()) || managerId.equals(leaving) ? null
+                    : dao().getPerson(managerId, Cached.NO).orElse(null);
+            if (manager != null && !manager.getManagedUsers().contains(keeper.getId())) {
+                gaining.add(manager);
+            }
+        }
+        return gaining;
     }
 
     // ------------------------------------------------------------------ the inventory
@@ -393,7 +501,9 @@ public class PersonRemovalCommands {
 
     /**
      * The sole-manager fix, from inside the removal drawer: makes {@code newManagerId} a manager of the person's
-     * family. Through {@link FamilyCommands}' own rules, so who may do it and who may manage stay one rule.
+     * family. Through {@link FamilyCommands}' own rules, so who may do it and who may manage stay one rule: a
+     * manager needs a working address, and whoever makes one may change the sign-in of everyone that manager comes
+     * to manage ({@link #callerMayHand}).
      */
     public Outcome makeManager(final Person.Id subjectId, final Person.Id newManagerId, final AuditActor actor) {
         // As the inventory that offers this fix: the one leaving may be a record deleted the old way.
@@ -405,6 +515,10 @@ public class PersonRemovalCommands {
         final Family family = cascade().familyOf(subject);
         if (family == null || !family.isMember(newManagerId) || !EmailAddresses.isValid(member.getEmail())) {
             return new Outcome(false, t("feedback.personRemoval.cannotManage"));
+        }
+        // Everyone but the new manager, the one leaving included: the removal this prepares may never follow.
+        if (!family.isManager(newManagerId) && !callerMayHand(handedTo(newManagerId, family, null))) {
+            return new Outcome(false, t("feedback.personRemoval.managerNeedsSiteAdmin", displayName(member)));
         }
         if (!family.isManager(newManagerId)) {
             family.getManagerIds().add(newManagerId);
@@ -528,7 +642,9 @@ public class PersonRemovalCommands {
                 continue;
             }
             final long moved = refile ? refiled.getOrDefault(orgId, 0L) : 0L;
-            out.add(new BalanceLine(orgName(orgId), before.getOrDefault(orgId, 0L), moved));
+            // No figure travels with a line whose reader may not see one: the page asks its state and its text.
+            out.add(callerReadsMoney(orgId) ? new BalanceLine(orgName(orgId), before.getOrDefault(orgId, 0L), moved,
+                    true) : new BalanceLine(orgName(orgId), 0L, 0L, false));
         }
         return out;
     }

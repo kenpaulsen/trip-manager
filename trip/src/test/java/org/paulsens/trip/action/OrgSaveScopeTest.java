@@ -62,7 +62,7 @@ public class OrgSaveScopeTest {
     private Organization editedEverything(final String tag) {
         final Organization edited = stored();
         edited.setName("Renamed " + tag);
-        edited.setAbbreviation("R" + tag.substring(0, 3));
+        edited.setAbbreviation("R" + tag.substring(0, Math.min(3, tag.length())));
         edited.setContactEmail(tag + "@example.org");
         edited.setSharedSiteRegisterTarget("ORG_HOME");
         edited.setBrandColors(List.of(new BrandColor("c" + tag, "Accent", "#112233", "#445566")));
@@ -86,14 +86,22 @@ public class OrgSaveScopeTest {
 
     @Test
     public void whoMayMakeEachScopesEdits() {
-        assertTrue(OrgSaveScope.SITE_CONFIG.allows(as(orgAdmin), orgId), "the org's admins");
-        assertTrue(OrgSaveScope.SITE_PAGES.allows(as(orgAdmin), orgId));
+        assertFalse(OrgSaveScope.SITE_CONFIG.allows(as(orgAdmin), orgId), "an admin holds no role by being one");
+        assertFalse(OrgSaveScope.SITE_PAGES.allows(as(orgAdmin), orgId));
+        assertFalse(OrgSaveScope.SENDING_ADDRESS.allows(as(orgAdmin), orgId));
+        assertTrue(OrgSaveScope.SHARED_SITES.allows(as(orgAdmin), orgId), "the two no privilege covers are theirs");
+        assertTrue(OrgSaveScope.TRIP_PARTNERS.allows(as(orgAdmin), orgId));
+        assertFalse(OrgSaveScope.SHARED_SITES.allows(as(webDev), orgId), "and a web dev's they are not");
+        assertFalse(OrgSaveScope.TRIP_PARTNERS.allows(as(webDev), orgId));
+        final Person otherAdmin = savedPerson();
+        orgWithAdmin(otherAdmin, PrivilegeCommands.WEBDEV, PrivilegeCommands.EMAIL_ADMIN);
         assertTrue(OrgSaveScope.SITE_CONFIG.allows(as(webDev), orgId));
         assertTrue(OrgSaveScope.SITE_PAGES.allows(as(webDev), orgId), "a web dev is an Org Editor too");
         assertFalse(OrgSaveScope.SITE_CONFIG.allows(as(editor), orgId), "an Org Editor configures nothing");
         assertTrue(OrgSaveScope.SITE_PAGES.allows(as(editor), orgId));
         for (final OrgSaveScope scope : OrgSaveScope.values()) {
             assertFalse(scope.allows(as(outsider), orgId), scope.name());
+            assertFalse(scope.allows(as(otherAdmin), orgId), "another organization's admin and holder: " + scope);
             assertFalse(scope.allows(as(webDev), null), scope.name());
             assertFalse(scope.allows(as(webDev), " "), scope.name());
             assertFalse(scope.allows(as(webDev), UUID.randomUUID().toString()), "another org: " + scope);
@@ -137,7 +145,7 @@ public class OrgSaveScopeTest {
     }
 
     @Test
-    public void anOutsiderIsRefusedAndAnAdminSavesTheWholeRow() {
+    public void anOutsiderIsRefusedAndOnlyASiteAdminSavesTheWholeRow() {
         final Organization before = stored();
         for (final OrgSaveScope scope : OrgSaveScope.values()) {
             assertFalse(scope.save(as(outsider), editedEverything("Out")), scope.name());
@@ -161,12 +169,69 @@ public class OrgSaveScopeTest {
         edited.setSlug(null);
         edited.setAdminIds(before.getAdminIds());
         edited.setGrantablePrivileges(null);
-        assertTrue(OrgSaveScope.SITE_PAGES.save(as(orgAdmin), edited), "the org's admin saves the whole row");
+        assertFalse(OrgSaveScope.SITE_PAGES.save(as(orgAdmin), edited), "the org's admin is no Org Editor");
+        assertFalse(as(orgAdmin).saveOrganization(edited), "and saves no whole row");
+        assertEquals(stored(), before, "nothing written");
+        assertTrue(OrgSaveScope.SITE_PAGES.save(new OrgCommands(TestCallers::siteAdmin), edited),
+                "a site admin saves the whole row");
         final Organization after = stored();
         assertEquals(after.getName(), "Renamed Adm", "SITE_CONFIG's field, through a SITE_PAGES save");
         assertEquals(after.getSitePages(), edited.getSitePages());
-        assertFalse(after.allowsSharedSites(), "an admin's whole row includes the shared-sites choice");
-        assertTrue(as(orgAdmin).saveOrgEdits(orgId, after.getName(), null, null, null, null, null, true));
+        assertFalse(after.allowsSharedSites(), "the whole row includes the shared-sites choice");
+        assertTrue(as(orgAdmin).saveOrgEdits(orgId, "Not theirs", null, null, null, null, null, true),
+                "the profile save stores what its caller owns: for an admin, the Shared sites box alone");
+        assertTrue(stored().allowsSharedSites());
+        assertEquals(stored().getName(), "Renamed Adm", "and nothing else of the form");
+    }
+
+    /** What an admin keeps: the Shared sites consent and the trip partners, each alone. */
+    @Test
+    public void anAdminSavesTheSharedSitesChoiceAndThePartnersAndNothingElse() {
+        final Organization before = stored();
+        final Organization edited = editedEverything("Keep");
+        edited.setSharedSitesAllowed(!before.allowsSharedSites());
+        edited.setTripPartnerIds(List.of(UUID.randomUUID().toString()));
+        assertTrue(OrgSaveScope.SHARED_SITES.save(as(orgAdmin), edited));
+        final Organization shared = stored();
+        assertEquals(shared.allowsSharedSites(), !before.allowsSharedSites());
+        assertEquals(shared.getName(), before.getName(), "the name is a web dev's");
+        assertEquals(shared.tripPartners(), before.tripPartners(), "the partners are their own scope");
+        assertEquals(shared.getAdminIds(), before.getAdminIds());
+
+        edited.setVersion(shared.getVersion());
+        assertTrue(OrgSaveScope.TRIP_PARTNERS.save(as(orgAdmin), edited));
+        final Organization partnered = stored();
+        assertEquals(partnered.tripPartners(), edited.tripPartners());
+        assertEquals(partnered.getName(), before.getName());
+        assertEquals(partnered.getSitePages(), before.getSitePages());
+        assertFalse(OrgSaveScope.TRIP_PARTNERS.save(as(webDev), editedEverything("No")), "not a web dev's");
+        assertFalse(OrgSaveScope.SHARED_SITES.save(as(editor), editedEverything("No")));
+        // This class's tests share one organization: put back what the others read.
+        final Organization restored = stored();
+        restored.setSharedSitesAllowed(before.allowsSharedSites());
+        restored.setTripPartnerIds(before.getTripPartnerIds());
+        assertTrue(OrgSaveScope.saveAny(as(orgAdmin), restored, OrgSaveScope.SHARED_SITES,
+                OrgSaveScope.TRIP_PARTNERS));
+    }
+
+    /** The sending address is the Email Admin's: neither an admin's nor a web dev's. */
+    @Test
+    public void anEmailAdminSavesTheSendingAddressAndNothingElse() {
+        final Person mailer = savedPerson();
+        assertTrue(asSiteAdmin().addMember(orgId, mailer.getId()));
+        assertTrue(as(orgAdmin).grantOrgPrivilege(orgId, mailer.getId(), PrivilegeCommands.EMAIL_ADMIN));
+        final Organization before = stored();
+        final Organization edited = editedEverything("Mail");
+        edited.setMailFromMode("noreply");
+        assertFalse(OrgSaveScope.SENDING_ADDRESS.save(as(orgAdmin), edited), "an admin with no grant");
+        assertFalse(OrgSaveScope.SENDING_ADDRESS.save(as(webDev), edited), "a web dev");
+        assertEquals(stored(), before, "nothing written");
+        assertTrue(OrgSaveScope.SENDING_ADDRESS.save(as(mailer), edited));
+        final Organization after = stored();
+        assertEquals(after.getMailFromMode(), "noreply");
+        assertEquals(after.getName(), before.getName());
+        assertEquals(after.getAdminIds(), before.getAdminIds());
+        assertFalse(OrgSaveScope.SITE_CONFIG.save(as(mailer), editedEverything("No")), "and no settings");
     }
 
     /** The profile and Email-tab saves go through SITE_CONFIG: a web dev's post carries only its own fields. */

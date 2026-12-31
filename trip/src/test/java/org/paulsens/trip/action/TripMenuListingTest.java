@@ -158,10 +158,9 @@ public class TripMenuListingTest {
     }
 
     @Test
-    public void theTripsOwnOrganizationsAdminSeesItAndAnotherOrganizationsAdminDoesNot() {
+    public void anOrganizationsAdminIsListedNoTripByBeingOne() {
         final TripNavCommands menu = menuOf(TenancyFixtures.callerFor(orgAdmin));
-        Assert.assertTrue(menu.showsInMenu(trip));
-        Assert.assertEquals(menu.menuUrl(trip), "/trip/tripContacts.jsf?trip=" + trip.getId());
+        Assert.assertFalse(menu.showsInMenu(trip), "the organization's Trips page lists it for them instead");
         Assert.assertFalse(menu.showsInMenu(otherOrgsTrip));
         Assert.assertFalse(menuOf(TenancyFixtures.callerFor(otherOrgsAdmin)).showsInMenu(trip),
                 "administering another organization is no part in this one's trip");
@@ -269,7 +268,7 @@ public class TripMenuListingTest {
         Assert.assertEquals(rows.scans.get(), 1, "one scan for the page, not one for each trip it lists");
 
         final TripNavCommands adminsMenu = requestMenuOf(TenancyFixtures.callerFor(orgAdmin), rows);
-        Assert.assertTrue(adminsMenu.showsInMenu(trips.get(0)), "the organization's admin is still listed");
+        Assert.assertFalse(adminsMenu.showsInMenu(trips.get(0)), "the organization's admin is listed none either");
         trips.get(1).setOpenToPublic(true);
         Assert.assertTrue(menu.showsInMenu(trips.get(1)), "and so is a public trip");
     }

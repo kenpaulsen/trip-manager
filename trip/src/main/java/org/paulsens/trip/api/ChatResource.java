@@ -439,7 +439,7 @@ public class ChatResource extends BaseResource {
      * One listed album's offered photos, in album order and in the media API's shape
      * ({@code GET media/slots/{slot}}): images only, none kept out of public view, each one a send in this chat
      * would accept ({@link AlbumPhotoSource#offeredRowsFor}). This is how an album reaches a caller the album's own
-     * slot read does not let in (an organization admin who is not on that trip). An album the caller may not
+     * slot read does not let in (an Org Editor who is not on that trip). An album the caller may not
      * pick from answers an empty list, never saying why: a trip id is guessable.
      */
     @GET

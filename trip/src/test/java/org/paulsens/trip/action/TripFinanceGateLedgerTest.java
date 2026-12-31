@@ -82,8 +82,7 @@ public class TripFinanceGateLedgerTest {
         final Trip trip = ledgerTrip(Person.Id.newInstance());
         final String padded = " " + trip.getId() + " ";
         final ReminderGate reminders = new ReminderGate(TenancyFixtures::siteAdminCaller,
-                () -> new TripCommands(TenancyFixtures::asSiteAdmin, TenancyFixtures::siteAdminCaller),
-                TenancyFixtures::asSiteAdmin);
+                () -> new TripCommands(TenancyFixtures::asSiteAdmin, TenancyFixtures::siteAdminCaller));
         // Each kept a copy without the trim, so the id the money pages took was no trip to the Communications page.
         Assert.assertEquals(reminders.knownTrip(padded).getId(), trip.getId());
         Assert.assertNull(reminders.knownTrip("  "));

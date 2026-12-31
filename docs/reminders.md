@@ -295,7 +295,7 @@ opens the trip's payments (`unitetrip://trip/<id>/payments`), every other kind t
 
 ## Access
 
-`ReminderGate.canManage`: a site admin, an admin of the trip's organization (`OrgCommands.canManageOrg`),
+`ReminderGate.canManage`: a site admin,
 `tripMgr@trip`, or a person in `Trip.facilitatorIds`. One rule for seeing, writing, approving and sending:
 whoever can see what goes out is whoever answers for it, so there is no read-only tier. Finance roles do not
 get in. The Reports tab and the dashboard's admission union both include it, so a facilitator who holds no
@@ -349,8 +349,8 @@ is a reply to something the traveler just did.
 ## Organization messages
 
 An organization's **Messages** page (`admin/orgMessages.jsf?orgId=`, a card on the organization hub, `#{orgMessages}`
-= `action/OrgMessageCommands`) holds two things. Its gate is the organization's own admins
-(`OrgCommands.canManageOrg`): whoever answers for what the organization mails decides both.
+= `action/OrgMessageCommands`) holds two things. Its gate is the organization's Email Admins
+(`emailAdmin@org`): whoever answers for what the organization mails decides both.
 
 **The "Can we help you?" email** (medjugorje#125, owner decisions 2026-12-16). ONE per organization
 (`model/OrgOutreach`): a wait (1 to 90 days after joining), a subject and a body. It goes once to a person who:

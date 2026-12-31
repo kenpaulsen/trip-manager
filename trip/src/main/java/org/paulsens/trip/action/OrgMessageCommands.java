@@ -32,8 +32,8 @@ import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedExce
 /**
  * An organization's Messages page, {@code #{orgMessages}} ({@code docs/reminders.md}, "Organization messages"):
  * its "Can we help you?" email to people who joined and never registered ({@link OrgOutreach}), and the messages
- * "Add suggested messages" puts on its new trips. One gate for all of it, the organization's own admins
- * ({@link OrgCommands#canManageOrg}): whoever answers for what the organization mails decides both.
+ * "Add suggested messages" puts on its new trips. One gate for all of it, the organization's Email Admins
+ * ({@link #canManage}): whoever answers for what the organization mails decides both.
  *
  * <p>The outreach email keeps the trip messages' rule: every save stores a DRAFT, approval covers exactly what
  * the admin was shown ({@link #approveOutreach}), and the sender checks the approval again itself.
@@ -74,9 +74,11 @@ public class OrgMessageCommands {
         this.clock = clock;
     }
 
-    /** Whether the signed-in person may see and change this organization's messages. */
+    /** Whether the signed-in person may see and change this organization's messages: its Email Admins. */
     public boolean canManage(final String orgId) {
-        return new OrgCommands(callerSource).canManageOrg(orgId);
+        // A blank organization is nobody's: asked of the privilege, it would read the site-wide row.
+        return orgId != null && !orgId.isBlank()
+                && callerSource.get().has(PrivilegeCommands.EMAIL_ADMIN, orgId.trim());
     }
 
     // ================================================================== the outreach email

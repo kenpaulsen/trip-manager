@@ -657,6 +657,67 @@ public class PersonMergeItemsTest {
                 .startsWith("$12.50 · "));
     }
 
+    /**
+     * Administering an organization's people shows none of its money. Every line, check and choice is the one a
+     * finance viewer gets, so the merge runs the same; only the amounts are left to an Org Finance Viewer there.
+     */
+    @Test
+    public void amountsTakeOrgFinanceViewerAndTheMergeRunsWithoutThem() throws IOException {
+        RemovalFixtures.transaction(dup, org, Transaction.TransactionType.Bill, -40f, "Deposit");
+        RemovalFixtures.transaction(dup, org, Transaction.TransactionType.Payment, 7f, null);
+        final StoreOrder order = new StoreOrder();
+        order.setOrderId(RandomData.genAlpha(12));
+        order.setOrderNumber("B-21");
+        order.setOrgId(org.getId().getValue());
+        order.setBuyerId(dup.getId());
+        order.setCreatedAt(LocalDateTime.now());
+        order.setTotalCents(1250L);
+        Assert.assertTrue(dao.saveStoreOrder(order));
+        final String hidden = "the amount takes Org Finance Viewer";
+        final Person admin = peopleAdmin();
+        // Finance Viewer of another organization reads nothing of this one.
+        final Organization books = savedOrg("Other books", null, null);
+        join(admin, books);
+        TenancyFixtures.grant(books, admin, PrivilegeCommands.VIEW_FINANCES);
+        final PersonRemovalCommands scoped = commands(TenancyFixtures.orgsFor(admin));
+
+        final PersonInventory inventory = scoped.mergeInventory(dup.getId(), keeper.getId());
+        final Finding rows = inventory.finding("TRANSACTIONS");
+        Assert.assertTrue(rows.isHasChoices() && !rows.isBlocking(), "asked, as a finance viewer is");
+        Assert.assertEquals(rows.getItems().size(), 2, "both rows are listed");
+        Assert.assertTrue(item(rows, "Deposit").getNote().startsWith("Charge (" + hidden + ") · "),
+                item(rows, "Deposit").getNote());
+        Assert.assertNotNull(item(rows, "Payment (" + hidden + ")"));
+        Assert.assertTrue(item(inventory.finding("STORE_ORDERS"), "Store order B-21").getNote()
+                .startsWith(hidden + " · "));
+        Assert.assertFalse(inventory.toString().contains("$"), "an amount: " + inventory);
+        final PersonRemovalCommands.MergePlan plan = RemovalFixtures.answered(inventory, Map.of(), null);
+        final PersonRemovalCommands.BalanceLine line = scoped.balancesAfter(inventory, plan).getFirst();
+        Assert.assertEquals(line.getOrgName(), org.getName(), "the organization still has its line");
+        Assert.assertEquals(line.getState(), "hidden", "owed or credit is the balance's sign");
+        Assert.assertEquals(line.getAfterText(), hidden);
+        Assert.assertEquals(line.getAfterCents(), 0L, "no figure travels with the line");
+
+        final Person viewer = peopleAdmin();
+        TenancyFixtures.grant(org, viewer, PrivilegeCommands.VIEW_FINANCES);
+        final PersonRemovalCommands reading = commands(TenancyFixtures.orgsFor(viewer));
+        final PersonInventory read = reading.mergeInventory(dup.getId(), keeper.getId());
+        Assert.assertTrue(item(read.finding("TRANSACTIONS"), "Deposit").getNote().startsWith("Charge of $40.00 · "));
+        Assert.assertNotNull(item(read.finding("TRANSACTIONS"), "Payment of $7.00"));
+        Assert.assertTrue(item(read.finding("STORE_ORDERS"), "Store order B-21").getNote().startsWith("$12.50 · "));
+        final PersonRemovalCommands.BalanceLine shown = reading.balancesAfter(read, plan).getFirst();
+        Assert.assertEquals(shown.getState(), "owed");
+        Assert.assertEquals(shown.getAfterText(), "$33.00");
+        Assert.assertEquals(read.getFindings().stream().map(Finding::getKey).toList(),
+                inventory.getFindings().stream().map(Finding::getKey).toList(), "the same lines either way");
+
+        final PersonRemovalCommands.Outcome outcome = scoped.merge(dup.getId(), keeper.getId(), plan, "merge",
+                actor(admin));
+        Assert.assertTrue(outcome.isOk(), outcome.getMessage());
+        Assert.assertEquals(PersonRemovalCommands.balancesByOrg(scoped.transactionsOf(keeper.getId()))
+                .get(org.getId().getValue()), Long.valueOf(-3300L), "the rows were re-filed under the keeper");
+    }
+
     @Test
     public void aChatIsCountedOnceAndNeverQuoted() throws IOException {
         final Trip joined = savedTrip("Joined chat", -40, -30, org, dup, keeper);
@@ -962,6 +1023,8 @@ public class PersonMergeItemsTest {
         Mockito.when(failing.canViewOrgPeople(Mockito.any())).thenThrow(new IllegalStateException("no store"));
         Assert.assertFalse(commands(failing).callerReachesOrg(org.getId().getValue()));
         Assert.assertFalse(commands(failing).callerReachesOrg(""), "no organization is a site admin's only");
+        Assert.assertFalse(commands(failing).callerReadsMoney(org.getId().getValue()), "and so is an amount");
+        Assert.assertFalse(commands(TenancyFixtures.orgsFor(keeper)).callerReadsMoney(null));
     }
 
     /** A plain removal lists counts only. */

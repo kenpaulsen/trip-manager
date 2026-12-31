@@ -69,8 +69,8 @@ public final class Organization implements Serializable {
      */
     private List<String> mailDomains;
     /**
-     * The org admins' preferred domain among {@link #mailDomains} -- what a From composer preselects. Not
-     * an authorization control (the allow-list is), just the default choice, which is why an ORG admin may
+     * The org's preferred domain among {@link #mailDomains} -- what a From composer preselects. Not
+     * an authorization control (the allow-list is), just the default choice, which is why its Org Web Dev may
      * set it while only a site admin may edit the list itself. Ignored when it is not currently allowed.
      */
     private String defaultMailDomain;
@@ -79,7 +79,7 @@ public final class Organization implements Serializable {
      * Which address this org's mail goes out From (docs/org-admin.md, "The organization's sending address"):
      * {@code contact}, {@code alias}, {@code noreply} or {@code custom}; null = automatic (the contact when it
      * may be sent from, else the alias). Read only through {@code OrgSendingAddress}, which falls back to the
-     * automatic choice whenever the stored one is no longer sendable. Org admins pick among the first three;
+     * automatic choice whenever the stored one is no longer sendable. Its Email Admins pick among the first three;
      * {@code custom} is a site admin's. Setter-populated, outside the 8-arg creator like {@link #paymentDefaults}.
      */
     private String mailFromMode;
@@ -118,7 +118,7 @@ public final class Organization implements Serializable {
 
     /**
      * The pages and links of the org site's menu, in menu order (see {@link SitePage}). Null or empty = none.
-     * Org-admin managed on the Editable Pages page through {@code OrgCommands}; a PAGE's content lives in the
+     * Managed by its Org Editors on the Editable Pages page ({@code SitePageCommands}); a PAGE's content lives in the
      * {@code content} table under {@code page:org:{id}:{name}}, not here. Setter-populated, outside the 8-arg
      * creator like {@link #paymentDefaults}; the getter never lazy-inits, so an untouched row stays untouched.
      */
@@ -134,17 +134,17 @@ public final class Organization implements Serializable {
 
     /**
      * The organization's own color palettes (see {@link CustomPalette}), in the order its Appearance page shows
-     * them. Null or empty = none. Org-admin managed through {@code CustomPalettes}; the site uses one when its
-     * {@code site.theme.palette} setting is {@code custom:<id>}. Setter-populated, outside the 8-arg creator like
+     * them. Null or empty = none. Managed by its Org Web Devs through {@code CustomPalettes}; the site uses one when
+     * its {@code site.theme.palette} setting is {@code custom:<id>}. Setter-populated, outside the 8-arg creator like
      * {@link #sitePages}; the getter never lazy-inits, so an untouched row stays untouched.
      */
     private List<CustomPalette> customPalettes;
 
     /**
      * The organization's own named colors (see {@link BrandColor}), in the order its Appearance page lists them. Null
-     * or empty = none. Org-admin managed through {@code BrandColors}; unlike {@link #customPalettes} they apply
-     * whatever palette the site uses. Setter-populated, outside the 8-arg creator like {@link #sitePages}; the getter
-     * never lazy-inits, so an untouched row stays untouched.
+     * or empty = none. Managed by its Org Web Devs through {@code BrandColors}; unlike {@link #customPalettes} they
+     * apply whatever palette the site uses. Setter-populated, outside the 8-arg creator like {@link #sitePages}; the
+     * getter never lazy-inits, so an untouched row stays untouched.
      */
     private List<BrandColor> brandColors;
 
@@ -214,7 +214,7 @@ public final class Organization implements Serializable {
      * Where a shared site's card and Trips menu send a visitor for one of this org's trips: a
      * {@link SharedSiteRegisterTarget} NAME, stored as a string so a value from a newer build reads back as
      * the default rather than failing the whole row. {@code null} = {@link SharedSiteRegisterTarget#DETAIL_PAGE},
-     * the behavior every existing row already has. Org-admin controlled, beside {@link #allowSharedSites}.
+     * the behavior every existing row already has. Its Org Web Dev's choice, on the Profile tab.
      * Setter-populated, outside the 8-arg creator like {@link #paymentDefaults}.
      */
     private String sharedSiteRegisterTarget;

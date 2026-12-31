@@ -6,11 +6,14 @@ import java.util.List;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.model.BindingType;
 import org.paulsens.trip.model.CheckoutConfig;
+import org.paulsens.trip.model.CompositeKey;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.PaymentProcessorConfig;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.RegistrationOption;
+import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripWaiver;
 import org.testng.annotations.Test;
@@ -62,6 +65,43 @@ public class TripEditorDoorTest {
         assertFalse(TripEditorDoor.mayEditTrip(null, trip));
         final TripEditorDoor bean = new TripEditorDoor(() -> manager);
         assertTrue(bean.mayOpen(trip) && bean.mayEditTrip(trip), "the page's two questions");
+    }
+
+    /**
+     * The role commands' question after they save: whether the caller's trip roles, as they are STORED now, draw
+     * the Trip Info box differently from how the request drew it. Real grants, changed after the caller was made,
+     * as a command changes them in the middle of a request.
+     */
+    @Test
+    public void theBoxChangesOnlyWhenTheCallersOwnRowRolesComeOrGo() {
+        final Person admin = TenancyFixtures.savedPerson("box-admin");
+        final Person other = TenancyFixtures.savedPerson("box-other");
+        final Organization ours = TenancyFixtures.orgWithAdmin(admin);
+        TenancyFixtures.addMember(ours, admin);
+        TenancyFixtures.addMember(ours, other);
+        final Trip trip = TenancyFixtures.tripOwnedBy(ours);
+        final Caller caller = TenancyFixtures.callerFor(admin);
+        final TripEditorDoor door = new TripEditorDoor(() -> caller);
+        assertFalse(caller.has(PrivilegeCommands.CHAT_MGR, trip.getId()), "test setup: the caller holds no row");
+
+        assertFalse(door.boxChanged(trip.getId(), false, false), "nothing changed: no box, and none is due");
+        TenancyFixtures.tripRole(trip, other, PrivilegeCommands.TRIP_MGR);
+        assertFalse(door.boxChanged(trip.getId(), false, false), "somebody else's role draws nothing for the caller");
+        TenancyFixtures.tripRole(trip, admin, PrivilegeCommands.TRIP_VIEW);
+        assertFalse(door.boxChanged(trip.getId(), false, false), "a role that owns no row draws no box");
+        TenancyFixtures.tripRole(trip, admin, PrivilegeCommands.CHAT_MGR);
+        assertFalse(caller.has(PrivilegeCommands.CHAT_MGR, trip.getId()),
+                "the request's caller still answers as it did when the request began, so the door asks the store");
+        assertTrue(door.boxChanged(trip.getId(), false, false), "a row role came: the box is due and was not drawn");
+        assertFalse(door.boxChanged(trip.getId(), true, false), "drawn, and still due");
+        assertFalse(door.boxChanged(trip.getId(), false, true), "a row that is theirs whatever the role: no change");
+
+        final PrivilegeCommands privs = new PrivilegeCommands();
+        assertTrue(privs.remove(PrivilegeCommands.CHAT_MGR, trip.getId(), admin.getId()));
+        assertTrue(door.boxChanged(trip.getId(), true, false), "the last row role went: the box must go");
+        assertFalse(door.boxChanged(trip.getId(), true, true), "unless a row is theirs whatever the role");
+        assertFalse(door.boxChanged(" ", true, false));
+        assertFalse(new TripEditorDoor(() -> Caller.of(null)).boxChanged(trip.getId(), true, false), "signed out");
     }
 
     /** A posted Save is asked the door's question again, of the stored trip, and a refusal writes nothing. */
@@ -195,6 +235,9 @@ public class TripEditorDoorTest {
     public void aSaveOnATripThatIsGoneTakesWhatCreatingOneTakes() throws java.io.IOException {
         final Person orgAdmin = TenancyFixtures.savedPerson("gone-admin");
         final Organization ours = TenancyFixtures.orgWithAdmin(orgAdmin);
+        final Person creator = TenancyFixtures.savedPerson("gone-creator");
+        TenancyFixtures.addMember(ours, creator);
+        TenancyFixtures.grant(ours, creator, PrivilegeCommands.ADD_TRIP);
         final Trip trip = TenancyFixtures.tripOwnedBy(ours);
         final Caller registrar = holding(PrivilegeCommands.REGISTRATION_ADMIN, trip.getId());
         final Caller manager = holding(PrivilegeCommands.TRIP_MGR, trip.getId());
@@ -207,8 +250,101 @@ public class TripEditorDoorTest {
         assertFalse(trips(registrar).saveWorkingCopy(registrarsCopy, null, null), "a row owner creates no trip");
         assertFalse(trips(manager).saveWorkingCopy(managersCopy, null, null), "nor does its manager");
         assertTrue(DAO.getInstance().getTrip(trip.getId(), Cached.NO).isEmpty(), "nothing was written back");
-        assertTrue(trips(TenancyFixtures.callerFor(orgAdmin)).saveWorkingCopy(adminsCopy, null, null),
+        assertFalse(trips(TenancyFixtures.callerFor(orgAdmin)).saveWorkingCopy(adminsCopy, null, null),
+                "nor does the organization's admin, who creates none by being one");
+        assertTrue(DAO.getInstance().getTrip(trip.getId(), Cached.NO).isEmpty(), "still nothing written back");
+        assertTrue(trips(TenancyFixtures.callerFor(creator)).saveWorkingCopy(adminsCopy, null, null),
                 "whoever may create a trip for the organization may");
+    }
+
+    /**
+     * An admin of both organizations who holds no role on the trip moves it, and that is all their Save writes;
+     * a trip with rows on its books stays a site administrator's to move, for them as for its manager.
+     */
+    @Test
+    public void anAdminOfBothMovesTheTripAndWritesNothingElse() throws java.io.IOException {
+        final Person admin = TenancyFixtures.savedPerson("bare-mover");
+        final Organization from = TenancyFixtures.orgWithAdmin(admin);
+        final Organization to = TenancyFixtures.orgWithAdmin(admin);
+        final Trip trip = TenancyFixtures.tripOwnedBy(from);
+        final String title = stored(trip).getTitle();
+        final Boolean chat = stored(trip).getChatEnabled();
+        final Caller caller = TenancyFixtures.callerFor(admin);
+        assertFalse(TripEditorDoor.mayEditTrip(caller, stored(trip)), "test setup: no role on the trip");
+
+        final Person elsewhere = TenancyFixtures.savedPerson("other-mover");
+        final Organization theirs = TenancyFixtures.orgWithAdmin(elsewhere);
+        final Trip seized = stored(trip);
+        seized.setOrgId(theirs.getId().getValue());
+        assertFalse(trips(TenancyFixtures.callerFor(elsewhere)).saveWorkingCopy(seized, null, null),
+                "another organization's admin does not open the editor, so moves nothing to theirs");
+        final Trip half = stored(trip);
+        half.setOrgId(theirs.getId().getValue());
+        trips(caller).saveWorkingCopy(half, null, null);
+        assertEquals(stored(trip).getOrgId(), from.getId().getValue(), "nor to one the admin does not administer");
+
+        final Transaction row = new Transaction(admin.getId(), null, null);
+        row.setOrgId(from.getId().getValue());
+        row.setAmount(-10f);
+        row.setTxType(Transaction.TransactionType.Bill);
+        assertTrue(DAO.getInstance().saveTransaction(row));
+        final String rowKey = CompositeKey.builder().partitionKey(admin.getId().getValue()).sortKey(row.getTxId())
+                .build().getValue();
+        assertTrue(DAO.getInstance().saveBinding(rowKey, BindingType.TRANSACTION, trip.getId(), BindingType.TRIP,
+                true));
+        final Trip withBooks = stored(trip);
+        withBooks.setOrgId(to.getId().getValue());
+        assertFalse(trips(caller).saveWorkingCopy(withBooks, null, null), "its books make the move a site admin's");
+        assertEquals(stored(trip).getOrgId(), from.getId().getValue());
+        assertTrue(DAO.getInstance().removeBinding(rowKey, BindingType.TRANSACTION, trip.getId(), BindingType.TRIP,
+                true));
+
+        final Trip copy = stored(trip);
+        copy.setOrgId(to.getId().getValue());
+        copy.setTitle("Renamed by an admin who is no manager");
+        copy.setChatEnabled(Boolean.FALSE.equals(chat) ? Boolean.TRUE : Boolean.FALSE);
+        assertTrue(trips(caller).saveWorkingCopy(copy, null, null));
+        final Trip after = stored(trip);
+        assertEquals(after.getOrgId(), to.getId().getValue(), "the move is theirs");
+        assertEquals(after.getTitle(), title, "the title is the trip manager's");
+        assertEquals(after.getChatEnabled(), chat, "and the chat switch its moderator's");
+    }
+
+    /** The Trips page's link for each kind of person, and the page's own three questions, asked of one bean. */
+    @Test
+    public void theTripsPageSendsEachPersonWhereTheyWork() {
+        final Person admin = TenancyFixtures.savedPerson("link-admin");
+        final Organization ours = TenancyFixtures.orgWithAdmin(admin);
+        final Trip trip = TenancyFixtures.tripOwnedBy(ours);
+        final String edit = "/trip/edit.jsf?id=" + trip.getId();
+        final String details = TripCommands.DETAIL_URL + trip.getId();
+        final Caller bare = TenancyFixtures.callerFor(admin);
+
+        final TripEditorDoor asAdmin = new TripEditorDoor(() -> bare);
+        assertEquals(asAdmin.manageUrl(trip), edit, "the organization's admin: the Trip roles panel is there");
+        assertTrue(asAdmin.mayOpen(trip));
+        assertTrue(asAdmin.mayMove(trip));
+        assertFalse(asAdmin.mayEditTrip(trip), "but the trip's own rows take its manager");
+        assertEquals(asAdmin.manageUrl(null), "/");
+
+        final Caller registrar = holding(PrivilegeCommands.REGISTRATION_ADMIN, trip.getId());
+        final TripEditorDoor asRegistrar = new TripEditorDoor(() -> registrar);
+        assertEquals(asRegistrar.manageUrl(trip), edit, "a row owner");
+        assertFalse(asRegistrar.mayMove(trip), "a role on the trip moves it nowhere");
+        final Caller viewer = holding(PrivilegeCommands.TRIP_VIEW, trip.getId());
+        assertEquals(new TripEditorDoor(() -> viewer).manageUrl(trip), details, "a role that owns no row");
+        final Caller money = holding(PrivilegeCommands.VIEW_FINANCES, ours.getId().getValue());
+        final String ledger = new TripEditorDoor(() -> money).manageUrl(trip);
+        assertFalse(ledger.equals(edit) || ledger.equals(details), "an Org Finance Viewer goes to the money");
+        assertEquals(new TripEditorDoor(TestCallers::siteAdmin).manageUrl(trip), edit);
+
+        final Person elsewhere = TenancyFixtures.savedPerson("link-elsewhere");
+        TenancyFixtures.orgWithAdmin(elsewhere);
+        final Caller other = TenancyFixtures.callerFor(elsewhere);
+        final TripEditorDoor asOther = new TripEditorDoor(() -> other);
+        assertEquals(asOther.manageUrl(trip), details, "another organization's admin");
+        assertFalse(asOther.mayOpen(trip));
+        assertFalse(asOther.mayMove(trip));
     }
 
     /** Payment Settings are written by the Payments Admin of the STORED trip's organization, and nobody else's. */

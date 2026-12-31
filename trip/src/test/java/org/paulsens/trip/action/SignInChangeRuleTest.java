@@ -1,6 +1,8 @@
 package org.paulsens.trip.action;
 
 import jakarta.faces.context.FacesContext;
+import java.io.IOException;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 import org.mockito.MockedStatic;
@@ -22,20 +24,28 @@ import static org.testng.Assert.assertTrue;
  * THE rule for changing how somebody ELSE signs in ({@link OrgCommands#canChangeSignInOf}), and the paths that
  * ask it: a profile save that changes the address, the login re-key, removing a login, deleting an account.
  *
- * <p>The attack it exists for: an organization can add ANY account as a member by its address, and its admin can
- * grant themselves {@code peopleAdmin}. That reach is enough to edit the profile (accepted), and it used to be
- * enough to move the person's sign-in to an address the admin controls and sign in as them.
+ * <p>The attack it exists for: an organization's admin or People Admin can add ANY account as a member by its
+ * address, and no membership row says who made it. That reach is enough to edit the profile (accepted); it must
+ * never be enough to move the person's sign-in to an address the caller controls and sign in as them.
  */
 public class SignInChangeRuleTest {
 
-    /** The caller: a people admin of organization A, and nothing else anywhere. */
+    /** The caller: an admin and people admin of organization A, and nothing else anywhere. */
     private static final class Scene {
         private final Person deputy = TenancyFixtures.savedPerson("Deputy");
         private final Organization orgA = TenancyFixtures.org("SignA", deputy);
         private final Organization orgB = TenancyFixtures.org("SignB");
 
         Scene() {
+            TenancyFixtures.makeOrgAdmin(orgA, deputy);
             TenancyFixtures.grantPeopleAdmin(orgA, deputy);
+        }
+
+        /** A People Admin of organization A who is not its admin. */
+        OrgCommands asClerk() {
+            final Person clerk = memberOfA("Clerk");
+            TenancyFixtures.grantPeopleAdmin(orgA, clerk);
+            return TenancyFixtures.orgsFor(clerk);
         }
 
         OrgCommands asDeputy() {
@@ -56,11 +66,43 @@ public class SignInChangeRuleTest {
     // ------------------------------------------------------------------ the rule
 
     @Test
-    public void aPeopleAdminMayChangeTheSignInOfSomeoneWhoIsOnlyInTheirOrg() {
+    public void anAdminWhoIsItsPeopleAdminMayChangeTheSignInOfSomeoneWhoIsOnlyInTheirOrg() {
         final Scene scene = new Scene();
         final Person onlyInA = scene.memberOfA("OnlyA");
         TenancyFixtures.giveLogin(onlyInA, "user");
         assertTrue(scene.asDeputy().canChangeSignInOf(onlyInA.getId()));
+    }
+
+    /**
+     * People Admin alone adds any account to the organization by its address, so that privilege alone changes
+     * nobody's sign-in and removes nobody who signs in: adding the account would be the way to take it. Being the
+     * admin alone is not enough either, and neither is holding both in another organization.
+     */
+    @Test
+    public void aPeopleAdminAloneChangesNobodysSignInAndRemovesNobodyWhoSignsIn() {
+        final Scene scene = new Scene();
+        final OrgCommands clerk = scene.asClerk();
+        final Person outsider = TenancyFixtures.savedPerson("Outsider");
+        TenancyFixtures.giveLogin(outsider, "user");
+        assertNull(clerk.addMemberByEmail(scene.orgA.getId().getValue(), outsider.getEmail()));
+        assertTrue(clerk.isMember(scene.orgA.getId().getValue(), outsider.getId()), "the add itself is theirs");
+        assertTrue(clerk.canAdminPerson(outsider.getId()), "and with it the profile");
+        assertFalse(clerk.canChangeSignInOf(outsider.getId()));
+        assertFalse(clerk.canRemovePerson(outsider.getId()));
+        assertTrue(scene.asDeputy().canChangeSignInOf(outsider.getId()), "an admin who is also its People Admin");
+        assertTrue(scene.asDeputy().canRemovePerson(outsider.getId()));
+
+        final Person noLogin = scene.memberOfA("NoLogin");
+        assertTrue(clerk.canRemovePerson(noLogin.getId()), "someone with no login is removed on people reach");
+
+        final Person adminOnly = scene.memberOfA("AdminOnly");
+        TenancyFixtures.makeOrgAdmin(scene.orgA, adminOnly);
+        assertFalse(TenancyFixtures.orgsFor(adminOnly).canChangeSignInOf(outsider.getId()),
+                "an admin holds no reach over people by being one");
+        final Person elsewhere = TenancyFixtures.savedPerson("Elsewhere");
+        TenancyFixtures.orgWithAdmin(elsewhere, PrivilegeCommands.PEOPLE_ADMIN);
+        assertFalse(TenancyFixtures.orgsFor(elsewhere).canChangeSignInOf(outsider.getId()),
+                "another organization's admin and People Admin");
     }
 
     @Test
@@ -110,7 +152,7 @@ public class SignInChangeRuleTest {
         final Scene scene = new Scene();
         final Person boss = scene.memberOfA("Boss");
         TenancyFixtures.makeOrgAdmin(scene.orgA, boss);
-        assertFalse(scene.asDeputy().canChangeSignInOf(boss.getId()),
+        assertFalse(scene.asClerk().canChangeSignInOf(boss.getId()),
                 "a people admin must not be able to take over their own org's admin");
 
         // An admin of that org CAN manage it, so the same subject is theirs to change.
@@ -118,6 +160,30 @@ public class SignInChangeRuleTest {
         TenancyFixtures.makeOrgAdmin(scene.orgA, coAdmin);
         TenancyFixtures.grantPeopleAdmin(scene.orgA, coAdmin);
         assertTrue(TenancyFixtures.orgsFor(coAdmin).canChangeSignInOf(boss.getId()));
+    }
+
+    /**
+     * The last term of the rule by itself: the caller is an admin and the People Admin of every organization the
+     * person BELONGS to, and the person administers another organization the caller does not manage. The admin
+     * list of an organization row is what counts, also for an admin who is not among its members.
+     */
+    @Test
+    public void notAnAdminOfAnotherOrganizationThatTheCallerDoesNotManage() throws IOException {
+        final Scene scene = new Scene();
+        final Person boss = scene.memberOfA("BossElsewhere");
+        final Organization elsewhere = TenancyFixtures.reread(scene.orgB);
+        elsewhere.getAdminIds().add(boss.getId());
+        assertTrue(DAO.getInstance().saveOrganization(elsewhere));
+        final Person stored = TenancyFixtures.reload(boss);
+        assertEquals(stored.getOrgIds(), List.of(scene.orgA.getId()), "test setup: a member of A alone");
+        assertTrue(PeopleReach.runsEveryOrgOf(scene.asDeputy(), stored),
+                "test setup: the caller runs every organization the person belongs to");
+        assertFalse(scene.asDeputy().canChangeSignInOf(boss.getId()),
+                "an organization's admin is re-keyed only by someone who manages that organization");
+
+        elsewhere.getAdminIds().remove(boss.getId());
+        assertTrue(DAO.getInstance().saveOrganization(elsewhere));
+        assertTrue(scene.asDeputy().canChangeSignInOf(boss.getId()), "and that term alone said no");
     }
 
     @Test

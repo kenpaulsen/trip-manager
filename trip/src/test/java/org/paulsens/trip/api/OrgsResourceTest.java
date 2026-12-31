@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Set;
 import org.mockito.Mockito;
 import org.paulsens.trip.action.PersonCommands;
+import org.paulsens.trip.action.PrivilegeCommands;
 import org.paulsens.trip.action.StoreAccess;
 import org.paulsens.trip.action.TenancyFixtures;
 import org.paulsens.trip.action.TestCallers;
@@ -224,6 +225,30 @@ public class OrgsResourceTest extends ResourceTestSupport {
         assertError(resource.addMember(orgId, member.getValue(), CSRF_OK), 403, ApiErrors.FORBIDDEN);
         assertError(resource.removeMember(orgId, member.getValue(), CSRF_OK), 403, ApiErrors.FORBIDDEN);
         assertError(resource.setAdmin(orgId, member.getValue(), CSRF_OK, Map.of("admin", true)), 403,
+                ApiErrors.FORBIDDEN);
+
+        // The organization's People Admin manages its membership, and names no admin; another organization's
+        // People Admin manages nothing here.
+        final Person.Id staff = somebody("Staff");
+        final Person.Id joiner = somebody("Joiner");
+        final Person.Id elsewhere = somebody("Elsewhere");
+        signedInAsSiteAdmin(ME);
+        resource = resource(new OrgsResource());
+        assertOk(resource.addMember(orgId, staff.getValue(), CSRF_OK));
+        assertOk(resource.addMember(otherOrg, elsewhere.getValue(), CSRF_OK));
+        assertOk(resource.addMember(otherOrg, joiner.getValue(), CSRF_OK));
+        Assert.assertTrue(TenancyFixtures.asSiteAdmin().grantOrgPrivilege(orgId, staff,
+                PrivilegeCommands.PEOPLE_ADMIN));
+        Assert.assertTrue(TenancyFixtures.asSiteAdmin().grantOrgPrivilege(otherOrg, elsewhere,
+                PrivilegeCommands.PEOPLE_ADMIN));
+        signedInAs(elsewhere);
+        resource = resource(new OrgsResource());
+        assertError(resource.addMember(orgId, joiner.getValue(), CSRF_OK), 403, ApiErrors.FORBIDDEN);
+        signedInAs(staff);
+        resource = resource(new OrgsResource());
+        assertOk(resource.addMember(orgId, joiner.getValue(), CSRF_OK));
+        assertOk(resource.removeMember(orgId, joiner.getValue(), CSRF_OK));
+        assertError(resource.setAdmin(orgId, joiner.getValue(), CSRF_OK, Map.of("admin", true)), 403,
                 ApiErrors.FORBIDDEN);
     }
 

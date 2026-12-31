@@ -1,5 +1,6 @@
 package org.paulsens.trip.api;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.DefaultValue;
@@ -39,6 +40,7 @@ import org.paulsens.trip.action.ProfilePhotos;
 import org.paulsens.trip.action.RichTextHtml;
 import org.paulsens.trip.action.TripCardCommands;
 import org.paulsens.trip.action.TripCommands;
+import org.paulsens.trip.action.TripEditorDoor;
 import org.paulsens.trip.action.TripPageCommands;
 import org.paulsens.trip.action.TripPictureCommands;
 import org.paulsens.trip.action.TripTags;
@@ -411,15 +413,13 @@ public class TripsResource extends BaseResource {
 
     /**
      * Who is looking at a roster, resolved once per call: their record, and whether they get the admin (masked)
-     * contact view -- the web contacts page's {@code tripAdmin || showAll}: Trip Manager, org admin, site admin.
+     * contact view -- the web contacts page's {@code tripAdmin || showAll}: Trip Manager, site admin.
      */
-    private record RosterViewer(Person person, boolean adminView, boolean orgAdmin) {
+    private record RosterViewer(Person person, boolean adminView) {
     }
 
     private RosterViewer rosterViewer(final Trip trip) {
-        final boolean orgAdmin = new OrgCommands(this::caller).canManageOrg(trip.getOrgId());
-        return new RosterViewer(findPerson(personId()),
-                orgAdmin || privileges().has(ApiPrivileges.TRIP_MGR, trip.getId()), orgAdmin);
+        return new RosterViewer(findPerson(personId()), privileges().has(ApiPrivileges.TRIP_MGR, trip.getId()));
     }
 
     private TripRosterDto.RosterEntryDto rosterEntry(final Person person, final Trip trip,
@@ -437,8 +437,7 @@ public class TripsResource extends BaseResource {
         }
         final String personId = person.getId().getValue();
         final String photoUrl = photos.hasPhoto(personId) ? absoluteUrl(photos.getUrl(personId)) : null;
-        final ItineraryAccess.Level itinerary = ItineraryAccess.of(caller(), viewer.person(), trip, person,
-                viewer::orgAdmin);
+        final ItineraryAccess.Level itinerary = ItineraryAccess.of(caller(), viewer.person(), trip, person);
         return new TripRosterDto.RosterEntryDto(personId, person.getFirst(), person.getLast(), person.getNickname(),
                 person.getPreferredName(), photoUrl, roles,
                 itinerary == ItineraryAccess.Level.NONE ? null : itinerary.name(),
@@ -459,8 +458,7 @@ public class TripsResource extends BaseResource {
             @PathParam("personId") final String personIdParam) {
         final Trip trip = requireTrip(tripId);
         final Person subject = requireSubject(Person.Id.from(personIdParam));
-        final ItineraryAccess.Level level = ItineraryAccess.of(caller(), findPerson(personId()), trip, subject,
-                () -> new OrgCommands(this::caller).canManageOrg(trip.getOrgId()));
+        final ItineraryAccess.Level level = ItineraryAccess.of(caller(), findPerson(personId()), trip, subject);
         if (level == ItineraryAccess.Level.NONE) {
             return error(403, ApiErrors.ITINERARY_NOT_SHARED, Text.get("api.trips.itineraryNotShared"));
         }
@@ -567,7 +565,7 @@ public class TripsResource extends BaseResource {
         if (csrfMissing(csrf)) {
             return error(403, ApiErrors.CSRF, Text.get("api.shared.csrfMissing", CSRF_HEADER));
         }
-        if (!privileges().has(ApiPrivileges.TRIP_MGR, tripId)) {
+        if (!privileges().has(ApiPrivileges.TRIP_MGR, tripId) && !movesAlone(tripId, body)) {
             return error(403, ApiErrors.FORBIDDEN, Text.get("api.shared.tripManagerRequired"));
         }
         // Load, mutate, save the SAME object: a DAO read hands back a copy, so editing anything else and saving
@@ -652,6 +650,29 @@ public class TripsResource extends BaseResource {
             return error(500, ApiErrors.STORE_FAILED, Text.get("api.trips.notSaved"));
         }
         return ok(listingDto(trip, TripTags.current()));
+    }
+
+    /**
+     * Whether this is the one write an admin of the trip's organization makes with no Trip Manager role, as on
+     * the trip editor's Organization row ({@link TripEditorDoor#mayMove}): a body that names another organization
+     * and, applied to the stored trip, changes nothing else. Asked by applying it to a copy, so a field the body
+     * gains later is judged with the rest; an appended event is a change whatever it holds. The both-admins and
+     * ledger checks of {@link #update} still decide the move itself.
+     */
+    private boolean movesAlone(final String tripId, final TripDto body) {
+        final Trip stored = findTrip(tripId);
+        if (stored == null || !movesOrg(body, stored) || body.tripEvents() != null && !body.tripEvents().isEmpty()
+                || !TripEditorDoor.mayMove(caller(), stored)) {
+            return false;
+        }
+        // Two copies of the stored row, written and read the way the store does, so neither is the trip the
+        // update goes on to change and both went through the same reading.
+        final ObjectMapper mapper = DAO.createObjectMapper();
+        final Trip after = mapper.convertValue(stored, Trip.class);
+        final Trip moved = mapper.convertValue(stored, Trip.class);
+        apply(body, after);
+        moved.setOrgId(after.getOrgId());
+        return after.equals(moved);
     }
 
     /** Whether the body names an organization other than the one the trip belongs to. */
@@ -1264,7 +1285,7 @@ public class TripsResource extends BaseResource {
      * pictures: {@code image/*} or {@code application/octet-stream}, the optional crop in the four {@code crop*}
      * query parameters (source pixels; it is shrunk to 3:2), and the optional description in {@code alt}. Answers
      * the picture; a small one is stored and its {@code warning} says so. Same authority as the editor's Pictures
-     * dialog: the trip's managers, its organization's admins, site admins.
+     * dialog: the trip's Trip Managers and site admins.
      */
     @POST
     @Path("{tripId}/pictures")

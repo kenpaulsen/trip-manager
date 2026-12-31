@@ -76,13 +76,11 @@ public class ItineraryAccessTest {
     }
 
     @Test
-    public void aViewerOffTheRosterSeesNothingUnlessTheyHoldTripViewOrAdministerTheOrg() {
+    public void aViewerOffTheRosterSeesNothingUnlessTheyHoldTripView() {
         final Trip trip = trip(true, subject);
         Assert.assertEquals(of(caller(outsider), outsider, trip), Level.NONE);
         Assert.assertEquals(of(caller(outsider, PrivilegeCommands.TRIP_VIEW, trip), outsider, trip), Level.SHARED,
                 "A Trip Viewer is a fellow traveler, never the full page");
-        Assert.assertEquals(ItineraryAccess.of(caller(outsider), outsider, trip, subject, () -> true), Level.SHARED,
-                "An org admin is a fellow traveler, never the full page");
     }
 
     @Test
@@ -96,14 +94,14 @@ public class ItineraryAccessTest {
     public void nobodyAndNothingGetNone() {
         final Trip trip = trip(true, subject, traveler);
         final Caller anonymous = new Caller(null, false, AuditActor.system(), new PrivilegeCommands());
-        Assert.assertEquals(ItineraryAccess.of(anonymous, null, trip, subject, () -> true), Level.NONE);
-        Assert.assertEquals(ItineraryAccess.of(null, traveler, trip, subject, () -> true), Level.NONE);
-        Assert.assertEquals(ItineraryAccess.of(caller(traveler), traveler, null, subject, () -> true), Level.NONE);
-        Assert.assertEquals(ItineraryAccess.of(caller(traveler), traveler, trip, null, () -> true), Level.NONE);
+        Assert.assertEquals(ItineraryAccess.of(anonymous, null, trip, subject), Level.NONE);
+        Assert.assertEquals(ItineraryAccess.of(null, traveler, trip, subject), Level.NONE);
+        Assert.assertEquals(ItineraryAccess.of(caller(traveler), traveler, null, subject), Level.NONE);
+        Assert.assertEquals(ItineraryAccess.of(caller(traveler), traveler, trip, null), Level.NONE);
     }
 
     private Level of(final Caller viewer, final Person viewerPerson, final Trip trip) {
-        return ItineraryAccess.of(viewer, viewerPerson, trip, subject, () -> false);
+        return ItineraryAccess.of(viewer, viewerPerson, trip, subject);
     }
 
     private static Trip trip(final boolean sharing, final Person... roster) {

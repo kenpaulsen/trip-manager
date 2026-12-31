@@ -103,7 +103,7 @@ public class PageStylesheetsTest {
     @Test
     public void anOrgAdminLinksAndUnlinksAnOrgPagesSheetAndItsHeadFollows() {
         final Person admin = TenancyFixtures.savedPerson("pgsadmin");
-        final Organization org = TenancyFixtures.orgWithAdmin(admin);
+        final Organization org = TenancyFixtures.orgWithAdmin(admin, PrivilegeCommands.WEBDEV);
         final PageStylesheets styles = new PageStylesheets(() -> TenancyFixtures.callerFor(admin));
         final MediaItem item = sheet(org.getId().getValue(), "text/css");
         final String about = orgKey(org, "about");
@@ -139,7 +139,7 @@ public class PageStylesheetsTest {
     @Test
     public void onlyTheOwnersOwnStylesheetsAndOnlyTheOwnersAdminsMayChoose() {
         final Person admin = TenancyFixtures.savedPerson("pgsgate");
-        final Organization org = TenancyFixtures.orgWithAdmin(admin);
+        final Organization org = TenancyFixtures.orgWithAdmin(admin, PrivilegeCommands.WEBDEV);
         final Organization other = TenancyFixtures.org("Elsewhere");
         final PageStylesheets styles = new PageStylesheets(() -> TenancyFixtures.callerFor(admin));
         final String about = orgKey(org, "about");
@@ -334,7 +334,7 @@ public class PageStylesheetsTest {
     @Test
     public void deletingAnEditablePageDropsItsChoice() {
         final Person admin = TenancyFixtures.savedPerson("pgsdelete");
-        final Organization org = TenancyFixtures.orgWithAdmin(admin);
+        final Organization org = TenancyFixtures.orgWithAdmin(admin, PrivilegeCommands.WEBDEV);
         final String orgId = org.getId().getValue();
         final SitePageCommands pages = new SitePageCommands(() -> TenancyFixtures.callerFor(admin));
         final PageStylesheets styles = new PageStylesheets(() -> TenancyFixtures.callerFor(admin));
@@ -359,7 +359,7 @@ public class PageStylesheetsTest {
     @Test
     public void theSettingsDialogsMenuShowsAndMakesThePagesChoice() {
         final Person admin = TenancyFixtures.savedPerson("pgsmenu");
-        final Organization org = TenancyFixtures.orgWithAdmin(admin);
+        final Organization org = TenancyFixtures.orgWithAdmin(admin, PrivilegeCommands.WEBDEV);
         final String orgId = org.getId().getValue();
         final PageStylesheets styles = new PageStylesheets(() -> TenancyFixtures.callerFor(admin));
         final MediaItem item = sheet(orgId, "text/css");

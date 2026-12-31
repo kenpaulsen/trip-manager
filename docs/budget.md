@@ -278,12 +278,13 @@ nothing caches it above the organization row. The list's order is the order of e
     dialog, and drops the whole draft (the owner agreed, 2026-12-24).
   - After a save the open line dialog is put right (`afterCategories` on both beans): a choice the saved list no
     longer allows is dropped, and what the line stores is left alone.
-  Who may edit is who may record payments on the trip whose page it is (site admin, the trip's finance admins) or
-  an admin of the trip's organization (owner, 2026-12-23); the organization is always the trip's own. Save reads
+  Who may edit is who may record payments on the trip whose page it is (site admin, the trip's Trip Finance
+  Admins); an admin of the trip's organization holds none of it by being one, and the organization is always the
+  trip's own. Save reads
   the row uncached, refuses a list whose categories someone else changed since it was opened (or opened for
   another organization), sets the list alone, and saves through `OrgCommands.saveAuthorized` (audited: "spending
-  categories changed"). The editor opens from the two pages' dialogs, so an org admin reaches it only on a trip
-  whose budget or expense dialogs they may open (a trip role or a finance grant): the pages' own gates are
+  categories changed"). The editor opens from the two pages' dialogs and answers to whoever records the trip's payments
+  (`TripFinanceGate.canSettle`; an org admin holds none of it by being one): the pages' own gates are
   unchanged. The owner accepted this on 2026-12-23 (no separate way in from the organization's settings), and
   on 2026-12-24 chose this dialog over a page of the organization's own.
 - **Wording.** In the editor "Two parts" reads **Split**, with "Shared costs" and "Individual costs" inside its

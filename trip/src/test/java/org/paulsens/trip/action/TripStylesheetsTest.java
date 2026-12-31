@@ -386,11 +386,11 @@ public class TripStylesheetsTest {
     }
 
     /**
-     * Writing a stylesheet is the organization's admins' and its Org Web Devs': an Org Editor only chooses one
-     * (PageStylesheets.mayChoose), and another organization's web dev is nobody here.
+     * Writing a stylesheet is the organization's Org Web Devs': an Org Editor only chooses one
+     * (PageStylesheets.mayChoose), and its admin and another organization's web dev are nobody here.
      */
     @Test
-    public void theGateIsTheOrgsAdminsAndWebDevs() throws Exception {
+    public void theGateIsTheOrgsWebDevs() throws Exception {
         final OrgCommands orgs = Mockito.mock(OrgCommands.class);
         Mockito.when(orgs.canManageOrg("admin-org")).thenReturn(true);
         final Person.Id who = Person.Id.newInstance();
@@ -402,7 +402,7 @@ public class TripStylesheetsTest {
         field.setAccessible(true);
         field.set(real, orgs);
         real.setCallerSource(() -> new Caller(who, false, AuditActor.from(null), priv));
-        assertTrue(real.canEdit("admin-org"), "an org admin");
+        assertFalse(real.canEdit("admin-org"), "an org admin writes none by being one");
         assertTrue(real.canEdit("webdev-org"), "an Org Web Dev");
         assertFalse(real.canEdit("editor-org"), "an Org Editor chooses a sheet but does not write one");
         assertFalse(real.canEdit("other-org"), "anyone else, another organization's web dev included");

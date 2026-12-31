@@ -29,7 +29,7 @@ public class BrandColorsTest {
     @Test
     public void addEditAndDelete() throws IOException {
         final Person admin = savedPerson();
-        final String orgId = orgWithAdmin(admin).getId().getValue();
+        final String orgId = orgWithAdmin(admin, PrivilegeCommands.WEBDEV).getId().getValue();
         final BrandColors colors = commandsFor(admin);
         assertEquals(colors.listFor(orgId), List.of());
         assertTrue(colors.canAdd(orgId));
@@ -63,7 +63,7 @@ public class BrandColorsTest {
     @Test
     public void saveRefusesBadInput() throws IOException {
         final Person admin = savedPerson();
-        final String orgId = orgWithAdmin(admin).getId().getValue();
+        final String orgId = orgWithAdmin(admin, PrivilegeCommands.WEBDEV).getId().getValue();
         final BrandColors colors = commandsFor(admin);
         assertTrue(colors.save(orgId, null, "Navy", "#123456", null));
 
@@ -86,9 +86,9 @@ public class BrandColorsTest {
     }
 
     @Test
-    public void onlyTheOrgsAdminsMayWrite() throws IOException {
+    public void onlyTheOrgsWebDevsMayWrite() throws IOException {
         final Person admin = savedPerson();
-        final String orgId = orgWithAdmin(admin).getId().getValue();
+        final String orgId = orgWithAdmin(admin, PrivilegeCommands.WEBDEV).getId().getValue();
         assertTrue(commandsFor(admin).save(orgId, "", "Navy", "#123456", ""));
         final String id = commandsFor(admin).listFor(orgId).get(0).id();
         final BrandColors stranger = commandsFor(savedPerson());
@@ -103,7 +103,7 @@ public class BrandColorsTest {
     @Test
     public void anOrgWebDevMayWriteAndAnOrgEditorMayNot() throws IOException {
         final Person admin = savedPerson();
-        final Organization org = orgWithAdmin(admin);
+        final Organization org = orgWithAdmin(admin, PrivilegeCommands.WEBDEV);
         final String orgId = org.getId().getValue();
         final Person.Id webDevId = TestCallers.grant(PrivilegeCommands.WEBDEV, orgId);
         final Person.Id editorId = TestCallers.grant(PrivilegeCommands.EDITOR, orgId);
@@ -142,7 +142,7 @@ public class BrandColorsTest {
     @Test
     public void theReadNoteMeasuresBothModes() throws IOException {
         final Person admin = savedPerson();
-        final String orgId = orgWithAdmin(admin).getId().getValue();
+        final String orgId = orgWithAdmin(admin, PrivilegeCommands.WEBDEV).getId().getValue();
         final BrandColors colors = commandsFor(admin);
         final String note = colors.readNote(orgId, new BrandColor("x", "x", "#000000", "#ffff00"));
         assertTrue(note.startsWith("As text on cards: 21.0 to 1 in light, "), note);
@@ -171,6 +171,6 @@ public class BrandColorsTest {
     }
 
     private static BrandColors commandsFor(final Person person) {
-        return new BrandColors(() -> TestCallers.holdingNothing(person));
+        return new BrandColors(() -> TenancyFixtures.callerFor(person));
     }
 }

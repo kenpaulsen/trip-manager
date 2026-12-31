@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import org.mockito.Mockito;
 import org.paulsens.trip.audit.AuditActor;
+import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripEvent;
@@ -19,7 +20,6 @@ public class SharedItineraryCommandsTest {
     private Person subject;
     private Trip trip;
     private PersonCommands people;
-    private OrgCommands orgs;
     private SharedItineraryCommands commands;
 
     @BeforeMethod
@@ -43,9 +43,8 @@ public class SharedItineraryCommandsTest {
         people = Mockito.mock(PersonCommands.class);
         Mockito.when(people.getPerson(viewer.getId())).thenReturn(viewer);
         Mockito.when(people.getPerson(subject.getId())).thenReturn(subject);
-        orgs = Mockito.mock(OrgCommands.class);
         final Caller caller = new Caller(viewer.getId(), false, AuditActor.system(), new PrivilegeCommands());
-        commands = new SharedItineraryCommands(() -> caller, () -> people, () -> orgs);
+        commands = new SharedItineraryCommands(() -> caller, () -> people);
     }
 
     @Test
@@ -138,12 +137,17 @@ public class SharedItineraryCommandsTest {
     }
 
     @Test
-    public void anOrgAdminOffTheRosterIsAFellowTraveler() {
-        final Trip notMine = Trip.builder().id(trip.getId()).orgId("org-1").people(List.of(subject.getId()))
-                .build();
+    public void anOrgAdminOffTheRosterSeesNothing() {
+        final Person admin = TenancyFixtures.savedPerson("ItinAdmin");
+        final Organization org = TenancyFixtures.orgWithAdmin(admin);
+        final Trip notMine = Trip.builder().id(trip.getId()).orgId(org.getId().getValue())
+                .people(List.of(subject.getId())).build();
         notMine.setItinerarySharing(true);
-        Mockito.when(orgs.canManageOrg("org-1")).thenReturn(true);
-        Assert.assertEquals(commands.access(notMine, subject.getId()), "SHARED");
+        Mockito.when(people.getPerson(admin.getId())).thenReturn(admin);
+        final SharedItineraryCommands asAdmin = new SharedItineraryCommands(
+                () -> TenancyFixtures.callerFor(admin), () -> people);
+        Assert.assertEquals(asAdmin.access(notMine, subject.getId()), "NONE",
+                "administering the trip's organization is no part in the trip");
     }
 
     @Test
@@ -159,8 +163,7 @@ public class SharedItineraryCommandsTest {
     @Test
     public void anAnonymousCallerIsNone() {
         final Caller anonymous = new Caller(null, false, AuditActor.system(), new PrivilegeCommands());
-        final SharedItineraryCommands asAnonymous = new SharedItineraryCommands(() -> anonymous, () -> people,
-                () -> orgs);
+        final SharedItineraryCommands asAnonymous = new SharedItineraryCommands(() -> anonymous, () -> people);
         Assert.assertEquals(asAnonymous.access(trip, subject.getId()), "NONE");
     }
 }

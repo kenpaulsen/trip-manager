@@ -376,6 +376,17 @@ public class PersonMergeRulesTest {
         final PersonRemovalCommands.BalanceLine after = removal.balancesAfter(inventory,
                 RemovalFixtures.answered(inventory, Map.of(), null)).get(0);
         Assert.assertEquals(after.getAfterCents(), -30000L, "Review shows what the merge leaves");
+        // A People Admin gets the same line; the amount is an Org Finance Viewer's to read.
+        final Person clerk = saved("Clerk");
+        join(clerk, org);
+        TenancyFixtures.grantPeopleAdmin(org, clerk);
+        final OrgCommands clerkOrgs = TenancyFixtures.orgsFor(clerk);
+        final Finding unread = new PersonRemovalCommands(() -> clerkOrgs, () -> chat, () -> photoChat,
+                () -> Mockito.mock(ProfilePhotoCommands.class), TokenService::getInstance)
+                .mergeInventory(dup.getId(), keeper.getId()).finding(PersonRemovalCommands.BED_FREED + freed.getTxId());
+        Assert.assertEquals(unread.getLabel(),
+                "Lodging charge for a bed that is freed (the amount takes Org Finance Viewer)");
+        Assert.assertEquals(unread.getFate(), Fate.DELETE);
         merged(dup, keeper, Map.of());
         Assert.assertEquals(liveIds(keeper), List.of(mine.getTxId()));
         Assert.assertEquals(liveIds(dup), List.of());
@@ -876,6 +887,44 @@ public class PersonMergeRulesTest {
                 BindingType.TRANSACTION, BindingType.TRIP, Cached.NO).contains(trip.getId()), "the trip finds it");
         Assert.assertTrue(dao.getBindings(CompositeKey.join(dup.getId().getValue(), bill.getTxId()),
                 BindingType.TRANSACTION, BindingType.TRIP, Cached.NO).isEmpty());
+    }
+
+    /**
+     * A merge that stopped after the family row was saved, run again: the row already names the keeper as a member
+     * and a manager, while the keeper's own row (saved last) names no family and manages nobody. The re-run hands
+     * the keeper everyone the duplicate managed; left as it was, the family would have a manager who manages nobody.
+     */
+    @Test
+    public void aReRunHandsTheFamilyToAKeeperTheStoppedMergeLeftOnItsRow() throws IOException {
+        final Person keeper = saved("Keeper");
+        final Person dup = saved("Dupe");
+        final Person child = saved("Child");
+        final Organization org = savedOrg("Family re-run org", null, null);
+        join(keeper, org);
+        join(dup, org);
+        join(child, org);
+        final Family family = new Family(null, new ArrayList<>(List.of(dup.getId(), child.getId(), keeper.getId())),
+                new ArrayList<>(List.of(dup.getId(), keeper.getId())), dup.getId(), LocalDateTime.now(), 0L);
+        Assert.assertTrue(dao.saveFamily(family));
+        setFamily(dup, family);
+        setFamily(child, family);
+        final Person manager = dao.getPerson(dup.getId(), Cached.NO).orElseThrow();
+        manager.getManagedUsers().add(child.getId());
+        Assert.assertTrue(dao.savePerson(manager));
+        Assert.assertNull(dao.getPerson(keeper.getId(), Cached.NO).orElseThrow().getFamilyId(), "test setup");
+
+        final PersonInventory inventory = removal.mergeInventory(dup.getId(), keeper.getId());
+        Assert.assertFalse(inventory.isBlocked(), "" + inventory.getBlockers());
+        Assert.assertEquals(inventory.finding("FAMILY").getFate(), Fate.MOVE, "the family line still moves");
+        final Outcome outcome = removal.merge(dup.getId(), keeper.getId(),
+                RemovalFixtures.answered(inventory, Map.of(), null), "merge", actor(keeper));
+        Assert.assertTrue(outcome.isOk(), outcome.getMessage());
+        final Person after = dao.getPerson(keeper.getId(), Cached.NO).orElseThrow();
+        Assert.assertEquals(after.getFamilyId(), family.getId());
+        Assert.assertTrue(after.getManagedUsers().contains(child.getId()), "the manager manages the family");
+        final Family stored = dao.getFamily(family.getId(), Cached.NO).orElseThrow();
+        Assert.assertEquals(stored.getManagerIds(), List.of(keeper.getId()), "one manager, named once");
+        Assert.assertEquals(stored.getMemberIds().stream().filter(keeper.getId()::equals).count(), 1L);
     }
 
     /**

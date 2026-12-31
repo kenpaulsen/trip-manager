@@ -17,6 +17,7 @@ import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.LocalMode;
+import org.paulsens.trip.mail.MailProblems;
 import org.paulsens.trip.model.Config;
 import org.paulsens.trip.model.MailProblem;
 import org.paulsens.trip.model.Person;
@@ -63,6 +64,13 @@ public class MailSendSesPathTest {
         // to go first.
         DAO.getInstance();
         assertPersistenceIsFake("before flipping local mode");
+        // The same latch for the delivery problems' singleton: it picks its suppression list once, on first
+        // use, and every send below asks it. First touched after the flip it would build the live mail client
+        // and keep it for every class that follows in this JVM, whose "Try again" would then call the service.
+        final Field suppression = MailProblems.class.getDeclaredField("suppression");
+        suppression.setAccessible(true);
+        Assert.assertFalse(suppression.get(MailProblems.getInstance()).getClass().getName().contains("Live"),
+                "the delivery problems hold the live mail client: an earlier class built them outside local mode");
 
         final Field resolved = LocalMode.class.getDeclaredField("resolved");
         resolved.setAccessible(true);

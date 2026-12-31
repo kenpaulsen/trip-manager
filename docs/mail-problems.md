@@ -89,12 +89,14 @@ way and recorded then; nothing needs to be backfilled.
 
 - **The person themself**: My email (`account/email.xhtml`) says their address is not getting mail and why, and a
   note on sign-in points there.
-- **An organization's people browsers** (`OrgCommands.canViewOrgPeople`): the organization's Delivery problems list,
-  its own members only (`forOrg`), newest report first.
+- **An organization's Email Admins and People Admins** (`MailProblemCommands.mayList`): the organization's
+  Delivery problems list, its own members only (`forOrg`), newest report first. It is one panel with two hosts:
+  the Email tab of Organization Settings for the Email Admin (`mayListWithMail`), and the People page for the
+  People Admin, who has no tab on the settings page.
 - **Where staff pick recipients**, a flag on the person.
 
 "Try again" (`tryAgain`, `mayTryAgain`) is for the person themself and a site admin. For a BOUNCE it is also for
-anyone who administers them (`OrgCommands.canAdminPerson`) and an administrator of an organization they belong to
+anyone who administers them (`OrgCommands.canAdminPerson`) and an Email Admin of an organization they belong to
 (who sees them on its list). A spam COMPLAINT is not the organization's to undo: the person told their mail service
 they do not want our mail, and a second complaint counts against the one sending account every organization
 depends on, so the organization's staff ask the person to press it. Trying again only lets mail be attempted

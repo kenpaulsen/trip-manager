@@ -38,7 +38,9 @@ paths:
 - A test that flips `LocalMode`'s `resolved` off (`MailSendSesPathTest`) MUST call `DAO.getInstance()` BEFORE the
   flip: the singleton picks its `Persistence` once, so the first touch afterwards (the audit sink's writer) builds
   the REAL DynamoDB persistence for the rest of the JVM -- order-dependent, so it bites when the class runs alone.
-  Assert the persistence type before and after. Do not "fix" it with `trip.audit.dynamo=false`: the audit sink
+  Assert the persistence type before and after. `MailProblems.getInstance()` is latched beside it for the same
+  reason: built after the flip it holds the live suppression client (`SesSuppression$Live`) for every later class.
+  Do not "fix" it with `trip.audit.dynamo=false`: the audit sink
   being on is how the audit page is tested.
 - Coverage figures depend on `lombok.config`'s `addLombokGeneratedAnnotation` (without it every `@Data`/`@Builder`
   method counts as uncovered). Per-class gate exemptions live in `trip/pom.xml`'s `coverage-gate` execution, each

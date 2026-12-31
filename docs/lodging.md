@@ -339,7 +339,7 @@ The other three creation paths are sign-up, a family manager's add-member flow, 
 
 **A Hotel Operator can save the hotel's Details (fixed 2026-10-25).** The edit form pre-fills the contact's
 email, so EVERY save used to call `findOrCreateContact`, whose org write (`OrgCommands.addLodgingContact`)
-admits only org admins and lodging admins: a contact holding nothing but `accommodationAdmin` could not save
+admits only lodging admins: a contact holding nothing but `accommodationAdmin` could not save
 their own hotel's phone number. `saveAccommodation` now calls it only when the submitted email differs from
 the current contact's (`contactChanged`), and `findOrCreateContact` lets an operator name an EXISTING person
 as contact without the membership write they could not make anyway (the refusal stays for creating a person

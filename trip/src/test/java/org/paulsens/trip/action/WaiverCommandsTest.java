@@ -64,6 +64,8 @@ public class WaiverCommandsTest {
         orgAdmin = savedPerson("Olga", "Admin");
         assertTrue(orgs.addMember(orgId, orgAdmin.getId()));
         assertTrue(orgs.setOrgAdmin(orgId, orgAdmin.getId(), true));
+        // An admin holds nothing by being one: this one is the organization's Documents Admin as well.
+        assertTrue(orgs.grantOrgPrivilege(orgId, orgAdmin.getId(), PrivilegeCommands.DOC_ADMIN));
         // A plain member holding Documents Admin, through the real org grant path (the local fixture is Trinity).
         docAdmin = savedPerson("Dora", "Documents");
         assertTrue(orgs.addMember(orgId, docAdmin.getId()));
@@ -263,7 +265,7 @@ public class WaiverCommandsTest {
         assertEquals(docs.createDocument(otherOrgId, AdminDocKind.PRIVACY, null, BODY, null).code(),
                 WaiverCommands.Result.NOT_ALLOWED);
         assertEquals(docs.createDocument(otherOrgId, "T", BODY, null).message(),
-                "Organization admin or Documents Admin required.");
+                "Documents Admin required.");
         assertNull(docs.policyDocument(otherOrgId, AdminDocKind.PRIVACY));
     }
 
@@ -394,7 +396,7 @@ public class WaiverCommandsTest {
         assertNull(store.saveFromPage(org, "", "PRIVACY", "", BODY, null));
 
         // The library's own documents, written by those who may: the Store Admin reads and changes none of them.
-        final WaiverCommands library = as(shop.orgAdmin());
+        final WaiverCommands library = as(shop.docAdmin());
         final WaiverDocument release = library.createDocument(org, "Release " + RandomData.genAlpha(5), BODY, null)
                 .document();
         final WaiverDocument privacy = library.createDocument(org, AdminDocKind.PRIVACY, null, BODY, null).document();
@@ -443,8 +445,9 @@ public class WaiverCommandsTest {
         final WaiverCommands.Result refund = docs.createDocument(org, AdminDocKind.STORE_REFUND, null, BODY, null);
         assertTrue(refund.ok(), refund.message());
         assertEquals(refund.document().getTitle(), "Refund Policy");
-        assertTrue(as(shop.orgAdmin()).publishVersion(org, refund.document().getId(), null, "<p>v2</p>", null).ok(),
-                "an org admin is a documents manager too");
+        assertEquals(as(shop.orgAdmin()).publishVersion(org, refund.document().getId(), null, "<p>no</p>", null)
+                .code(), WaiverCommands.Result.NOT_ALLOWED, "an org admin is no documents manager by being one");
+        assertTrue(docs.publishVersion(org, refund.document().getId(), null, "<p>v2</p>", null).ok());
         assertTrue(siteAdmin().publishVersion(org, refund.document().getId(), null, "<p>v3</p>", null).ok());
         assertTrue(docs.createDocument(org, "Release " + RandomData.genAlpha(5), BODY, null).ok());
         assertEquals(kindsOf(docs.documents(org)), List.of(AdminDocKind.TRIP, AdminDocKind.STORE_REFUND),

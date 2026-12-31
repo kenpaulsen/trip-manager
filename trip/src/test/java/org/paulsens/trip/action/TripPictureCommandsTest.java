@@ -41,10 +41,6 @@ public class TripPictureCommandsTest {
 
     private static final String TRIP_ID = "trip-1";
 
-    /** An organization only {@link TestBean}'s org-admin seam knows, administered by {@link #SEAM_ORG_ADMIN}. */
-    private static final String SEAM_ORG_ID = "seam-org";
-    private static final Person.Id SEAM_ORG_ADMIN = Person.Id.newInstance();
-
     private final Map<String, Trip> stored = new ConcurrentHashMap<>();
     private final Map<String, String> session = new HashMap<>();
     private final Map<String, Object> viewMap = new HashMap<>();
@@ -116,11 +112,6 @@ public class TripPictureCommandsTest {
                 stored.put(trip.getId(), copyOf(trip));
             }
             return saveResult;
-        }
-
-        @Override
-        protected boolean isOrgAdmin(final Caller who, final String orgId) {
-            return SEAM_ORG_ID.equals(orgId) ? SEAM_ORG_ADMIN.equals(who.personId()) : super.isOrgAdmin(who, orgId);
         }
 
         @Override
@@ -229,7 +220,7 @@ public class TripPictureCommandsTest {
     // --- who ---
 
     @Test
-    public void siteAdminsTripManagersAndOrgAdminsMayEditNobodyElse() {
+    public void siteAdminsAndTripManagersMayEditNobodyElse() {
         final Trip trip = trip();
         Assert.assertTrue(bean.mayEdit(caller, trip), "A site admin may");
 
@@ -252,9 +243,10 @@ public class TripPictureCommandsTest {
         final Caller acmeAdmin = new Caller(orgAdmin, false, AuditActor.from(null), priv);
         Assert.assertFalse(bean.mayEdit(acmeAdmin, trip), "An org admin of NO org on this trip may not");
         trip.setOrgId(FakeData.ACME_ORG_ID);
-        Assert.assertTrue(bean.mayEdit(acmeAdmin, trip), "An admin of the trip's organization may");
-        trip.setOrgId(FakeData.BETA_ORG_ID);
-        Assert.assertFalse(bean.mayEdit(acmeAdmin, trip), "An admin of ANOTHER organization may not");
+        Assert.assertFalse(bean.mayEdit(acmeAdmin, trip), "An admin of the trip's organization holds nothing by it");
+        Mockito.when(priv.check("tripMgr", "another-trip", orgAdmin)).thenReturn(true);
+        Assert.assertFalse(bean.mayEdit(new Caller(orgAdmin, false, AuditActor.from(null), priv), trip),
+                "...and a Trip Manager of ANOTHER trip is nobody here: only this trip's role answers");
 
         caller = plain;
         Assert.assertFalse(bean.mayEdit(trip), "The page form asks for the signed-in caller");
@@ -405,18 +397,22 @@ public class TripPictureCommandsTest {
     }
 
     @Test
-    public void aTripDeletedOrARightLostDuringProcessingIsRefusedAndCleanedUp() {
+    public void aTripDeletedOrARoleLostDuringProcessingIsRefusedAndCleanedUp() {
         afterNextRead = () -> stored.remove(TRIP_ID);
         final TripPictureCommands.PictureResult gone = addOne(null);
         Assert.assertEquals(gone.status(), TripPictureCommands.PictureResult.Status.NOT_FOUND);
 
-        // An org admin whose trip moves to another organization while the picture is processed.
+        // A Trip Manager whose role is taken away while the picture is processed.
         stored.put(TRIP_ID, Trip.builder().id(TRIP_ID).title("Holy Angels").build());
-        trip().setOrgId(SEAM_ORG_ID);
-        final Caller orgAdmin = new Caller(SEAM_ORG_ADMIN, false, AuditActor.from(null), priv);
-        afterNextRead = () -> trip().setOrgId("some-other-org");
-        final TripPictureCommands.PictureResult refused =
-                bean.add(orgAdmin, TRIP_ID, PhotoFixtures.jpeg(300, 200), null, null);
+        final Person.Id manager = Person.Id.newInstance();
+        Mockito.when(priv.check("tripMgr", TRIP_ID, manager)).thenReturn(true);
+        // After the SECOND read, the one under the lock: the first check passed and the caller remembers it, so
+        // only a caller asked anew refuses.
+        afterNextRead = () -> afterNextRead =
+                () -> Mockito.when(priv.check("tripMgr", TRIP_ID, manager)).thenReturn(false);
+        final TripPictureCommands.PictureResult refused = bean.add(
+                new Caller(manager, false, AuditActor.from(null), priv), TRIP_ID, PhotoFixtures.jpeg(300, 200),
+                null, null);
         Assert.assertEquals(refused.status(), TripPictureCommands.PictureResult.Status.FORBIDDEN);
         Assert.assertTrue(saves.isEmpty(), "Neither saved anything");
         Assert.assertTrue(trip().getPictures().isEmpty());

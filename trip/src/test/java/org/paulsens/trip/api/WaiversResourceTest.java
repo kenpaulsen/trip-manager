@@ -40,6 +40,7 @@ public class WaiversResourceTest extends ResourceTestSupport {
     private String orgId;
     private Person admin;
     private Person docAdmin;
+    private Person bareAdmin;
     private Person manager;
     private Person child;
     private Person stranger;
@@ -54,6 +55,11 @@ public class WaiversResourceTest extends ResourceTestSupport {
         admin = savedPerson("Ada", "Admin");
         assertTrue(orgs.addMember(orgId, admin.getId()));
         assertTrue(orgs.setOrgAdmin(orgId, admin.getId(), true));
+        // The library is a Documents Admin's: an admin drives it through the grant, never by being admin.
+        assertTrue(orgs.grantOrgPrivilege(orgId, admin.getId(), PrivilegeCommands.DOC_ADMIN));
+        bareAdmin = savedPerson("Bea", "Bare");
+        assertTrue(orgs.addMember(orgId, bareAdmin.getId()));
+        assertTrue(orgs.setOrgAdmin(orgId, bareAdmin.getId(), true));
         docAdmin = savedPerson("Dora", "Api");
         assertTrue(orgs.addMember(orgId, docAdmin.getId()));
         assertTrue(orgs.grantOrgPrivilege(orgId, docAdmin.getId(), PrivilegeCommands.DOC_ADMIN));
@@ -100,8 +106,12 @@ public class WaiversResourceTest extends ResourceTestSupport {
 
     @Test
     @SuppressWarnings("unchecked")
-    public void anOrgAdminDrivesTheLibrary() {
+    public void aDocumentsAdminDrivesTheLibraryAndAnOrgAdminWithoutTheGrantDoesNot() {
         final String id = createdDocument();
+        assertError(libraryAs(bareAdmin).list(orgId), 403, ApiErrors.FORBIDDEN);
+        assertError(libraryAs(bareAdmin).create(orgId, CSRF_OK, Map.of("title", "Not theirs", "bodyHtml", BODY)),
+                403, ApiErrors.FORBIDDEN);
+        signedInAs(admin.getId());
         final OrgWaiversResource lib = resource(new OrgWaiversResource());
         assertError(lib.create(orgId, null, Map.of()), 403, ApiErrors.CSRF);
         assertError(lib.create(orgId, CSRF_OK, Map.of("title", "No text")), 400, ApiErrors.VALIDATION_FAILED);

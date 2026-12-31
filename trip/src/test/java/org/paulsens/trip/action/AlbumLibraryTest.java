@@ -12,6 +12,7 @@ import org.mockito.Mockito;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.media.PhotoFixtures;
 import org.paulsens.trip.model.MediaItem;
+import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
 import org.testng.Assert;
@@ -35,7 +36,6 @@ public class AlbumLibraryTest {
     private PrivilegeCommands priv;
     private Caller caller;
     private String siteOrg;
-    private boolean orgAdmin;
     private boolean recordResult;
     private MediaCommands media;
     private AlbumPhotoSource albums;
@@ -49,12 +49,11 @@ public class AlbumLibraryTest {
         priv = Mockito.mock(PrivilegeCommands.class);
         caller = new Caller(personId, true, new AuditActor("admin@example.com", personId.getValue()), priv);
         siteOrg = ORG;
-        orgAdmin = false;
         recordResult = true;
         media = SeamedAlbumLibrary.mediaWithoutABucket();
         albums = Mockito.mock(AlbumPhotoSource.class);
         // A row is kept even when the write is then said to have failed: what a test reads is what was tried.
-        library = new SeamedAlbumLibrary(() -> caller, () -> siteOrg, () -> orgAdmin,
+        library = new SeamedAlbumLibrary(() -> caller, () -> siteOrg,
                 item -> rows.add(item) && recordResult, params::put, "http://localhost:8080");
         library.wireForTest(media, albums);
     }
@@ -96,7 +95,7 @@ public class AlbumLibraryTest {
     // --- who ---
 
     @Test
-    public void siteEditorsOrgEditorsAndOrgAdminsMayCopyAndNobodyElse() {
+    public void siteEditorsAndOrgEditorsMayCopyAndNobodyElse() {
         Assert.assertTrue(library.mayAdd(), "A site admin holds every privilege");
         Assert.assertEquals(library.getAlbumScope(), AlbumPhotoSource.SCOPE_SITE);
 
@@ -127,10 +126,18 @@ public class AlbumLibraryTest {
         caller = plain();
         Assert.assertFalse(onOwnSite());
 
-        orgAdmin = true;
-        Assert.assertTrue(library.mayAdd(), "An admin of this site's organization may");
+        final Person admin = TenancyFixtures.savedPerson("LibraryAdmin");
+        final Organization adminOrg = TenancyFixtures.orgWithAdmin(admin);
+        // Asked on the admin's own organization's site, the request's and the seam's alike, so the refusal is
+        // about the admin; the grant that follows proves nothing else stood in the way.
+        siteOrg = adminOrg.getId().getValue();
+        Assert.assertFalse(TenancyFixtures.onSite(TenancyFixtures.siteOf(siteOrg),
+                () -> library.mayAdd(TenancyFixtures.callerFor(admin))),
+                "An admin of this site's organization holds no library by being one");
+        TenancyFixtures.grant(adminOrg, admin, PrivilegeCommands.EDITOR);
+        Assert.assertTrue(TenancyFixtures.onSite(TenancyFixtures.siteOf(siteOrg),
+                () -> library.mayAdd(TenancyFixtures.callerFor(admin))), "Org Editor is what opens it");
         siteOrg = null;
-        Assert.assertFalse(library.mayAdd(), "A shared site's library has no organization to be an admin of");
 
         offer("m1", "Sunrise", PhotoFixtures.jpeg(1200, 800));
         final AlbumLibrary.CopyResult refused = library.copy(caller, List.of("m1"));
@@ -346,7 +353,6 @@ public class AlbumLibraryTest {
         Assert.assertFalse(real.mayAdd(), "Off a request there is nobody signed in");
         Assert.assertEquals(real.requestOrigin(), "");
         Assert.assertNull(real.siteOrgId(), "Off a request the site is the shared default");
-        Assert.assertFalse(real.isOrgAdmin(caller, null));
         real.publish("anything", true);
     }
 }

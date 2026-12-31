@@ -8,7 +8,7 @@ and Android apps build on the same REST contract.
 
 | Switch | Where | Default |
 |---|---|---|
-| `Trip.itinerarySharing` | `trip/edit.xhtml` "Share itineraries?" (gate: Editor Admin, org admin, site admin) | **on** for a new trip, **off** for a new conference, **off** for every trip that existed before 2026-11-01 |
+| `Trip.itinerarySharing` | `trip/edit.xhtml` "Share itineraries?" (gate: Trip Manager, site admin) | **on** for a new trip, **off** for a new conference, **off** for every trip that existed before 2026-11-01 |
 | `PrivacySettings.shareItinerary` | `account/person.xhtml` Privacy fieldset; `PUT /api/people/{id}` `privacy.shareItinerary`; the apps' Profile "Who can see" section | **shared**, for every person |
 
 - The trip flag is a nullable `Boolean` where **null means OFF** (the reverse of `chatEnabled`), so every
@@ -28,11 +28,12 @@ all call it. It answers `FULL | SHARED | NONE`, first match wins:
    trip, a site admin. Neither switch matters.
 2. **NONE**: the subject is not on `Trip.people` (a pending registrant is never seen), the trip does not share
    itineraries, or the subject opted out.
-3. **SHARED**: the viewer is on the roster, holds `tripView`, or administers the trip's org.
+3. **SHARED**: the viewer is on the roster or holds `tripView`. Administering the trip's organization shows
+   nothing.
 4. **NONE** otherwise.
 
-A Trip Viewer and an org admin are deliberately fellow travelers, not admins (owner decision 2026-11-01). Before
-this, `tripView` opened anyone's full itinerary page. `ItineraryAccessTest` pins the matrix.
+A Trip Viewer is deliberately a fellow traveler, not an admin (owner decision 2026-11-01).
+`ItineraryAccessTest` pins the matrix.
 
 **Not covered:** every trip member still receives each event's `participants` list over REST, so a determined
 client could reconstruct anyone's itinerary. The owner chose to leave that as it is (2026-11-01). The switches
@@ -119,7 +120,7 @@ with no script the page is the whole schedule.
 The roster's `contact` follows the web contacts page exactly (`PrivacyView`, through `api/RosterContact`):
 - each person's shared fields reach a fellow traveler;
 - city carries state, and street carries zip;
-- an admin (Trip Manager, org admin, site admin) also gets the withheld fields, named in `masked`, which the apps
+- an admin (Trip Manager, site admin) also gets the withheld fields, named in `masked`, which the apps
   show behind a tap like the website's mask;
 - a family manager sees everything.
 

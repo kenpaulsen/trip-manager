@@ -62,6 +62,15 @@ public final class Caller {
     }
 
     /**
+     * This caller with nothing remembered: every question is put to the privilege store again. For the re-check a
+     * long write makes before it saves (seconds of image work lie between a picture upload's first check and its
+     * write): asked of the same instance, {@link #has(String, String)} would repeat its first answer.
+     */
+    public Caller reasked() {
+        return new Caller(personId, siteAdmin, actor, privileges);
+    }
+
+    /**
      * The caller behind a servlet request's session. Used by the REST edge.
      *
      * <p>A null session yields a caller that holds nothing, rather than throwing. Failing closed is the whole

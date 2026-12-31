@@ -47,7 +47,7 @@ public class ConferenceAccessTest {
     public void aMemberHoldingTheGrantMayAndAnOrgAdminMayNot() {
         assertTrue(orgs(holder).canCreateConferenceFor(orgId()));
         assertFalse(orgs(admin).canCreateConferenceFor(orgId()), "org admins are not implied");
-        assertTrue(orgs(admin).canCreateTripFor(orgId()), "while trips are theirs as before");
+        assertFalse(orgs(admin).canCreateTripFor(orgId()), "nor are trips: that takes Trip Creator");
         assertFalse(orgs(holder).canCreateTripFor(orgId()), "and the conference grant is not a trip grant");
         assertTrue(orgs(holder).canViewOrgTrips(orgId()), "the New Conference button lives on that page");
         assertTrue(siteAdmin().canCreateConferenceFor(orgId()));
@@ -129,7 +129,9 @@ public class ConferenceAccessTest {
         assertEquals(conference.getKind(), TripKind.CONFERENCE);
         assertNull(trips(holder).createTripFor(orgId(), null), "no trip grant");
         assertNull(trips(admin).createTripFor(orgId(), "CONFERENCE"), "no conference grant");
-        assertEquals(trips(admin).createTripFor(orgId()).getKind(), TripKind.PILGRIMAGE);
+        assertNull(trips(admin).createTripFor(orgId()), "an admin creates no trip by being one");
+        final Person.Id creator = TestCallers.grant(PrivilegeCommands.ADD_TRIP, orgId());
+        assertEquals(trips(creator).createTripFor(orgId()).getKind(), TripKind.PILGRIMAGE);
         assertTrue(trips(holder).canCreate(orgId(), "CONFERENCE"));
         assertFalse(trips(holder).canCreate(orgId(), "PILGRIMAGE"));
     }

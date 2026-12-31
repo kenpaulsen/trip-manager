@@ -160,7 +160,7 @@ public class ReminderCommands {
         this.configSource = configSource;
         this.cacheSource = cacheSource;
         final Supplier<OrgCommands> orgSource = () -> new OrgCommands(callerSource);
-        this.gate = new ReminderGate(callerSource, () -> new TripCommands(orgSource), orgSource);
+        this.gate = new ReminderGate(callerSource, () -> new TripCommands(orgSource));
     }
 
     // ================================================================== gate and clock

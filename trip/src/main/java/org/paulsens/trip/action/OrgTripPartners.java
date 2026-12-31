@@ -57,12 +57,12 @@ public class OrgTripPartners {
 
     /** Whether the caller sees this organization's partner lists (its settings page's audience). */
     public boolean canView(final String orgId) {
-        return OrgSaveScope.SITE_CONFIG.allows(orgs, orgId);
+        return OrgSaveScope.SITE_CONFIG.allows(orgs, orgId) || canEdit(orgId);
     }
 
     /** Whether the caller may add or remove this organization's partners: its admins and site admins. */
     public boolean canEdit(final String orgId) {
-        return orgs.canManageOrg(orgId);
+        return OrgSaveScope.TRIP_PARTNERS.allows(orgs, orgId);
     }
 
     /**
@@ -143,7 +143,7 @@ public class OrgTripPartners {
         final List<String> ids = new ArrayList<>(fresh.tripPartners());
         ids.add(partnerId);
         fresh.setTripPartnerIds(ids);
-        if (!orgs.saveOrganization(fresh)) {
+        if (!OrgSaveScope.TRIP_PARTNERS.save(orgs, fresh)) {
             return false;
         }
         PageFeedback.info(Text.get("feedback.orgTripPartners.added", partner.getName()));
@@ -166,7 +166,7 @@ public class OrgTripPartners {
         final List<String> ids = new ArrayList<>(fresh.tripPartners());
         ids.remove(partnerId);
         fresh.setTripPartnerIds(ids.isEmpty() ? null : ids);
-        if (!orgs.saveOrganization(fresh)) {
+        if (!OrgSaveScope.TRIP_PARTNERS.save(orgs, fresh)) {
             return false;
         }
         PageFeedback.info(Text.get("feedback.orgTripPartners.removed",

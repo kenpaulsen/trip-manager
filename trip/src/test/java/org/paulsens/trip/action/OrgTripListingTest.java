@@ -111,13 +111,18 @@ public class OrgTripListingTest {
         Assert.assertEquals(ids(own), List.of(tripA.getId()));
     }
 
-    /** A stranger reading someone's trips gets none: only the person, their household, staff or an admin may. */
+    /** A stranger reading someone's trips gets none: only the person, their household or the org's staff may. */
     @Test
     public void aStrangerCannotReadAPersonsTrips() throws Exception {
         Assert.assertTrue(asRequestOf(adminB, () -> OrgSet.ofPerson(traveler.getId(), callerFor(adminB)))
                 .isEmpty(), "B's admin has no standing in A, the traveler's org");
-        Assert.assertEquals(asRequestOf(adminA, () -> OrgSet.ofPerson(traveler.getId(), callerFor(adminA))).ids(),
-                Set.of(a()), "A's admin reads the traveler's trips in A");
+        Assert.assertTrue(asRequestOf(adminA, () -> OrgSet.ofPerson(traveler.getId(), callerFor(adminA)))
+                .isEmpty(), "A's admin holds no privilege there, so reads none by being its admin");
+        final Person staff = savedPerson("ots");
+        TenancyFixtures.addMember(orgA, staff);
+        TenancyFixtures.grantPeopleAdmin(orgA, staff);
+        Assert.assertEquals(asRequestOf(staff, () -> OrgSet.ofPerson(traveler.getId(), callerFor(staff))).ids(),
+                Set.of(a()), "A's People Admin reads the traveler's trips in A");
     }
 
     /** An org's finance viewer reads a member's trips there (a member's Balance page), and only there. */

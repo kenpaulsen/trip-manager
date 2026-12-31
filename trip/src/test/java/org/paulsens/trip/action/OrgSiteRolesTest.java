@@ -78,12 +78,12 @@ public class OrgSiteRolesTest {
     }
 
     @Test
-    public void eachDoorAdmitsItsRoleAndTheOrgsAdmins() {
+    public void eachDoorAdmitsItsRoleAndNotTheOrgsAdmins() {
         final OrgSiteRoles admin = rolesOf(TestCallers.person(orgAdmin.getId()));
-        assertTrue(admin.canManageDocuments(orgId), "the org's admins keep the documents");
-        assertTrue(admin.canEditSitePages(orgId));
-        assertTrue(admin.canConfigureSite(orgId));
-        assertFalse(admin.isEditor(orgId), "an org admin edits no page by being admin");
+        assertFalse(admin.canManageDocuments(orgId), "an org admin opens no door by being admin");
+        assertFalse(admin.canEditSitePages(orgId));
+        assertFalse(admin.canConfigureSite(orgId));
+        assertFalse(admin.isEditor(orgId));
 
         assertTrue(rolesOf(docAdmin).canManageDocuments(orgId));
         assertFalse(rolesOf(docAdmin).canEditSitePages(orgId));

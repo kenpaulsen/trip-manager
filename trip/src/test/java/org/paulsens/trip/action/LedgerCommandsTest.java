@@ -664,7 +664,12 @@ public class LedgerCommandsTest {
         final String mineId = mine.getId().getValue();
         final String theirsId = theirs.getId().getValue();
 
-        for (final Person staff : List.of(admin, peopleAdmin, financeViewer)) {
+        for (final Person noMoney : List.of(admin, peopleAdmin)) {
+            Assert.assertEquals(as(noMoney).orgBalances(subject), List.of(),
+                    noMoney.getFirst() + " reads no balance: that takes Org Finance Viewer");
+            Assert.assertFalse(as(noMoney).mayView(traveler.getId()));
+        }
+        for (final Person staff : List.of(financeViewer)) {
             final LedgerCommands ledger = as(staff);
             final List<OrgBalance> balances = ledger.orgBalances(subject);
             Assert.assertEquals(orgIds(balances), List.of(mineId),
@@ -684,6 +689,15 @@ public class LedgerCommandsTest {
                     "the person's next trip is with the other organization, which is not reachable for staff");
             Assert.assertTrue(ledger.mayView(traveler.getId()));
         }
+        // The admin person page tells a People Admin that the balances are kept from them, and nobody else.
+        Assert.assertTrue(as(peopleAdmin).moneyWithheld(traveler.getId()), "People Admin, no Org Finance Viewer");
+        for (final Person other : List.of(admin, financeViewer, bystander, traveler)) {
+            Assert.assertFalse(as(other).moneyWithheld(traveler.getId()), other.getFirst());
+        }
+        Assert.assertFalse(asSiteAdmin().moneyWithheld(traveler.getId()));
+        Assert.assertFalse(as(peopleAdmin).moneyWithheld(null));
+        grantViewFinances(mine, peopleAdmin);
+        Assert.assertFalse(as(peopleAdmin).moneyWithheld(traveler.getId()), "holding both, nothing is kept");
         // Membership is not reach (it is self-grantable), and neither is being signed in.
         Assert.assertEquals(as(bystander).orgBalances(subject), List.of());
         Assert.assertFalse(as(bystander).mayView(traveler.getId()));
@@ -696,10 +710,11 @@ public class LedgerCommandsTest {
         Assert.assertEquals(orgIds(asSiteAdmin().orgBalances(subject)),
                 List.of(mineId, theirsId, LedgerCommands.UNASSIGNED_ORG_ID));
         Assert.assertTrue(asSiteAdmin().mayView(traveler.getId()));
-        // The admin of BOTH organizations (they are an admin of one, a plain member of the other) gains the
-        // second only when they are made its admin too.
+        // Being made the admin of both organizations adds no reach: each one's balances take its own grant.
         TenancyFixtures.makeOrgAdmin(theirs, admin);
-        Assert.assertEquals(orgIds(as(admin).orgBalances(subject)), List.of(mineId, theirsId));
+        Assert.assertEquals(as(admin).orgBalances(subject), List.of());
+        grantViewFinances(theirs, admin);
+        Assert.assertEquals(orgIds(as(admin).orgBalances(subject)), List.of(theirsId));
     }
 
     // ------------------------------------------------------------------ the default organization
@@ -1344,7 +1359,9 @@ public class LedgerCommandsTest {
         final Transaction billed = storeRow(buyer.getId(), sellerId, -30f, 1);
         final List<Person.Id> subject = List.of(buyer.getId());
 
-        for (final LedgerCommands viewer : List.of(as(buyer), as(manager), asSiteAdmin(), as(staff), as(finance))) {
+        Assert.assertEquals(as(staff).statement(subject, sellerId), Statement.none(),
+                "the seller's admin reads no statement by being one");
+        for (final LedgerCommands viewer : List.of(as(buyer), as(manager), asSiteAdmin(), as(finance))) {
             final Statement statement = viewer.statement(subject, sellerId);
             Assert.assertEquals(statement.orgName(), seller.getName());
             Assert.assertEquals(statement.trips().size(), 1);

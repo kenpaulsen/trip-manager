@@ -159,7 +159,7 @@ public class MetricsCommandsTest {
     @Test
     public void theHubCardLinksToTheOrganizationsOwnDashboard() {
         final Person orgAdmin = savedPerson();
-        final Organization org = orgWithAdmin(orgAdmin);
+        final Organization org = orgWithAdmin(orgAdmin, PrivilegeCommands.EDITOR);
         final String orgId = org.getId().getValue();
         final MetricsCommands admin = new MetricsCommands(TestCallers::siteAdminHoldingNothing,
                 new MetricsStore(() -> DAO.getInstance().getCacheClient(), Clock.systemUTC()));
@@ -169,8 +169,8 @@ public class MetricsCommandsTest {
                 null, null, null, slug));
         assertEquals(admin.hubUrl(orgId), "https://" + slug + ".unitetrip.com/p/metrics");
         final String held = TestWaits.captureStdout(() -> assertFalse(new SitePageCommands(
-                () -> TestCallers.holdingNothing(orgAdmin)).addPageIn(orgId, "Metrics", "metrics", "@about"),
-                "the dashboard holds the address, though the org admin's list does not show it"));
+                () -> TenancyFixtures.callerFor(orgAdmin)).addPageIn(orgId, "Metrics", "metrics", "@about"),
+                "the dashboard holds the address, though the Org Editor's list does not show it"));
         assertTrue(held.contains(Text.get("feedback.sitePageCommands.addressHeld")), held);
         assertFalse(held.contains("/p/metrics"), "no link to a page that would only refuse them: " + held);
         final SitePageCommands siteAdmin = new SitePageCommands(TestCallers::siteAdminHoldingNothing);

@@ -65,10 +65,13 @@ reports, chat channels and invite links.
    registrations, or its lodging page.
 2. **Payment:** a payment still in flight, or a balance owed in any organization. Fix: Payments.
 3. **Sole manager** of a family with other members. The finding lists the members; "Make manager" promotes
-   one (`makeManager`; a member without an email cannot manage).
+   one (`makeManager`; a member without an email cannot manage). Making a manager hands the family's other members
+   to them, so it takes the rule a merge's manager role takes ("Who may pass a family's manager role on", below);
+   for a caller it refuses, the member's button is off and the line beside it says to ask a site admin.
 4. **Sole admin** of an organization. Fix: the organization's admins.
 5. **Reach:** a site admin, or `peopleAdmin` in EVERY organization the person belongs to, plus the sign-in rule when
-   the person signs in, and management of every organization the person administers, login or not
+   the person signs in (so then an admin of each of those organizations too: People Admin alone removes only people
+   who have no login), and management of every organization the person administers, login or not
    (`OrgCommands.canRemovePerson`). Never yourself: your own record shows its own refusal (no check, so no "Ask a
    site admin": a site admin cannot remove themselves either) and lists everything.
    Without it the inventory holds this one finding and nothing else, so nothing from an organization the admin does
@@ -107,7 +110,7 @@ move: the merge walks every trip's chat unless the plan keeps the chat as a reco
 | Pictures and reservations created (chat-album photos are the chat choice's) | Credit to the keeper; Keep as record |
 | Named on block lists | Block the keeper instead; Take off the list |
 | To-dos, notes, block list | Combine with the keeper's (never the duplicate's push devices; a to-do the duplicate owned names the keeper as its owner, since only its owner or an admin may change it; a to-do the keeper already holds that names the duplicate as owner is put right too, whatever is chosen: `ownTodos`); Drop. Not covered: a to-do on a THIRD person's list that names the duplicate as owner keeps the old id, and only an admin can then change it |
-| Family manager, organization admin seats, memberships, past rooms | Fixed: the keeper takes the place (an organization admin is merged away only by someone who manages each organization they administer, so the seat always passes) |
+| Family manager, organization admin seats, memberships, past rooms | Fixed: the keeper takes the place (an organization admin is merged away only by someone who manages each organization they administer, so the seat always passes; a family's manager role passes only for a caller who may hand its people over, and otherwise the line refuses: "Who may pass a family's manager role on") |
 | Login, devices, picture, mail problem, profile, waivers, message history | Fixed: as for a removal |
 
 In a merge, Registered and a balance owed are choices, not refusals (owner, 2026-12-19); a payment in flight, reach over
@@ -127,6 +130,38 @@ Reach over the keeper's other organizations is not required: their rows there ar
 duplicate's organizations before any trip moves, since a roster takes members only. The duplicate's family-manager seat
 passes to the keeper (one with a working address, below), whether the keeper joins the family or was in it already;
 managers' `managedUsers` follow the family row, as `FamilyCommands` keeps them (Make manager does the same).
+
+**Who may pass a family's manager role on.** A family manager acts for every member, and may give a member their
+first email address, which decides who signs in as that member (`docs/family-accounts.md`). So the role, and the
+people it manages, pass to the keeper only when the caller is a site admin or may change the sign-in of EVERYONE the
+keeper would come to manage (`OrgCommands.canChangeSignInOf`, `docs/org-admin.md`, "Changing how someone signs in":
+an admin who is also the People Admin of every organization that person belongs to, and the rest of that rule). That
+is every other member of the family, and anyone else on the duplicate's own `managedUsers` list, which the merge
+copies whole (`PersonRemovalCommands.handedTo`, `callerMayHand`). Reach over the duplicate is not enough: People
+Admin alone passes no manager role, and neither does an organization's admin when one member also belongs to an
+organization the caller does not run. A member in no organization is a site admin's only. Otherwise the FAMILY line
+refuses with "Ask a site admin", and nothing of the family changes. The sheet's answer is not trusted when the merge
+runs: `PersonMerge` asks the rule again before its first write and where the role is written, and stops the merge
+instead of joining the keeper without the role. A role that would hand nobody over (a family of the manager alone)
+passes for anyone who may merge. Make manager asks the same rule over every member but the new manager
+(`FamilyManagerHandOverTest`). A keeper who is a manager of the family already is asked for only over the people
+they do not manage yet (`PersonRemovalCommands.mergeHands`, `rolePasses`): two managers whose lists agree hand nobody
+over, and the FAMILY line says nothing moves; a keeper who is on the family row as a manager and manages nobody (a
+merge that stopped after the row was saved, run again) is handed everyone, the line still moves, and the rule is
+asked as on the first run. The family is the merge's first step (`PersonMerge.run`), straight behind that question,
+so a refusal where the row is written leaves no chat, organization or money moved.
+
+**Who may put the keeper in a family.** A keeper who is not in the duplicate's family takes the duplicate's place in
+it, and every manager who stays comes to manage the keeper (`PersonMerge.managersGain`). That hands the keeper to
+those managers, so it takes the same rule over the KEEPER: a site admin, or a caller who may change the keeper's
+sign-in (`callerMayHand` over the keeper alone; People Admin alone joins nobody, and neither does an admin when the
+keeper also belongs to an organization the caller does not run). Otherwise the FAMILY line refuses with "Ask a site
+admin" and nothing of the family changes; `PersonMerge` asks again before its first write and where the membership
+is written. The rule is asked only where somebody gains the keeper (`PersonRemovalCommands.gainingManagers`): a
+keeper already in the family, and a family whose only manager is the duplicate, join for anyone who may merge. A
+keeper whom a stopped merge left on the family row, with their own row naming no family, is still joining: run again,
+the managers who do not manage them yet gain them, and the rule is asked as on the first run
+(`FamilyManagerHandOverTest`).
 
 The person who stays comes first in the two cards, the Values columns and the tables behind a line. Whatever names one
 of the two (a button, a column heading, a note under a choice) uses their email: two records of one person often carry
@@ -202,9 +237,13 @@ an item as it reads the row, so nothing of the duplicate's is read twice, and th
 request redraws the step and loses a choice. A plain removal has no items.
 
 An item names its trip or organization, so it is shown only to a caller who administers that organization's people
-(`callerReachesOrg`); the rest are one line saying how many. The rest of the inventory follows the same rule: a trip or
-room of an organization the duplicate has left is "a trip you do not have access to", and the balance lines leave that
-organization out. Your own record names everything.
+(`callerReachesOrg`); the rest are one line saying how many. An AMOUNT is a second question (`callerReadsMoney`: Org
+Finance Viewer in that organization, `PeopleReach.ofMoney`): a People Admin without it gets every line, check and
+choice as a finance viewer does, in a merge and in a removal, with "the amount takes Org Finance Viewer" where the
+amount would be (a ledger row, a store order's total, a balance owed, a card payment in progress, the balances at the
+foot of Activity, which then say neither owed nor credit). It refuses nothing: that is reach's alone. The rest of the
+inventory follows the same rule: a trip or room of an organization the duplicate has left is "a trip you do not have
+access to", and the balance lines leave that organization out. Your own record names everything.
 
 **A decision out of the caller's reach refuses** (owner decision 2026-12-22), with "Ask a site admin": the caller cannot
 see what they would be choosing, and the organization is not theirs to choose for. In a merge that is any finding with
@@ -222,7 +261,8 @@ message reaches the log and the audit trail).
 Standing moves only with a caller who could give it: a trip's coordinator seats (director, facilitator) pass to the
 keeper only when the caller manages the trip's organization (a site admin does; otherwise the trip's finding says the
 seat stays behind), whatever is chosen for the duplicate's registration there, and a
-family's manager seat only to a keeper with a working email address, as `FamilyCommands` requires. A keeper without
+family's manager role only from a caller who may hand its people over (above) and only to a keeper with a working
+email address, as `FamilyCommands` requires. A keeper without
 one joins as a plain member while another manager with an address stays; with none left the merge refuses ("Family
 manager seat needs an email address"), and making another member a manager clears it. Every write the merge makes is
 checked, and a failed one stops it before the duplicate is removed: a re-pointed message is read again when the write
@@ -395,6 +435,7 @@ read back.
 `PersonMergeRulesTest` (the choices besides the defaults, beds and bills both hold, the manager seat, a failed write,
 a re-run, album comments, your own record),
 `PersonMergeItemsTest` (the items behind each count, and what an admin of limited reach is not shown),
+`FamilyManagerHandOverTest` (who may pass a family's manager role on, in a merge and in Make manager),
 `PersonRemovalPageTest` (the fields a merge offers, and what its buttons call a person),
 `PersonOldDeleteTest` (a record the old trash icon deleted: merged, finished, refused to anyone but a site admin),
 `PersonDataRegistryTest` (the ratchet), `AccountDeletionCommandsTest` (self-service, unchanged, plus the stores the

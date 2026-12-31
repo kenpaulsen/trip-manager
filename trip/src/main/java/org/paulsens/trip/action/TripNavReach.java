@@ -69,7 +69,7 @@ interface TripNavReach {
      */
     boolean seesMemberPages(Trip trip, Person.Id person);
 
-    /** {@code org.canManageOrg} for the trip's organization. */
+    /** {@code org.canManageOrg} for the trip's organization: its admins open the editor for the Trip roles. */
     boolean managesOrg(String orgId);
 
     /**

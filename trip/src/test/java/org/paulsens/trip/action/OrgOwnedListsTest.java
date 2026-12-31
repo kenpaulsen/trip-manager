@@ -36,7 +36,7 @@ public class OrgOwnedListsTest {
         Mockito.verify(editor, Mockito.never()).freshOrg(ORG);
     }
 
-    /** The org's Org Web Dev edits its named lists (brand colors, palettes) as its admins do (SITE_CONFIG). */
+    /** The org's Org Web Dev edits its named lists (brand colors, palettes): SITE_CONFIG. */
     @Test
     public void anOrgWebDevGetsAFreshCopyToo() {
         final OrgCommands orgs = orgsFor(PrivilegeCommands.WEBDEV);
@@ -46,10 +46,12 @@ public class OrgOwnedListsTest {
     }
 
     @Test
-    public void aManagerGetsAFreshCopyAndAnOrgThatIsGoneGetsNothing() {
-        final OrgCommands orgs = Mockito.mock(OrgCommands.class);
+    public void anAdminIsRefusedAndAnOrgThatIsGoneGetsNothing() {
+        final OrgCommands admin = orgsFor(null);
+        Mockito.when(admin.canManageOrg(ORG)).thenReturn(true);
+        Assert.assertNull(OrgOwnedLists.editable(admin, ORG, "refused"), "an admin configures no site by being one");
+        final OrgCommands orgs = orgsFor(PrivilegeCommands.WEBDEV);
         final Organization org = new Organization();
-        Mockito.when(orgs.canManageOrg(ORG)).thenReturn(true);
         Mockito.when(orgs.freshOrg(ORG)).thenReturn(org);
         Assert.assertSame(OrgOwnedLists.editable(orgs, ORG, "refused"), org);
         Mockito.when(orgs.freshOrg(ORG)).thenReturn(null);

@@ -34,8 +34,9 @@ import org.paulsens.trip.model.Person;
  * administrator stand a tenant up: create, add a member, set an org admin. Everything else about an org
  * (profile edits, privileges, processors, removal) stays on the org-admin pages, whose gates and confirm
  * flows are the product surface for those decisions. Every mutation delegates its authorization to
- * {@code OrgCommands} — create is site-admin only, the rest require {@code canManageOrg} — so the page
- * rule and the REST rule are one rule. The one profile field with a write here is "Shared sites"
+ * {@code OrgCommands}, so the page rule and the REST rule are one rule: create is site-admin only, membership
+ * is the org's admins' and its People Admins' ({@code canManageMembers}), the rest require
+ * {@code canManageOrg}. The one profile field with a write here is "Shared sites"
  * ({@link #saveProfile}), because the demo seed has no browser to tick it with.
  *
  * <p>The two reads exist for the native clients, whose tenancy is a HOST: the server scopes trips, money
@@ -212,7 +213,7 @@ public class OrgsResource extends BaseResource {
         return ok(Map.of("allowsSharedSites", allow));
     }
 
-    /** Adds an EXISTING person to the org — an access change, so org admins only (the bean enforces). */
+    /** Adds an EXISTING person to the org: its admins and its People Admins (the bean enforces). */
     @POST
     @Path("{orgId}/members/{personId}")
     @Produces({V1, MediaType.APPLICATION_JSON})
@@ -224,7 +225,7 @@ public class OrgsResource extends BaseResource {
             return error(403, ApiErrors.CSRF, Text.get("api.shared.csrfMissing", CSRF_HEADER));
         }
         final OrgCommands orgs = new OrgCommands(this::caller);
-        if (!orgs.canManageOrg(orgId)) {
+        if (!orgs.canManageMembers(orgId)) {
             return error(403, ApiErrors.FORBIDDEN, Text.get("api.orgs.addMembersNeedsOrgAdmin"));
         }
         if (!orgs.addMember(orgId, Person.Id.from(personId))) {
@@ -250,7 +251,7 @@ public class OrgsResource extends BaseResource {
             return error(403, ApiErrors.CSRF, Text.get("api.shared.csrfMissing", CSRF_HEADER));
         }
         final OrgCommands orgs = new OrgCommands(this::caller);
-        if (!orgs.canManageOrg(orgId)) {
+        if (!orgs.canManageMembers(orgId)) {
             return error(403, ApiErrors.FORBIDDEN, Text.get("api.orgs.removeMembersNeedsOrgAdmin"));
         }
         if (!orgs.removeMember(orgId, Person.Id.from(personId))) {

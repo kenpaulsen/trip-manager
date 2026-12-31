@@ -130,7 +130,10 @@ payment write and is saved as before. `page` (the trip page's look) is still rea
 
 `PUT /api/trips/{id}` and the trip's organization (2026-11-12): an `orgId` different from the trip's own moves the
 trip to another organization, which a trip manager may not do: 403 `FORBIDDEN` unless the caller is a site admin or
-an administrator of BOTH organizations (`orgId` equal to the trip's own is not a move). On a move, `paymentConfig`
+an administrator of BOTH organizations (`orgId` equal to the trip's own is not a move). An administrator of both
+needs no Trip Manager role for it, as on the trip editor's Organization row, while the body changes NOTHING but
+`orgId`: every other field absent or equal to what is stored, and no appended event; anything more is 403
+`FORBIDDEN` without the role. On a move, `paymentConfig`
 and `people` are checked against the organization the trip ends up in, and a processor override left over from the
 old organization is a 400 `VALIDATION_FAILED` until the same body clears or replaces it. Since 2026-11-19 a trip
 that has transactions on its books moves only for a SITE admin (403 for an administrator of both organizations): its
@@ -372,9 +375,9 @@ yourself too. The signer is always the caller (identity never changes); the trav
 | `POST /api/trips/{tripId}/waivers/{waiverId}/accept` `{personId, version, agreed, authorityAttested, client?}` | the caller signs for themselves or someone they manage | `{acceptance, satisfied}`; signing the same version twice answers the first row. 422 `MISSING_ATTESTATION` unless both are true, 409 `NOT_PINNED` when `version` is not the trip's pin (reload and read), 403 `FORBIDDEN`, 404 |
 | `GET /api/trips/{tripId}/waivers/{waiverId}/pdf?personId=&version=` (Accept `application/pdf`) | as the list | the signed copy (the version's text, then who signed for whom, both statements, when in UTC, from where, the text's SHA-256); 404 when there is no such signature |
 | `PUT /api/trips/{tripId}/waivers` `{waivers:[{waiverId, version, acceptOlder}]}` | registration admin or trip manager | replaces the pins; `{waivers:[{waiverId, title, version, acceptOlder, latestVersion}]}`; 400 `VALIDATION_FAILED` for another org's document, an unknown version or a repeat |
-| `GET /api/orgs/{orgId}/waivers` | org admin or Documents Admin | `[{id, title, kind, retired, currentVersion, versions:[{number, title, publishedAt, publishedBy, note}]}]` (no bodies); `kind` is `TRIP`, or `PRIVACY`/`TERMS`/`SUPPORT` for the org's addition to that page of its site |
-| `GET /api/orgs/{orgId}/waivers/{id}[?version=]` | org admin or Documents Admin | the summary plus `version`, `bodyHtml`, `sha256` of that version (default the newest) |
-| `POST /api/orgs/{orgId}/waivers` `{title, bodyHtml, note?, kind?}` / `POST .../{id}/versions` `{bodyHtml, title?, note?}` / `PUT .../{id}` `{retired}` | org admin or Documents Admin | the summary; 400 `VALIDATION_FAILED` (no title, no text, nothing changed, an unknown `kind`, a second live document of a policy kind, restoring one while another is live), 409 `CONFLICT` on a lost race. `kind` defaults to `TRIP`; a policy kind's `title` is fixed (what is sent is ignored), and only `TRIP` documents can be pinned on a trip |
+| `GET /api/orgs/{orgId}/waivers` | Documents Admin | `[{id, title, kind, retired, currentVersion, versions:[{number, title, publishedAt, publishedBy, note}]}]` (no bodies); `kind` is `TRIP`, or `PRIVACY`/`TERMS`/`SUPPORT` for the org's addition to that page of its site |
+| `GET /api/orgs/{orgId}/waivers/{id}[?version=]` | Documents Admin | the summary plus `version`, `bodyHtml`, `sha256` of that version (default the newest) |
+| `POST /api/orgs/{orgId}/waivers` `{title, bodyHtml, note?, kind?}` / `POST .../{id}/versions` `{bodyHtml, title?, note?}` / `PUT .../{id}` `{retired}` | Documents Admin | the summary; 400 `VALIDATION_FAILED` (no title, no text, nothing changed, an unknown `kind`, a second live document of a policy kind, restoring one while another is live), 409 `CONFLICT` on a lost race. `kind` defaults to `TRIP`; a policy kind's `title` is fixed (what is sent is ignored), and only `TRIP` documents can be pinned on a trip |
 
 Writes need the CSRF header unless the caller holds a bearer token. The apps sign ONLINE (a direct call, never
 the outbox: an agreement must not sit queued), then may also carry the same answers in the party POST so a
@@ -428,7 +431,7 @@ Both of the last two fields are FOR THIS VIEWER (2026-11-01, `docs/shared-itiner
   `?personId=` itinerary), `SHARED` (open `GET .../people/{pid}/itinerary`), or absent (no itinerary link).
 - `contact`: `{email, cell, street, city, state, zip, masked:[field names]}`, each field present only when the
   viewer may see it (the web contacts page's rule: city carries state, street carries zip). `masked` names the
-  fields the person keeps private that an admin (Trip Manager, org admin, site admin) still receives: show them
+  fields the person keeps private that an admin (Trip Manager, site admin) still receives: show them
   behind a tap. The whole object is absent when there is nothing to show, so the app offers no contact details.
 
 ## Family (`/api/family`, Accept `application/vnd.trip.family.v1+json`)
@@ -471,7 +474,8 @@ both these and the brand colors on the fragment's root for its current scheme; a
 fallback under light-on-dark text is unreadable. `registerTarget`
 (`DETAIL_PAGE`, `ORG_TRIP_PAGE` or `ORG_HOME`) is where a shared site's Register link sends a visitor for the
 org's trips (`docs/org-admin.md`, "Shared-site Register target").
-`POST /api/orgs/{orgId}/members/{personId}` adds an existing person (org admins); `DELETE` the same path removes
+`POST /api/orgs/{orgId}/members/{personId}` adds an existing person (the org's admins and its People Admins,
+who also remove one); `DELETE` the same path removes
 one (2026-10-16), refused with 400 for an org admin, a person on one of the org's trips, their last organization,
 or a non-member -- the review seed uses it to take the reviewer accounts back out of any organization but acme.
 `GET /api/orgs/{orgId}/site` → the same summary for one org (404 unknown). An older server answers 404 on
@@ -728,7 +732,7 @@ available" rather than "deleted by". **Album sources** (2026-11-17): what a chat
 from the website dialog's own rule, not from the trips a client holds: `GET
 /api/chat/channels/trip:{tripId}/album-sources` → `[{tripId, title, startDate?, current, photoCount, withheld}]`, the
 albums of the chat trip's organization the caller may open (on that trip's roster, holding `tripView` or `tripMgr` for
-it, managing its album, or an admin of the organization), the chat's own trip FIRST with `current: true` (listed even
+it, or managing its album), the chat's own trip FIRST with `current: true` (listed even
 while empty, but only to someone who may open its album), then newest trip first, each with at least one photo or one
 withheld; `withheld` counts the hidden photos never offered. Then `GET .../album-sources/{albumTripId}/photos` → that
 album's offered rows as `MediaItemDto` (images only, none hidden, album order; `[]` for an album the caller may not pick

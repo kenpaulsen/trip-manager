@@ -19,6 +19,7 @@ import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.media.PhotoFixtures;
 import org.paulsens.trip.model.MediaItem;
+import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.testng.Assert;
 import org.testng.annotations.BeforeMethod;
@@ -43,7 +44,6 @@ public class OrgPhotosTest {
     private PrivilegeCommands priv;
     private Caller caller;
     private String siteOrg;
-    private boolean orgAdmin;
     private boolean recordResult;
     private AlbumPhotoSource albums;
     private AlbumLibrary library;
@@ -57,11 +57,10 @@ public class OrgPhotosTest {
         priv = Mockito.mock(PrivilegeCommands.class);
         caller = new Caller(personId, true, new AuditActor("admin@example.com", personId.getValue()), priv);
         siteOrg = ORG;
-        orgAdmin = false;
         recordResult = true;
         final MediaCommands media = SeamedAlbumLibrary.mediaWithoutABucket();
         albums = Mockito.mock(AlbumPhotoSource.class);
-        library = new SeamedAlbumLibrary(() -> caller, () -> siteOrg, () -> orgAdmin,
+        library = new SeamedAlbumLibrary(() -> caller, () -> siteOrg,
                 item -> recordResult && rows.add(item), params::put, ORIGIN);
         library.wireForTest(media, albums);
         photos = new OrgPhotos() {
@@ -202,12 +201,18 @@ public class OrgPhotosTest {
         }
         Assert.assertEquals(rows.size(), 2, "No refusal stored anything");
 
-        // An admin of ANOTHER organization is nobody on this one's site; an admin of this one may.
-        caller = plain();
-        orgAdmin = true;
-        Assert.assertTrue(photos.isOffered(), "An admin of this site's organization");
-        siteOrg = null;
-        Assert.assertFalse(photos.isOffered(), "A shared site's library has no organization to be an admin of");
+        // An organization's admin holds no library by being one: it takes Org Editor, like any member.
+        final Person admin = TenancyFixtures.savedPerson("PhotosAdmin");
+        final Organization adminOrg = TenancyFixtures.orgWithAdmin(admin);
+        // The site is the seam's: it must be the admin's own organization's for the refusal to be about the admin.
+        siteOrg = adminOrg.getId().getValue();
+        caller = TenancyFixtures.callerFor(admin);
+        Assert.assertFalse(TenancyFixtures.onSite(TenancyFixtures.siteOf(siteOrg), () -> photos.isOffered()),
+                "An admin of this site's organization, with no grant");
+        TenancyFixtures.grant(adminOrg, admin, PrivilegeCommands.EDITOR);
+        caller = TenancyFixtures.callerFor(admin);
+        Assert.assertTrue(TenancyFixtures.onSite(TenancyFixtures.siteOf(siteOrg), () -> photos.isOffered()),
+                "Org Editor is what opens it");
     }
 
     @Test

@@ -32,9 +32,16 @@ public class MailProblemCommandsTest {
     }
 
     @Test
-    public void anOrganizationListsItsOwnMembersOnlyAndOnlyToItsPeopleBrowsers() throws Exception {
+    public void anOrganizationListsItsOwnMembersOnlyAndOnlyToItsMailAndPeopleAdmins() throws Exception {
         final Person admin = TenancyFixtures.savedPerson("mpadmin");
-        final Organization org = TenancyFixtures.orgWithAdmin(admin);
+        final Organization org = TenancyFixtures.orgWithAdmin(admin, PrivilegeCommands.EMAIL_ADMIN);
+        final Person bare = TenancyFixtures.savedPerson("mpbare");
+        TenancyFixtures.makeOrgAdmin(org, bare);
+        final Person peopleAdmin = TenancyFixtures.savedPerson("mppeople");
+        TenancyFixtures.addMember(org, peopleAdmin);
+        TenancyFixtures.grantPeopleAdmin(org, peopleAdmin);
+        final Person elsewhere = TenancyFixtures.savedPerson("mpelsewhere");
+        TenancyFixtures.orgWithAdmin(elsewhere, PrivilegeCommands.EMAIL_ADMIN, PrivilegeCommands.PEOPLE_ADMIN);
         final Person older = withProblem("mpolder", MailProblem.Kind.BOUNCE, Instant.parse("2026-12-01T00:00:00Z"));
         final Person newer = withProblem("mpnewer", MailProblem.Kind.COMPLAINT,
                 Instant.parse("2026-12-10T00:00:00Z"));
@@ -54,6 +61,21 @@ public class MailProblemCommandsTest {
 
         Assert.assertTrue(new MailProblemCommands(() -> TenancyFixtures.callerFor(outsider)).forOrg(orgId).isEmpty(),
                 "a stranger to the organization sees no one");
+        Assert.assertTrue(new MailProblemCommands(() -> TenancyFixtures.callerFor(bare)).forOrg(orgId).isEmpty(),
+                "an admin with neither grant sees no one");
+        Assert.assertEquals(new MailProblemCommands(() -> TenancyFixtures.callerFor(peopleAdmin)).forOrg(orgId)
+                .size(), 2, "its People Admin does");
+        Assert.assertTrue(new MailProblemCommands(() -> TenancyFixtures.callerFor(elsewhere)).forOrg(orgId).isEmpty(),
+                "another organization's Email Admin and People Admin sees no one here");
+        // The Email tab draws the list for the Email Admin alone: a People Admin has it on the People page.
+        Assert.assertTrue(new MailProblemCommands(() -> TenancyFixtures.callerFor(admin)).mayListWithMail(orgId));
+        Assert.assertTrue(new MailProblemCommands(TestCallers::siteAdmin).mayListWithMail(orgId));
+        for (final Person other : List.of(peopleAdmin, bare, elsewhere)) {
+            Assert.assertFalse(new MailProblemCommands(() -> TenancyFixtures.callerFor(other))
+                    .mayListWithMail(orgId), other.getEmail());
+        }
+        Assert.assertFalse(new MailProblemCommands(() -> TenancyFixtures.callerFor(admin)).mayListWithMail(" "));
+        Assert.assertFalse(new MailProblemCommands(() -> TenancyFixtures.callerFor(admin)).mayListWithMail(null));
         Assert.assertTrue(new MailProblemCommands(() -> TenancyFixtures.callerFor(admin)).forOrg(" ").isEmpty());
         Assert.assertTrue(new MailProblemCommands(() -> TenancyFixtures.callerFor(admin)).forOrg(null).isEmpty());
     }
@@ -88,11 +110,13 @@ public class MailProblemCommandsTest {
         Assert.assertNull(asSelf.problemOf(null));
     }
 
-    /** An organization's own admin, holding no people-admin privilege, may try again for a member it lists. */
+    /** An organization's Email Admin, holding no people-admin privilege, may try again for a member it lists. */
     @Test
-    public void anOrganizationsAdminMayTryAgainForItsMembers() throws Exception {
+    public void anOrganizationsEmailAdminMayTryAgainForItsMembers() throws Exception {
         final Person admin = TenancyFixtures.savedPerson("mpoadmin");
-        final Organization org = TenancyFixtures.orgWithAdmin(admin);
+        final Organization org = TenancyFixtures.orgWithAdmin(admin, PrivilegeCommands.EMAIL_ADMIN);
+        final Person bare = TenancyFixtures.savedPerson("mpobare");
+        TenancyFixtures.makeOrgAdmin(org, bare);
         final Person member = withProblem("mpomember", MailProblem.Kind.BOUNCE, Instant.now());
         TenancyFixtures.addMember(org, member);
         final Person elsewhere = withProblem("mpoelsewhere", MailProblem.Kind.BOUNCE, Instant.now());
@@ -100,6 +124,8 @@ public class MailProblemCommandsTest {
         Assert.assertEquals(asAdmin.forOrg(org.getId().getValue()).size(), 1);
         Assert.assertTrue(asAdmin.mayTryAgain(member.getId().getValue()));
         Assert.assertFalse(asAdmin.mayTryAgain(elsewhere.getId().getValue()), "not one of the organization's");
+        Assert.assertFalse(new MailProblemCommands(() -> TenancyFixtures.callerFor(bare))
+                .mayTryAgain(member.getId().getValue()), "being the organization's admin is not enough");
         Assert.assertFalse(asAdmin.mayTryAgain("no-such-person"));
     }
 

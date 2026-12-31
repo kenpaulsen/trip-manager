@@ -27,6 +27,11 @@ import org.paulsens.trip.util.Util;
  * to its Trip Manager. The door admits whoever holds a row ({@link #mayOpen}), since a row on a page its
  * owner cannot open is no grant at all; the rows with no role of their own answer to {@link #mayEditTrip}.
  *
+ * <p>An admin of the trip's organization opens the editor too, for the two things there that are an admin's and
+ * nobody else's: the Trip roles panel ({@code OrgCommands.setTripRole}) and, for an admin of both organizations,
+ * the Organization row that moves the trip ({@link #mayMove}). Being an admin edits no other row: the trip's own
+ * rows take Trip Manager, like anybody's.
+ *
  * <p>Always asked of the STORED trip: a working copy carries whatever organization its editor chose.
  */
 @Named("tripDoor")
@@ -59,6 +64,25 @@ public class TripEditorDoor {
     /** Whether the signed-in user may change the trip itself: the rows no narrower role owns. */
     public boolean mayEditTrip(final Trip stored) {
         return mayEditTrip(callerSource.get(), stored);
+    }
+
+    /**
+     * Whether the trip roles the signed-in user holds NOW would draw the editor's Trip Info box differently from
+     * how this request drew it: asked by the editor's role commands after they save, to decide whether the page
+     * must be loaded again. {@code drawn} is the box as the request drew it; {@code drawnWhatever} is true when a
+     * row is theirs whatever role they hold on the trip (a site admin, the organization's Payments Admin, an admin
+     * with an organization to move the trip to), so no role change takes the box away or brings it.
+     *
+     * <p>Read from the privilege store, never through the request's {@link Caller}: its answers were worked out
+     * before the command ran and are kept for the request.
+     */
+    public boolean boxChanged(final String tripId, final boolean drawn, final boolean drawnWhatever) {
+        final Caller caller = callerSource.get();
+        if (drawnWhatever || caller == null || !caller.isAuthenticated() || Util.isBlank(tripId)) {
+            return false;
+        }
+        final PrivilegeCommands stored = new PrivilegeCommands();
+        return drawn != ROW_ROLES.stream().anyMatch(base -> stored.check(base, tripId, caller.personId()));
     }
 
     /**
@@ -115,10 +139,31 @@ public class TripEditorDoor {
         if (caller.has(PrivilegeCommands.CHAT_MGR, tripId)) {
             fresh.setChatEnabled(draft.getChatEnabled());
         }
-        if (caller.isSiteAdmin() || holdsInOrg(caller, PrivilegeCommands.PAYMENTS_ADMIN, fresh)) {
+        final boolean moving = mayMove(caller, fresh) && administers(caller, draft);
+        // On a move the settings take Payments Admin of both organizations, as for the trip's editor.
+        if (moving ? ownsPaymentSettings(caller, draft, fresh)
+                : caller.isSiteAdmin() || holdsInOrg(caller, PrivilegeCommands.PAYMENTS_ADMIN, fresh)) {
             fresh.setPaymentConfig(draft.getPaymentConfig());
         }
+        // Last: the rows above are judged by the organization the trip is stored in.
+        if (moving) {
+            fresh.setOrgId(draft.getOrgId());
+        }
         return fresh;
+    }
+
+    /** Whether the signed-in user may move this stored trip to another organization they administer. */
+    public boolean mayMove(final Trip stored) {
+        return mayMove(callerSource.get(), stored);
+    }
+
+    /**
+     * Moving a trip is its organization's admins' (and takes an admin of the organization it goes to as well,
+     * which the save asks: {@code TripCommands.saveTrip}). A trip with no organization gets its first from a
+     * site administrator.
+     */
+    public static boolean mayMove(final Caller caller, final Trip stored) {
+        return known(caller, stored) && (caller.isSiteAdmin() || administers(caller, stored));
     }
 
     /**
@@ -168,7 +213,12 @@ public class TripEditorDoor {
      * sending domains (the rule {@code PUT /api/trips/{id}} applies to a move).
      */
     static String carriedPaymentProblem(final Trip draft, final Trip fresh) {
-        if (!moves(draft, fresh)) {
+        return carriedPaymentProblem(draft, fresh.getOrgId());
+    }
+
+    /** {@link #carriedPaymentProblem(Trip, Trip)} for a trip that was stored in {@code fromOrgId}. */
+    static String carriedPaymentProblem(final Trip draft, final String fromOrgId) {
+        if (Objects.equals(Util.trimToNull(draft.getOrgId()), Util.trimToNull(fromOrgId))) {
             return null;
         }
         final String toOrg = draft.getOrgId();
@@ -198,17 +248,15 @@ public class TripEditorDoor {
         if (!known(caller, stored)) {
             return false;
         }
-        return mayEditTrip(caller, stored)
-                || ROW_ROLES.stream().anyMatch(role -> caller.has(role, stored.getId()))
-                || holdsInOrg(caller, PrivilegeCommands.PAYMENTS_ADMIN, stored);
+        return ROW_ROLES.stream().anyMatch(role -> caller.has(role, stored.getId()))
+                || holdsInOrg(caller, PrivilegeCommands.PAYMENTS_ADMIN, stored) || administers(caller, stored);
     }
 
     static boolean mayEditTrip(final Caller caller, final Trip stored) {
         if (!known(caller, stored)) {
             return false;
         }
-        return caller.isSiteAdmin() || caller.has(PrivilegeCommands.TRIP_MGR, stored.getId())
-                || administers(caller, stored);
+        return caller.has(PrivilegeCommands.TRIP_MGR, stored.getId());
     }
 
     private static boolean known(final Caller caller, final Trip stored) {
@@ -220,7 +268,7 @@ public class TripEditorDoor {
         return orgId != null && !orgId.isBlank() && caller.has(base, orgId);
     }
 
-    /** An admin of the trip's organization: the term the editor has always admitted. */
+    /** An admin of the trip's organization: who assigns its trip roles and may move it. */
     private static boolean administers(final Caller caller, final Trip stored) {
         final String orgId = stored.getOrgId();
         return orgId != null && !orgId.isBlank() && new OrgCommands(() -> caller).canManageOrg(orgId);

@@ -108,9 +108,10 @@ public class TripNavCommands {
     /**
      * Whether the Trips menu (and the trips list page) names this trip to the signed-in person: a trip shown to
      * the public, or one this person has a part in -- a site admin, somebody the member pages admit (on the
-     * roster, or managing someone who is), an admin of the trip's OWN organization, or a member of that
-     * organization holding any trip-scoped role on the trip ({@code PrivilegeCommands.TRIP_SCOPED_BASES}). An
-     * organization-level grant alone (Payments Admin, Org Editor) is no part in a trip and lists nothing.
+     * roster, or managing someone who is), or a member of the trip's organization holding any trip-scoped role
+     * on the trip ({@code PrivilegeCommands.TRIP_SCOPED_BASES}). An organization-level grant alone (Payments
+     * Admin, Org Editor) is no part in a trip and lists nothing, and neither is being the organization's admin:
+     * the organization's Trips page is where its admins find every trip.
      *
      * <p>The menu's own script used to ask only "public, on the roster, or a site admin", so somebody running a
      * trip that is not public yet, and not on its roster, could not find it.
@@ -172,7 +173,7 @@ public class TripNavCommands {
             return OVERVIEW_URL + id;
         }
         // Nobody on the roster reaches this line: the member pages admitted them above.
-        if (opensPeople(viewer, reach.managesOrg(trip.getOrgId()), false)) {
+        if (opensPeople(viewer, false)) {
             return PEOPLE_URL + id;
         }
         return roles.isEmpty() ? null : TripCommands.DETAIL_URL + id;
@@ -212,8 +213,8 @@ public class TripNavCommands {
      * The People page's own admission: the roster and whoever sees it by role. Narrower than the Overview's: a
      * parent who manages a traveler and is not on the roster is refused there.
      */
-    private static boolean opensPeople(final boolean viewer, final boolean orgAdmin, final boolean onRoster) {
-        return viewer || orgAdmin || onRoster;
+    private static boolean opensPeople(final boolean viewer, final boolean onRoster) {
+        return viewer || onRoster;
     }
 
     /**
@@ -249,8 +250,6 @@ public class TripNavCommands {
         // registration was cancelled is NOT here (2026-10-28), and neither is an invited chat guest.
         final boolean seated = reach.seesMemberPages(trip, reach.me());
         final boolean member = opensOverview(viewer, seated);
-        // An admin of the trip's organization: Details and People admit them with no seat or role on the trip.
-        final boolean orgAdmin = reach.managesOrg(trip.getOrgId());
         final Person.Id subject = reach.subject(subjectParam);
         // The pages that show ONE person's own things (To-dos, Balance) refuse a viewer who neither is that person
         // nor acts for them, and a page's ?id= may name anybody: a fellow traveler's shared itinerary does. For
@@ -265,7 +264,7 @@ public class TripNavCommands {
             // (owner, 2026-12-28).
             pages.add(entry("overview", "chrome.menu.overview", "pi-compass", overviewUrl(id)));
         }
-        if (member || orgAdmin) {
+        if (member) {
             pages.add(entry("details", "common.details", "pi-info-circle", "/trip/tripDetails.jsf" + tripQuery));
         }
         // Subject-aware: a parent viewing their child gets the Itinerary when the CHILD is on the trip.
@@ -275,7 +274,7 @@ public class TripNavCommands {
         }
         // Narrower than "member": a parent who manages a traveler and has no seat is refused there, so is not
         // offered it.
-        if (opensPeople(viewer, orgAdmin, onRoster(trip, reach.me()))) {
+        if (opensPeople(viewer, onRoster(trip, reach.me()))) {
             pages.add(entry("people", "common.people", "pi-users", PEOPLE_URL + id));
         }
         // The To-dos page resolves the trip for the person it SHOWS and counts no role but a site admin's: a

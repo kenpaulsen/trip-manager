@@ -70,6 +70,8 @@ final class PersonMergeItems {
     /** The findings that count something of an organization out of the caller's reach. */
     private final Set<String> outOfReach = new HashSet<>();
     private final Map<String, Boolean> reach = new HashMap<>();
+    /** Whether the caller reads an organization's amounts, by organization id. */
+    private final Map<String, Boolean> money = new HashMap<>();
     /** Every trip the scan walked: a chat, a picture and a privilege name theirs by id. */
     private final Map<String, Trip> trips = new HashMap<>();
 
@@ -126,6 +128,11 @@ final class PersonMergeItems {
     /** {@link PersonRemovalCommands#callerReachesOrg}, asked once per organization of an inventory. */
     boolean reaches(final String orgId) {
         return reach.computeIfAbsent(Util.orDefault(orgId, ""), removal::callerReachesOrg);
+    }
+
+    /** {@link PersonRemovalCommands#callerReadsMoney}, asked once per organization of an inventory. */
+    private boolean readsMoney(final String orgId) {
+        return money.computeIfAbsent(Util.orDefault(orgId, ""), removal::callerReadsMoney);
     }
 
     private void record(final String key, final boolean visible, final Supplier<Item> item) {
@@ -337,7 +344,9 @@ final class PersonMergeItems {
             case Donation -> "donation";
             case null, default -> cents < 0 ? "refund" : "payment";
         };
-        final String what = text(kind, PersonRemovalCommands.money(Math.abs(cents)));
+        // The kind is the row's own word; its amount is an Org Finance Viewer's to read.
+        final String what = readsMoney(tx.getOrgId()) ? text(kind, PersonRemovalCommands.money(Math.abs(cents)))
+                : text(kind + "Hidden", PersonRemovalCommands.amountHidden());
         final String category = Util.trimToNull(tx.getCategory());
         final List<String> parts = new ArrayList<>();
         parts.add(category == null ? "" : what);
@@ -351,7 +360,8 @@ final class PersonMergeItems {
             record("STORE_ORDERS", order.getOrgId(), () -> item(
                     Text.get("feedback.paymentCommands.storeOrderLabel",
                             Util.orDefault(order.getOrderNumber(), order.getOrderId())),
-                    List.of(PersonRemovalCommands.money(order.getTotalCents()),
+                    List.of(readsMoney(order.getOrgId()) ? PersonRemovalCommands.money(order.getTotalCents())
+                                    : PersonRemovalCommands.amountHidden(),
                             Formats.date(order.getCreatedAt(), locale), removal.orgName(order.getOrgId()))));
         }
     }

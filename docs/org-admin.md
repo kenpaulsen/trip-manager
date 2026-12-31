@@ -15,13 +15,56 @@ has no role or privilege row, so these pages gate themselves in `initPage`, NOT 
 | Page | View gate (`OrgCommands`) | Mutations |
 |------|---------------------------|-----------|
 | `orgSettings.jsf` (hub) | `canViewOrgHub` -- admin OR any org-scoped privilege here | -- (cards render per-permission) |
-| `orgConfig.jsf` (Organization Settings, tabbed) | `siteRoles.canConfigureSite` -- admin OR Org Web Dev (who sees Profile, Appearance, Home page, Chat, Email only) | per tab: `saveOrgProfile` (Profile; **the name included**; its contact name and phone go through `saveOrgSettings`), `saveOrgMailDomains` (Email), `saveOrgSettings` (Home page, Trips & money, Chat, Appearance), `setGrantablePrivileges` (Privileges, site admins only) |
-| `orgTrips.jsf` | `canViewOrgTrips` -- admin OR `addTrip@org` OR `addConference@org` (Conferences add-on on) OR `paymentsAdmin@org` OR `viewFinances@org` | New Trip: `canCreateTripFor`; New Conference: `canCreateConferenceFor` |
-| `orgPeople.jsf` | `canViewOrgPeople` -- admin OR `peopleAdmin@org` | **org admins only** (all of them) |
-| `orgProcessors.jsf` | `procSetup.mayManage` -- admin OR `paymentsAdmin@org` | the same rule on every read and write (`ProcessorSetupCommands.mayManage`); removing a config is a site admin's |
-| `orgWaivers.jsf` (Administrative Documents) | `waiver.canManage` -- admin OR `docAdmin@org` | the org's trip documents ("waivers") and its additions to the Privacy, Terms and Support pages: create, publish the next version, retire (`docs/waivers.md`) |
-| `orgMessages.jsf` (Messages) | `orgMessages.canManage` = `canManageOrg` | the "Can we help you?" email and the suggested messages for new trips (`docs/reminders.md`, "Organization messages") |
-| `orgPages.jsf` (Editable Pages) | `siteRoles.canEditSitePages` -- admin OR Org Editor | the menu list (`OrgSaveScope.SITE_PAGES`) |
+| `orgConfig.jsf` (Organization Settings, tabbed) | `orgDoor.mayOpen` -- whoever owns one of its tabs ("The settings page's door"): an Org Web Dev, an Email Admin, an admin | per tab: `saveOrgProfile` (Profile; **the name included**; its contact name and phone go through `saveOrgSettings`), `saveOrgMailDomains` (Email), `saveOrgSettings` (Home page, Trips & money, Chat, Appearance), `setGrantablePrivileges` (Privileges, site admins only) |
+| `orgTrips.jsf` | `canViewOrgTrips` -- admin OR `addTrip@org` OR `addConference@org` (Conferences add-on on) OR `paymentsAdmin@org` OR `viewFinances@org` | New Trip: `canCreateTripFor` (`addTrip@org` alone); New Conference: `canCreateConferenceFor` |
+| `orgPeople.jsf` | `canViewOrgPeople` -- admin OR `peopleAdmin@org` | adding, inviting and removing members: both (`canManageMembers`); the admin checkbox and the privilege grants: **org admins only** |
+| `orgProcessors.jsf` | `procSetup.mayManage` -- `paymentsAdmin@org` | the same rule on every read and write (`ProcessorSetupCommands.mayManage`); removing a config is a site admin's |
+| `orgWaivers.jsf` (Administrative Documents) | `waiver.canManage` -- `docAdmin@org` | the org's trip documents ("waivers") and its additions to the Privacy, Terms and Support pages: create, publish the next version, retire (`docs/waivers.md`) |
+| `orgMessages.jsf` (Messages) | `orgMessages.canManage` -- `emailAdmin@org` | the "Can we help you?" email and the suggested messages for new trips (`docs/reminders.md`, "Organization messages") |
+| `orgPages.jsf` (Editable Pages) | `siteRoles.canEditSitePages` -- Org Editor | the menu list (`OrgSaveScope.SITE_PAGES`) |
+
+### What an org admin holds
+
+An organization's admin holds NOTHING by being one. An admin manages who belongs to the organization and grants
+its privileges and trip roles, to other people and to themselves, within what the organization may grant; every
+other power is a grant somebody holds. A site admin holds everything. What being an admin does open:
+
+| An admin's own | Where | Rule |
+|----------------|-------|------|
+| the Dashboard, the Trips page's list, the People page's member list | the hub | `canViewOrgHub`, `canViewOrgTrips`, `canViewOrgPeople` |
+| adding, inviting and removing members (also a People Admin's) | People | `OrgCommands.canManageMembers` |
+| the admin checkbox, org privileges, trip roles | People, the trip editor's Trip roles panel | `setOrgAdmin`, `grantOrgPrivilege`, `setTripRole` (`canManageOrg`) |
+| Trips & money, Privileges, the Shared sites box, the trip partners | Organization Settings | `OrgSettingsDoor`, `OrgSaveScope.SHARED_SITES` / `TRIP_PARTNERS` |
+| moving a trip to another organization (an admin of both) | the trip editor's Organization row | `TripEditorDoor.mayMove`, `TripCommands.mayMoveBetweenOrgs` |
+| deleting a trip, together with its Trip Manager role | the trip editor | `TripDeleteCommands` (`docs/trip-delete.md`) |
+
+Everything else takes the privilege that names it: the site's settings, look and stylesheets Org Web Dev; the
+Editable Pages and their words Org Editor; the documents library Documents Admin; Org Messages, the sending
+address and the delivery problems Email Admin; people's records People Admin and their balances Org Finance
+Viewer; creating a trip Trip Creator; lodging contacts Lodging Admin; payment processors Payments Admin; a
+trip's rows, People page, pictures, albums and messages Trip Manager (Trip Viewer to read); its spend
+categories Trip Finance Admin. `OrgAdminHoldsNothingTest` asks every one of these gates of an admin holding no
+grant, a holder, and another organization's admin holding the grant there.
+
+### The settings page's door
+
+`action/OrgSettingsDoor` (`#{orgDoor}`) is the one rule for `admin/orgConfig.jsf`, built like the trip editor's
+door: each tab answers to whoever owns what is on it, and the page opens for whoever owns a tab.
+
+| Tab | Owner | What a viewer who is not its other owner sees |
+|-----|-------|-----------------------------------------------|
+| Profile | Org Web Dev; the admins for Shared sites and the trip partners | an admin who is no web dev gets the fields read-only, and Save stores the Shared sites box alone |
+| Appearance, Home page, Chat | Org Web Dev | not built |
+| Email | Org Web Dev (the default sending domain); Email Admin (the sending address) | the other half read-only; Save writes only the caller's half |
+| Trips & money, Privileges | the admins | not built |
+
+A tab is BUILT only for a viewer it answers to (`orgDoor.shows`, a `c:if`), and `?tab=` is counted among the
+tabs shown (`orgDoor.tabIndex`). The Email tab is the Email Admin's route to the sending address: one composer
+host and one set of fields, where a page of its own would have been a second copy of both. The saves follow the
+same owners: `OrgSaveScope` carries each role's fields onto a fresh read (`SITE_CONFIG`, `SITE_PAGES`,
+`SHARED_SITES`, `TRIP_PARTNERS`, `SENDING_ADDRESS`), the whole row is a site admin's
+(`OrgCommands.saveOrganization`), and a setting override is written by the owner of its tab
+(`OrgSettingsDoor.mayWrite`: a web dev its tabs' keys, an admin the Trips & money keys).
 
 **The hub is two labeled groups (2026-10-29).** "Run this organization": Trips, People, Trip Documents, Messages,
 Lodging, Media (`canViewOrgMedia`: site admins, global `mediaAdmin` or the org's Org Editors -- NOT org admins as
@@ -30,11 +73,15 @@ such; links to `{site.hostFor(org)}/admin/media.jsf`, the library being host-sco
 `metrics.hubUrl`: the org site's `metrics` Editable Page, `docs/metrics.md`), and, for an organization whose store a
 site administrator has turned on, Store (`storeAccess.canManageItems`; "Opt-in features"). "Set up this organization":
 **Organization Settings** (`orgConfig.jsf`, one card for every setting), Payment Processors (the card follows its
-page's gate, `procSetup.mayManage`: the org's admins and the holders of its `paymentsAdmin`) and Content Templates
-(`templates.jsf?orgId=`). The Content Templates card is gated exactly as the page is, `siteRoles.webDevHere() or
-siteRoles.emailAdminHere()`: it used to be offered to every org admin, and the page then bounced one without the grant
-straight home (template bodies are raw HTML, so an org admin is deliberately NOT admitted as such; grant Org Web Dev,
-or Email Admin for the email templates, on People). The Profile, Appearance and site-admin Privileges cards are gone,
+page's gate, `procSetup.mayManage`: the holders of its `paymentsAdmin`) and Content Templates
+(`templates.jsf?orgId=`). An admin who lacks one of the cards' grants gets ONE note above them (`hubGrantNote`):
+each area takes its own privilege, and the admin gives privileges, to themselves too, on the People page
+(linked). The note asks about the organization the hub shows, never about the site of the request, so it goes
+once the admin holds each card's grant there, on the shared site too.
+The Content Templates card is gated exactly as the page is, `siteRoles.webDevHere() or
+siteRoles.emailAdminHere()` (template bodies are raw HTML, so an org admin is NOT admitted as such; grant Org Web
+Dev, or Email Admin for the email templates, on People). The Profile, Appearance and site-admin Privileges cards are
+gone,
 folded into the settings page. There is no "Organization Site" card: the site's own address is a link on the Profile
 tab, beside the subdomain field that decides it.
 
@@ -51,7 +98,7 @@ pattern; absent opens the first):
 | `home` | Home page | `home.photos.windowDays`, `home.photos.minCount`, `home.countdown.soonDays`, `site.pages.sidebar`, `site.sidebar.title`, `site.donate.url`, `site.donate.title`, `site.donate.text`, `site.donate.paypalImage`, `site.analytics.id`, and a link to Editable Pages |
 | `trips` | Trips & money | `reg.allowEdits`, `lodging.bills.autoRecompute`, `finance.treasurer.email`, `payment.notify.email` |
 | `chat` | Chat | `chat.background.colors`, `chat.background.image`, `chat.reactions.palette` (each trip's chat can still override them in its own settings) |
-| `email` | Email | sending domains (site-admin only; the choices are the shared domains plus the org's own custom domain, "Sending domains"), default domain, a link to the org's email templates |
+| `email` | Email | the sending address (the Email Admin's), sending domains (site-admin only; the choices are the shared domains plus the org's own custom domain, "Sending domains"), default domain (the web dev's), a link to the org's email templates, the delivery problems (Email Admin; a People Admin has the same panel on the People page) |
 | `privileges` | Privileges | the allow-list ("The per-org allow-list"), the Add-ons switches a site administrator turns the Store and Conferences on with ("Opt-in features"), who holds which org-scoped privilege, pointers to where trip roles and Hotel Operators are granted, and for site admins a link (`toOrgPrivs`) to the raw row editor |
 
 Each tab has its own Save (`saveProfile`, `saveHome`, `saveTrips`, `saveChat`, `saveEmail`,
@@ -64,7 +111,7 @@ org-overridable setting cannot land on no tab (see "Per-org settings").
 
 **A page's multi-select value goes through `OrgCommands.asStringList`, never `util.asList`.** A rendered
 `selectManyCheckbox` decodes to an `Object[]`, but a **disabled** one never decodes at all, so its binding
-is still the `List` that `initPage` seeded -- which is exactly what an org admin's Save Profile posts, the
+is still the `List` that `initPage` seeded -- which is exactly what a web dev's Save Profile posts, the
 sending-domain allow-list being site-admin-only. `util.asList` declares one `Object[]` parameter, and the EL
 `MethodNotFoundException` aborted the whole ajax command handler: the 2026-09-02 report of an Abbreviation
 edit that saved silently with no effect and no error was every org admin's profile save, dead.
@@ -142,13 +189,16 @@ Owner decisions of 2026-12-30, the second step of the privileges cleanup. The ru
 
 `action/TripEditorDoor` (`#{tripDoor}`) is the one rule for `trip/edit.jsf`:
 
-- `mayOpen(trip)`: whoever owns a row of the editor. A Trip Manager, an admin of the trip's organization and a
-  site admin, a Registration Admin (registration options, pricing, required documents), a Chat
-  Moderator (the chat switch) and the organization's Payments Admin (Payment Settings): each owns a row here.
+- `mayOpen(trip)`: whoever owns a row of the editor. A Trip Manager and a site admin, a Registration Admin
+  (registration options, pricing, required documents), a Chat Moderator (the chat switch), the organization's
+  Payments Admin (Payment Settings) and an admin of the trip's organization: each owns a row here.
   Required documents answer to a Registration Admin or a Trip Manager (`waiver.canConfigure`).
-- `mayEditTrip(trip)`: the rows with no role of their own (dates, description, cover, public, kind and the like)
-  answer to this, as `requestScope.canEditTrip`: Trip Manager, org admin, site admin. The door alone does
-  not gate them, since it also admits the row owners.
+- An admin of the trip's organization who is not its Trip Manager opens the editor for two things only: the
+  Trip roles panel (`requestScope.canManageRoles`) and, with an admin's hand in another organization too, the
+  Organization row (`mayMove(trip)`, `requestScope.canMoveTrip`). Their Save writes the move and nothing else.
+- `mayEditTrip(trip)`: the rows with no role of their own (dates, description, cover, public, kind and the like,
+  and the trip's events) answer to this, as `requestScope.canEditTrip`: Trip Manager, site admin. The door alone
+  does not gate them, since it also admits the row owners.
 - `TripCommands.saveWorkingCopy` asks the door again of the STORED trip, so a posted Save from somebody the page
   would refuse writes nothing. For somebody who opens the editor and may not edit the trip, it writes ONLY their
   rows onto the trip as stored now (`TripEditorDoor.ownRowsOnto`): the working copy is a whole trip taken when
@@ -192,10 +242,10 @@ Privileges page once verified:
 
 | Base | Grants (scoped to one org) |
 |------|----------------------------|
-| `peopleAdmin` | People pages + Manage People for that org's people only; family admin ops over them |
-| `addTrip` | Creating trips belonging to that org (page and `POST /api/trips` use the same rule) |
+| `peopleAdmin` | People pages + Manage People for that org's people only; adding, inviting and removing its members; family admin ops over them. Not their balances: that is `viewFinances` (`PeopleReach.ofMoney`) |
+| `addTrip` | Creating trips belonging to that org (page and `POST /api/trips` use the same rule); org admins are NOT implied |
 | `addConference` | Creating CONFERENCES for that org, and making or unmaking one; org admins are NOT implied, and the org must have the Conferences add-on at use (in no allow-list; "Opt-in features" below, `docs/conference.md`, "Access"); chip name "Conference Creator" |
-| `emailAdmin` | Mail-merge bounded to that org's members + its trips' rosters (`MailMerge.send`), and that org's email templates (2026-12) |
+| `emailAdmin` | Mail-merge bounded to that org's members + its trips' rosters (`MailMerge.send`), that org's email templates, its Messages page (`orgMessages.canManage`), its sending address (`OrgSaveScope.SENDING_ADDRESS`, the settings page's Email tab) and its delivery problems (`MailProblemCommands.mayList`) |
 | `paymentsAdmin` | That org's Payment Processors page and Dashboard card: configs, keys, tests, Go live and back, the wallet domain, the default processor (`ProcessorSetupCommands.mayManage`; not removing a config). Also the trip editor's Payment Settings row for that org's trips, and the payment page's sandbox toggle (`PaymentCommands.isPaymentsAdmin`) |
 | `editor`, `webdev`, `docAdmin` | That org's own site and documents: Org Editor, Org Web Dev, Documents Admin (see "Org-site roles"; they replaced the org-scoped `contentAdmin`/`mediaAdmin`, which are global-only now) |
 | `auditAdmin` | That org's own audit trail -- its site's view and its Dashboard card (also global: every trail); chip name "Audit Viewer" |
@@ -266,7 +316,7 @@ and a "Give someone a role" dialog (person autocomplete + role, with the picked 
 
 **Trip Viewer (`tripView`) no longer opens anyone's FULL itinerary** (2026-11-01, owner decision). The full page
 (`trip/itinerary.xhtml` and its print page: private notes, room, stay dates, registration) is for the person,
-their family manager, a Trip Manager (`tripMgr`) and a site admin. A Trip Viewer, like an org admin, sees another
+their family manager, a Trip Manager (`tripMgr`) and a site admin. A Trip Viewer sees another
 traveler's itinerary as a fellow traveler does: the shared event data on `trip/sharedItinerary.xhtml`, and only
 when the trip shares itineraries and the person has not opted out (`docs/shared-itineraries.md`).
 
@@ -322,8 +372,9 @@ option ("none") and the save would drop the trip; keyed on the pinned id rather 
 moving the menu away and back still validates.
 
 **A person's trips and ledger rows on the admin people pages: ONE reach** (`PeopleReach`, 2026-11-14). A site admin
-sees everything, rows with no organization included; anyone else sees only the organizations they manage or hold
-`peopleAdmin` in (`OrgCommands.canViewOrgPeople`), and never a row with no organization. Membership alone reaches
+sees everything, rows with no organization included; anyone else sees only the organizations they hold
+`peopleAdmin` in (being an organization's admin reaches none of it), and never a row with no organization. Membership
+alone reaches
 nothing: it is self-grantable (choosing a default organization in the app, registering for one of the
 organization's trips), so a people admin of one organization who joined another as a plain member would otherwise
 read that organization's trips and balances. The pages' gate is per subject (`canAdminPerson`: `peopleAdmin` in an
@@ -337,8 +388,10 @@ and these lists are what keep that organization's data out of view. Every list b
   to keep, so it lists `getTripsForUserInPeopleReachOnAnySite(id)` (the same reach, no site gate) and names a trip
   this site does not serve (`reachesThisSite`) as plain text marked "(other site)", with no link;
 - the admin person page's Registrations list: `TripCommands.getRecentTripsInPeopleReach(n)`, site-gated too;
-- the admin person page's transaction count and balance: `TransactionsCommands.getTransactionsInPeopleReach(id)`
-  (the site-listed rows of `getTransactions`, narrowed the same way).
+- the admin person page's transaction count and balance per organization: `LedgerCommands.orgBalances`, which
+  lists staff only the organizations they hold `viewFinances` in: a People Admin reads a person's record, not
+  their money, and is told so (`LedgerCommands.moneyWithheld`) where "No transactions" would be untrue. The
+  Remove and Merge screens ask the same of each amount (`PeopleReach.ofMoney`, `docs/person-delete.md`).
 
 The reach is built once per request and viewer (`PeopleReach.of` memoizes it in the Faces request map), since the
 People page asks for it on every row and each build walks every organization.
@@ -410,8 +463,8 @@ when the viewer manages more than one org
 (`OrgCommands.canChooseOrg`; never while creating), and Registration Pricing's dialog link once the trip resolves to
 a payment processor (`CheckoutCommands.isPayable`) or already requires payment. Without a processor the pricing
 cell says why and offers a payments admin the Payment Settings dialog; an org with no enabled processor gets a
-note on Payment Settings whose link, for whoever may manage the org's processors (`procSetup.mayManage`: an org
-admin or the org's `paymentsAdmin`), leads to `admin/orgProcessors.jsf` behind a leave prompt (`payProcGoDlg`),
+note on Payment Settings whose link, for whoever may manage the org's processors (`procSetup.mayManage`: the
+org's `paymentsAdmin`), leads to `admin/orgProcessors.jsf` behind a leave prompt (`payProcGoDlg`),
 since leaving the editor discards the draft.
 
 **Who sees a trip in the Trips menu** (2026-12-30). A trip that is "Show on homepage" (`openToPublic`) is
@@ -434,8 +487,8 @@ trip that is not public yet, and not on its roster, could not find it without it
   `TripCommands.getMenuTrips/getMenuOldTrips`, already narrowed to what this site may name ("Organization
   sites" below), so a role on another organization's trip lists nothing on this organization's site.
 - **Where the entry leads** is `TripNavCommands.menuUrl`: the first of the trip's Overview, People and Details
-  pages that admits the person (Overview for the roster and a Viewer, People for the organization's admin,
-  Details for a role that opens neither), else the public address (`publicTripUrl`).
+  pages that admits the person (Overview for the roster and a Viewer, Details for a role that opens
+  neither), else the public address (`publicTripUrl`).
 - **Cost.** The menu is drawn on every page, so the rule asks the roster first and then reads the trip's roles
   ONCE, tolerating the near cache (`TripNavReach.rolesOn`): a grant made on the site shows at once, one written
   behind the server's back shows once the near cache has checked, and every page still admits by its own fresh
@@ -464,8 +517,9 @@ each re-check it, add also refuses a non-member (the person converter loads any 
 through `TripEditDrafts.editorTrip`: the STORED trip when editing, the caller's own draft when creating (no id is
 pinned yet).
 
-**Adding members** (org People page): site admins keep the whole-directory autocomplete; org admins add
-by EXACT email address instead (`OrgCommands.addMemberByEmail`) -- a name typeahead across every account
+**Adding members** (org People page): site admins keep the whole-directory autocomplete; org admins and
+People Admins (`canManageMembers`) add by EXACT email address instead (`OrgCommands.addMemberByEmail`) -- a name
+typeahead across every account
 leaked other tenants' people. An address with no account offers an invite dialog: `sendOrgInvite` mails
 the `org-invite` MAIL template (From/base-URL from the `reg.mail.*` settings, Reply-To the org's contact
 email). Invites are STATELESS by design -- nothing is recorded, no membership is pre-granted; the admin
@@ -493,12 +547,13 @@ junk row.
 ## Changing how someone signs in (2026-11-12)
 
 `OrgCommands.canAdminPerson` is reach over a person's PROFILE: site admin, or `peopleAdmin` in ANY organization
-the person belongs to. It follows membership, and membership can be imposed: an org admin adds any existing
-account by its address (`addMemberByEmail`), a registration joins the traveler to the trip's org, and an org
-admin can grant themselves `peopleAdmin`. That reach is kept for reading and editing the profile (owner
-decision, 2026-11). It is NOT enough to change how the person signs in, because that is taking the account:
-sign-in codes are mailed to the address on the person row, and a code redeemed at an address with no login
-creates one.
+the person belongs to. It follows membership, and membership can be imposed: an org admin or a People Admin adds
+any existing account by its address (`addMemberByEmail`), a registration joins the traveler to the trip's org,
+and an org admin can grant themselves `peopleAdmin`. A membership row (`org_members`: organization, person, the
+day) does not say who made it; only the audit trail's sentence does, and no rule reads that. That reach is kept
+for reading and editing the profile (owner decision, 2026-11). It is NOT enough to change how the person signs
+in, because that is taking the account: sign-in codes are mailed to the address on the person row, and a code
+redeemed at an address with no login creates one.
 
 `OrgCommands.canChangeSignInOf(subject)` is the one rule, asked by every path below. True for the person
 themselves and for a site admin. For anyone else, ALL of:
@@ -509,8 +564,10 @@ themselves and for a site admin. For anyone else, ALL of:
 - the subject holds no site-wide privilege (a GLOBAL row such as `privilegeAdmin`, `configAdmin` or the site
   deployer; rows that cannot be read count as held). Those sit on an ordinary "user" login, and whoever signs
   in as a privilege admin can grant themselves anything;
-- the caller holds `peopleAdmin` in EVERY organization the subject belongs to, so another tenant's member is
-  never one organization's to re-key;
+- the caller is an admin of, AND holds `peopleAdmin` in, EVERY organization the subject belongs to
+  (`PeopleReach.runsEveryOrgOf`), so another tenant's member is never one organization's to re-key, and People
+  Admin alone re-keys nobody: its holder can add any account to the organization, so on that privilege alone
+  adding an account would be the way to take it. A site admin changes the sign-in of anyone else;
 - for every organization the subject administers (`Organization.adminIds`), the caller may manage that
   organization (`canManageOrg`), so a people admin cannot take over their own org's admin.
 
@@ -592,11 +649,11 @@ Within its candidates, the dropdown offers what the **per-org allow-list**, `Org
   send at all, so restriction is only ever expressed by listing the domains that ARE allowed. No
   migration was needed and no existing org changed behavior.
 - The list is **site-admin only** (it decides which tenant may send as which domain). It is edited on
-  `admin/organizations.jsf` and on the settings page's Email tab (disabled there for org admins); both render
+  `admin/organizations.jsf` and on the settings page's Email tab (disabled there for everyone else); both render
   `/WEB-INF/orgMailDomainFields.xhtml`, and `OrgCommands.saveOrgEdits` / `saveOrgMailDomains` silently
   **ignore** the field for a non-site-admin rather than refusing the post, which is what makes one shared
   include safe for both.
-- `Organization.defaultMailDomain` is the org admins' own choice among what they are allowed; it only
+- `Organization.defaultMailDomain` is the org's own choice (its Org Web Devs') among what it is allowed; it only
   preselects a dropdown, so it is not an authorization control. It is dropped whenever the allow-list
   stops permitting it -- a preselected item the dropdown does not offer silently posts back as the first
   option, which is how a From address changes with nobody touching it.
@@ -623,22 +680,23 @@ address of its own, and `OrgSendingAddress` (`#{orgMail}`) is the one place that
   domain. It is always offered to its organization (`withAliasDomain`), whatever the domain allow-list says:
   the allow-list narrows what a composer offers, it cannot take away an organization's own identity.
 - **The choice** (`Organization.mailFromMode`, the Email tab): the Contact Email, the alias, or the shared
-  `no-reply@`, picked by the organization's admins; a site admin may also set a custom From
+  `no-reply@`, picked by the organization's Email Admins (`OrgSendingAddress.mayChoose`); a site admin may also
+  set a custom From
   (`Organization.mailFrom`). Unset is automatic: the Contact Email when it is sendable, else the alias.
   A stored choice that stops being sendable falls back to automatic instead of failing every send. Mail goes
   out as `Org Name <address>`; the Reply-To stays the contact email.
 - **The stored choice round-trips a Save.** The Email tab posts its choice on every Save (its domains share the
   button), and a radio group with nothing checked posts automatic. So `choices` always offers the stored choice,
-  enabled, even a Contact Email that has lapsed or an alias whose slug is gone, and shows an org admin a site
+  enabled, even a Contact Email that has lapsed or an alias whose slug is gone, and shows an Email Admin a site
   admin's Custom labeled with its address; and `saveSendingChoice` treats the stored choice coming back as "leave
   it alone": no sendability check, nothing written. Only a site admin's Custom is composed again (that is how
-  they edit the address); an org admin can never pick Custom when it is not already the choice. Saving any
+  they edit the address); an Email Admin can never pick Custom when it is not already the choice. Saving any
   choice other than Custom clears `mailFrom`, so its forwarding route and its name on the base domain are
   released on the next reconcile.
 - **A sendable Contact Email** is verified in SES (its domain, or the address itself, which SES verifies one
   mailbox at a time: `MailCommands.siteVerifiedAddresses`) AND is the organization's: on its own custom
   domain, or on `Organization.mailAddresses`, the exact-address allow-list only a site admin edits. Verified
-  alone is not enough: SES verifies an identity for the whole account, so an org admin could otherwise name
+  alone is not enough: SES verifies an identity for the whole account, so an organization could otherwise name
   another tenant's address, or the site owner's, as their contact and send as it.
 - **Tenancy on the base domain** (`fromProblem`, checked by `isOrgFromSendable` and `isMergeFromSendable`
   and therefore by every edge that takes a From): an organization may send there only as its alias, its
@@ -753,7 +811,7 @@ list.
 
 ## REST changes (deliberate breaks)
 
-- `POST /api/trips` requires `orgId` in the body; authorized by site admin / org admin / `addTrip@org`.
+- `POST /api/trips` requires `orgId` in the body; authorized by site admin / `addTrip@org`.
 - `POST /api/people` requires `?org=` for non-site-admins holding `peopleAdmin@org`; the new person is
   membered into that org. People search results are bounded per-subject (`canAdminPerson`), so counts can
   shrink for pre-migration clients.
@@ -1036,7 +1094,7 @@ without both handlers; `SitePageRoutingPwIT` (webtests) and `TripViewHandlerTest
   ones to already seeded sites, listing an entry left with the English title on a non-English site. The content
   is English only: a seeded `@es` / `@hr` version would keep outranking the org's later rewrite of the English
   page for those readers (`PageVersions.resolve` serves any version with rows).
-- **The menu is the org admins' and its Org Editors'** (`admin/orgPages.xhtml`, "Menus & Pages", a hub card and a
+- **The menu is the organization's Org Editors'** (`admin/orgPages.xhtml`, "Menus & Pages", a hub card and a
   link on the settings page's Home tab; `SitePageCommands` as `#{orgPages}`, gated by `OrgSaveScope.SITE_PAGES`). The
   page is a replica of the site's menu beside one
   settings panel ("The Menus & Pages page" below); every change is stored as it is made, so every click
@@ -1074,8 +1132,9 @@ without both handlers; `SitePageRoutingPwIT` (webtests) and `TripViewHandlerTest
 - The shared sites keep their hand-written pages and literal menus, with the two rules below.
 - **Who can see a page** (`SitePage.access`, 2026-11-24): Everyone (every page stored before the gate, which
   stores nothing), Anyone with an account (ANY account: someone from another organization, or anyone who signs up
-  on the spot; the label says so, and private content belongs one level up), This organization's admins and Org
-  Editors (`OrgSaveScope.SITE_PAGES`, so site admins too), or Site admins only. ONE rule, `SitePageCommands.canView`,
+  on the spot; the label says so, and private content belongs one level up), This organization's admins (its
+  admins and its Org Editors READ such a page; managing it stays `OrgSaveScope.SITE_PAGES`), or Site admins only. ONE
+  rule, `SitePageCommands.canView`,
   read by the page host and the menu: `page.xhtml` chooses its composition through `orgPages.hostFor`, which answers
   `WEB-INF/pageRefused.xhtml` for a reader the page excludes (a visitor is sent to sign in and back, a signed-in reader
   home with the reason, before any content is read; transient, so an anonymous refusal mints no session), and the menu
@@ -1099,15 +1158,15 @@ without both handlers; `SitePageRoutingPwIT` (webtests) and `TripViewHandlerTest
   ui:param `mainTemplate` already honors). The choice is made ON the page: the "Page sidebar" menu in its
   bottom-right toolbar (`WEB-INF/contentPage.xhtml`, `sidebarMenu`) offers the organization's default (naming
   what it is now), Show and Hide, marks the one in force and calls `setSidebar` with the page's name, then
-  reloads the page, whose layout is built with it. It shows for whoever `setSidebar` answers, the org's admins and
+  reloads the page, whose layout is built with it. It shows for whoever `setSidebar` answers, the org's
   Org Editors (`siteRoles.canEditSitePages`), and an organization that forces the sidebar off gets a note
   there instead (`sidebarForced`). `PageSidebarPwIT` holds it. The metrics dashboard starts hidden.
-- **A redirecting page says so to whoever passes the redirect.** A content editor or an org admin who opens
+- **A redirecting page says so to whoever passes the redirect.** A content editor or an Org Editor who opens
   such a page's own content (`edit=true`, below under "Redirects") gets a note above it, `redirectNote` in
   `WEB-INF/contentPage.xhtml`: "Visitors are sent to ...", or the warning wording when the redirect leads nowhere
   and visitors therefore see the page. Who is shown it, whether it warns and what it names are one Java question
-  each (`redirectNoteShown`, `redirectNoteBroken`, `redirectNoteTarget`), answered alike for an org admin and for
-  an editor who is not one: they read the stored list, not the admin tree (which is empty for an editor), and
+  each (`redirectNoteShown`, `redirectNoteBroken`, `redirectNoteTarget`), answered alike for every such
+  editor: they read the stored list, not the admin tree (which is empty for an editor), and
   name the target page by its title only when the caller may see it. A reader is never shown the note.
   `PageRedirectPwIT` holds it.
 - **A title per language** (`SitePage.titles`, `docs/i18n.md`, "Short texts an organization writes per
@@ -1159,8 +1218,9 @@ admin page (Menus & Pages) edits it through the writes by name below. The comman
 - `SitePage` gained optional fields, each absent on a row that does not use it, so an older row is stored as
   it was: `kind` (`MENU` for a custom menu, named `menu.` + 8 hex, a shape no page name can take, so a row is
   a menu by its name as well as its kind), `parent` (the row holding it; siblings keep list order), `hidden`
-  (only `true` is stored), `privilege` (read with `Access.PRIVILEGE`: the org's admins and holders of that
-  org-scoped privilege; an older build reads it as site admins only) and `redirect`. Built-in rows have names
+  (only `true` is stored), `privilege` (read with `Access.PRIVILEGE`: the Org Editor and holders of that
+  org-scoped privilege, not the org's admins as such; an older build reads it as site admins only) and
+  `redirect`. Built-in rows have names
   no page can take (`SitePage.BuiltIn`: `@home`, `@about`, `@trips`, `@store`, `@admin`, `@help`, and
   `@donate` and `@pay` inside Help). `@store` (2026-12, after Trips, hideable) is the organization's Store:
   `SiteMenu.normalize` inserts it into a stored list that has none, so there was no migration; the site's menu
@@ -1241,7 +1301,7 @@ admin page (Menus & Pages) edits it through the writes by name below. The comman
   closed: `hostFor` answers 404 first, then the page's own access, then `WEB-INF/pageRedirect.xhtml` (a
   transient 302 to `redirectUrl(name)`) when
   `SiteMenu.resolveRedirect` finds a target, and the content otherwise, so a broken redirect or a stored value
-  the rule refuses shows the page instead of a dead end. Only a content editor or an org admin passes the
+  the rule refuses shows the page instead of a dead end. Only a content editor or an Org Editor passes the
   redirect, and only when asking for the content (`edit=true`, or a postback of the page). The menu bar
   links a redirecting page straight to its target, and lists it only for a reader who may see both.
 - **The menu a reader gets.** `getMenuTop()` is the current org site's bar for THIS reader and
@@ -1392,8 +1452,9 @@ it stays on its own organization's host.
 
 - **The granting org names the partner.** `Organization.tripPartnerIds`, edited on the Profile tab of
   `admin/orgConfig.xhtml` ("Trip partners", `OrgTripPartners`, `#{tripPartners}`) by the org's admins only
-  (`canManageOrg`; an Org Web Dev sees the lists, and neither the Web Dev's nor the Editor's save scope carries the
-  field). The partner is named by its SITE ADDRESS (subdomain or custom domain, resolved through `SiteIndex`),
+  (`OrgSaveScope.TRIP_PARTNERS`; an Org Web Dev sees the lists, and neither the Web Dev's nor the Editor's save
+  scope carries the field). The partner is named by its SITE ADDRESS (subdomain or custom domain, resolved through
+  `SiteIndex`),
   never picked from a list, so the screen reveals no other tenant (owner decision). Every address that cannot be
   granted (unknown, this org's own, the product's own site, not an organization's site) gets ONE refusal, "No
   organization site at that address can be added as a partner". Each add and remove is named in the org's audit
@@ -1445,7 +1506,7 @@ GLOBAL rows still edit the shared site):
 |---|---|---|---|
 | `editor` | Org Editor | org | page text with the templates the org has, the media library, its trips' photo albums, copying trip photos into the library, the Editable Pages list (and choosing a page's existing stylesheet), a container's Allowed items |
 | `webdev` | Org Web Dev | org | everything `editor` has, plus the org's page templates, its stylesheets, and the Profile, Appearance, Home page, Chat and Email tabs of Organization Settings |
-| `docAdmin` | Documents Admin | org | Administrative Documents (`docs/waivers.md`); the org's admins manage it too |
+| `docAdmin` | Documents Admin | org | Administrative Documents (`docs/waivers.md`) |
 | `jsWebDev` | JS Web Dev | GLOBAL, site admins grant | saving script in a template they may already author (`content/TemplateScript`) |
 | `emailAdmin` | Email Admin | org | (existing) also the org's EMAIL templates; a shared email template is a site admin's alone |
 
@@ -1453,11 +1514,12 @@ GLOBAL rows still edit the shared site):
 `PrivilegeCommands.isOrgEditor`). The doors pages ask are `OrgSiteRoles` (EL `siteRoles`). A role's write to the
 organization's row goes through `OrgSaveScope`: `SITE_CONFIG` (web dev) and `SITE_PAGES` (editor) start from an
 uncached read of the stored row and carry over ONLY their own fields, so an admin list, the allow-list, a processor,
-the Shared sites consent (Discover), or a field added later can never ride along; the org's admins save the whole
-row as before (`OrgCommands.saveOrganization`). `saveOrgSettings` admits a web dev only for the keys
+the Shared sites consent (Discover), or a field added later can never ride along. The org's admins have two
+scopes of their own, `SHARED_SITES` and `TRIP_PARTNERS`, and an Email Admin `SENDING_ADDRESS`; the whole row is a
+site admin's (`OrgCommands.saveOrganization`). `saveOrgSettings` admits a web dev only for the keys
 `OrgSettingsTabs.webDevMayWrite` names; the Trips & money and Privileges tabs are built (`c:if`) for admins only, and
-`?tab=` counts only the tabs shown (`OrgSettingsTabs.indexOf(key, admin)`). Container Editors chips are site admins'
-alone (2026-12-02: the shared privileges are being phased out).
+`?tab=` counts only the tabs shown (`orgDoor.tabIndex`, which is `OrgSettingsTabs.indexOf(key, shown)`). Container
+Editors chips are site admins' alone (2026-12-02: the shared privileges are being phased out).
 
 The sections below say how a section, a template and media find their organization; read "`editor`" wherever an
 older line says the org-scoped `contentAdmin` or `mediaAdmin`.
@@ -1469,11 +1531,9 @@ older line says the org-scoped `contentAdmin` or `mediaAdmin`.
   (`page:trip:{id}:home`) belongs to the TRIP's org, resolved from the trip. Container config: the
   editor-privilege chips are site admins' alone (they name global privileges; an org-scoped chip is a deliberate
   non-feature), the child allow-list (Allowed items) a site admin's or the section org's Org Editor's.
-- **Trip page stylesheets** (`TripStylesheets.canEdit`, 2026-11): the org's admins AND its Org Web Devs (2026-12; they
-  were its `mediaAdmin` holders)
+- **Trip page stylesheets** (`TripStylesheets.canEdit`): the org's Org Web Devs
   create, edit and rename the org's trip page stylesheets (`text/css` library rows under
-  `org/{orgId}/stylesheets/`), from the trip editor's Trip Page dialog; a trip manager only picks one. Unlike the
-  library itself, org admins are included here: a stylesheet restyles the org's own trip pages and nothing else
+  `org/{orgId}/stylesheets/`), from the trip editor's Trip Page dialog; a trip manager only picks one
   (`docs/conference.md`, "Look and feel").
 - **Templates** (`TemplateCommands.mayAuthor`): an org editor authors templates scoped to their org only,
   may never re-scope a stored template into or out of it (seizure), sees shared + own templates in the
@@ -1774,7 +1834,7 @@ inline color literals; sweeping them is a separate, tracked job.
 #### The Appearance page and its live preview (2026-09-02)
 
 The **Appearance tab** of the organization settings page (`admin/orgConfig.jsf?orgId=…&tab=appearance`,
-`canManageOrg`; it was its own page, `admin/orgAppearance.jsf`, until 2026-10-29, and that URL now
+an Org Web Dev's; it was its own page, `admin/orgAppearance.jsf`, until 2026-10-29, and that URL now
 redirects to the tab) is where an organization sets its look. Two fieldsets:
 
 - **Appearance** -- the color palette as swatch cards (issue #26, 2026-11-15: each card a small picture of the
@@ -1834,7 +1894,8 @@ So:
 - The session is read with `getSession(false)` and **never created**: a request with no session gets the
   stored values, like every other visitor.
 - **Cancel** clears the preview; **Save** writes through `OrgCommands.saveOrgSettings` (which re-checks
-  `canManageOrg` -- the preview itself is not an authorization point, it only shows a caller their own
+  the caller, `OrgSettingsDoor.mayWrite` -- the preview itself is not an authorization point, it only shows a caller
+  their own
   submission) and then clears it. Arriving at the page fresh -- a non-postback GET with no preview for that
   org -- always seeds from the stored values (`BrandCommands.appearanceEdit`), so what is on screen is never
   a stale copy of an earlier visit.
@@ -1925,7 +1986,8 @@ modes); the rich-text editors' color buttons offer theme colors and brand colors
 - **Stored** on the org row: `Organization.brandColors`, a list of `BrandColor {id, name, light, dark}`, at most 12
   (`BrandColors.MAX_COLORS`), names 1 to 30 characters and unique in any case, every value an opaque `#rrggbb`. The id
   never changes, so the page variable `--brand-<id>` survives a rename. Written only through `#{brandColors}`
-  (`BrandColors.save`/`delete`): an uncached org read, `canManageOrg`, the version-checked save and an audit record,
+  (`BrandColors.save`/`delete`): an uncached org read, `OrgSaveScope.SITE_CONFIG`, the version-checked save and an
+  audit record,
   the `CustomPalettes` pattern. `colorsOf` re-screens a stored row (a bad light value drops the color, a bad dark one
   reads as none) because the values land in style attributes.
 - **On the page**: `BrandCommands.getOrgColorVars` adds `--brand-<id>:<value for the mode>` after the palette's
@@ -1976,7 +2038,8 @@ tomorrow. And the media-library write path skips entirely with no bucket configu
 webtest), which would leave the feature unexercisable in a browser; the local in-memory store behind
 `web/BrandingPhotoServlet` (`/branding-photos/*`, GET only, anonymous -- a logo is fetched by every visitor)
 is what makes the webtest real. There are no media-table rows: `listKeys` on the role prefix is the whole
-inventory, seeded once per organization. Writing AND listing both require `canManageOrg`, asked in the
+inventory, seeded once per organization. Writing AND listing both require the org's Org Web Dev
+(`OrgSaveScope.SITE_CONFIG`), asked in the
 storage bean rather than trusted from the page.
 
 **Replaced images are kept, and that is the recovery.** The newest `KEEP_VERSIONS` (5) per role survive;
@@ -1987,7 +2050,7 @@ a foreign one simply does not match). The warning beside each Upload button says
 front: uploading replaces what the site shows now, and what it replaces can be put back.
 
 **Rotating a previous image (2026-10-30)** is the "Use this" round trip with a turn in it:
-`BrandingUploadCommands.rotateVersion(orgId, key, "left"|"right")` (same key/role/`canManageOrg` checks as
+`BrandingUploadCommands.rotateVersion(orgId, key, "left"|"right")` (same key/role/web-dev checks as
 `useVersion`) reads the version's bytes (`BrandingPhotos.currentBytes`, tenancy-checked like a write), turns
 them a quarter, and stores the result as a NEW version (the turned-from one stays in the list, and the usual
 prune to five applies), then points the page's PREVIEW at it; the page's Save still decides. The logo and
@@ -2100,3 +2163,6 @@ Acme trip `3f7a9c15…` (Kevin on the roster -- demonstrates the removal guard),
 `peopleAdmin@CFPW` → user4, and Acme's allow-list excludes `paymentsAdmin` (Kevin cannot grant it).
 `viewFinances@Acme` → user6 (Matt, a plain Acme member on no Acme trip): he reads the money pages of Acme's
 trips and of no other organization's.
+Kevin (user3), Acme's org admin, holds beside that only what the seed grants him as an admin grants himself:
+`addTrip@Acme`, and `tripMgr` plus `tripView` on the Acme trip (`FakeData.seedKevinsOwnGrants`). Beside those and
+Store Admin (`FakeStore`) he holds no privilege, which makes him the fixture for an admin without one.

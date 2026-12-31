@@ -270,21 +270,21 @@ public class OrgCommandsTest {
     // ------------------------------------------------------------------ edits
 
     @Test
-    public void anOrgAdminEditsContactsAndRenamesTheirOwnOrganization() throws IOException {
+    public void theWholeRowIsASiteAdminsAndAnOrgAdminSavesNoneOfIt() throws IOException {
         final Person acmeAdmin = savedPerson();
         final Organization acme = orgWithAdmin(acmeAdmin);
-        final OrgCommands cmds = commandsFor(acmeAdmin);
+        final OrgCommands cmds = admin();
 
         final Organization edit = dao.getOrganization(acme.getId(), Cached.NO).orElseThrow();
         edit.setContactEmail("front-desk@acme.example");
+        assertFalse(realPrivs(acmeAdmin).saveOrganization(edit), "An org admin holds no part of the row by being one");
+        assertNull(dao.getOrganization(acme.getId(), Cached.NO).orElseThrow().getContactEmail());
         assertTrue(cmds.saveOrganization(edit));
 
-        // Renaming used to be site-admin only; an organization owns its own name (user decision
-        // 2026-09-02), and canManageOrg is now the whole authorization.
         final String renamed = "Renamed " + unique();
         final Organization rename = dao.getOrganization(acme.getId(), Cached.NO).orElseThrow();
         rename.setName(renamed);
-        assertTrue(cmds.saveOrganization(rename), "An org admin may rename their own organization");
+        assertTrue(cmds.saveOrganization(rename), "A site admin renames any organization");
         assertEquals(dao.getOrganization(acme.getId(), Cached.NO).orElseThrow().getName(), renamed);
 
         final Organization blank = dao.getOrganization(acme.getId(), Cached.NO).orElseThrow();
@@ -321,7 +321,7 @@ public class OrgCommandsTest {
     public void staleEditFailsWithoutClobbering() throws IOException {
         final Person acmeAdmin = savedPerson();
         final Organization acme = orgWithAdmin(acmeAdmin);
-        final OrgCommands cmds = commandsFor(acmeAdmin);
+        final OrgCommands cmds = admin();
 
         final Organization stale = dao.getOrganization(acme.getId(), Cached.NO).orElseThrow();
         final Organization winner = dao.getOrganization(acme.getId(), Cached.NO).orElseThrow();
@@ -416,8 +416,8 @@ public class OrgCommandsTest {
     @Test
     public void saveOrgEditsAppliesOntoAFreshRead() throws IOException {
         final Person acmeAdmin = savedPerson();
-        final Organization acme = orgWithAdmin(acmeAdmin);
-        final OrgCommands cmds = commandsFor(acmeAdmin);
+        final Organization acme = orgWithAdmin(acmeAdmin, PrivilegeCommands.WEBDEV);
+        final OrgCommands cmds = realPrivs(acmeAdmin);
 
         assertTrue(cmds.saveOrgEdits(acme.getId().getValue(), acme.getName(), "AI", "desk@acme.example"));
         final Organization stored = dao.getOrganization(acme.getId(), Cached.NO).orElseThrow();
@@ -426,7 +426,7 @@ public class OrgCommandsTest {
 
         final String renamed = "Renamed " + unique();
         assertTrue(cmds.saveOrgEdits(acme.getId().getValue(), renamed, "AI", "desk@acme.example"),
-                "The page-facing edit renames for an org admin too");
+                "The page-facing edit renames for an Org Web Dev too");
         assertEquals(dao.getOrganization(acme.getId(), Cached.NO).orElseThrow().getName(), renamed);
         assertFalse(cmds.saveOrgEdits("no-such-org", "X", null, null));
         assertFalse(cmds.saveOrgEdits("  ", "X", null, null));
@@ -522,11 +522,11 @@ public class OrgCommandsTest {
     // ------------------------------------------------------------------ processor configs (tenancy matrix)
 
     @Test
-    public void orgAdminManagesOnlyTheirOwnProcessorConfigs() throws IOException {
+    public void aPaymentsAdminManagesOnlyTheirOwnOrgsProcessorConfigs() throws IOException {
         final Person acmeAdmin = savedPerson();
-        final Organization acme = orgWithAdmin(acmeAdmin);
-        final Organization other = orgWithAdmin(savedPerson());
-        final OrgCommands cmds = commandsFor(acmeAdmin);
+        final Organization acme = orgWithAdmin(acmeAdmin, PrivilegeCommands.PAYMENTS_ADMIN);
+        final Organization other = orgWithAdmin(savedPerson(), PrivilegeCommands.PAYMENTS_ADMIN);
+        final OrgCommands cmds = realPrivs(acmeAdmin);
 
         assertNotNull(cmds.saveProcessorConfig(acme.getId().getValue(), null, new ProcessorForm("Acme Fake", "FAKE",
                 "SANDBOX", true, "client-1", "sb-client-1", 0, 0, null)));
@@ -547,8 +547,8 @@ public class OrgCommandsTest {
     @Test
     public void processorEditsApplyOntoAFreshReadAndValidate() throws IOException {
         final Person acmeAdmin = savedPerson();
-        final Organization acme = orgWithAdmin(acmeAdmin);
-        final OrgCommands cmds = commandsFor(acmeAdmin);
+        final Organization acme = orgWithAdmin(acmeAdmin, PrivilegeCommands.PAYMENTS_ADMIN);
+        final OrgCommands cmds = realPrivs(acmeAdmin);
         assertNotNull(cmds.saveProcessorConfig(acme.getId().getValue(), null, new ProcessorForm("Editable", "PAYPAL",
                 "SANDBOX", true, null, null, 0, 0, null)));
         final String cfgId = cmds.getProcessorConfigs(acme.getId().getValue()).get(0).getId().getValue();
@@ -579,9 +579,9 @@ public class OrgCommandsTest {
     @Test
     public void secretsRoundTripThroughTheStoreNeverTheRow() throws IOException {
         final Person acmeAdmin = savedPerson();
-        final Organization acme = orgWithAdmin(acmeAdmin);
-        final OrgCommands cmds = commandsFor(acmeAdmin);
-        final ProcessorSetupCommands setup = new ProcessorSetupCommands(() -> holdingNothing(acmeAdmin));
+        final Organization acme = orgWithAdmin(acmeAdmin, PrivilegeCommands.PAYMENTS_ADMIN);
+        final OrgCommands cmds = realPrivs(acmeAdmin);
+        final ProcessorSetupCommands setup = new ProcessorSetupCommands(() -> TenancyFixtures.callerFor(acmeAdmin));
         final String orgId = acme.getId().getValue();
         assertNotNull(cmds.saveProcessorConfig(orgId, null,
                 new ProcessorForm("Secretive", "FAKE", "SANDBOX", true, null, null, 0, 0, null)));
@@ -607,12 +607,12 @@ public class OrgCommandsTest {
     @Test
     public void stripeConfigsCarryWebhookSecretsAndNeedAPublishableKey() throws IOException {
         final Person acmeAdmin = savedPerson();
-        final Organization acme = orgWithAdmin(acmeAdmin);
-        final OrgCommands cmds = commandsFor(acmeAdmin);
+        final Organization acme = orgWithAdmin(acmeAdmin, PrivilegeCommands.PAYMENTS_ADMIN);
+        final OrgCommands cmds = realPrivs(acmeAdmin);
         assertNull(cmds.saveProcessorConfig(acme.getId().getValue(), null, new ProcessorForm("Acme Stripe", "STRIPE",
                 "LIVE", true, "  ", " ", 0, 0, null)), "Stripe needs a publishable key in at least one set");
         // Before Stripe verifies an account there is no live key yet: the sandbox key alone saves.
-        final Organization newcomer = orgWithAdmin(acmeAdmin);
+        final Organization newcomer = orgWithAdmin(acmeAdmin, PrivilegeCommands.PAYMENTS_ADMIN);
         final String early = cmds.saveProcessorConfig(newcomer.getId().getValue(), null,
                 new ProcessorForm("Newcomer Stripe", "STRIPE", "LIVE", true, "", "pk_test_1", 0, 0, null));
         assertEquals(cmds.findProcessorConfig(newcomer.getId().getValue(), early).getSandboxPublicConfig()
@@ -626,7 +626,7 @@ public class OrgCommandsTest {
                 "pk_live_1", null, 0, 0, null)), "a refusal answers null");
 
         assertFalse(hookSaved(cfgId, false));
-        final ProcessorSetupCommands setup = new ProcessorSetupCommands(() -> holdingNothing(acmeAdmin));
+        final ProcessorSetupCommands setup = new ProcessorSetupCommands(() -> TenancyFixtures.callerFor(acmeAdmin));
         // The local stand-in's key: its account is read without the network.
         setup.save(acme.getId().getValue(), cfgId, "Acme Stripe", "STRIPE", true, "pk_live_1", "pk_test_1", 0, 0, null,
                 "sk_live_fake1", null, " whsec_live ", null);
@@ -661,8 +661,8 @@ public class OrgCommandsTest {
     @Test
     public void walletRegistrationIsStripeOnly() throws IOException {
         final Person acmeAdmin = savedPerson();
-        final Organization acme = orgWithAdmin(acmeAdmin);
-        final OrgCommands cmds = commandsFor(acmeAdmin);
+        final Organization acme = orgWithAdmin(acmeAdmin, PrivilegeCommands.PAYMENTS_ADMIN);
+        final OrgCommands cmds = realPrivs(acmeAdmin);
         assertNotNull(cmds.saveProcessorConfig(acme.getId().getValue(), null, new ProcessorForm("Acme Fake", "FAKE",
                 "SANDBOX", true, "x", "y", 0, 0, null)));
         final String cfgId = cmds.getProcessorConfigs(acme.getId().getValue()).get(0).getId().getValue();
@@ -674,8 +674,8 @@ public class OrgCommandsTest {
     @Test
     public void testConnectionAndDeleteFollowTheRules() throws IOException {
         final Person acmeAdmin = savedPerson();
-        final Organization acme = orgWithAdmin(acmeAdmin);
-        final OrgCommands cmds = commandsFor(acmeAdmin);
+        final Organization acme = orgWithAdmin(acmeAdmin, PrivilegeCommands.PAYMENTS_ADMIN);
+        final OrgCommands cmds = realPrivs(acmeAdmin);
         assertNotNull(cmds.saveProcessorConfig(acme.getId().getValue(), null, new ProcessorForm("Pingable", "FAKE",
                 "SANDBOX", true, null, null, 0, 0, null)));
         final String cfgId = cmds.getProcessorConfigs(acme.getId().getValue()).get(0).getId().getValue();
@@ -700,7 +700,7 @@ public class OrgCommandsTest {
     @Test
     public void aProcessorSaveAuditsChangedPricesAndClearedSwitches() throws IOException {
         final Person acmeAdmin = savedPerson();
-        final Organization acme = orgWithAdmin(acmeAdmin);
+        final Organization acme = orgWithAdmin(acmeAdmin, PrivilegeCommands.PAYMENTS_ADMIN);
         final String orgId = acme.getId().getValue();
         final List<String> audited = new ArrayList<>();
         final OrgCommands cmds = recordingFor(acmeAdmin, audited);
@@ -735,10 +735,9 @@ public class OrgCommandsTest {
                 "unchanged prices say nothing");
     }
 
-    /** {@link #commandsFor}, recording each audit row's message in {@code audited} (the row is still written). */
+    /** {@link #realPrivs}, recording each audit row's message in {@code audited} (the row is still written). */
     private static OrgCommands recordingFor(final Person person, final List<String> audited) {
-        return new OrgCommands(() -> new Caller(person.getId(), false,
-                new AuditActor(person.getEmail(), person.getId().getValue()), grantsNothing())) {
+        return new OrgCommands(() -> TenancyFixtures.callerFor(person)) {
             @Override
             void audit(final Caller current, final Organization about, final String message) {
                 audited.add(message);
@@ -766,7 +765,7 @@ public class OrgCommandsTest {
         final Organization freshOrg = dao.getOrganization(acme.getId(), Cached.NO).orElseThrow();
         freshOrg.getPaymentDefaults().setMailFrom("Org <no-reply@acme.example>");
         freshOrg.getPaymentDefaults().setFeesPaidBy(org.paulsens.trip.model.FeesPaidBy.PAYER);
-        assertTrue(cmds.saveOrganization(freshOrg));
+        assertTrue(admin().saveOrganization(freshOrg));
         final org.paulsens.trip.model.Trip trip = org.paulsens.trip.model.Trip.builder()
                 .id("ladder-" + unique()).title("Ladder").build();
         trip.setOrgId(acme.getId().getValue());
@@ -785,8 +784,8 @@ public class OrgCommandsTest {
     @Test
     public void tripEditorsPickFromTheirOrgsEnabledConfigsOnly() throws IOException {
         final Person acmeAdmin = savedPerson();
-        final Organization acme = orgWithAdmin(acmeAdmin);
-        final OrgCommands cmds = commandsFor(acmeAdmin);
+        final Organization acme = orgWithAdmin(acmeAdmin, PrivilegeCommands.PAYMENTS_ADMIN);
+        final OrgCommands cmds = realPrivs(acmeAdmin);
         assertNotNull(cmds.saveProcessorConfig(acme.getId().getValue(), null, new ProcessorForm("On", "FAKE", "SANDBOX",
                 true, null, null, 0, 0, null)));
         assertNotNull(cmds.saveProcessorConfig(acme.getId().getValue(), null,
@@ -1299,7 +1298,10 @@ public class OrgCommandsTest {
         assertTrue(admin().addMember(orgId, member.getId()));
         assertTrue(realPrivs(orgAdmin).grantOrgPrivilege(orgId, builder.getId(), PrivilegeCommands.ADD_TRIP));
 
-        assertTrue(realPrivs(orgAdmin).canCreateTripFor(orgId));
+        assertFalse(realPrivs(orgAdmin).canCreateTripFor(orgId), "an admin creates no trip by being one");
+        assertTrue(realPrivs(orgAdmin).canViewOrgTrips(orgId), "but keeps the organization's Trips page");
+        final String otherOrg = orgWithAdmin(savedPerson()).getId().getValue();
+        assertFalse(realPrivs(builder).canCreateTripFor(otherOrg), "addTrip here creates nothing elsewhere");
         assertTrue(realPrivs(builder).canCreateTripFor(orgId), "addTrip@org suffices");
         assertTrue(realPrivs(builder).canViewOrgTrips(orgId));
         assertFalse(realPrivs(member).canCreateTripFor(orgId));
@@ -1603,6 +1605,60 @@ public class OrgCommandsTest {
 
     // ------------------------------------------------------------------ org-bounded mail merge
 
+    /**
+     * A stored trip whose organization is the empty string, as only a row older than the save rule can be:
+     * {@code TripDAO.saveTrip} refuses one, so the row goes straight into the fake store's table.
+     */
+    private org.paulsens.trip.model.Trip plantedTripOfNoOrganization() throws ReflectiveOperationException,
+            IOException {
+        final org.paulsens.trip.model.Trip trip = org.paulsens.trip.model.Trip.builder()
+                .id(java.util.UUID.randomUUID().toString()).title("Old Trip " + unique()).build();
+        trip.setOrgId("");
+        final java.lang.reflect.Field field = DAO.class.getDeclaredField("persistence");
+        field.setAccessible(true);
+        final org.paulsens.trip.dynamo.Persistence store = (org.paulsens.trip.dynamo.Persistence) field.get(dao);
+        final Map<String, software.amazon.awssdk.services.dynamodb.model.AttributeValue> row = Map.of(
+                "id", store.toStrAttr(trip.getId()),
+                "content", store.toStrAttr(dao.getMapper().writeValueAsString(trip)));
+        store.putItem(put -> put.tableName("trips").item(row));
+        assertEquals(dao.getTrip(trip.getId(), Cached.YES).orElseThrow().getOrgId(), "",
+                "test setup: the stored trip names no organization");
+        return trip;
+    }
+
+    /**
+     * A scope that is blank asks the site-wide row, so a trip with no organization must be nobody's to mail but a
+     * site admin's. The holder here opens the mail page by an organization's {@code emailAdmin} row and holds the
+     * site-wide row as well: they mail that organization's trips, and neither this one nor another organization's.
+     */
+    @Test
+    public void aTripWithABlankOrganizationIsNoEmailAdminsToMail() throws ReflectiveOperationException, IOException {
+        final Person orgAdmin = savedPerson();
+        final Person holder = savedPerson();
+        final Organization acme = orgWithAdmin(orgAdmin);
+        assertTrue(admin().addMember(acme.getId().getValue(), holder.getId()));
+        assertTrue(realPrivs(orgAdmin).grantOrgPrivilege(acme.getId().getValue(), holder.getId(),
+                PrivilegeCommands.EMAIL_ADMIN));
+        final org.paulsens.trip.model.Trip acmeTrip = TenancyFixtures.tripOwnedBy(acme);
+        final org.paulsens.trip.model.Trip othersTrip = TenancyFixtures.tripOwnedBy(orgWithAdmin(savedPerson()));
+        final org.paulsens.trip.model.Trip old = plantedTripOfNoOrganization();
+        final PrivilegeCommands privs = new PrivilegeCommands();
+        assertTrue(privs.savePrivilege(privs.getOrCreate(PrivilegeCommands.EMAIL_ADMIN, null, "Email Admin")
+                .withNewPerson(holder.getId())));
+        try {
+            final OrgCommands asHolder = realPrivs(holder);
+            assertTrue(privs.check(PrivilegeCommands.EMAIL_ADMIN, "", holder.getId()),
+                    "test setup: a blank scope asks the site-wide row, which this person holds");
+            assertTrue(asHolder.canMailTrip(acmeTrip.getId()), "as before: their organization's trip");
+            assertFalse(asHolder.canMailTrip(othersTrip.getId()), "as before: not another organization's");
+            assertFalse(asHolder.canMailTrip(old.getId()), "a trip of no organization is a site admin's only");
+            assertTrue(admin().canMailTrip(old.getId()), "and the site admin still mails it");
+        } finally {
+            assertTrue(privs.savePrivilege(privs.getPrivilege(PrivilegeCommands.EMAIL_ADMIN, null)
+                    .withoutPerson(holder.getId())));
+        }
+    }
+
     @Test
     public void mailMergeIsBoundedToTheEmailAdminOrgs() throws IOException {
         final Person orgAdmin = savedPerson();
@@ -1843,7 +1899,7 @@ public class OrgCommandsTest {
     // ------------------------------------------------------------------ lodging contacts
 
     @Test
-    public void lodgingContactJoinsTheOrgForAdminsAndLodgingAdminsOnly() throws IOException {
+    public void lodgingContactJoinsTheOrgForLodgingAdminsOnly() throws IOException {
         final Person orgAdmin = savedPerson();
         final Organization acme = orgWithAdmin(orgAdmin);
         final String orgId = acme.getId().getValue();
@@ -1852,11 +1908,14 @@ public class OrgCommandsTest {
 
         assertFalse(commandsFor(stranger).addLodgingContact(orgId, contact.getId()),
                 "A plain member of nothing cannot pull a person into an org");
-        assertFalse(commandsFor(orgAdmin).addLodgingContact(orgId, null));
-        assertFalse(commandsFor(orgAdmin).addLodgingContact("no-such-org", contact.getId()));
-        assertTrue(commandsFor(orgAdmin).addLodgingContact(orgId, contact.getId()), "An org admin may");
+        assertFalse(realPrivs(orgAdmin).addLodgingContact(orgId, contact.getId()),
+                "An org admin holds no lodging by being one");
+        assertFalse(admin().isMember(orgId, contact.getId()));
+        assertFalse(admin().addLodgingContact(orgId, null));
+        assertFalse(admin().addLodgingContact("no-such-org", contact.getId()));
+        assertTrue(admin().addLodgingContact(orgId, contact.getId()));
         assertTrue(admin().isMember(orgId, contact.getId()));
-        assertTrue(commandsFor(orgAdmin).addLodgingContact(orgId, contact.getId()), "Idempotent");
+        assertTrue(admin().addLodgingContact(orgId, contact.getId()), "Idempotent");
 
         // An org-scoped lodging admin (a REAL privilege row) may add a contact to that org, and only that org.
         final Person lodgingAdmin = savedPerson();
@@ -2006,7 +2065,7 @@ public class OrgCommandsTest {
     @Test
     public void onlyASiteAdminNarrowsTheAllowList() throws IOException {
         final Person orgAdmin = savedPerson();
-        final Organization acme = orgWithAdmin(orgAdmin);
+        final Organization acme = orgWithAdmin(orgAdmin, PrivilegeCommands.WEBDEV);
         final String orgId = acme.getId().getValue();
 
         assertTrue(admin().saveOrgEdits(orgId, acme.getName(), null, null,
@@ -2034,7 +2093,7 @@ public class OrgCommandsTest {
     @Test
     public void theEmailTabSavesTheDomainsAndNothingElse() throws IOException {
         final Person orgAdmin = savedPerson();
-        final Organization acme = orgWithAdmin(orgAdmin);
+        final Organization acme = orgWithAdmin(orgAdmin, PrivilegeCommands.WEBDEV);
         final String orgId = acme.getId().getValue();
 
         assertTrue(admin().saveOrgMailDomains(orgId, List.of(" EXAMPLE.com "), "example.com"));
@@ -2044,18 +2103,18 @@ public class OrgCommandsTest {
         assertEquals(stored.getName(), acme.getName(), "the profile is not re-posted, so it cannot change");
 
         assertTrue(realPrivs(orgAdmin).saveOrgMailDomains(orgId, List.of("centerforpeacewest.com"), ""),
-                "an org admin's post carries the allow-list too; it is ignored, the default still saves");
+                "a web dev's post carries the allow-list too; it is ignored, the default still saves");
         assertEquals(admin().storedMailDomains(orgId), List.of("example.com"));
         assertEquals(admin().defaultMailDomain(orgId), "", "the default is the org's own choice");
         assertFalse(commandsFor(savedPerson()).saveOrgMailDomains(orgId, null, "example.com"),
-                "an outsider fails canManageOrg");
+                "an outsider is no web dev of it");
         assertFalse(admin().saveOrgMailDomains("no-such-org", null, null));
     }
 
     @Test
-    public void anOrgAdminPicksTheDefaultDomainWithinWhatIsAllowed() throws IOException {
+    public void anOrgWebDevPicksTheDefaultDomainWithinWhatIsAllowed() throws IOException {
         final Person orgAdmin = savedPerson();
-        final Organization acme = orgWithAdmin(orgAdmin);
+        final Organization acme = orgWithAdmin(orgAdmin, PrivilegeCommands.WEBDEV);
         final String orgId = acme.getId().getValue();
         final org.paulsens.trip.model.Trip trip = tripOwnedBy(acme);
 
@@ -2304,11 +2363,11 @@ public class OrgCommandsTest {
     }
 
     @Test
-    public void orgAdminSavesOverridesAndBlankGivesTheValueBack() throws IOException {
+    public void anOrgWebDevSavesOverridesAndBlankGivesTheValueBack() throws IOException {
         final Person orgAdmin = savedPerson();
-        final Organization org = orgWithAdmin(orgAdmin);
+        final Organization org = orgWithAdmin(orgAdmin, PrivilegeCommands.WEBDEV);
         final String orgId = org.getId().getValue();
-        final OrgCommands cmds = commandsFor(orgAdmin);
+        final OrgCommands cmds = realPrivs(orgAdmin);
         final SettingDef name = KnownSettings.FINANCE_TREASURER_EMAIL;
         final SettingDef days =
                 KnownSettings.HOME_COUNTDOWN_SOON_DAYS;
@@ -2412,9 +2471,9 @@ public class OrgCommandsTest {
     @Test
     public void brandingOverridesAreHeldToTheirChoicesAndUrlRules() throws IOException {
         final Person orgAdmin = savedPerson();
-        final Organization org = orgWithAdmin(orgAdmin);
+        final Organization org = orgWithAdmin(orgAdmin, PrivilegeCommands.WEBDEV);
         final String orgId = org.getId().getValue();
-        final OrgCommands cmds = commandsFor(orgAdmin);
+        final OrgCommands cmds = realPrivs(orgAdmin);
         final String palette = KnownSettings.SITE_THEME_PALETTE.getName();
         final String logo = KnownSettings.SITE_LOGO_URL.getName();
 

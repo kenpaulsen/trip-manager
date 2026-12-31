@@ -105,6 +105,11 @@ final class PersonMerge {
     }
 
     void run() throws IOException {
+        requireFamilyRole();
+        // The family first, straight behind its own question: what it asks again where it writes is then asked
+        // before anything else has moved, so a refusal there leaves no chat, organization or money half moved.
+        // Nothing below reads the family row, and the chats' standing reads the keeper as this merge holds them.
+        family();
         for (final String field : plan.takeFields()) {
             if (PersonRemovalCommands.MERGE_FIELDS.contains(field)) {
                 PersonRemovalCommands.takeField(keeper, duplicate, field);
@@ -128,7 +133,6 @@ final class PersonMerge {
         if (moves("STORE_ORDERS")) {
             moveStoreOrders();
         }
-        family();
         if (moves("PRIVILEGES")) {
             for (final Privilege row : removal.cascade().privilegesNaming(dup)) {
                 if (!row.getPeople().contains(keep)) {
@@ -211,9 +215,9 @@ final class PersonMerge {
         return manages;
     }
 
-    /** Whether the caller reaches the trip's organization; a trip with none is a site admin's only. */
+    /** Whether the caller reaches the trip's organization; one with none, or that is gone, is a site admin's only. */
     private boolean reached(final Trip trip) {
-        return removal.callerReachesOrg(trip.getOrgId() == null ? "" : trip.getOrgId());
+        return removal.callerReachesOrg(trip == null || trip.getOrgId() == null ? "" : trip.getOrgId());
     }
 
     /**
@@ -489,18 +493,26 @@ final class PersonMerge {
             return;
         }
         final Family family = removal.cascade().familyOf(duplicate);
-        if (family == null || (keeper.getFamilyId() != null && !keeper.getFamilyId().equals(family.getId()))) {
+        if (family == null || inAnotherFamily(family)) {
             return;
         }
-        final boolean joining = !family.getMemberIds().contains(keep);
-        if (joining) {
+        // Where the membership is written, of the family and its managers as they are read now. Also for a keeper
+        // a stopped merge left on the row: the managers who stay may not have been given the keeper yet.
+        final List<Person> gaining = requireMayJoin(family);
+        if (!family.getMemberIds().contains(keep)) {
             family.getMemberIds().add(keep);
         }
         // The duplicate's manager seat passes to the keeper, in their family or the one the keeper just joined:
         // the removal that follows takes the duplicate's seat, and a family must keep a manager. A keeper with no
         // working address joins without it; the inventory let that through only with another manager staying.
-        if (family.isManager(dup) && !family.isManager(keep) && PersonRemovalCommands.seatPasses(keeper)) {
-            family.getManagerIds().add(keep);
+        if (passesManagerRole(family)) {
+            // Where the role is written, of the family as it is read now.
+            requireMayHand(family);
+            // A merge that stopped after this row was saved left the keeper on it, managing nobody yet: run
+            // again, the role is theirs already and the people it manages are still to come.
+            if (!family.isManager(keep)) {
+                family.getManagerIds().add(keep);
+            }
             for (final Person.Id managed : duplicate.getManagedUsers()) {
                 if (!managed.equals(keep) && !keeper.getManagedUsers().contains(managed)) {
                     keeper.getManagedUsers().add(managed);
@@ -512,23 +524,69 @@ final class PersonMerge {
         if (!Boolean.TRUE.equals(dao().saveFamily(family))) {
             throw new IOException("The family was not saved after the merge.");
         }
-        if (joining) {
-            managersGain(family);
+        managersGain(gaining);
+    }
+
+    /**
+     * Whether this merge passes the duplicate's manager role in {@code family} to the keeper
+     * ({@link PersonRemovalCommands#rolePasses}): the duplicate holds it, the keeper can be mailed, and the keeper
+     * does not hold it yet or does not yet manage everyone it manages.
+     */
+    private boolean passesManagerRole(final Family family) {
+        return PersonRemovalCommands.rolePasses(keeper, family, duplicate);
+    }
+
+    /**
+     * The manager role passes only for a caller who may change the sign-in of everyone the keeper comes to manage
+     * ({@link PersonRemovalCommands#callerMayHand}). The sheet asked when it was drawn; this asks again as the
+     * merge runs, since the sheet's answer is as old as the sheet. Joining the keeper without the role would
+     * report a success the sheet never showed, so the merge stops instead, before the duplicate is removed.
+     */
+    private void requireMayHand(final Family family) throws IOException {
+        if (!removal.callerMayHand(PersonRemovalCommands.mergeHands(keeper, family, duplicate))) {
+            throw new IOException("The family manager role could not be passed on.");
         }
     }
 
-    /** Every other manager of the family now manages the keeper, as {@code FamilyCommands} does for a new member. */
-    private void managersGain(final Family family) throws IOException {
-        for (final Person.Id managerId : family.getManagerIds()) {
-            if (managerId.equals(keep) || managerId.equals(dup)) {
-                continue;
-            }
-            final Person manager = dao().getPerson(managerId, Cached.NO).orElse(null);
-            if (manager != null && !manager.getManagedUsers().contains(keep)) {
-                manager.getManagedUsers().add(keep);
-                if (!Boolean.TRUE.equals(dao().savePerson(manager))) {
-                    throw new IOException("Family manager " + managerId.getValue() + " was not saved.");
-                }
+    /**
+     * The keeper joins a family whose managers then manage them only for a caller who may change the keeper's own
+     * sign-in ({@link PersonRemovalCommands#gainingManagers}, {@link PersonRemovalCommands#callerMayHand}): a family
+     * manager acts for each member and may decide how a member signs in. Asked again as the merge runs, like
+     * {@link #requireMayHand}, and it stops the merge the same way. Answers the managers who gain the keeper.
+     */
+    private List<Person> requireMayJoin(final Family family) throws IOException {
+        final List<Person> gaining = removal.gainingManagers(family, keeper, dup);
+        if (!gaining.isEmpty() && !removal.callerMayHand(List.of(keep))) {
+            throw new IOException("The person who stays could not join the family.");
+        }
+        return gaining;
+    }
+
+    /**
+     * {@link #requireMayJoin} and {@link #requireMayHand} before the merge's first write, so a refusal leaves
+     * nothing half moved. Only where {@link #family} would write: never with the keeper in another family.
+     */
+    private void requireFamilyRole() throws IOException {
+        final Family family = moves("FAMILY") ? removal.cascade().familyOf(duplicate) : null;
+        if (family == null || inAnotherFamily(family)) {
+            return;
+        }
+        requireMayJoin(family);
+        if (passesManagerRole(family)) {
+            requireMayHand(family);
+        }
+    }
+
+    private boolean inAnotherFamily(final Family family) {
+        return keeper.getFamilyId() != null && !keeper.getFamilyId().equals(family.getId());
+    }
+
+    /** Each of these managers now manages the keeper, as {@code FamilyCommands} does for a new member. */
+    private void managersGain(final List<Person> gaining) throws IOException {
+        for (final Person manager : gaining) {
+            manager.getManagedUsers().add(keep);
+            if (!Boolean.TRUE.equals(dao().savePerson(manager))) {
+                throw new IOException("Family manager " + manager.getId().getValue() + " was not saved.");
             }
         }
     }
@@ -699,7 +757,8 @@ final class PersonMerge {
      *       ({@code ChatJoin.admission}): a link must not become a grant that outlives the standing. Without the
      *       row such a keeper would open a chat whose history is limited to an empty thread, since no row means
      *       nothing is visible there, and a moderator's mute of the duplicate would end with the merge;
-     *   <li>without, and the duplicate was a guest with no place on the trip either: the guest row, as it was;
+     *   <li>without, and the duplicate was a guest with no place on the trip either: the guest row, as it was,
+     *       for a caller who reaches the trip's organization ({@link #reached}), and none for anyone else;
      *   <li>without otherwise: none. That is a place the merge left with the duplicate, and a plain row whose
      *       holder's standing (family, {@code tripView}) did not come to the keeper: a row there would mail a
      *       chat to someone who cannot open it.
@@ -720,7 +779,11 @@ final class PersonMerge {
             return carried(theirs, channel, false, theirs.isGuest()
                     ? ChatJoin.floor(dao().getChatChannel(channel, Cached.NO).orElse(null), now) : first);
         }
-        return theirs.isGuest() && !roster.contains(dup) ? carried(theirs, channel, true, first) : null;
+        // A guest's row is a grant in the trip's organization, so it passes only for a caller who reaches it. The
+        // sheet refuses a merge that names a chat of an organization out of reach, but only counts a chat that
+        // has no organization (a trip older than the rule, or one that is gone): that one is asked here.
+        return theirs.isGuest() && !roster.contains(dup) && reached(trip) ? carried(theirs, channel, true, first)
+                : null;
     }
 
     /**

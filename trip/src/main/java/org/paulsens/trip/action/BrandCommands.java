@@ -932,7 +932,7 @@ public class BrandCommands {
      * The palette the editor page is editing: on that view only, for the org its guard pinned
      * ({@link #guardedOrgParam}), the palette its {@code paletteId} names while the org's row holds it, or in
      * create mode the draft its {@code from} names (hidden fields re-supply both on a postback). Null anywhere
-     * else. The page itself admits only the org's admins; this only picks the stylesheet it is drawn with.
+     * else. The page itself admits only the org's Org Web Devs; this only picks the stylesheet it is drawn with.
      */
     private CustomPalette editedPalette() {
         final String orgId = guardedOrgParam(CustomPalettes.EDITOR_VIEW_ID);

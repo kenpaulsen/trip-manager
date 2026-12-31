@@ -22,7 +22,7 @@ import org.paulsens.trip.model.WaiverDocument;
 import org.paulsens.trip.model.WaiverVersion;
 
 /**
- * An organization's document library (its admins and Documents Admins), a THIN wrapper over
+ * An organization's document library (its Documents Admins), a THIN wrapper over
  * {@link WaiverCommands}: list, read a version, create, publish the next version, retire. Who may read or change a
  * document is decided per KIND by {@link WaiverCommands#canManage(String, AdminDocKind)}, inside every command:
  * the store's two policies (STORE_TERMS, STORE_REFUND) also admit the store's managers, and do not exist over this

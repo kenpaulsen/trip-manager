@@ -109,11 +109,15 @@ public class TripNavCommandsTest {
     }
 
     @Test
-    public void anOrgAdminWithNoSeatGetsDetailsPeopleAndEditButNotTodos() {
+    public void anOrgAdminWithNoTripRoleGetsTheEditorForItsRolesAndNoTripPage() {
         trip = Trip.builder().id(TRIP_ID).people(List.of()).build();
         trip.setOrgId("org-1");
         reach.managedOrgs.add("org-1");
-        Assert.assertEquals(ids(nav.of(trip, null)), List.of("details", "people", "edit"));
+        Assert.assertEquals(ids(nav.of(trip, null)), List.of("edit"),
+                "the Trip roles panel is theirs; Details and People take a role on the trip");
+        reach.managedOrgs.clear();
+        reach.managedOrgs.add("org-2");
+        Assert.assertTrue(nav.of(trip, null).isEmpty(), "another organization's admin gets nothing");
     }
 
     @Test
@@ -221,11 +225,12 @@ public class TripNavCommandsTest {
     }
 
     @Test
-    public void aTripLandsOnPeopleForItsOrganizationsAdminWithNoSeat() {
+    public void aTripLandsOnDetailsForItsOrganizationsAdminWithNoSeat() {
         trip = Trip.builder().id(TRIP_ID).people(List.of()).build();
         trip.setOrgId("org-1");
         reach.managedOrgs.add("org-1");
-        Assert.assertEquals(nav.landingUrl(trip), "/trip/tripContacts.jsf?trip=" + TRIP_ID);
+        Assert.assertEquals(nav.landingUrl(trip), "/trip/tripDetails.jsf?trip=" + TRIP_ID,
+                "neither member page admits an admin as such, and Details refuses nobody");
     }
 
     /** People refuses a trip manager who holds nothing else: the save worked, so the landing must open. */
@@ -420,14 +425,17 @@ public class TripNavCommandsTest {
     }
 
     @Test
-    public void anUnlistedTripIsListedForItsOwnOrganizationsAdminAndNotForAnothers() {
+    public void anUnlistedTripIsNotListedForAnOrganizationsAdminUntilTheyHoldARoleOnIt() {
         trip = unlisted();
         reach.managedOrgs.add("org-2");
         Assert.assertFalse(nav.showsInMenu(trip), "an admin of another organization has no part in this trip");
         reach.managedOrgs.add("org-1");
-        Assert.assertTrue(nav.showsInMenu(trip));
-        Assert.assertEquals(nav.menuUrl(trip), "/trip/tripContacts.jsf?trip=" + TRIP_ID,
-                "People admits the organization's admin; the Overview does not");
+        Assert.assertFalse(nav.showsInMenu(trip), "nor has its own organization's admin, by being one");
+        Assert.assertEquals(nav.menuUrl(trip), "public:" + TRIP_ID);
+        reach.memberOrgs.add("org-1");
+        reach.held.add(PrivilegeCommands.TRIP_VIEW);
+        Assert.assertTrue(nav.showsInMenu(trip), "a role on the trip is a part in it");
+        Assert.assertEquals(nav.menuUrl(trip), "/trip/overview.jsf?trip=" + TRIP_ID);
     }
 
     @Test
@@ -463,9 +471,6 @@ public class TripNavCommandsTest {
             Assert.assertEquals(nav.menuUrl(trip), nav.landingUrl(trip), role);
         }
         reach.held.clear();
-        reach.managedOrgs.add("org-1");
-        Assert.assertEquals(nav.menuUrl(trip), nav.landingUrl(trip), "the organization's admin");
-        reach.managedOrgs.clear();
         reach.member = true;
         Assert.assertEquals(nav.menuUrl(trip), nav.landingUrl(trip), "whoever the member pages admit");
         reach.member = false;
@@ -524,7 +529,7 @@ public class TripNavCommandsTest {
         reach.managedOrgs.add("org-1");
         final Map<String, Object> nextRequest = new HashMap<>();
         nav = new TripNavCommands(() -> reach, () -> nextRequest);
-        Assert.assertTrue(nav.showsInMenu(trips.get(1)), "and the organization's admin is listed without the roles");
+        Assert.assertFalse(nav.showsInMenu(trips.get(1)), "the organization's admin is no more listed than anyone");
         Assert.assertEquals(reach.roleReads, 2, "the next request asks again, once");
     }
 

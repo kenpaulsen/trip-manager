@@ -37,7 +37,6 @@ public class AlbumPhotoSourceTest {
     private final Map<String, byte[]> bytes = new HashMap<>();
     /** The organizations the site scope reaches, and the ones {@link #member} administers, in this test. */
     private final Set<String> reachable = new HashSet<>();
-    private final Set<String> orgAdmins = new HashSet<>();
     private Person.Id memberId;
     private Caller member;
     private Caller admin;
@@ -59,7 +58,6 @@ public class AlbumPhotoSourceTest {
         albums.clear();
         bytes.clear();
         reachable.clear();
-        orgAdmins.clear();
         memberId = Person.Id.newInstance();
         priv = Mockito.mock(PrivilegeCommands.class);
         member = new Caller(memberId, false, AuditActor.from(null), priv);
@@ -135,11 +133,6 @@ public class AlbumPhotoSourceTest {
         @Override
         protected boolean reachableHere(final String orgId) {
             return reachable.contains(orgId);
-        }
-
-        @Override
-        protected boolean isOrgAdmin(final Caller who, final String orgId) {
-            return orgAdmins.contains(orgId) && memberId.equals(who.personId());
         }
 
         @Override
@@ -280,8 +273,9 @@ public class AlbumPhotoSourceTest {
         Assert.assertTrue(source.offeredRowsFor(new Caller(null, false, AuditActor.from(null), priv),
                 scope("target"), "newer").isEmpty());
 
-        // An admin of the organization opens every one of its albums, roster or not: the case the apps lacked.
-        orgAdmins.add(ORG);
+        // An Org Editor opens every one of its organization's albums, roster or not: the case the apps lacked.
+        Mockito.when(priv.check(PrivilegeCommands.EDITOR, ORG, memberId)).thenReturn(true);
+        member = new Caller(memberId, false, AuditActor.from(null), priv);
         Assert.assertEquals(source.offeredRowsFor(member, scope("target"), "stranger").stream()
                 .map(MediaItem::getId).toList(), List.of("s1"));
         Assert.assertTrue(source.offeredRowsFor(member, scope("target"), "elsewhere").isEmpty(),
@@ -420,11 +414,6 @@ public class AlbumPhotoSourceTest {
         Assert.assertEquals(ids(real.albumsFor(siteAdmin, AlbumPhotoSource.orgScope(FakeData.CFPW_ORG_ID)))
                 .contains(FakeData.PUB_PAST_3D_TRIP_ID), FakeData.CFPW_ORG_ID.equals(seededOrg),
                 "An organization's scope lists an album exactly when its trip is that organization's");
-        Assert.assertFalse(real.isOrgAdmin(siteAdmin, null), "No organization has no admins");
-        Assert.assertFalse(real.isOrgAdmin(TestCallers.person(Person.Id.newInstance()), FakeData.CFPW_ORG_ID));
-        Assert.assertFalse(real.isOrgAdmin(TestCallers.person(Person.Id.newInstance()),
-                "00000000-0000-4000-8000-000000000000"),
-                "An organization that does not exist has no admins either");
         Assert.assertTrue(real.albumsOf(scope(FakeData.PUB_PAST_3D_TRIP_ID)).isEmpty(),
                 "Off a page there is nobody signed in, so nothing is listed");
     }
@@ -500,7 +489,7 @@ public class AlbumPhotoSourceTest {
     }
 
     @Test
-    public void anAlbumsManagersAndItsOrganizationsAdminsMayOpenItWithoutBeingOnTheTrip() {
+    public void anAlbumsManagersMayOpenItWithoutBeingOnTheTripAndItsOrganizationsAdminsMayNot() {
         final Trip stranger = trips.get("stranger");
         // A fresh Caller after every stub: a Caller memoizes its answers for the request it stands for.
         Mockito.when(priv.check(PrivilegeCommands.EDITOR, ORG, memberId)).thenReturn(true);
@@ -517,10 +506,10 @@ public class AlbumPhotoSourceTest {
         Mockito.when(priv.check(PrivilegeCommands.EDITOR, OTHER_ORG, memberId)).thenReturn(false);
         Assert.assertFalse(source.mayOpen(new Caller(memberId, false, AuditActor.from(null), priv), stranger));
 
-        orgAdmins.add(ORG);
-        Assert.assertTrue(source.mayOpen(member, stranger), "An admin of the trip's organization");
+        final Person admin = TenancyFixtures.savedPerson("AlbumAdmin");
+        final Trip owned = TenancyFixtures.tripOwnedBy(TenancyFixtures.orgWithAdmin(admin));
+        Assert.assertFalse(source.mayOpen(TenancyFixtures.callerFor(admin), owned),
+                "An admin of the trip's organization holds no album by being one");
         Assert.assertFalse(source.mayOpen(member, trips.get("orgless-missing")), "No trip");
-        final Trip orgless = Trip.builder().id("no-org").title("Legacy").build();
-        Assert.assertFalse(source.mayOpen(member, orgless), "A trip with no organization has no admins");
     }
 }

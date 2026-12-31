@@ -201,8 +201,8 @@ public class OrgStorePrivilegesTest {
 
     /**
      * Every other writer of the organization row keeps the switch as it is stored and none can set it: an
-     * edited copy saved by the organization's admin or by a site administrator, the profile form, a role's
-     * scoped save, the settings and allow-list writes, and the admin and membership changes.
+     * edited copy saved by a site administrator (the organization's admin saves no whole row), the profile
+     * form, a role's scoped save, the settings and allow-list writes, and the admin and membership changes.
      */
     @Test
     public void everyOtherWriterOfTheOrganizationRowKeepsTheStoreSwitchAndNoneCanSetIt() throws IOException {
@@ -220,10 +220,11 @@ public class OrgStorePrivilegesTest {
         final OrgCommands asWebDev = TenancyFixtures.orgsFor(webDev);
 
         // An edited copy that says the opposite of what is stored, through each door an edited copy has.
-        assertTrue(asOrgAdmin.saveOrganization(flipped(on)), "the save itself succeeds");
-        assertSwitches(on, off, "an org admin's whole-row save");
-        assertTrue(asOrgAdmin.saveOrganization(flipped(off)));
-        assertSwitches(on, off, "an org admin's whole-row save cannot turn the store on");
+        assertFalse(asOrgAdmin.saveOrganization(flipped(on)), "an org admin saves no whole row");
+        assertFalse(asOrgAdmin.saveOrganization(flipped(off)));
+        assertTrue(OrgSaveScope.SHARED_SITES.save(asOrgAdmin, flipped(on)), "what an admin does save");
+        assertTrue(OrgSaveScope.TRIP_PARTNERS.save(asOrgAdmin, flipped(off)));
+        assertSwitches(on, off, "an org admin's own scopes carry only the fields they name");
         assertTrue(TenancyFixtures.asSiteAdmin().saveOrganization(flipped(off)));
         assertTrue(TenancyFixtures.asSiteAdmin().saveOrganization(flipped(on)));
         assertSwitches(on, off, "not even a site administrator's whole-row save: the switch is the one writer");
@@ -240,8 +241,8 @@ public class OrgStorePrivilegesTest {
         for (final Organization org : List.of(on, off)) {
             final String orgId = org.getId().getValue();
             final Organization stored = reread(org);
-            assertTrue(asOrgAdmin.saveOrgEdits(orgId, stored.getName() + " renamed", "RN", "office@example.org"));
-            assertTrue(asOrgAdmin.saveOrgSettings(orgId, Map.of(KnownSettings.SITE_LANGUAGES.getName(), "en,es")));
+            assertTrue(asWebDev.saveOrgEdits(orgId, stored.getName() + " renamed", "RN", "office@example.org"));
+            assertTrue(asWebDev.saveOrgSettings(orgId, Map.of(KnownSettings.SITE_LANGUAGES.getName(), "en,es")));
             assertTrue(TenancyFixtures.asSiteAdmin().setGrantablePrivileges(orgId,
                     List.of(PrivilegeCommands.ADD_TRIP)));
             assertTrue(asOrgAdmin.setOrgAdmin(orgId, webDev.getId(), true));

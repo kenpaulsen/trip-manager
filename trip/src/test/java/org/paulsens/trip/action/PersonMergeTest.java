@@ -678,6 +678,88 @@ public class PersonMergeTest {
     }
 
     /**
+     * A guest's row admits its holder to a chat of the TRIP's organization, and a guest need not sign in (a family
+     * manager redeems a link while acting for a member), so reach over the duplicate says nothing about that
+     * organization. A chat of an organization out of the caller's reach withholds the chats' line, which refuses
+     * the whole merge, so a guest row is never passed on there: here by a People Admin of the duplicate's own
+     * organization, with one guest chat in it and one in another.
+     */
+    @Test
+    public void aGuestChatOfAnOrganizationOutOfReachRefusesTheMerge() throws IOException {
+        final Person clerk = TenancyFixtures.savedPerson("GuestClerk");
+        final Person keeper = TenancyFixtures.savedPerson("GuestKeeper");
+        final Person dup = TenancyFixtures.savedPerson("GuestDupe");
+        final Person host = TenancyFixtures.savedPerson("GuestHost");
+        final Organization ours = TenancyFixtures.org("Guest ours", clerk, keeper, dup, host);
+        final Organization theirs = TenancyFixtures.org("Guest theirs", host);
+        TenancyFixtures.grantPeopleAdmin(ours, clerk);
+        final Trip ourTrip = TenancyFixtures.tripOwnedBy(ours, host);
+        final Trip theirTrip = TenancyFixtures.tripOwnedBy(theirs, host);
+        final Map<Trip, ChatChannel> chats = new HashMap<>();
+        for (final Trip trip : List.of(ourTrip, theirTrip)) {
+            final ChatChannel channel = chat.ensureChannel(trip.getId(), actor(host));
+            chats.put(trip, channel);
+            Assert.assertTrue(dao.saveChatMembership(
+                    ChatMembership.guestJoining(channel.getId(), dup.getId(), FIRST_JOIN, "sel")));
+            Assert.assertTrue(dao.addGuestChatChannel(dup.getId(), channel.getId()));
+        }
+        final OrgCommands orgs = TenancyFixtures.orgsFor(clerk);
+        final PhotoChatCommands photoChat = new PhotoChatCommands(new ChatRateLimiter(new InMemoryCacheClient()));
+        final PersonRemovalCommands scoped = new PersonRemovalCommands(() -> orgs, () -> chat, () -> photoChat,
+                () -> Mockito.mock(ProfilePhotoCommands.class), TokenService::getInstance);
+        Assert.assertTrue(scoped.callerReachesOrg(ours.getId().getValue()), "test setup");
+        Assert.assertFalse(scoped.callerReachesOrg(theirs.getId().getValue()), "test setup");
+
+        final PersonInventory withheld = scoped.mergeInventory(dup.getId(), keeper.getId());
+        Assert.assertEquals(withheld.getBlockers().stream().map(PersonInventory.Finding::getKey).toList(),
+                List.of("CHAT_MEMBERSHIPS"), "the chats' line alone refuses");
+        Assert.assertEquals(withheld.finding("CHAT_MEMBERSHIPS").getCheck(), Check.REACH);
+        Assert.assertFalse(scoped.merge(dup.getId(), keeper.getId(),
+                RemovalFixtures.answered(withheld, Map.of(), null), "merge", actor(clerk)).isOk());
+        for (final ChatChannel channel : chats.values()) {
+            Assert.assertTrue(dao.getChatMembership(channel.getId(), keeper.getId(), Cached.NO).isEmpty(),
+                    "the refused merge admitted the keeper to no chat");
+        }
+        Assert.assertTrue(dao.getGuestChatChannelIds(keeper.getId(), Cached.NO).isEmpty());
+    }
+
+    /**
+     * A chat with no organization (here one whose trip is gone) is only counted on the sheet, so the merge itself
+     * asks: its guest row passes for a site admin and for nobody else, who would otherwise admit the keeper to a
+     * chat of no organization they administer.
+     */
+    @Test
+    public void aGuestsRowInAChatOfNoOrganizationPassesForASiteAdminOnly() throws IOException {
+        final Person clerk = TenancyFixtures.savedPerson("OrphanClerk");
+        final Organization ours = TenancyFixtures.org("Orphan chat org", clerk);
+        TenancyFixtures.grantPeopleAdmin(ours, clerk);
+        final OrgCommands orgs = TenancyFixtures.orgsFor(clerk);
+        final PhotoChatCommands photoChat = new PhotoChatCommands(new ChatRateLimiter(new InMemoryCacheClient()));
+        final PersonRemovalCommands scoped = new PersonRemovalCommands(() -> orgs, () -> chat, () -> photoChat,
+                () -> Mockito.mock(ProfilePhotoCommands.class), TokenService::getInstance);
+        for (final PersonRemovalCommands caller : List.of(scoped, removal)) {
+            final Person keeper = TenancyFixtures.savedPerson("OrphanKeeper");
+            final Person dup = TenancyFixtures.savedPerson("OrphanDupe");
+            TenancyFixtures.addMember(ours, keeper);
+            TenancyFixtures.addMember(ours, dup);
+            final ChatChannel.Id orphan = ChatChannel.Id.forTrip(java.util.UUID.randomUUID().toString());
+            Assert.assertTrue(dao.saveChatMembership(
+                    ChatMembership.guestJoining(orphan, dup.getId(), FIRST_JOIN, "sel")));
+            Assert.assertTrue(dao.addGuestChatChannel(dup.getId(), orphan));
+
+            final PersonInventory inventory = caller.mergeInventory(dup.getId(), keeper.getId());
+            Assert.assertFalse(inventory.isBlocked(), "only counted: " + inventory.getBlockers());
+            final Outcome outcome = caller.merge(dup.getId(), keeper.getId(),
+                    RemovalFixtures.answered(inventory, Map.of(), null), "merge", actor(clerk));
+            Assert.assertTrue(outcome.isOk(), outcome.getMessage());
+            Assert.assertEquals(dao.getChatMembership(orphan, keeper.getId(), Cached.NO).isPresent(),
+                    caller == removal, "the guest row passes for the site admin alone");
+            Assert.assertEquals(dao.getGuestChatChannelIds(keeper.getId(), Cached.NO).contains(orphan),
+                    caller == removal);
+        }
+    }
+
+    /**
      * A keeper who takes part in a trip's chat in their own right gets the duplicate's row though neither has a
      * place on the trip: without it they would open a limited-history chat to an empty thread (no row, nothing
      * visible) and a moderator's mute of the duplicate would end with the merge.
@@ -972,9 +1054,9 @@ public class PersonMergeTest {
 
     @Test
     public void smallValuesSayWhatTheyAre() {
-        Assert.assertEquals(new PersonRemovalCommands.BalanceLine("Org", -1000L, 2500L).getAfterText(), "$15.00");
-        Assert.assertEquals(new PersonRemovalCommands.BalanceLine("Org", -1000L, 2500L).getState(), "credit");
-        Assert.assertEquals(new PersonRemovalCommands.BalanceLine("Org", 0L, 0L).getState(), "settled");
+        Assert.assertEquals(new PersonRemovalCommands.BalanceLine("Org", -1000L, 2500L, true).getAfterText(), "$15.00");
+        Assert.assertEquals(new PersonRemovalCommands.BalanceLine("Org", -1000L, 2500L, true).getState(), "credit");
+        Assert.assertEquals(new PersonRemovalCommands.BalanceLine("Org", 0L, 0L, true).getState(), "settled");
         for (final PersonInventory.Group group : PersonInventory.Group.values()) {
             Assert.assertFalse(group.getLabel().contains("???"), group.name());
         }

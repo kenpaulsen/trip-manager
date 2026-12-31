@@ -140,6 +140,28 @@ public final class TenancyFixtures {
         return reread(org);
     }
 
+    /**
+     * {@link #orgWithAdmin(Person)} whose admin also holds these org privileges there. An admin holds nothing by
+     * being one, so a test about what a privilege's holder does says which one its person holds.
+     */
+    public static Organization orgWithAdmin(final Person orgAdmin, final String... bases) {
+        final Organization org = orgWithAdmin(orgAdmin);
+        grant(org, orgAdmin, bases);
+        return org;
+    }
+
+    /** Grants a member of the org each of these org privileges, through the real grant path. */
+    public static void grant(final Organization org, final Person person, final String... bases) {
+        for (final String base : bases) {
+            assertTrue(asSiteAdmin().grantOrgPrivilege(org.getId().getValue(), person.getId(), base), base);
+        }
+    }
+
+    /** Gives a member of the trip's org this trip role, through the real grant path. */
+    public static void tripRole(final Trip trip, final Person person, final String base) {
+        assertTrue(asSiteAdmin().setTripRole(trip.getId(), person.getId(), base, true), base);
+    }
+
     /** The organization as the store holds it now, past the cache. */
     public static Organization reread(final Organization org) {
         return DAO.getInstance().getOrganization(org.getId(), Cached.NO).orElseThrow();

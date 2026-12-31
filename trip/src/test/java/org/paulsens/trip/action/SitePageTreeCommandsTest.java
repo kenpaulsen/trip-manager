@@ -641,13 +641,16 @@ public class SitePageTreeCommandsTest {
         assertEquals(names(onSite(site, () -> visitor.menuChildren(admin.rowOf(orgId, "@about")))), List.of(link));
 
         // The organization stops granting it: the row keeps its gate, and the panel can still save what it shows.
-        assertTrue(new OrgCommands(TestCallers::siteAdminHoldingNothing).setGrantablePrivileges(orgId,
-                List.of("emailAdmin")));
-        assertEquals(admin.privilegeChoices(orgId, null), List.of("emailAdmin"));
-        assertEquals(admin.privilegeChoices(orgId, " "), List.of("emailAdmin"));
-        assertEquals(admin.privilegeChoices(orgId, "peopleAdmin"), List.of("emailAdmin", "peopleAdmin"),
+        // Org Editor stays on the list: the admin manages these pages through that grant.
+        final List<String> narrowed = PrivilegeCommands.ORG_SCOPED_BASES.stream()
+                .filter(List.of("emailAdmin", PrivilegeCommands.EDITOR)::contains).toList();
+        assertTrue(new OrgCommands(TestCallers::siteAdminHoldingNothing).setGrantablePrivileges(orgId, narrowed));
+        assertEquals(admin.privilegeChoices(orgId, null), narrowed);
+        assertEquals(admin.privilegeChoices(orgId, " "), narrowed);
+        assertEquals(admin.privilegeChoices(orgId, "peopleAdmin"),
+                java.util.stream.Stream.concat(narrowed.stream(), java.util.stream.Stream.of("peopleAdmin")).toList(),
                 "the stored one is still offered");
-        assertEquals(admin.privilegeChoices(orgId, "emailAdmin"), List.of("emailAdmin"));
+        assertEquals(admin.privilegeChoices(orgId, "emailAdmin"), narrowed);
         assertTrue(admin.setAccess(orgId, "staff", "PRIVILEGE", "peopleAdmin"), "re-saving what the row has");
         assertFalse(admin.setAccess(orgId, link, "PRIVILEGE", "peopleAdmin"), "but no new row may ask for it");
         assertTrue(admin.setAccess(orgId, link, "PRIVILEGE", "emailAdmin"));

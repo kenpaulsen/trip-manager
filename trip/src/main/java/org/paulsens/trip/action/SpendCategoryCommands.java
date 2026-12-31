@@ -36,8 +36,8 @@ import static org.paulsens.trip.action.MoneyForms.choice;
  * the order can be changed).
  *
  * <p>The list is the ORGANIZATION's, so one edit changes it for every trip of the organization. Who may edit it is
- * who may record payments on the trip whose page they are on (a site admin or that trip's finance admins), or an
- * admin of the organization that owns the trip (owner, 2026-12-23). The organization is always the trip's own,
+ * who may record payments on the trip whose page they are on (a site admin or that trip's Trip Finance Admins);
+ * being an admin of the organization that owns the trip is not enough. The organization is always the trip's own,
  * never one the page names. A save starts from an uncached read of the row and sets the list alone on it, so no
  * other field of the organization can ride along, and it refuses a list whose categories someone else changed
  * since it was opened.
@@ -152,7 +152,7 @@ public class SpendCategoryCommands {
 
     /**
      * May edit the list from this trip's pages: a caller who may read the trip's budget and also may record its
-     * payments or administers its organization. False for a trip with no organization (its list is not stored
+     * payments (its Trip Finance Admin). False for a trip with no organization (its list is not stored
      * anywhere an edit could go).
      */
     public boolean canEdit(final String tripId) {
@@ -160,7 +160,7 @@ public class SpendCategoryCommands {
         if (trip == null || trip.getOrgId() == null || trip.getOrgId().isBlank()) {
             return false;
         }
-        return gate.canSettle(tripId) || orgs().canManageOrg(trip.getOrgId());
+        return gate.canSettle(tripId);
     }
 
     // ================================================================== what the line dialogs ask

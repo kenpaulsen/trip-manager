@@ -43,7 +43,7 @@ import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedExce
  *
  * <ul>
  *   <li><b>Org library</b> (the Administrative Documents page) -- documents belong to an organization and are
- *       authored by its admins and Documents Admins ({@link OrgSiteRoles#canManageDocuments}). Every edit
+ *       authored by its Documents Admins ({@link OrgSiteRoles#canManageDocuments}). Every edit
  *       publishes the next version; no text is ever rewritten. Besides TRIP documents the library holds the
  *       org's own additions to its site's Privacy, Terms and Support pages ({@link AdminDocKind}): one live each,
  *       never pinned on a trip, read by those public pages through {@link #publishedPolicy}.</li>
@@ -203,7 +203,7 @@ public class WaiverCommands {
 
     // ================================================================== org library
 
-    /** Whether the signed-in user may author this organization's documents: its admins and Documents Admins. */
+    /** Whether the signed-in user may author this organization's documents: its Documents Admins. */
     public boolean canManage(final String orgId) {
         return rolesSource.get().canManageDocuments(orgId);
     }

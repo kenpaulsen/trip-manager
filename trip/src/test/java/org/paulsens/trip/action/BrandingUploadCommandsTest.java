@@ -68,7 +68,9 @@ public class BrandingUploadCommandsTest {
         // because a Caller remembers its answers and a test flips webDev midway.
         final Person.Id orgCallerId = Person.Id.newInstance();
         final PrivilegeCommands orgCallerPrivs = TestCallers.grantsNothing();
-        Mockito.when(orgCallerPrivs.check(PrivilegeCommands.WEBDEV, ORG, orgCallerId)).thenAnswer(call -> webDev);
+        // Either flag makes them one, of any organization: being its admin (the mock above) counts for nothing.
+        Mockito.when(orgCallerPrivs.check(ArgumentMatchers.eq(PrivilegeCommands.WEBDEV), ArgumentMatchers.anyString(),
+                ArgumentMatchers.eq(orgCallerId))).thenAnswer(call -> manageable || webDev);
         Mockito.when(orgs.caller()).thenAnswer(
                 call -> new Caller(orgCallerId, false, AuditActor.from(null), orgCallerPrivs));
 
@@ -555,7 +557,7 @@ public class BrandingUploadCommandsTest {
         session.put(BrandingUploadCommands.ROLE_KEY, "ogImage");
         Assert.assertEquals(bean.getAlbumScope(), AlbumPhotoSource.orgScope("org-1"));
         manageable = false;
-        Assert.assertNull(bean.getAlbumScope(), "Not this organization's administrator: nothing listed");
+        Assert.assertNull(bean.getAlbumScope(), "Not this organization's web dev: nothing listed");
         manageable = true;
         session.put(BrandingUploadCommands.ROLE_KEY, "favicon");
         Assert.assertNull(bean.getAlbumScope(), "A favicon is not a photograph");

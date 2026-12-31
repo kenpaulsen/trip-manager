@@ -55,11 +55,11 @@ import org.paulsens.trip.web.RequestLocale;
  * starts with the starter pages ({@link #ensureStarterPages}).
  *
  * <p>Two audiences, two gates. The MENU (which pages, links and menus exist, their titles, where each sits and
- * in what order) belongs to the org's admins and its Org Editors ({@link OrgSaveScope#SITE_PAGES}); a page's
- * CONTENT is edited on the org's site in the ordinary content edit mode, which stays privilege-only (Org Editor,
- * docs/org-admin.md "Org-site roles"). So an org admin can add, rename, move and delete pages, and the
- * Menus and Pages page tells them when someone else has to write the words. Deleting a page deletes its content
- * too, without the content privilege (owner decision 2026-11-13: managing the list includes removing a page),
+ * in what order) belongs to the org's Org Editors ({@link OrgSaveScope#SITE_PAGES}); a page's
+ * CONTENT is edited on the org's site in the ordinary content edit mode, which takes the same privilege (Org
+ * Editor, docs/org-admin.md "Org-site roles"). An org admin manages neither by being one. Deleting a page
+ * deletes its content too, on the list's own gate (owner decision 2026-11-13: managing the list includes
+ * removing a page),
  * and each deleted row gets its own audit line, as a content editor's delete does.
  *
  * <p>A third gate, on SEEING a page ({@link SitePage#who()}, {@link #canView}): the page host refuses a reader the
@@ -153,7 +153,8 @@ public class SitePageCommands {
     /**
      * Whether the caller may see the row {@code page} of {@code orgId}'s site: the ONE rule the page host and the
      * menu read (the metrics dashboard's card and graphs keep their own, {@code MetricsCommands.canView}). Site
-     * admins see every row; an org admin (of THIS org) every row but a site admins' one; anyone signed in a
+     * admins see every row; an Org Editor (of THIS org) every row but a site admins' one; an org admin the rows
+     * written for the organization's admins; a privilege's holders the rows limited to it; anyone signed in a
      * signed-in row; everyone an open one. It asks the row's OWN access and nothing else: a menu's access (and its
      * hiding) decides what the menu bar lists ({@link #getMenuTop}), never who may open a page inside it by its
      * address. A restricted link or menu is left out of the menu bar; a link's target is not ours to protect.
@@ -166,12 +167,23 @@ public class SitePageCommands {
         return switch (page.who()) {
             case EVERYONE -> true;
             case SIGNED_IN -> current.isAuthenticated();
-            case ORG_ADMINS -> OrgSaveScope.SITE_PAGES.allows(orgs, orgId);
+            case ORG_ADMINS -> staffAudience(orgId);
             case SITE_ADMINS -> isSiteAdmin();
-            // A row naming no privilege is the admins' alone: the gate was asked for, so it never reads as open.
+            // The Org Editor who manages the page, and the privilege's holders: an admin holds a privilege by a
+            // grant, like anybody. A row naming no privilege is the editor's alone: the gate was asked for, so it
+            // never reads as open.
             case PRIVILEGE -> OrgSaveScope.SITE_PAGES.allows(orgs, orgId)
                     || page.privilege() != null && current.has(page.privilege(), orgId);
         };
+    }
+
+    /**
+     * The readers a page for "this organization's admins" is written for: its admins, and the Org Editors who
+     * manage the page. Reading it is the one thing here an admin does as an admin; managing the page list, and
+     * passing a redirect, take Org Editor ({@code OrgSaveScope.SITE_PAGES}).
+     */
+    private boolean staffAudience(final String orgId) {
+        return orgs.canManageOrg(orgId) || OrgSaveScope.SITE_PAGES.allows(orgs, orgId);
     }
 
     /**
@@ -222,7 +234,7 @@ public class SitePageCommands {
      * else the content host. The access asked is the redirecting page's own: its target applies its own when
      * the reader arrives there.
      *
-     * <p>An editor or an org admin reaches a redirecting page's own content in edit mode ({@code ?edit=true})
+     * <p>A content editor or an Org Editor reaches a redirecting page's own content in edit mode ({@code ?edit=true})
      * and on the postbacks of the page they then hold. The parameter alone opens nothing: who may bypass is
      * asked first.
      */
@@ -272,12 +284,12 @@ public class SitePageCommands {
         return host -> SiteIndex.getInstance().resolve(host).isSiteOf(orgId);
     }
 
-    /** Who may open a redirecting page's own content at all: the site's content editors and the org's admins. */
+    /** Who may open a redirecting page's own content at all: the site's content editors and its Org Editors. */
     private boolean mayPassRedirect(final String orgId) {
         return canEditContent(orgId) || OrgSaveScope.SITE_PAGES.allows(orgs, orgId);
     }
 
-    /** Whether this request shows a redirecting page's own content: an editor's or admin's edit mode or postback. */
+    /** Whether this request shows a redirecting page's own content: an editor's edit mode or postback. */
     private boolean bypassesRedirect(final String orgId) {
         if (!mayPassRedirect(orgId)) {
             return false;
@@ -299,7 +311,7 @@ public class SitePageCommands {
     /**
      * Whether the content host says, above {@code page} of the current org site, that the page sends its readers
      * elsewhere: the page redirects and the caller is one of the two who are let past the redirect
-     * ({@link #hostFor}), a content editor or an org admin. A reader is never shown the note.
+     * ({@link #hostFor}), a content editor or an Org Editor. A reader is never shown the note.
      */
     public boolean redirectNoteShown(final SitePage page) {
         final SiteContext site = SiteContext.current();
@@ -1575,7 +1587,7 @@ public class SitePageCommands {
      * again.
      *
      * <p>A PAGE goes with its content (every section and every container's children), which is what the
-     * confirmation says. An org admin may do this without the content privilege; each deleted row is audited
+     * confirmation says. Managing the list (an Org Editor) is all it takes; each deleted row is audited
      * on its own ({@link ContentCommands#deleteWithChildren}). The org row is saved first: a content delete
      * that then fails leaves orphaned rows nobody can reach, never a menu entry pointing at a half-deleted page.
      */

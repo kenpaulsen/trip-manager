@@ -130,7 +130,7 @@ media id:
    may open, and is used only by the two hosts that belong to no organization: a person's profile and a hotel.
 2. **An album the person may open** (`mayOpen`): on the trip's roster, or holding `tripView` for it (the album page's
    rule); or someone who already manages the whole album (`MediaCommands.managesAlbum`: a media admin globally or of
-   the trip's organization, or the trip's manager); or an admin of the trip's organization. The trip being edited
+   the trip's organization, or the trip's manager). The trip being edited
    is always listed, and its own album is always usable by whoever may edit it.
 3. **Not kept out of public view.** A photo whose sharer or a moderator hid it (`MediaItem.hidden`) is never
    offered. An album says how many were held back, so a missing photo is explained.
@@ -166,7 +166,7 @@ every album listing reads the media table ONCE (`albumRows`), however many trips
   library row titled "Album photo" and described "Copied from a trip album": never the album row's title (the caption
   the sender typed for the trip's members) or description (who shared it, in which trip's chat), because a library row
   is public. An admin may rename it; the audit line keeps the source key. Who may: this site's media admins, an editor
-  of its content (`contentAdmin` here) or an admin of its organization (`mayAdd`). The `url` use hands the copy's
+  of its content (`contentAdmin` here) (`mayAdd`). The `url` use hands the copy's
   address back (`albumUrl`), made absolute in local mode because a picture field takes only a full web address. Local
   mode has no bucket: the copies (and the organization photos beside them) sit in a capped in-memory store behind
   `web/AlbumLibraryServlet` at `/album-library/*` (`MediaCommands.localServedPath`), the trip stylesheets' arrangement.
@@ -224,7 +224,7 @@ Wire contract: `docs/api-contract.md`, chat photos (`ref` on an attachment; `alb
 `.../album-sources/{albumTripId}/photos` is `AlbumPhotoSource.offeredRowsFor` (the listing's rules, each row one
 `offered` accepts), both behind `checkAttach`, the gate `ChatPhotoUpload.authorization` asks for the dialog. The
 second exists because the album's own slot read (`GET media/slots/tripChat-{id}`) admits the roster and the album's
-managers only, so an organization admin who is not on a trip could list its album but not open it. Before these,
+managers only, so somebody listed an album by another rule could not open it. Before these,
 the apps offered only the same-organization trips they held (the roster's), which is still their fallback against
 an older server.
 

@@ -237,7 +237,7 @@ public class AlbumPhotoSource {
 
     /**
      * One album's offered photos as their media rows, in album order, for a client that draws them itself (the apps'
-     * chat picker, which may list an album its own roster read cannot open: an organization admin's). The album must
+     * chat picker, which may list an album its own roster read cannot open: an Org Editor's). The album must
      * pass the rules {@link #albumsFor} lists by (the scope admits it, the caller may open it), and each row is one
      * {@link #offered} would accept, so a listing never shows a photo the send then refuses. Empty for an album the
      * caller may not pick from.
@@ -258,8 +258,8 @@ public class AlbumPhotoSource {
      * Whether {@code caller} may open this trip's album. Someone on the roster, or a holder of {@code tripView}
      * or {@code tripMgr} for the trip (the rule of the album's own page; a site admin holds both); or someone who
      * already manages the whole album ({@link MediaCommands#managesAlbum}: a global media admin or an Org Editor
-     * of the trip's organization); or an admin of the trip's organization, whose trips these are (owner, 2026-11-17: an
-     * organization's branding and library pick from all of its albums).
+     * of the trip's organization, whose branding and library pick from all of its albums: owner, 2026-11-17).
+     * Being an admin of the trip's organization opens no album.
      *
      * <p>A chat guest is deliberately NOT admitted here, although {@link ChatAlbumAccess} lets them READ the
      * album's rows that their chat shows them (owner, 2026-11-19). The two questions differ on purpose: reading
@@ -272,8 +272,7 @@ public class AlbumPhotoSource {
         }
         return caller.has(PrivilegeCommands.TRIP_VIEW, trip.getId())
                 || trip.getPeople().contains(caller.personId())
-                || MediaCommands.managesAlbum(caller, trip)
-                || isOrgAdmin(caller, orgOf(trip));
+                || MediaCommands.managesAlbum(caller, trip);
     }
 
     /** The full-size bytes of an album photo, from wherever chat photos are stored; empty when unreadable. */
@@ -329,15 +328,6 @@ public class AlbumPhotoSource {
     }
 
     // ------------------------------------------------------------------ seams
-
-    /**
-     * Seam: whether the caller administers this organization, asked of {@link OrgCommands#canManageOrg} like every
-     * other org gate (the album rules and, through it, the media library). Its site-admin shortcut changes no
-     * answer here: both gates let a site admin in earlier, through {@link Caller#has}.
-     */
-    protected boolean isOrgAdmin(final Caller caller, final String orgId) {
-        return new OrgCommands(() -> caller).canManageOrg(orgId);
-    }
 
     /** Seam: whether the site this request came to serves that organization's trips. */
     protected boolean reachableHere(final String orgId) {

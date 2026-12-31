@@ -137,7 +137,7 @@ public class OrgFinanceViewerTest {
         assertFalse(visitor.seesMoney(ourTrip.getId()), "nobody signed in");
         assertFalse(visitor.canView(ourTrip.getId()));
         // The page's spelling of the same rule, with no Faces request behind it: nobody is signed in.
-        assertFalse(new TransactionsCommands(() -> null).seesMoney(ourTrip.getId()));
+        assertFalse(new TransactionsCommands().seesMoney(ourTrip.getId()));
 
         final Trip orgless = Trip.builder().id(UUID.randomUUID().toString()).title("No org").build();
         assertFalse(DAO.getInstance().saveTrip(orgless), "a trip with no organization is never stored (2026-12-01)");

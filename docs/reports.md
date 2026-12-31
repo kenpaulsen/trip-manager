@@ -114,7 +114,7 @@ vocabulary in `trip.css`, which the organization Dashboard and the store's admin
 | Hotel costs: Billed vs Cost (`toBilledVsCost`) | `admin/reports/billedVsCost.jsf?trip=` | `seeFinances` |
 | Check-in (conferences; `toCheckin`) | `admin/checkin.jsf?trip=` (number: "37 of 120 checked in") | `seeCheckin` = `checkin.canViewCounts` (see `docs/checkin.md`) |
 | Badges (conferences; `toBadgesUnprinted`, `toBadges`) | `trip/itinerary-badge.jsf?all=true[&unprinted=true]&trip=` (number: "N not yet printed") | `seeBadges` = `checkin.canPrintBadges` |
-| Communications (`toCommunications`) | `admin/reports/communications.jsf?trip=` (number, `commHeadline`: "2 need approval", "Next: Wed, Mar 3, 2027", or "No messages yet") | `seeCommunications` = `reminder.canManage`: site admin, the trip organization's admins, `tripMgr@trip`, or a facilitator named on the trip (see `docs/reminders.md`) |
+| Communications (`toCommunications`) | `admin/reports/communications.jsf?trip=` (number, `commHeadline`: "2 need approval", "Next: Wed, Mar 3, 2027", or "No messages yet") | `seeCommunications` = `reminder.canManage`: site admin, `tripMgr@trip`, or a facilitator named on the trip (see `docs/reminders.md`) |
 
 `tripViewer` is `showAll || tripView@trip`; `seeFinances` is `txCmds.seesMoney(tripId)`, THE money rule
 (`TripFinanceGate.seesMoney`: site admin, `tripFinView@trip`, or `viewFinances` scoped to the organization that

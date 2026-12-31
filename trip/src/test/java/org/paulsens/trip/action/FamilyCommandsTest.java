@@ -645,7 +645,10 @@ public class FamilyCommandsTest {
         return TestPeople.savedPerson();
     }
 
-    /** An org-scoped people admin can link within their org, and NEVER across the tenancy line. */
+    /**
+     * A link takes the sign-in rule: an admin of the organization who is also its People Admin links within it,
+     * NEVER across the tenancy line, and People Admin alone links nobody (its holder can add any account).
+     */
     @org.testng.annotations.Test
     public void orgScopedPeopleAdminLinksOnlyInsideTheirOrg() {
         final Person deputy = savedOwner();
@@ -670,8 +673,11 @@ public class FamilyCommandsTest {
         final FamilyCommands asDeputy = new FamilyCommands(new ConfigCommands(), new AuditCommands(),
                 () -> new Caller(deputy.getId(), false,
                         new AuditActor(deputy.getEmail(), deputy.getId().getValue()), new PrivilegeCommands()));
+        org.testng.Assert.assertFalse(asDeputy.adminLink(anchor.getId(), insider.getId(), false),
+                "People Admin alone links nobody");
+        org.testng.Assert.assertTrue(siteAdmin.setOrgAdmin(orgId, deputy.getId(), true));
         org.testng.Assert.assertTrue(asDeputy.adminLink(anchor.getId(), insider.getId(), false),
-                "peopleAdmin@org links two people of that org");
+                "an admin who is its People Admin links two people of that org");
         org.testng.Assert.assertFalse(asDeputy.adminLink(anchor.getId(), outsider.getId(), false),
                 "...but never someone from a different org");
         org.testng.Assert.assertTrue(asDeputy.adminUnlink(insider.getId()),

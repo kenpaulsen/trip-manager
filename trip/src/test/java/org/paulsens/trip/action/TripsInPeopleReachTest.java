@@ -12,7 +12,6 @@ import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.dynamo.FakeData;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
-import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.site.SiteContext;
 import org.paulsens.trip.util.RandomData;
@@ -26,11 +25,11 @@ import static org.paulsens.trip.action.TenancyFixtures.onSite;
  * {@link PeopleReach} and the admin people pages' lists built on it: {@code TripCommands
  * .getRecentTripsInPeopleReach} (the admin person page's Registrations), {@code getTripsForUserInPeopleReach} (its
  * Trips, and the People page's Trips column), {@code getTripsForUserInPeopleReachOnAnySite} (Manage People's merge
- * comparison) and {@code TransactionsCommands.getTransactionsInPeopleReach} (the person page's transaction count
- * and balance). A site admin sees everything; anyone else only the organizations they manage or hold {@code
- * peopleAdmin} in, never one they merely belong to, since membership is self-grantable (owner decision
- * 2026-11-14). Also the cap of {@code getTripsForOrg}, which shares their latest-ending rule. The trips are dated
- * centuries out so they lead the recency index whatever else the suite has saved.
+ * comparison). A site admin sees everything; anyone else only the organizations they hold {@code peopleAdmin}
+ * in, never one they merely belong to or administer: membership is self-grantable, and being an admin holds
+ * nothing. (A person's money is a second reach, {@code PeopleReach.ofMoney}: {@code OrgAdminHoldsNothingTest}.)
+ * Also the cap of {@code getTripsForOrg}, which shares their latest-ending rule. The trips are dated centuries out
+ * so they lead the recency index whatever else the suite has saved.
  */
 public class TripsInPeopleReachTest {
 
@@ -149,11 +148,16 @@ public class TripsInPeopleReachTest {
     }
 
     @Test
-    public void anOrgAdminSeesTheTripsOfTheOrgTheyManage() throws Exception {
-        Assert.assertEquals(ids(onSite(SHARED, () -> as(manager).getRecentTripsInPeopleReach(0))),
-                List.of(managedTrip.getId()), "managing an org reaches its people without peopleAdmin");
+    public void anOrgAdminReachesNoPeopleDataUntilGrantedPeopleAdmin() throws Exception {
+        Assert.assertEquals(ids(onSite(SHARED, () -> as(manager).getRecentTripsInPeopleReach(0))), List.of(),
+                "managing an org reaches none of its people's data");
         Assert.assertEquals(ids(onSite(SHARED, () -> as(manager).getTripsForUserInPeopleReach(subject))),
-                List.of(managedTrip.getId()));
+                List.of());
+        final Person.Id granted = savePerson("Granted manager");
+        Assert.assertTrue(SITE_ADMIN_ORGS.setOrgAdmin(managedTrip.getOrgId(), granted, true));
+        peopleAdminIn(managedTrip.getOrgId(), granted);
+        Assert.assertEquals(ids(onSite(SHARED, () -> as(granted).getTripsForUserInPeopleReach(subject))),
+                List.of(managedTrip.getId()), "the grant, not the admin row, is what reaches them");
     }
 
     @Test
@@ -231,27 +235,6 @@ public class TripsInPeopleReachTest {
                 List.of(), "nobody signed in");
     }
 
-    /** The admin person page's transaction count and balance: the same reach, and org-less rows hidden. */
-    @Test
-    public void theLedgerRowsFollowTheSameReach() throws Exception {
-        final Person.Id payer = savePerson("Payer");
-        final Transaction own = ledgerRow(payer, ownNewer.getOrgId());
-        final Transaction otherRow = ledgerRow(payer, otherOrgTrip.getOrgId());
-        final Transaction legacy = ledgerRow(payer, null);
-
-        final OrgCommands viewerOrgs = new OrgCommands(() -> TestCallers.person(viewer));
-        Assert.assertEquals(txIds(new TransactionsCommands(() -> viewerOrgs).getTransactionsInPeopleReach(payer)),
-                List.of(own.getTxId()), "the own org's row: not the other org's, nor an org-less one");
-
-        final List<String> all = txIds(new TransactionsCommands(() -> SITE_ADMIN_ORGS)
-                .getTransactionsInPeopleReach(payer));
-        Assert.assertTrue(all.containsAll(List.of(own.getTxId(), otherRow.getTxId(), legacy.getTxId())),
-                "a site admin sees every row: " + all);
-        final OrgCommands nobodyOrgs = new OrgCommands(TripsInPeopleReachTest::nobody);
-        Assert.assertEquals(new TransactionsCommands(() -> nobodyOrgs).getTransactionsInPeopleReach(payer),
-                List.of(), "nobody signed in");
-    }
-
     /** The People page asks once per row: the reach is built once per request and viewer, not per row. */
     @Test
     public void theReachIsBuiltOncePerRequestAndViewer() {
@@ -264,25 +247,13 @@ public class TripsInPeopleReachTest {
             Mockito.verify(viewerOrgs, Mockito.times(1)).getOrganizations();
             Assert.assertTrue(first.admits(ownNewer.getOrgId()) && !first.admits(otherOrgTrip.getOrgId()));
             final PeopleReach managers = PeopleReach.of(new OrgCommands(() -> TestCallers.person(manager)));
-            Assert.assertTrue(managers.admits(managedTrip.getOrgId()) && !managers.admits(ownNewer.getOrgId()),
+            Assert.assertTrue(managers.isNone() && !managers.admits(ownNewer.getOrgId()),
                     "another viewer (a View As switch) never reads the first one's memo");
             Assert.assertTrue(PeopleReach.of(SITE_ADMIN_ORGS).isEverything(), "a site admin needs no memo");
             Assert.assertEquals(requestMap.size(), 2, "one entry per viewer: " + requestMap.keySet());
         } finally {
             TestFaces.clear();
         }
-    }
-
-    private static Transaction ledgerRow(final Person.Id payer, final String orgId) throws IOException {
-        final Transaction tx = new Transaction(RandomData.genAlpha(8), payer, null, Transaction.Type.Tx,
-                Transaction.TransactionType.Payment, LocalDateTime.of(2026, 8, 1, 12, 0), 10f, "cat", "note");
-        tx.setOrgId(orgId);
-        Assert.assertTrue(DAO.getInstance().saveTransaction(tx));
-        return tx;
-    }
-
-    private static List<String> txIds(final List<Transaction> rows) {
-        return rows.stream().map(Transaction::getTxId).toList();
     }
 
     @Test

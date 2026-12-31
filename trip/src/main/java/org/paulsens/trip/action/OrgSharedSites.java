@@ -29,6 +29,6 @@ public final class OrgSharedSites {
             return Outcome.NOT_FOUND;
         }
         fresh.setSharedSitesAllowed(allowed);
-        return orgs.saveOrganization(fresh) ? Outcome.SAVED : Outcome.FAILED;
+        return OrgSaveScope.SHARED_SITES.save(orgs, fresh) ? Outcome.SAVED : Outcome.FAILED;
     }
 }

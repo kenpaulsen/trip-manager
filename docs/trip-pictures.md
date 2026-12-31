@@ -55,8 +55,8 @@ and the trip page's hero and gallery (both below). The apps follow in issue 155.
 
 ## Who writes, and how
 
-`TripPictureCommands` (`#{tripPictures}`) is the only writer. Allowed: a site admin, a holder of `tripMgr` for THE
-trip, or an admin of the trip's organization (the three the trip editor admits), asked on every call. Every write
+`TripPictureCommands` (`#{tripPictures}`) is the only writer. Allowed: a site admin or a holder of `tripMgr` for THE
+trip, asked on every call. Every write
 reads the stored trip FRESH and saves it straight through the DAO (the Required Documents pattern), and
 `TripCommands.saveTrip` replaces the caller's list with the stored one on every other save
 (`keepStoredPictures`), so the editor's working copy, opened before an upload, can never undo it, and a REST body

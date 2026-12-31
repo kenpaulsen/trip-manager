@@ -48,8 +48,8 @@ import org.primefaces.extensions.event.CompleteEvent;
  * rendered {@code <link>} carries {@code ?r=N} (browsers drop their day-old copy), and the CDN path is invalidated
  * (CloudFront's cache key ignores query strings). Renaming changes the title alone; the address never moves.
  *
- * <p><b>Who edits.</b> Site admins, the organization's admins and its Org Web Devs
- * ({@code OrgCommands.canManageOrg} or {@code Caller.isOrgWebDev}); an Org Editor or a trip manager only picks. A
+ * <p><b>Who edits.</b> Site admins and the organization's Org Web Devs ({@code Caller.isOrgWebDev}); an Org
+ * Editor or a trip manager only picks, and an admin of the organization holds neither by being one. A
  * stylesheet restyles every page of the org that links it, so it is the org's call, and a designer's, not every
  * editor's. The shared site's pages
  * take theirs from the shared library ({@code stylesheets/{slug}.css}, no organization), which site admins alone keep.
@@ -164,7 +164,7 @@ public class TripStylesheets {
 
     /** Seam for tests. */
     protected boolean mayEdit(final String orgId) {
-        return orgs.canManageOrg(orgId) || callerSource.get().isOrgWebDev(orgId);
+        return callerSource.get().isOrgWebDev(orgId);
     }
 
     /** Seam for tests: the caller the web dev half of {@link #mayEdit} asks. */

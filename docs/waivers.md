@@ -38,7 +38,7 @@ kinds reads as one), `PRIVACY`, `TERMS` or `SUPPORT`. A policy kind:
   those pages render exactly as before. They are the deliberate exception to "everything is an Editable Page".
 
 The gate for the whole library (page and REST) is `WaiverCommands.canManage` = `OrgSiteRoles.canManageDocuments`:
-the org's admins or its Documents Admins (`docAdmin@org`), site admins included. The library's "Trips" count reads
+the org's Documents Admins (`docAdmin@org`), site admins included. The library's "Trips" count reads
 the org's trips through `OrgSet.Need.DOCUMENTS`, so a Documents Admin who may not open the Trips page still sees it.
 
 **The store's two kinds** (`STORE_TERMS`, `STORE_REFUND`; `docs/store.md`) are policies too (one live each, a fixed

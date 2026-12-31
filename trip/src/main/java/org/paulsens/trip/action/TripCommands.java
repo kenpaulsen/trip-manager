@@ -199,7 +199,7 @@ public class TripCommands {
 
     /**
      * A new (unsaved) trip belonging to the given org, or null when the caller may not create one there
-     * ({@code OrgCommands.canCreateTripFor}: org admin or {@code addTrip@org}). This is the page-side gate for
+     * ({@code OrgCommands.canCreateTripFor}: {@code addTrip@org}). This is the page-side gate for
      * trip creation -- the draft registry only ever receives a trip minted here, and draft tokens are
      * owner-bound, so Save cannot persist a trip an unauthorized user conjured. REST enforces separately.
      */
@@ -2071,7 +2071,10 @@ public class TripCommands {
         // saved since: a row owner would undo the trip's editor, and the trip's editor would put back a
         // processor, a price or the chat switch its owner had just changed.
         if (!TripEditorDoor.mayEditTrip(callerSource.get(), stored)) {
-            return saveTrip(TripEditorDoor.ownRowsOnto(callerSource.get(), draft, stored));
+            final String fromOrg = stored.getOrgId();
+            final Trip own = TripEditorDoor.ownRowsOnto(callerSource.get(), draft, stored);
+            final String strays = TripEditorDoor.carriedPaymentProblem(own, fromOrg);
+            return strays != null ? PageFeedback.refuse(strays) : saveTrip(own);
         }
         applyDateSpan(draft, dates);
         if (!regHostingReady(draft, regHosting)) {
@@ -2297,7 +2300,7 @@ public class TripCommands {
 
     /**
      * The recent trips of the organizations whose people data the signed-in viewer may see ({@link PeopleReach}:
-     * those they manage or hold {@code peopleAdmin} in), in display order; a site admin gets {@link
+     * those they hold {@code peopleAdmin} in), in display order; a site admin gets {@link
      * #getRecentTrips}. For the admin person page's Registrations list, whose gate is per subject: an org's people
      * admin opening a member who also belongs to another organization read the titles of that organization's trips
      * (owner decision 2026-11-14). Read from those organizations' own indexes, exact like {@link #getTripsForOrg},

@@ -59,29 +59,19 @@ public final class OrgSettingsTabs {
     }
 
     /**
-     * The tabs an Org Web Dev sees (owner, 2026-12-02): the site's own settings, not Trips &amp; money or Privileges.
-     * The org's admins see every tab ({@link #KEYS}).
+     * The position of a tab key among the tabs {@code shown} (a hidden tab is not built, so it takes no position);
+     * a blank, unknown or hidden key opens the first tab. Which tabs a person is shown is
+     * {@code OrgSettingsDoor.tabs}.
      */
-    public static final List<String> WEB_DEV_KEYS = List.of(PROFILE, APPEARANCE, HOME, CHAT, EMAIL);
-
-    /** The tabs shown, in page order: all of them for the org's admins, {@link #WEB_DEV_KEYS} for a web dev. */
-    public static List<String> keysFor(final boolean admin) {
-        return admin ? KEYS : WEB_DEV_KEYS;
-    }
-
-    /**
-     * The position of a tab key among the tabs SHOWN (a hidden tab is not built, so it takes no position); a blank,
-     * unknown or hidden key opens the first tab.
-     */
-    public static int indexOf(final String key, final boolean admin) {
-        final int index = (key == null) ? -1 : keysFor(admin).indexOf(key.trim());
+    public static int indexOf(final String key, final List<String> shown) {
+        final int index = (key == null || shown == null) ? -1 : shown.indexOf(key.trim());
         return Math.max(index, 0);
     }
 
     /**
      * Whether an Org Web Dev may write this setting override: one on a tab they see (Profile, Appearance with its
-     * two backgrounds, Home page, Chat), in any language. Everything else, Trips &amp; money above all, is the org
-     * admins'. {@code OrgCommands.saveOrgSettings} asks it of every key a web dev posts.
+     * two backgrounds, Home page, Chat), in any language. {@code OrgCommands.saveOrgSettings} asks it of every key
+     * a web dev posts.
      */
     public static boolean webDevMayWrite(final String key) {
         final String base = SettingDef.baseNameOf(key);
@@ -90,10 +80,13 @@ public final class OrgSettingsTabs {
                 .flatMap(List::stream).anyMatch(def -> def.getName().equals(base));
     }
 
-    /** The position of a tab key; a blank or unknown key (a stale link) opens the first tab. */
-    public static int indexOf(final String key) {
-        final int index = (key == null) ? -1 : KEYS.indexOf(key.trim());
-        return Math.max(index, 0);
+    /**
+     * Whether the organization's admins may write this setting override: one on the Trips &amp; money tab, which no
+     * privilege covers, in any language. Being an admin writes no other setting.
+     */
+    public static boolean adminMayWrite(final String key) {
+        final String base = SettingDef.baseNameOf(key);
+        return defsFor(TRIPS).stream().anyMatch(def -> def.getName().equals(base));
     }
 
     /** The generic setting rows a tab shows, in page order; empty for a tab with only purpose-built controls. */

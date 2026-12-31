@@ -58,15 +58,15 @@ public class MailProblemCommands {
     }
 
     /**
-     * The members of {@code orgId} whose address is not working, newest report first; empty for a viewer who may
-     * not browse that organization's people.
+     * The members of {@code orgId} whose address is not working, newest report first; empty for anyone but its
+     * Email Admins and People Admins ({@link #mayList}).
      *
      * <p>Walks the recorded problems, not the organization's members: a problem is removed by "Try again" and the
      * table holds a handful of rows, while an organization can have thousands of members. Both reads are cache
      * reads (the problems' one hash, then the email index).
      */
     public List<Row> forOrg(final String orgId) {
-        if (orgId == null || orgId.isBlank() || !orgs().canViewOrgPeople(orgId)) {
+        if (!mayList(orgId)) {
             return List.of();
         }
         final Organization.Id org = Organization.Id.from(orgId);
@@ -99,7 +99,7 @@ public class MailProblemCommands {
      *       a person whose sign-in code the mail service now drops). They told their mail service they do not
      *       want our mail, and a second complaint counts against the one sending account every organization
      *       depends on; an organization's staff can call them and ask them to press it.</li>
-     *   <li>A bounce: also whoever administers them ({@link OrgCommands#canAdminPerson}) and an administrator of an
+     *   <li>A bounce: also whoever administers them ({@link OrgCommands#canAdminPerson}) and an Email Admin of an
      *       organization they belong to, who sees them on that organization's list. Trying again only lets mail be
      *       attempted; it changes nothing about the person.</li>
      * </ul>
@@ -118,9 +118,26 @@ public class MailProblemCommands {
                 .filter(problem -> problem.kind() == MailProblem.Kind.COMPLAINT).isPresent()) {
             return false;
         }
-        final OrgCommands orgs = orgs();
-        return orgs.canAdminPerson(id)
-                || subject.getOrgIds().stream().anyMatch(org -> orgs.canManageOrg(org.getValue()));
+        return orgs().canAdminPerson(id) || subject.getOrgIds().stream()
+                .anyMatch(org -> caller.has(PrivilegeCommands.EMAIL_ADMIN, org.getValue()));
+    }
+
+    /**
+     * Whether the caller sees {@code orgId}'s delivery problems: its Email Admins, whose mail it is, and its
+     * People Admins, whose records the addresses are on. Being the organization's admin is not enough.
+     */
+    public boolean mayList(final String orgId) {
+        final Caller caller = callerSource.get();
+        return orgId != null && !orgId.isBlank() && (caller.has(PrivilegeCommands.EMAIL_ADMIN, orgId)
+                || caller.has(PrivilegeCommands.PEOPLE_ADMIN, orgId));
+    }
+
+    /**
+     * Whether the Email tab of Organization Settings draws the list: for the organization's Email Admins. A People
+     * Admin is shown it on the People page, beside the records, and not a second time here.
+     */
+    public boolean mayListWithMail(final String orgId) {
+        return orgId != null && !orgId.isBlank() && callerSource.get().has(PrivilegeCommands.EMAIL_ADMIN, orgId);
     }
 
     /**

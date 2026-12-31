@@ -1389,7 +1389,9 @@ The edit toolbar of every content page carries the same Styles button (`WEB-INF/
 edits the stylesheets of the page owner's library, in edit mode or not: `TripStylesheets.canEditPage`), which opens
 the live editor on the page the host pinned as `viewScope.pageKey`; `?styles=new|true` opens it on arrival
 (`firstOpen`). Besides Save, the editor has **Use on this page** (save, then link it: `saveAndUse` through
-`PageStylesheets.link`, for whoever may change the page's settings: the org's admins, site admins for shared pages;
+`PageStylesheets.link`, for whoever may change the page's settings: the org's Org Editors (a trip page's Trip
+Manager), site admins for
+shared pages;
 the page's link is swapped in the browser at once), **Stop using**, and **Delete**, which refuses while any page links
 the sheet (a "Used by" line names them first) and otherwise removes the row and the file; the Media page's Delete
 refuses a linked sheet the same way (`PageStylesheets.usersInWords`, also on a rename and on the API, which answers

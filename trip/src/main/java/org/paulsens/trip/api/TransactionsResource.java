@@ -138,9 +138,8 @@ public class TransactionsResource extends BaseResource {
     /**
      * A person's balance with each organization: one line per organization this host lists that they have
      * transactions (or a trip) with. Theirs and their family manager's to read, and a site administrator's;
-     * anyone else is shown only the organizations they manage or hold {@code peopleAdmin} or
-     * {@code viewFinances} in ({@code LedgerCommands}, the one rule the Balance page uses too), and with none of
-     * those is refused.
+     * anyone else is shown only the organizations they hold {@code viewFinances} in ({@code LedgerCommands},
+     * the one rule the Balance page uses too), and with none is refused.
      */
     @GET
     @Path("people/{personId}/balances")

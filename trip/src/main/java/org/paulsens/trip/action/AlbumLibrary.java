@@ -40,7 +40,7 @@ import org.paulsens.trip.model.MediaItem;
  * <p><b>Which photos</b> is {@link AlbumPhotoSource}'s question, asked in {@link AlbumPhotoSource#SCOPE_SITE}: the
  * albums of the trips the site this request came to serves, that this person may open, minus anything kept out
  * of public view. <b>Who may copy</b> ({@link #mayAdd}): whoever may add to this site's library (its media
- * admins), an editor of its content, or an admin of its organization.
+ * admins) or an editor of its content.
  *
  * <p><b>A picture from a device</b> takes the same path from the re-encode on ({@link #storeImage}): the
  * organization's own photos ({@link OrgPhotos}) are stored, listed and served exactly as a copy is, under the
@@ -145,8 +145,8 @@ public class AlbumLibrary {
 
     /**
      * Whether the caller may copy album photos into this site's library: the shared site's media or content
-     * editor (the global grants), an Org Editor of the organization whose site this is, or an admin of that
-     * organization. Pages gate their "Choose from Albums" button on it, and every copy asks again.
+     * editor (the global grants), or an Org Editor of the organization whose site this is.
+     * Pages gate their "Choose from Albums" button on it, and every copy asks again.
      */
     public boolean mayAdd() {
         return mayAdd(caller());
@@ -158,8 +158,7 @@ public class AlbumLibrary {
         }
         // The content half is the global grant alone: isEditorHere(CONTENT_ADMIN) would only repeat the media
         // half's Org Editor test for this site's org.
-        return caller.isEditorHere(PrivilegeCommands.MEDIA_ADMIN) || caller.has(PrivilegeCommands.CONTENT_ADMIN)
-                || isOrgAdmin(caller, siteOrgId());
+        return caller.isEditorHere(PrivilegeCommands.MEDIA_ADMIN) || caller.has(PrivilegeCommands.CONTENT_ADMIN);
     }
 
     /**
@@ -379,11 +378,6 @@ public class AlbumLibrary {
     /** Seam: the organization this site's library belongs to; null on a shared site. */
     protected String siteOrgId() {
         return MediaCommands.siteOrgId();
-    }
-
-    /** Seam: whether the caller administers this organization; a shared site's library has none. */
-    protected boolean isOrgAdmin(final Caller caller, final String orgId) {
-        return orgId != null && albums.isOrgAdmin(caller, orgId);
     }
 
     /** Seam: the origin of the request in progress ({@link BrandingPhotos#localBaseUrl}); empty off a page. */

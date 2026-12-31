@@ -41,31 +41,30 @@ public final class OrgSet {
          * Org Finance Viewers ({@code OrgCommands.canViewOrgTrips}).
          */
         VIEW_TRIPS,
-        /** Managing the org itself: its admins and site admins. */
+        /** Managing who belongs to it: its admins, its People Admins and site admins. */
         MANAGE,
         /** Mailing its people: {@code emailAdmin} there, or a site admin. */
         MAIL,
         /** Working in it at all: a member, anyone the org hub admits, or a site admin. */
         MEMBER,
-        /** Its media library: a site admin, a global {@code mediaAdmin}, an Org Editor, or an org admin. */
+        /** Its media library: a site admin, a global {@code mediaAdmin} or an Org Editor. */
         MEDIA,
         /**
-         * Its Administrative Documents: its admins and its Documents Admins ({@code docAdmin}), site admins
-         * included. Lets a Documents Admin count which trips pin a document without opening the Trips page.
+         * Its Administrative Documents: its Documents Admins ({@code docAdmin}), site admins included. Lets
+         * a Documents Admin count which trips pin a document without opening the Trips page.
          */
         DOCUMENTS;
 
         boolean allows(final OrgCommands org, final Caller caller, final String orgId) {
             return switch (this) {
                 case VIEW_TRIPS -> org.canViewOrgTrips(orgId);
-                case MANAGE -> org.canManageOrg(orgId);
+                case MANAGE -> org.canManageMembers(orgId);
                 case MAIL -> caller != null
                         && (caller.isSiteAdmin() || caller.has(PrivilegeCommands.EMAIL_ADMIN, orgId));
                 case MEMBER -> caller != null && (caller.isSiteAdmin() || org.isMember(orgId, caller.personId())
                         || org.canViewOrgHub(orgId));
-                case MEDIA -> org.canViewOrgMedia(orgId) || org.canManageOrg(orgId);
-                case DOCUMENTS -> org.canManageOrg(orgId)
-                        || caller != null && caller.has(PrivilegeCommands.DOC_ADMIN, orgId);
+                case MEDIA -> org.canViewOrgMedia(orgId);
+                case DOCUMENTS -> caller != null && caller.has(PrivilegeCommands.DOC_ADMIN, orgId);
             };
         }
     }
@@ -206,7 +205,7 @@ public final class OrgSet {
 
     /**
      * The organizations whose people data the caller may see ({@link PeopleReach}): every one for a site admin,
-     * else those they manage or hold {@code peopleAdmin} in. For the admin people pages' trip lists.
+     * else those they hold {@code peopleAdmin} in. For the admin people pages' trip lists.
      */
     static OrgSet peopleReach(final OrgCommands org) {
         final PeopleReach reach = PeopleReach.of(org);
@@ -277,13 +276,12 @@ public final class OrgSet {
     }
 
     /**
-     * Whether the caller works on an org's people or their money: its hub or People page (admins, peopleAdmin and
-     * the other org grants) or its finances ({@code viewFinances}, which the hub leaves out). The staff who read
-     * a member's trips there: the admin people pages and a member's Balance page.
+     * Whether the caller works on an org's people or their money: a holder of any privilege the org grants
+     * (People Admin and Org Finance Viewer among them). The staff who read a member's trips there: the admin
+     * people pages and a member's Balance page. Being the org's admin is not enough.
      */
     private static boolean staffIn(final OrgCommands org, final Caller caller, final String orgId) {
-        return org.canViewOrgHub(orgId) || org.canViewOrgPeople(orgId)
-                || caller.has(PrivilegeCommands.VIEW_FINANCES, orgId);
+        return PrivilegeCommands.ORG_SCOPED_BASES.stream().anyMatch(base -> caller.has(base, orgId));
     }
 
     private static OrgCommands orgsFor(final Caller caller) {

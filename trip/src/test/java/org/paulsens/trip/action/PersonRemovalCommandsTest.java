@@ -251,8 +251,39 @@ public class PersonRemovalCommandsTest {
             Assert.assertTrue(held.getWhy().endsWith("Ask a site admin to do this."), held.getWhy());
             Assert.assertNull(held.getFixUrl(), "no link to a page they cannot use");
         }
-        Assert.assertEquals(finding(inventory, "BALANCE:" + mine.getId().getValue()).getLabel(),
-                "Balance owed: $50.00 (" + mine.getName() + ")");
+        final Payment ours = new Payment();
+        ours.setPaymentId(UUID.randomUUID().toString());
+        ours.setPayerId(subject.getId());
+        ours.setOrgId(mine.getId().getValue());
+        ours.setStatus(Payment.Status.CREATED);
+        ours.setTotalChargedCents(7500L);
+        ours.setCreatedAt(LocalDateTime.now());
+        Assert.assertTrue(dao.createPayment(ours));
+        final PhotoChatCommands photos = new PhotoChatCommands(new ChatRateLimiter(new InMemoryCacheClient()));
+        final Finding inFlight = finding(commands(TenancyFixtures.orgsFor(admin), photos)
+                .inventory(subject.getId()), "PAYMENT_OPEN:" + ours.getPaymentId());
+        Assert.assertEquals(inFlight.getLabel(),
+                "Card payment still in progress (the amount takes Org Finance Viewer)");
+        Assert.assertEquals(inFlight.getCheck(), Check.PAYMENT);
+        final Finding owed = finding(inventory, "BALANCE:" + mine.getId().getValue());
+        Assert.assertEquals(owed.getLabel(), "Balance owed: the amount takes Org Finance Viewer ("
+                + mine.getName() + ")", "a People Admin is told there is a balance, and reads no amount");
+        Assert.assertEquals(owed.getCheck(), Check.PAYMENT, "the check and its fix are the same");
+        Assert.assertNotNull(owed.getFixUrl());
+        final Organization books = savedOrg("Other books", null, null);
+        join(admin, books);
+        TenancyFixtures.grant(books, admin, PrivilegeCommands.VIEW_FINANCES);
+        Assert.assertEquals(finding(commands(TenancyFixtures.orgsFor(admin),
+                new PhotoChatCommands(new ChatRateLimiter(new InMemoryCacheClient()))).inventory(subject.getId()),
+                "BALANCE:" + mine.getId().getValue()).getLabel(), owed.getLabel(),
+                "another organization's Org Finance Viewer reads no amount here");
+        TenancyFixtures.grant(mine, admin, PrivilegeCommands.VIEW_FINANCES);
+        Assert.assertEquals(finding(commands(TenancyFixtures.orgsFor(admin),
+                new PhotoChatCommands(new ChatRateLimiter(new InMemoryCacheClient()))).inventory(subject.getId()),
+                "BALANCE:" + mine.getId().getValue()).getLabel(), "Balance owed: $50.00 (" + mine.getName() + ")",
+                "Org Finance Viewer shows it");
+        Assert.assertEquals(finding(commands(TenancyFixtures.orgsFor(admin), photos).inventory(subject.getId()),
+                "PAYMENT_OPEN:" + ours.getPaymentId()).getLabel(), "Card payment still in progress ($75.00)");
         Assert.assertEquals(finding(removal.inventory(subject.getId()), "TRIP:" + trip.getId()).getLabel(),
                 "Registration: Unseen trip", "a site admin reads the name");
     }

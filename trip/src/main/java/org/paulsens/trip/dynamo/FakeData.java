@@ -921,7 +921,7 @@ public final class FakeData {
      * path (membership and Acme's allow-list both checked). He reads the money pages of Acme's trips and of no
      * other organization's, the org-scoped finance fixture. Matt because nothing else he holds opens a money
      * page: he is a plain member, on no Acme trip, with no trip role there, and his web dev grant is
-     * about Acme's site. Kevin would prove nothing as the org's admin (he can grant himself any trip role).
+     * about Acme's site. Kevin, the org's admin, holds no finance grant and reads none of it.
      */
     private static void seedOrgFinanceViewer(final org.paulsens.trip.action.OrgCommands commands) {
         final Person matt = DAO.getInstance().getPersonByEmail(localEmail("user6"), Cached.NO);
@@ -962,6 +962,7 @@ public final class FakeData {
         } catch (final IOException ex) {
             throw new IllegalStateException("Fake org seed: could not save the Acme trip", ex);
         }
+        seedKevinsOwnGrants(commands, kevin);
         final Person user2 = DAO.getInstance().getPersonByEmail(localEmail("user2"), Cached.NO);
         final Person user4 = DAO.getInstance().getPersonByEmail(localEmail("user4"), Cached.NO);
         if (user2 == null || user4 == null) {
@@ -989,6 +990,29 @@ public final class FakeData {
                 .toList();
         if (!commands.setGrantablePrivileges(ACME_ORG_ID, acmeAllowed)) {
             throw new IllegalStateException("Fake org seed: could not restrict Acme's allow-list");
+        }
+    }
+
+    /**
+     * What Kevin, Acme's org admin, holds beside being its admin. An org admin holds nothing by being one, so
+     * what the demo shows him doing he does through grants an admin makes to himself, and they are made here
+     * through the same writers the pages use: Trip Creator ({@code addTrip}) for the New Trip button on Acme's
+     * Trips page, and Trip Manager plus Trip Viewer on the Acme trip he travels on, for its editor and its
+     * member pages. Beside those and his Store Admin ({@code FakeStore}) he holds no privilege: Acme's site,
+     * people records, money, mail, documents, lodging and processors are each somebody's grant, which is what
+     * makes him the fixture for an admin without one.
+     */
+    private static void seedKevinsOwnGrants(final org.paulsens.trip.action.OrgCommands commands,
+            final Person kevin) {
+        if (!commands.grantOrgPrivilege(ACME_ORG_ID, kevin.getId(),
+                org.paulsens.trip.action.PrivilegeCommands.ADD_TRIP)) {
+            throw new IllegalStateException("Fake org seed: could not grant addTrip@Acme to Kevin");
+        }
+        for (final String role : List.of(org.paulsens.trip.action.PrivilegeCommands.TRIP_MGR,
+                org.paulsens.trip.action.PrivilegeCommands.TRIP_VIEW)) {
+            if (!commands.setTripRole(ACME_TRIP_ID, kevin.getId(), role, true)) {
+                throw new IllegalStateException("Fake org seed: could not grant " + role + " on the Acme trip");
+            }
         }
     }
 

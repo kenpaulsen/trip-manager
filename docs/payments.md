@@ -30,14 +30,14 @@ Design every new data holder along this boundary.
   roster-gated in the page, NOT defaultAuth). See `docs/org-admin.md` for the full org-admin area,
   org-scoped privileges, and the per-org allow-list.
 - **Who manages an org's processors** is ONE rule, `ProcessorSetupCommands.mayManage(orgId)` (pages:
-  `#{procSetup.mayManage(orgId)}`): an admin of the org (a site admin among them) or a holder of
-  `paymentsAdmin@that-org`. It gates the Payment Processors page and its hub card, and every read and write
+  `#{procSetup.mayManage(orgId)}`): a holder of `paymentsAdmin@that-org`, or a site admin. It gates the Payment
+  Processors page and its hub card, and every read and write
   behind them asks it again: the config list, the stored-secret hints, a Save with its pasted keys, Test and
   Check endpoint, Go live and the way back, the wallet domain, and the org's default processor. The grant counts
   for its own org only, and a null or blank org is manageable by nobody. REMOVING a config is not part of it
-  (`OrgCommands.deleteProcessorConfig`, site admins only; no page offers it). An org admin is still NOT a
-  payments admin by being an admin: a trip's Payment Settings, sandbox and the payment lookup keep
-  `isPaymentsAdmin`.
+  (`OrgCommands.deleteProcessorConfig`, site admins only; no page offers it). An org admin is NOT a
+  payments admin by being an admin, here or for a trip's Payment Settings, sandbox and the payment lookup
+  (`isPaymentsAdmin`); an admin grants the privilege, to themselves too, where the org's allow-list has it.
 - Org pickers are `p:autoComplete` (contains, case-insensitive) -- never a plain dropdown; 100+ orgs is a
   design constraint.
 
@@ -54,8 +54,8 @@ on acme.unitetrip.com showing up on visitqueenofpeace.com; now:
   org-less legacy rows (a row with no `orgId`). `getTransaction(userId, txId)` answers null for a row the
   site does not list, exactly like a row that does not exist.
 - The admin person page (`admin/person.jsf`) narrows those rows further, for its transaction count and
-  balance: `getTransactionsInPeopleReach(userId)` keeps only the rows of organizations the viewer manages or
-  holds `peopleAdmin` in, and hides org-less rows from everyone but a site admin (`org-admin.md`, "A person's
+  balance per organization: `LedgerCommands.orgBalances` lists staff only the organizations they hold
+  `viewFinances` in, and hides org-less rows from everyone but a site admin (`org-admin.md`, "A person's
   trips and ledger rows on the admin people pages: ONE reach"; 2026-11-14).
 - **Totals and balances shown on a site are computed from the listed rows only** (`getBalance`,
   `getFamilyBalance`): a person's Acme balance lives on Acme's site and never shows on vqop. There is no
@@ -318,7 +318,7 @@ config's PRIMARY set took test keys, which made the admin paste test keys twice 
 **Secrets never touch DynamoDB.** ONE Secrets Manager secret (`trip/payment-processors`, env
 `TRIP_PAYMENT_SECRET`, both task definitions) holds a JSON object keyed by config id --
 `security/ProcessorSecrets` (Pepper-style resolution; in-memory in local mode; the task role has Get+Put
-because org admins and the org's payments admins paste credentials through the UI, write-only fields; the page
+because the org's payments admins paste credentials through the UI, write-only fields; the page
 shows a stored one as a Saved tag
 with its kind and last four, `security/SecretHints`, read from this store at render and never the secret: no hint is
 kept beside the config, so none can drift from the secret or reach DynamoDB). A write replaces the
@@ -345,7 +345,8 @@ admin's own; never assumed), and its **Preview** button shows the same render in
 (`OrgCommands.previewPaymentMailSubject/Body`).
 
 **The organization's default processor** (`paymentDefaults.processorConfigId`, 2026-12) is set on the processors
-page (`procSetup.setDefault`: the organization's admins, an ENABLED config of that organization read at the click,
+page (`procSetup.setDefault`: the organization's Payments Admins, an ENABLED config of that organization read at the
+click,
 audited by `OrgEditAudit`). Trips with no processor of their own pay through it, and so does the Store with none of
 its own. A default turned off later takes no payments, exactly as a trip's own processor turned off
 (`PaymentCommands.resolveConfig`, `StoreAccess.processorConfig`): the ladder never falls through to another config, so
@@ -1284,11 +1285,12 @@ Kevin/user3 as its NON-site-admin org admin is the tenant-isolation demo.
 4. `scripts/org-migrate.sh --profile cdk-deploy` (report) → review → `--apply` at quiet time → clear caches
    from admin Settings.
 5. `scripts/install-starter-templates.sh` (the `payment-confirmation` MAIL starter).
-6. Grant org admins on `/admin/organizations.jsf`; enter processor configs + paste credentials on the org
-   settings page; Test connection; set the trip/org payment config; Send Test Email.
-7. Grant `paymentsAdmin` to org members on the org People page (`/admin/orgPeople.jsf?orgId=…`) if
-   non-site-admins need sandbox, or are to manage the org's processors without being its admins (bounded by the
-   org's allow-list -- `docs/org-admin.md`).
+6. Grant org admins on `/admin/organizations.jsf`, and `paymentsAdmin` on the org People page
+   (`/admin/orgPeople.jsf?orgId=…`) to whoever is to manage the org's processors or needs sandbox: an org admin
+   holds no processor by being one, and may grant it to themselves (bounded by the org's allow-list --
+   `docs/org-admin.md`).
+7. As a Payments Admin (or a site admin): enter processor configs + paste credentials on the org's Payment
+   Processors page; Test connection; set the trip/org payment config; Send Test Email.
 8. Stripe, per organization (2026-11): the numbered steps under "Stripe" in `medjugorje/setup-instructions.txt`
    (keys, the two webhook endpoints with the four `payment_intent.*` events plus `charge.refunded`,
    `charge.refund.updated` and `charge.updated`, wallet

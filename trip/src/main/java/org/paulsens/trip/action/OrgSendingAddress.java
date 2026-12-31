@@ -26,7 +26,7 @@ import org.paulsens.trip.util.EmailAddresses;
  *
  * <p>Every organization has an ALIAS on the org-site base domain, {@code <slug>@unitetrip.com}, verified with the
  * domain, so an organization whose Contact Email SES cannot send as still mails travelers from an address of its
- * own; mail to the alias is forwarded to the Contact Email. The org admin picks the From among three choices: the
+ * own; mail to the alias is forwarded to the Contact Email. Its Email Admin picks the From among three choices: the
  * Contact Email (only when {@link #isContactSendable sendable}), the alias, or the shared no-reply; a site admin
  * may set a custom From. Automatic (nothing chosen) is the contact when sendable, else the alias. A stored choice
  * that stops being sendable (a verification lapsed, an allow-list entry removed) falls back to automatic rather
@@ -168,7 +168,7 @@ public class OrgSendingAddress {
      * is sendable), the alias (disabled without one), the shared no-reply, and Custom for a site admin. Each label
      * names the address it stands for, so no choice is a mystery.
      *
-     * <p>The STORED choice is always offered and never disabled, Custom included for an org admin (labeled with
+     * <p>The STORED choice is always offered and never disabled, Custom included for an Email Admin (labeled with
      * the site admin's address): a radio group with no checked item posts "" on Save, so a choice that is missing
      * or disabled would silently turn into automatic when somebody saves the tab for any other reason.
      */
@@ -363,15 +363,24 @@ public class OrgSendingAddress {
     // ------------------------------------------------------------------ saves (pages)
 
     /**
-     * The Email tab's sending-address save: the org admin's choice among contact, alias and no-reply ("" =
+     * Whether {@code orgs}' caller chooses this organization's sending address: its Email Admins and site admins
+     * ({@link OrgSaveScope#SENDING_ADDRESS}). What the Email tab enables the choice by, and what its Save asks.
+     */
+    public boolean mayChoose(final OrgCommands orgs, final String orgId) {
+        return orgs != null && OrgSaveScope.SENDING_ADDRESS.allows(orgs, orgId);
+    }
+
+    /**
+     * The Email tab's sending-address save: the Email Admin's choice among contact, alias and no-reply ("" =
      * automatic), or a site admin's custom From composed from the three composer fields. Refused (growl + false)
-     * for a caller who cannot manage the organization, for an unknown choice, for {@code custom} from anyone but a
-     * site admin, for a contact choice SES cannot send as, and for a custom address {@link #customProblem} names.
-     * A choice of its own rather than an argument of {@code saveOrgMailDomains}: an organization's identity is the
-     * admins' call, where the Email tab's domain default is also an Org Web Dev's.
+     * for a caller who is no Email Admin of the organization, for an unknown choice, for {@code custom} from
+     * anyone but a site admin, for a contact choice SES cannot send as, and for a custom address
+     * {@link #customProblem} names.
+     * A choice of its own rather than an argument of {@code saveOrgMailDomains}: the address is the Email
+     * Admin's call, where the Email tab's domain default is an Org Web Dev's.
      *
      * <p>The tab posts its choice on every Save, so the STORED choice coming back means "leave it alone": it
-     * succeeds without a sendability check and writes nothing, or an org admin saving the tab for its domains
+     * succeeds without a sendability check and writes nothing, or somebody saving the tab for its domains
      * would be refused over a Contact Email that lapsed, or lose a site admin's custom From. Only a site admin's
      * Custom is composed again, since that is how they edit the address. Any other choice clears the custom From,
      * so its route on the base domain, and its name, are released on the next reconcile.
@@ -379,7 +388,7 @@ public class OrgSendingAddress {
     public boolean saveSendingChoice(final OrgCommands orgs, final String orgId, final String mode,
             final String name, final String local, final String domain) {
         final Organization fresh = orgs.freshOrg(orgId);
-        if (fresh == null || !orgs.canManageOrg(orgId)) {
+        if (fresh == null || !mayChoose(orgs, orgId)) {
             return PageFeedback.refuse(Text.get("feedback.shared.unableToSave"),
                     Text.get("feedback.orgSendingAddress.adminsOnly"));
         }
@@ -409,7 +418,7 @@ public class OrgSendingAddress {
             fresh.setMailFrom(null);
         }
         fresh.setMailFromMode(wanted.isEmpty() ? null : wanted);
-        return orgs.saveOrganization(fresh);
+        return OrgSaveScope.SENDING_ADDRESS.save(orgs, fresh);
     }
 
     /**

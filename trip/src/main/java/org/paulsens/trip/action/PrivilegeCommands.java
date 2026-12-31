@@ -65,7 +65,7 @@ public class PrivilegeCommands {
      */
     public static final String WEBDEV = "webdev";
     /** Documents Admin, org-scoped (2026-12): the Administrative Documents page (trip documents and the
-     *  organization's additions to the Privacy, Terms and Support pages). The org's admins manage it too. */
+     *  organization's additions to the Privacy, Terms and Support pages). Its holders alone manage it. */
     public static final String DOC_ADMIN = "docAdmin";
     /**
      * JS Web Dev, GLOBAL only and granted by site admins (2026-12): may save script in a template they may

@@ -47,9 +47,9 @@ import org.paulsens.trip.theme.ThemeResources;
  * ({@link ThemeColorMath#darkAccentFamily}), and the admin's own dark overrides on top. One derivation, here; the
  * palette editor asks for it over ajax rather than repeating it in the browser.
  *
- * <p>Tenancy: a palette belongs to the ONE org whose row holds it. Every write re-reads that org uncached, checks
- * {@link OrgCommands#canManageOrg}, and saves through {@link OrgCommands#saveOrganization} (its optimistic version
- * check); reads take an org id the page already guarded, and never search across orgs.
+ * <p>Tenancy: a palette belongs to the ONE org whose row holds it. Every write re-reads that org uncached and saves
+ * through {@link OrgSaveScope#SITE_CONFIG}, the Org Web Dev's scope (the row's optimistic version check included);
+ * reads take an org id the page already guarded, and never search across orgs.
  */
 @Slf4j
 @Named("customPalettes")

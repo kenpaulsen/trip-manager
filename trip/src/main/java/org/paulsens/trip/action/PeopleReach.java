@@ -5,13 +5,15 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.paulsens.trip.model.Organization;
+import org.paulsens.trip.model.Person;
 
 /**
- * The organizations whose people data the signed-in viewer may see: THE rule for which of a person's trips and
- * ledger rows the admin people pages show (the People page's Trips column, Manage People, the admin person page's
- * Registrations, Trips and Transactions). A site admin sees everything, rows with no organization included; anyone
- * else only the organizations they manage or hold {@code peopleAdmin} in ({@link OrgCommands#canViewOrgPeople}),
- * and never a row with no organization.
+ * The organizations whose people data the signed-in viewer may see: THE rule for which of a person's trips the
+ * admin people pages show (the People page's Trips column, Manage People, the admin person page's Registrations
+ * and Trips). A site admin sees everything, rows with no organization included; anyone else only the
+ * organizations they hold {@code peopleAdmin} in, and never a row with no organization. Being an organization's
+ * admin reaches nothing here. A person's MONEY is a second reach, {@link #ofMoney}: the organizations the viewer
+ * holds {@code viewFinances} in, so a People Admin reads no balance and an Org Finance Viewer no record.
  *
  * <p>Not {@code Person.orgIds}: membership is self-grantable (choosing a default organization in the app,
  * registering for one of its trips), so a people admin of one organization who joined another as a plain member
@@ -27,6 +29,7 @@ final class PeopleReach {
 
     private static final PeopleReach EVERYTHING = new PeopleReach(true, Set.of());
     static final String MEMO_PREFIX = "peopleReach:";
+    static final String MONEY_MEMO_PREFIX = "moneyReach:";
 
     private final boolean everything;
     private final Set<String> orgIds;
@@ -42,14 +45,42 @@ final class PeopleReach {
         if (caller.isSiteAdmin()) {
             return EVERYTHING;
         }
-        return RequestMemo.get(MEMO_PREFIX + caller.personId(), () -> build(org));
+        return RequestMemo.get(MEMO_PREFIX + caller.personId(),
+                () -> build(org, PrivilegeCommands.PEOPLE_ADMIN));
     }
 
-    private static PeopleReach build(final OrgCommands org) {
+    /**
+     * The organizations whose members' ledger rows and balances {@code org}'s caller may read on the admin people
+     * pages: everything for a site admin, else those they hold {@code viewFinances} in. Memoized per request.
+     */
+    static PeopleReach ofMoney(final OrgCommands org) {
+        final Caller caller = org.caller();
+        if (caller.isSiteAdmin()) {
+            return EVERYTHING;
+        }
+        return RequestMemo.get(MONEY_MEMO_PREFIX + caller.personId(),
+                () -> build(org, PrivilegeCommands.VIEW_FINANCES));
+    }
+
+    /**
+     * Whether {@code org}'s caller is an admin of, and holds {@code peopleAdmin} in, every organization
+     * {@code subject} belongs to: the part of the sign-in rule ({@code OrgCommands.canChangeSignInOf}) that
+     * membership decides. Both, because a People Admin adds any account to the organization by its address and
+     * a membership row does not say who made it: on People Admin alone, adding an account would be the way to
+     * take it.
+     */
+    static boolean runsEveryOrgOf(final OrgCommands org, final Person subject) {
+        final Caller caller = org.caller();
+        return subject.getOrgIds().stream().map(Organization.Id::getValue)
+                .allMatch(orgId -> caller.has(PrivilegeCommands.PEOPLE_ADMIN, orgId) && org.canManageOrg(orgId));
+    }
+
+    private static PeopleReach build(final OrgCommands org, final String base) {
+        final Caller caller = org.caller();
         return new PeopleReach(false, org.getOrganizations().stream()
                 .map(Organization::getId)
                 .map(Organization.Id::getValue)
-                .filter(org::canViewOrgPeople)
+                .filter(orgId -> caller.isAuthenticated() && caller.has(base, orgId))
                 .collect(Collectors.toUnmodifiableSet()));
     }
 

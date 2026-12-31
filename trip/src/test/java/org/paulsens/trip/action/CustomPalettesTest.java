@@ -37,7 +37,7 @@ public class CustomPalettesTest {
     @Test
     public void aStockCloneCarriesItsExactColors() throws Exception {
         final Person admin = savedPerson();
-        final String orgId = orgWithAdmin(admin).getId().getValue();
+        final String orgId = orgWithAdmin(admin, PrivilegeCommands.WEBDEV).getId().getValue();
         final CustomPalettes palettes = commandsFor(admin);
         assertTrue(palettes.isAvailable(), "the test class path carries the generated manifest");
 
@@ -77,7 +77,7 @@ public class CustomPalettesTest {
     @Test
     public void saveValidatesAndTheDarkSetFollowsTheAccent() throws Exception {
         final Person admin = savedPerson();
-        final String orgId = orgWithAdmin(admin).getId().getValue();
+        final String orgId = orgWithAdmin(admin, PrivilegeCommands.WEBDEV).getId().getValue();
         final CustomPalettes palettes = commandsFor(admin);
         final String id = create(palettes, orgId, "blue");
         final Map<String, String> light = new TreeMap<>(palettes.find(orgId, id).light());
@@ -114,7 +114,7 @@ public class CustomPalettesTest {
     @Test
     public void saveRefusesBadInput() throws Exception {
         final Person admin = savedPerson();
-        final String orgId = orgWithAdmin(admin).getId().getValue();
+        final String orgId = orgWithAdmin(admin, PrivilegeCommands.WEBDEV).getId().getValue();
         final CustomPalettes palettes = commandsFor(admin);
         final String id = create(palettes, orgId, "green");
         final String other = create(palettes, orgId, "red");
@@ -145,10 +145,10 @@ public class CustomPalettesTest {
     @Test
     public void deletingThePaletteInUseFallsBack() throws Exception {
         final Person admin = savedPerson();
-        final Organization org = orgWithAdmin(admin);
+        final Organization org = orgWithAdmin(admin, PrivilegeCommands.WEBDEV);
         final String orgId = org.getId().getValue();
         final CustomPalettes palettes = commandsFor(admin);
-        final OrgCommands orgs = new OrgCommands(() -> TestCallers.holdingNothing(admin));
+        final OrgCommands orgs = new OrgCommands(() -> TenancyFixtures.callerFor(admin));
         final String id = create(palettes, orgId, "orange");
         final String setting = KnownSettings.SITE_THEME_PALETTE.getName();
 
@@ -170,11 +170,11 @@ public class CustomPalettesTest {
     }
 
     @Test
-    public void onlyTheOrgsAdminsWrite() throws Exception {
+    public void onlyTheOrgsWebDevsWrite() throws Exception {
         final Person admin = savedPerson();
         final Person outsider = savedPerson();
-        final String orgId = orgWithAdmin(admin).getId().getValue();
-        final String otherOrgId = orgWithAdmin(outsider).getId().getValue();
+        final String orgId = orgWithAdmin(admin, PrivilegeCommands.WEBDEV).getId().getValue();
+        final String otherOrgId = orgWithAdmin(outsider, PrivilegeCommands.WEBDEV).getId().getValue();
         final String id = create(commandsFor(admin), orgId, "blue");
         final CustomPalettes foreign = commandsFor(outsider);
         final String lightJson = JSON.writeValueAsString(commandsFor(admin).find(orgId, id).light());
@@ -195,7 +195,7 @@ public class CustomPalettesTest {
     @Test
     public void anOrgWebDevWritesPalettesAndAnOrgEditorDoesNot() throws Exception {
         final Person admin = savedPerson();
-        final Organization org = orgWithAdmin(admin);
+        final Organization org = orgWithAdmin(admin, PrivilegeCommands.WEBDEV);
         final String orgId = org.getId().getValue();
         final Person.Id webDevId = TestCallers.grant(PrivilegeCommands.WEBDEV, orgId);
         final Person.Id editorId = TestCallers.grant(PrivilegeCommands.EDITOR, orgId);
@@ -223,7 +223,7 @@ public class CustomPalettesTest {
     @Test
     public void theLimitHolds() throws Exception {
         final Person admin = savedPerson();
-        final String orgId = orgWithAdmin(admin).getId().getValue();
+        final String orgId = orgWithAdmin(admin, PrivilegeCommands.WEBDEV).getId().getValue();
         final CustomPalettes palettes = commandsFor(admin);
         for (int i = 0; i < CustomPalettes.MAX_PALETTES; i++) {
             assertNotNull(create(palettes, orgId, "blue"));
@@ -241,7 +241,7 @@ public class CustomPalettesTest {
     @Test
     public void withoutTheManifestNothingIsOffered() throws Exception {
         final Person admin = savedPerson();
-        final String orgId = orgWithAdmin(admin).getId().getValue();
+        final String orgId = orgWithAdmin(admin, PrivilegeCommands.WEBDEV).getId().getValue();
         final CustomPalettes palettes = commandsFor(admin);
         palettes.setManifestSource(() -> null);
         assertFalse(palettes.isAvailable());
@@ -276,7 +276,7 @@ public class CustomPalettesTest {
     @Test
     public void theEditorsCommands() throws Exception {
         final Person admin = savedPerson();
-        final String orgId = orgWithAdmin(admin).getId().getValue();
+        final String orgId = orgWithAdmin(admin, PrivilegeCommands.WEBDEV).getId().getValue();
         final CustomPalettes palettes = commandsFor(admin);
 
         final String draftUrl = palettes.newEditorUrl(orgId, BrandCommands.PALETTE_CARD_NONE);
@@ -393,6 +393,6 @@ public class CustomPalettesTest {
     }
 
     private static CustomPalettes commandsFor(final Person person) {
-        return new CustomPalettes(() -> TestCallers.holdingNothing(person));
+        return new CustomPalettes(() -> TenancyFixtures.callerFor(person));
     }
 }

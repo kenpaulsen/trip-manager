@@ -6,8 +6,8 @@ import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
 
 /**
- * Who may see, write, approve and send a trip's scheduled messages: a site admin, an admin of the trip's
- * organization, a {@code tripMgr@trip}, or a person the trip names as a facilitator. ONE rule for all of it:
+ * Who may see, write, approve and send a trip's scheduled messages: a site admin, a {@code tripMgr@trip}, or a
+ * person the trip names as a facilitator (not an admin of its organization as such). ONE rule for all of it:
  * the point of the page is that whoever can see what goes out is also the person who answers for it, so there
  * is no read-only tier. False for an unknown trip or nobody signed in.
  *
@@ -16,13 +16,10 @@ import org.paulsens.trip.model.Trip;
 public final class ReminderGate {
     private final Supplier<Caller> callerSource;
     private final Supplier<TripCommands> tripSource;
-    private final Supplier<OrgCommands> orgSource;
 
-    ReminderGate(final Supplier<Caller> callerSource, final Supplier<TripCommands> tripSource,
-            final Supplier<OrgCommands> orgSource) {
+    ReminderGate(final Supplier<Caller> callerSource, final Supplier<TripCommands> tripSource) {
         this.callerSource = callerSource;
         this.tripSource = tripSource;
-        this.orgSource = orgSource;
     }
 
     boolean canManage(final String tripId) {
@@ -34,8 +31,7 @@ public final class ReminderGate {
         if (trip == null) {
             return false;
         }
-        return caller.has(PrivilegeCommands.TRIP_MGR, tripId) || isFacilitator(trip, caller.personId())
-                || orgSource.get().canManageOrg(trip.getOrgId());
+        return caller.has(PrivilegeCommands.TRIP_MGR, tripId) || isFacilitator(trip, caller.personId());
     }
 
     /**

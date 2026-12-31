@@ -51,6 +51,7 @@ import static org.paulsens.trip.action.PersonRemovalCommands.KEEP;
 import static org.paulsens.trip.action.PersonRemovalCommands.MOVE;
 import static org.paulsens.trip.action.PersonRemovalCommands.USE;
 import static org.paulsens.trip.action.PersonRemovalCommands.WITHHELD_WHY;
+import static org.paulsens.trip.action.PersonRemovalCommands.amountHidden;
 import static org.paulsens.trip.action.PersonRemovalCommands.balancesByOrg;
 import static org.paulsens.trip.action.PersonRemovalCommands.displayName;
 import static org.paulsens.trip.action.PersonRemovalCommands.keeperSleepsElsewhere;
@@ -359,6 +360,15 @@ final class PersonScan {
     }
 
     /**
+     * Whether an amount of this organization's may be shown to the caller: on their own record, and otherwise to an
+     * Org Finance Viewer there. A caller who reaches the organization and reads no money gets the same line, check
+     * and choice with the amount left out.
+     */
+    private boolean readsMoney(final String orgId) {
+        return own || removal.callerReadsMoney(orgId);
+    }
+
+    /**
      * What refuses in an organization out of the caller's reach: that there is something, and that a site admin
      * decides it. No amount, no link and nothing of how the two people stand there: each is the other
      * organization's. A finding that lists several rows refuses the same way ({@link PersonMergeItems#attach}).
@@ -562,7 +572,8 @@ final class PersonScan {
                         t("feedback.personRemoval.paymentOpenWithheld"));
             } else {
                 addFix("PAYMENT_OPEN:" + paymentId, Group.MONEY, 1,
-                        t("feedback.personRemoval.paymentOpen", money(payment.getTotalChargedCents())),
+                        t("feedback.personRemoval.paymentOpen", readsMoney(payment.getOrgId())
+                                ? money(payment.getTotalChargedCents()) : amountHidden()),
                         Check.PAYMENT, t("feedback.personRemoval.paymentOpenWhy"),
                         "/admin/paymentLookup.jsf", t("feedback.personRemoval.fixPayments"));
             }
@@ -578,8 +589,8 @@ final class PersonScan {
                             t("feedback.personRemoval.balanceWithheld"));
                 } else {
                     addFix("BALANCE:" + balance.getKey(), Group.MONEY, 1,
-                            t("feedback.personRemoval.balanceOwed", money(-balance.getValue()),
-                                    removal.orgName(balance.getKey())),
+                            t("feedback.personRemoval.balanceOwed", readsMoney(balance.getKey())
+                                    ? money(-balance.getValue()) : amountHidden(), removal.orgName(balance.getKey())),
                             Check.PAYMENT, t("feedback.personRemoval.balanceOwedWhy"),
                             "/admin/payments.jsf", t("feedback.personRemoval.fixPayments"));
                 }
@@ -646,8 +657,9 @@ final class PersonScan {
                     bedBills.put(tx.getTxId(), room);
                 }
             } else {
-                addClosed(BED_FREED + tx.getTxId(), t("feedback.personRemoval.bedFreed",
-                        money(Math.abs(AccountDeletionCommands.shareCents(tx)))),
+                addClosed(BED_FREED + tx.getTxId(), readsMoney(tx.getOrgId())
+                        ? t("feedback.personRemoval.bedFreed", money(Math.abs(AccountDeletionCommands.shareCents(tx))))
+                        : t("feedback.personRemoval.bedFreedHidden", amountHidden()),
                         t("feedback.personRemoval.bedFreedWhy", k()));
             }
         }
@@ -735,11 +747,24 @@ final class PersonScan {
         final Family keeperFamily = merging() ? cascade().familyOf(keeper) : null;
         if (merging()) {
             final boolean seatFalls = family.isManager(me) && !family.isManager(keeper.getId());
-            final boolean seatPasses = seatFalls && PersonRemovalCommands.seatPasses(keeper);
+            // Also for a keeper who is a manager already and would still be handed somebody (rolePasses).
+            final boolean seatPasses = PersonRemovalCommands.rolePasses(keeper, family, subject);
             if (keeperFamily != null && !keeperFamily.getId().equals(family.getId())) {
                 addFix("FAMILY", Group.FAMILY, 1, t("feedback.personRemoval.twoFamilies"), Check.SOLE_MANAGER,
                         t("feedback.personRemoval.twoFamiliesWhy"),
                         "/account/family.jsf?id=" + me.getValue(), t("feedback.personRemoval.fixFamily"));
+            } else if (seatPasses && !removal.callerMayHand(
+                    PersonRemovalCommands.mergeHands(keeper, family, subject))) {
+                // The role would pass, and with it everyone it manages: only for a caller who may change how each
+                // of them signs in (PersonRemovalCommands.callerMayHand). The merge asks again as it runs.
+                add("FAMILY", Group.FAMILY, 1, t("feedback.personRemoval.managerRoleReach"), null, Fate.BLOCK,
+                        Check.REACH, t("feedback.personRemoval.managerRoleReachWhy", k()));
+            } else if (!removal.gainingManagers(family, keeper, me).isEmpty()
+                    && !removal.callerMayHand(List.of(keeper.getId()))) {
+                // The keeper would join, and the family's managers would act for them and could decide how they
+                // sign in: the sign-in rule over the keeper, as for any link an admin makes (FamilyCommands).
+                add("FAMILY", Group.FAMILY, 1, t("feedback.personRemoval.familyJoinReach"), null, Fate.BLOCK,
+                        Check.REACH, t("feedback.personRemoval.familyJoinReachWhy", k()));
             } else if (seatFalls && !seatPasses && !otherManagerStays(family)) {
                 // The seat cannot pass (a family manager must be mailable, FamilyCommands' rule) and no other
                 // manager who can be mailed would be left: the family would have nobody to manage it.
@@ -771,9 +796,7 @@ final class PersonScan {
                 }
                 final Person member = removal.load(id);
                 if (member != null) {
-                    final boolean hasEmail = EmailAddresses.isValid(member.getEmail());
-                    members.add(new MemberOption(id, displayName(member), hasEmail,
-                            hasEmail ? null : t("feedback.personRemoval.noEmailNoManager")));
+                    members.add(managerOption(member, family));
                 }
             }
             findings.add(new Finding("FAMILY", Group.FAMILY, 1, t("feedback.personRemoval.soleManager"), null,
@@ -784,6 +807,22 @@ final class PersonScan {
             add("FAMILY", Group.FAMILY, 1, t("feedback.personRemoval.familyMember"), null, Fate.DELETE, null,
                     null);
         }
+    }
+
+    /**
+     * A member offered as the family's next manager: one with a working address, whom this caller may hand the
+     * other members to ({@link PersonRemovalCommands#callerMayHand}); otherwise the reason beside the name.
+     */
+    private MemberOption managerOption(final Person member, final Family family) {
+        final String reason;
+        if (!EmailAddresses.isValid(member.getEmail())) {
+            reason = t("feedback.personRemoval.noEmailNoManager");
+        } else if (!removal.callerMayHand(PersonRemovalCommands.handedTo(member.getId(), family, null))) {
+            reason = t("feedback.personRemoval.managerNeedsSiteAdmin", displayName(member));
+        } else {
+            reason = null;
+        }
+        return new MemberOption(member.getId(), displayName(member), reason == null, reason);
     }
 
     /** Whether a manager besides the two people, with a working address, stays to manage the family. */

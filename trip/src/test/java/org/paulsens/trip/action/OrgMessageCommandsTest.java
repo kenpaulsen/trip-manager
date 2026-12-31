@@ -51,7 +51,7 @@ public class OrgMessageCommandsTest {
     public void setUp() {
         tests.clear();
         admin = TestPeople.savedPerson("Messages");
-        orgId = TenancyFixtures.orgWithAdmin(admin).getId().getValue();
+        orgId = TenancyFixtures.orgWithAdmin(admin, PrivilegeCommands.EMAIL_ADMIN).getId().getValue();
     }
 
     private OrgOutreachSender sender(final String from) {
@@ -64,7 +64,7 @@ public class OrgMessageCommandsTest {
     }
 
     private OrgMessageCommands asAdmin() {
-        return bean(TestCallers.holdingNothing(admin), FROM);
+        return bean(TenancyFixtures.callerFor(admin), FROM);
     }
 
     private OrgMessageCommands asStranger() {
@@ -129,14 +129,14 @@ public class OrgMessageCommandsTest {
         assertEquals(saved.getStatus(), TripReminder.Status.DRAFT);
 
         assertNotNull(bean.approveOutreach(orgId, "not-what-was-shown"));
-        assertNotNull(bean(TestCallers.holdingNothing(admin), null).approveOutreach(orgId, saved.approvalHash()),
+        assertNotNull(bean(TenancyFixtures.callerFor(admin), null).approveOutreach(orgId, saved.approvalHash()),
                 "No From, no approval");
         assertNull(bean.approveOutreach(orgId, saved.approvalHash()));
         final OrgOutreach approved = bean.outreachOf(orgId);
         assertTrue(approved.isApproved());
         assertEquals(approved.getApprovedAt(), NOW);
         assertEquals(bean.outreachStatus(approved), "Approved: sending");
-        final OrgMessageCommands aDayLater = new OrgMessageCommands(() -> TestCallers.holdingNothing(admin),
+        final OrgMessageCommands aDayLater = new OrgMessageCommands(() -> TenancyFixtures.callerFor(admin),
                 () -> sender(FROM), () -> NOW.plusSeconds(86_400));
         assertNull(aDayLater.approveOutreach(orgId, approved.approvalHash()));
         assertEquals(bean.outreachOf(orgId).getApprovedAt(), NOW,
@@ -179,10 +179,10 @@ public class OrgMessageCommandsTest {
         assertEquals(tests, List.of(admin.getEmail() + "|[TEST] Hello " + admin.getPreferredName()));
         assertTrue(DAO.getInstance().getReminderSends(TripReminderPlan.orgKey(orgId)).isEmpty(),
                 "A test is not part of the sent history");
-        assertNotNull(bean(TestCallers.holdingNothing(admin), " ").sendTestOutreach(orgId), "No From, no test");
+        assertNotNull(bean(TenancyFixtures.callerFor(admin), " ").sendTestOutreach(orgId), "No From, no test");
         final OrgOutreachSender failing = new OrgOutreachSender((f, to, r, s, b, w) -> false, org -> FROM,
                 org -> "https://x", () -> NOW);
-        assertNotNull(new OrgMessageCommands(() -> TestCallers.holdingNothing(admin), () -> failing, () -> NOW)
+        assertNotNull(new OrgMessageCommands(() -> TenancyFixtures.callerFor(admin), () -> failing, () -> NOW)
                 .sendTestOutreach(orgId));
     }
 
@@ -192,7 +192,7 @@ public class OrgMessageCommandsTest {
         noMail.setEmail(null);
         assertTrue(DAO.getInstance().savePerson(noMail));
         assertTrue(TenancyFixtures.asSiteAdmin().setOrgAdmin(orgId, noMail.getId(), true));
-        assertNotNull(bean(TestCallers.holdingNothing(noMail), FROM).sendTestOutreach(orgId));
+        assertNotNull(bean(TenancyFixtures.callerFor(noMail), FROM).sendTestOutreach(orgId));
         assertTrue(tests.isEmpty());
     }
 

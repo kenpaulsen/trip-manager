@@ -1311,6 +1311,48 @@ public class TripsResourceTest extends ResourceTestSupport {
     }
 
     /**
+     * The move is an admin's own, with no Trip Manager role, as on the trip editor's Organization row: a body
+     * that changes the organization and nothing else. The same caller changing any other field is refused, and so
+     * is an admin of one of the two organizations.
+     */
+    @Test
+    public void anAdminOfBothOrganizationsMovesATripWithoutTripManager() throws IOException {
+        final Person.Id ofBoth = Person.Id.newInstance();
+        final Person.Id ofHomeOnly = Person.Id.newInstance();
+        final Person.Id ofAwayOnly = Person.Id.newInstance();
+        final String home = orgAdministeredBy(ofBoth, ofHomeOnly);
+        final String away = orgAdministeredBy(ofBoth, ofAwayOnly);
+        final String tripId = UUID.randomUUID().toString();
+        final Trip existing = trip(tripId, ME);
+        existing.setOrgId(home);
+        tripExists(existing);
+        Mockito.when(trips.saveTrip(ArgumentMatchers.eq(existing), ArgumentMatchers.any())).thenReturn(true);
+        final TripDto renamed = new TripDto(null, "Renamed", null, null, false, null, null, null, null, away, null,
+                null, null, null, null, null, null, null, null, null, null, null);
+        final TripDto withEvent = new TripDto(null, null, null, null, false, null, null, null, null, away, null,
+                null, null, null, null, null, null, null, null, null,
+                List.of(new TripEventDto(null, "EVENT", "Welcome", null, LocalDateTime.now(), null, null, null,
+                        null, null)), null);
+
+        assertError(as(ofBoth).update(tripId, CSRF_OK, renamed), 403, ApiErrors.FORBIDDEN);
+        assertError(as(ofBoth).update(tripId, CSRF_OK, withEvent), 403, ApiErrors.FORBIDDEN);
+        assertError(as(ofBoth).update(tripId, CSRF_OK, orgBody(home)), 403, ApiErrors.FORBIDDEN);
+        assertError(as(ofHomeOnly).update(tripId, CSRF_OK, orgBody(away)), 403, ApiErrors.FORBIDDEN);
+        assertError(as(ofAwayOnly).update(tripId, CSRF_OK, orgBody(away)), 403, ApiErrors.FORBIDDEN);
+        assertError(as(ofBoth).update(UUID.randomUUID().toString(), CSRF_OK, orgBody(away)), 403,
+                ApiErrors.FORBIDDEN);
+        Assert.assertEquals(existing.getOrgId(), home);
+        Assert.assertEquals(existing.getTitle(), trip(tripId, ME).getTitle(), "a refused body is applied to nothing");
+        Mockito.verify(trips, Mockito.never()).saveTrip(ArgumentMatchers.any(), ArgumentMatchers.any());
+
+        // An echo of what is stored beside the new organization is still the move alone.
+        final TripDto echoed = new TripDto(null, existing.getTitle(), null, null, false, null, null, null, null,
+                away, null, null, null, null, null, null, null, null, null, null, null, null);
+        assertOk(as(ofBoth).update(tripId, CSRF_OK, echoed));
+        Assert.assertEquals(existing.getOrgId(), away);
+    }
+
+    /**
      * A move takes the roster along (owner, 2026-12-01; the bean joins them to the new org), so a move body that
      * echoes the roster keeps whoever is already on the trip, while a person it ADDS must still be a member of the
      * organization the trip ends up in.
@@ -1342,8 +1384,9 @@ public class TripsResourceTest extends ResourceTestSupport {
     @Test
     public void movingATripWithLedgerRowsTakesASiteAdminAndNoTripIsLeftWithoutAnOrganization() throws IOException {
         final Person.Id ofBoth = Person.Id.newInstance();
-        final String home = orgAdministeredBy(ofBoth);
-        final String away = orgAdministeredBy(ofBoth);
+        final Person.Id ofBothNoRole = Person.Id.newInstance();
+        final String home = orgAdministeredBy(ofBoth, ofBothNoRole);
+        final String away = orgAdministeredBy(ofBoth, ofBothNoRole);
         final String tripId = UUID.randomUUID().toString();
         grant(PrivilegeCommands.TRIP_MGR, tripId, ofBoth);
         final Trip existing = trip(tripId, ME);
@@ -1354,6 +1397,7 @@ public class TripsResourceTest extends ResourceTestSupport {
                 ME.getValue() + "," + UUID.randomUUID(), org.paulsens.trip.model.BindingType.TRANSACTION, true));
 
         assertError(as(ofBoth).update(tripId, CSRF_OK, orgBody(away)), 403, ApiErrors.FORBIDDEN);
+        assertError(as(ofBothNoRole).update(tripId, CSRF_OK, orgBody(away)), 403, ApiErrors.FORBIDDEN);
         Assert.assertEquals(existing.getOrgId(), home, "the trip and its money stayed where they were");
         Mockito.verify(trips, Mockito.never()).saveTrip(ArgumentMatchers.any(), ArgumentMatchers.any());
 

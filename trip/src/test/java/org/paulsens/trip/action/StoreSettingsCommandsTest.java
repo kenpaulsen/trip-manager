@@ -150,7 +150,9 @@ public class StoreSettingsCommandsTest {
         }
         assertNull(as(items).policyDocument(orgId, "STORE_TERMS"));
         assertNull(as(elsewhere).policyDocument(orgId, "STORE_TERMS"));
-        assertNotNull(as(orgAdmin).policyDocument(orgId, "STORE_TERMS"),
+        assertNull(as(orgAdmin).policyDocument(orgId, "STORE_TERMS"), "nor does its admin, who holds no document");
+        final Person docs = StoreStaffFixtures.memberHolding(shop.org(), "Dora", PrivilegeCommands.DOC_ADMIN);
+        assertNotNull(as(docs).policyDocument(orgId, "STORE_TERMS"),
                 "the policies alone also answer to the organization's documents managers");
         assertEquals(storedSettings(orgId).getVersion(), version, "and nothing was written");
 

@@ -1,7 +1,10 @@
 package org.paulsens.trip.action;
 
+import java.io.IOException;
 import java.time.LocalDate;
+import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
+import org.paulsens.trip.model.Family;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.testng.annotations.Test;
@@ -54,9 +57,12 @@ public class FamilyLinkAndDeleteTest {
         assertNull(TenancyFixtures.reload(deputy).getFamilyId());
     }
 
-    /** The ordinary case stays an org people admin's: a household that is wholly their organization's. */
+    /**
+     * The ordinary case stays the organization's own: a household that is wholly its people, linked by an admin
+     * who is also its People Admin. People Admin alone is not enough, since its holder can add any account.
+     */
     @Test
-    public void aPeopleAdminLinksAFamilyThatIsWhollyTheirOrganizations() {
+    public void anAdminWhoIsPeopleAdminLinksAFamilyThatIsWhollyTheirOrganizations() {
         final Person parent = TenancyFixtures.savedPerson("Parent");
         final Person child = TenancyFixtures.savedPerson("Child");
         final Person spouse = TenancyFixtures.savedPerson("Spouse");
@@ -64,6 +70,8 @@ public class FamilyLinkAndDeleteTest {
         final Organization orgA = TenancyFixtures.org("LinkOwn", parent, child, spouse, deputy);
         TenancyFixtures.grantPeopleAdmin(orgA, deputy);
 
+        assertFalse(familyFor(deputy).adminLink(parent.getId(), child.getId(), false), "People Admin alone");
+        TenancyFixtures.makeOrgAdmin(orgA, deputy);
         final FamilyCommands asDeputy = familyFor(deputy);
         assertTrue(asDeputy.adminLink(parent.getId(), child.getId(), false));
         assertTrue(asDeputy.adminLink(parent.getId(), spouse.getId(), true));
@@ -86,6 +94,111 @@ public class FamilyLinkAndDeleteTest {
                 "a family's managers act for its members, so this would hand the deputy the shared person");
         assertFalse(TenancyFixtures.reload(deputy).getManagedUsers().contains(shared.getId()));
         assertNull(TenancyFixtures.reload(shared).getFamilyId());
+    }
+
+    /**
+     * The household is asked member by member, after both ends pass: an admin who is the People Admin of the
+     * organization both ends belong to is still refused while the family holds a member of a second organization.
+     */
+    @Test
+    public void anAdminAndPeopleAdminIsRefusedWhileTheFamilyHoldsAMemberOfAnotherOrganization() {
+        final Person parent = TenancyFixtures.savedPerson("Parent");
+        final Person child = TenancyFixtures.savedPerson("Child");
+        final Person spouse = TenancyFixtures.savedPerson("Spouse");
+        final Person deputy = TenancyFixtures.savedPerson("Deputy");
+        final Organization orgA = TenancyFixtures.org("LinkHouseA", parent, child, spouse, deputy);
+        TenancyFixtures.org("LinkHouseB", child);
+        TenancyFixtures.makeOrgAdmin(orgA, deputy);
+        TenancyFixtures.grantPeopleAdmin(orgA, deputy);
+        assertTrue(familyAs(TenancyFixtures.siteAdminCaller()).adminLink(parent.getId(), child.getId(), false));
+        final OrgCommands asDeputy = TenancyFixtures.orgsFor(deputy);
+        assertTrue(asDeputy.canChangeSignInOf(parent.getId()) && asDeputy.canChangeSignInOf(spouse.getId()),
+                "test setup: both ends of the link are the deputy's");
+
+        assertFalse(familyFor(deputy).adminLink(parent.getId(), spouse.getId(), true),
+                "a new manager gets every member, and one of them belongs to another organization too");
+        assertNull(TenancyFixtures.reload(spouse).getFamilyId());
+        assertFalse(TenancyFixtures.reload(spouse).getManagedUsers().contains(child.getId()));
+    }
+
+    /** What a link refuses whoever asks: a second family, a manager who cannot be mailed, a family at its limit. */
+    @Test
+    public void aLinkRefusesASecondFamilyAManagerWithoutAnAddressAndAFullFamily() throws IOException {
+        final FamilyCommands asAdmin = familyAs(TenancyFixtures.siteAdminCaller());
+        final Person parent = TenancyFixtures.savedPerson("Parent");
+        final Person child = TenancyFixtures.savedPerson("Child");
+        final Person other = TenancyFixtures.savedPerson("Other");
+        final Person theirs = TenancyFixtures.savedPerson("Theirs");
+        assertTrue(asAdmin.adminLink(parent.getId(), child.getId(), false));
+        assertTrue(asAdmin.adminLink(other.getId(), theirs.getId(), false));
+        assertFalse(asAdmin.adminLink(parent.getId(), theirs.getId(), false), "one person, one family");
+        assertTrue(asAdmin.adminLink(parent.getId(), child.getId(), false), "already in this family: nothing to do");
+
+        final Person noAddress = TenancyFixtures.saved(Person.builder().first("Nomail")
+                .last("T" + TenancyFixtures.unique()).build());
+        assertFalse(asAdmin.adminLink(parent.getId(), noAddress.getId(), true), "a manager signs in themselves");
+        assertNull(TenancyFixtures.reload(noAddress).getFamilyId());
+
+        final Family full = DAO.getInstance().getFamily(TenancyFixtures.reload(parent).getFamilyId(), Cached.NO)
+                .orElseThrow();
+        while (full.getSize() < asAdmin.getMaxMembers()) {
+            full.getMemberIds().add(TenancyFixtures.savedPerson("Filler").getId());
+        }
+        assertTrue(DAO.getInstance().saveFamily(full));
+        assertFalse(asAdmin.adminLink(parent.getId(), noAddress.getId(), false), "the family is at its limit");
+        assertNull(TenancyFixtures.reload(noAddress).getFamilyId());
+    }
+
+    /**
+     * Unlinking and resyncing take profile reach over the member (People Admin of an organization of theirs), and
+     * an unlink never leaves two or more members with no manager.
+     */
+    @Test
+    public void unlinkAndResyncTakePeopleAdminAndAFamilyKeepsAManager() {
+        final Person parent = TenancyFixtures.savedPerson("Parent");
+        final Person child = TenancyFixtures.savedPerson("Child");
+        final Person teen = TenancyFixtures.savedPerson("Teen");
+        final Person clerk = TenancyFixtures.savedPerson("Clerk");
+        final Person bystander = TenancyFixtures.savedPerson("Bystander");
+        final Organization orgA = TenancyFixtures.org("UnlinkA", parent, child, teen, clerk, bystander);
+        TenancyFixtures.grantPeopleAdmin(orgA, clerk);
+        final FamilyCommands asAdmin = familyAs(TenancyFixtures.siteAdminCaller());
+        assertTrue(asAdmin.adminLink(parent.getId(), child.getId(), false));
+        assertTrue(asAdmin.adminLink(parent.getId(), teen.getId(), false));
+        final String familyId = TenancyFixtures.reload(parent).getFamilyId().getValue();
+
+        assertFalse(familyFor(bystander).adminUnlink(child.getId()), "a member of the organization holds no reach");
+        assertFalse(familyFor(bystander).resyncFamily(familyId), "nor repairs a family");
+        assertNotNull(TenancyFixtures.reload(child).getFamilyId(), "the refused unlink changed nothing");
+
+        final FamilyCommands asClerk = familyFor(clerk);
+        assertNotNull(asClerk.unlinkBlockReason(parent.getId()), "two members would be left with no manager");
+        assertFalse(asClerk.adminUnlink(parent.getId()));
+        assertTrue(asClerk.resyncFamily(familyId), "People Admin of every member's organization repairs it");
+        assertTrue(asClerk.adminUnlink(child.getId()), "and unlinks a plain member");
+        assertNull(TenancyFixtures.reload(child).getFamilyId());
+    }
+
+    /** The family page's writes are its managers': a signed-in stranger deletes nobody and adds to no family. */
+    @Test
+    public void someoneOutsideTheFamilyNeitherDeletesAMemberNorAddsOne() {
+        final Person owner = TenancyFixtures.savedPerson("Owner");
+        final Person kid = familyFor(owner).createFamilyMember("Kit", "Kid", LocalDate.of(2015, 1, 1),
+                Person.Sex.Male, null, false);
+        assertNotNull(kid);
+        final FamilyCommands asStranger = familyFor(TenancyFixtures.savedPerson("Stranger"));
+        final FamilyCommands.FamilyResult refused = asStranger.deleteFamilyMemberOutcome(kid.getId());
+        assertEquals(refused.code(), FamilyCommands.FamilyResult.NOT_MANAGER);
+        assertNotNull(TenancyFixtures.reload(kid).getFamilyId(), "the member is still in the family");
+
+        assertFalse(asStranger.addFamilyMemberForOutcome(owner.getId().getValue(), "New", "Member",
+                LocalDate.of(2015, 1, 1), Person.Sex.Male, null, false).isOk(), "not their family to grow");
+        assertFalse(familyFor(owner).addFamilyMemberForOutcome(Person.Id.newInstance().getValue(), "New",
+                "Member", LocalDate.of(2015, 1, 1), Person.Sex.Male, null, false).isOk(), "nobody has that id");
+        final FamilyCommands signedOut = familyAs(new Caller(null, false, null, new PrivilegeCommands()));
+        assertEquals(signedOut.addFamilyMemberForOutcome(owner.getId().getValue(), "New", "Member",
+                LocalDate.of(2015, 1, 1), Person.Sex.Male, null, false).code(),
+                FamilyCommands.FamilyResult.NOT_SIGNED_IN);
     }
 
     /** The audit's case: a co-manager with an account of their own is not the other manager's to delete. */

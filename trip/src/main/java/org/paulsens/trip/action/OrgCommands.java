@@ -22,7 +22,6 @@ import org.paulsens.trip.audit.Audit;
 import org.paulsens.trip.audit.AuditEventBuilder;
 import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
-import org.paulsens.trip.config.OrgSettingsTabs;
 import org.paulsens.trip.content.OrgPageBootstrap;
 import org.paulsens.trip.content.StarterTemplates;
 import org.paulsens.trip.dynamo.DAO;
@@ -72,10 +71,10 @@ import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedExce
  * its optimistic version. Write order everywhere: the membership row first, then the derived person write
  * computed from the in-memory object just saved (a re-read can be stale in production), then audit.
  *
- * <p>Authorization: site admins (role {@code admin}) reach everything; org admins reach exactly their own
- * org's structure and (later phases) its payment-processor configuration. CREATING an organization is
- * site-admin only (a tenancy root is not something a tenant mints); everything on an existing org's profile,
- * its NAME included, belongs to that org's own admins.
+ * <p>Authorization: site admins (role {@code admin}) reach everything; an org's admins reach its membership
+ * and its grants, and hold nothing else by being admins ({@code docs/org-admin.md}, "What an org admin holds").
+ * CREATING an organization is site-admin only (a tenancy root is not something a tenant mints); an existing
+ * org's profile, its NAME included, belongs to its Org Web Devs ({@link OrgSaveScope#SITE_CONFIG}).
  */
 @Slf4j
 @Named("org")
@@ -288,17 +287,17 @@ public class OrgCommands {
     }
 
     /**
-     * Saves edits to an existing organization. Every field on the profile, the NAME included, belongs to the
-     * org's own admins (user decision 2026-09-02): an organization that cannot correct its own name on the
-     * pages its members read has to file a support request for a typo. {@link #canManageOrg} is the whole
-     * authorization; a blank name is still refused, and the rename is audited like any other edit.
+     * Saves the WHOLE row of an existing organization: a site administrator's alone. Everyone else saves the
+     * part of it their role names, through {@link OrgSaveScope} (a web dev its profile and look, an Email Admin
+     * its sending address, its admins the Shared sites consent and the trip partners). A blank name is refused,
+     * and the edit is audited.
      */
     public boolean saveOrganization(final Organization org) {
         if (org == null || org.getId() == null || org.getVersion() == 0L) {
             return fail(Text.get("feedback.shared.unableToSave"), Text.get("feedback.orgCommands.unknownOrg"));
         }
-        if (!canManageOrg(org.getId().getValue())) {
-            return fail(Text.get("feedback.shared.notAllowed"), Text.get("feedback.orgCommands.editNeedsAdmin"));
+        if (!caller().isSiteAdmin()) {
+            return fail(Text.get("feedback.shared.notAllowed"), Text.get("feedback.orgCommands.editNeedsPrivilege"));
         }
         return saveAuthorized(org);
     }
@@ -336,7 +335,7 @@ public class OrgCommands {
         fresh.setName(name);
         fresh.setAbbreviation(abbreviation);
         fresh.setContactEmail(contactEmail);
-        return saveOrganization(fresh);
+        return OrgSaveScope.SITE_CONFIG.save(this, fresh);
     }
 
     /** An uncached read of the org to edit -- an edit seed must never come from the shared cache. */
@@ -356,22 +355,22 @@ public class OrgCommands {
         if (findOrganization(orgId) == null || personId == null) {
             return fail(Text.get("feedback.orgCommands.addFailed"), Text.get("api.orgs.unknownOrgOrPerson"));
         }
-        if (!canManageOrg(orgId)) {
+        if (!canManageMembers(orgId)) {
             return fail(Text.get("feedback.shared.notAllowed"), Text.get("api.orgs.addMembersNeedsOrgAdmin"));
         }
         return writeMembership(orgId, personId);
     }
 
     /**
-     * Membership write for a person a people admin just CREATED. Unlike {@link #addMember} (org-admin only,
-     * because pulling an EXISTING person into an org is an access change), creation tenants a brand-new
-     * person into an org the creator holds {@code peopleAdmin} in -- nobody's existing access moves.
+     * Membership write for a person a people admin just CREATED: creation tenants a brand-new person into an
+     * org the creator holds {@code peopleAdmin} in, and being the org's admin is not enough. ({@link #addMember}
+     * pulls an EXISTING person in, which the org's admins may do as well: {@link #canManageMembers}.)
      */
     public boolean addCreatedPerson(final String orgId, final Person.Id personId) {
         if (findOrganization(orgId) == null || personId == null) {
             return fail(Text.get("feedback.orgCommands.addFailed"), Text.get("api.orgs.unknownOrgOrPerson"));
         }
-        if (!canViewOrgPeople(orgId)) {
+        if (!caller().has(PrivilegeCommands.PEOPLE_ADMIN, orgId)) {
             return fail(Text.get("feedback.shared.notAllowed"), Text.get("feedback.orgCommands.needsPeopleAdmin"));
         }
         return writeMembership(orgId, personId);
@@ -408,7 +407,7 @@ public class OrgCommands {
             fail(Text.get("feedback.orgCommands.addFailed"), Text.get("feedback.orgCommands.unknownOrg"));
             return null;
         }
-        if (!canManageOrg(orgId)) {
+        if (!canManageMembers(orgId)) {
             fail(Text.get("feedback.shared.notAllowed"), Text.get("api.orgs.addMembersNeedsOrgAdmin"));
             return null;
         }
@@ -440,7 +439,7 @@ public class OrgCommands {
         if (org == null) {
             return fail(Text.get("feedback.orgCommands.inviteFailed"), Text.get("feedback.orgCommands.unknownOrg"));
         }
-        if (!canManageOrg(orgId)) {
+        if (!canManageMembers(orgId)) {
             return fail(Text.get("feedback.shared.notAllowed"), Text.get("feedback.orgCommands.inviteNeedsAdmin"));
         }
         final String addr = normalizeEmail(email);
@@ -560,8 +559,8 @@ public class OrgCommands {
 
     /**
      * Membership write for an accommodation's CONTACT person: a hotel is global, so its contact joins the org
-     * of whoever created it and, later, each org whose trip first uses the hotel. Gate: the org's admins, or a
-     * lodging admin of that org, or a global lodging admin -- the people who create and use accommodations.
+     * of whoever created it and, later, each org whose trip first uses the hotel. Gate: a lodging admin of
+     * that org, or a global lodging admin -- the people who create and use accommodations.
      * Idempotent; audited as a membership write with the reason.
      */
     public boolean addLodgingContact(final String orgId, final Person.Id personId) {
@@ -580,7 +579,7 @@ public class OrgCommands {
      */
     public boolean canAddLodgingContact(final String orgId) {
         final Caller current = caller();
-        return canManageOrg(orgId) || current.has(PrivilegeCommands.LODGING_ADMIN, orgId)
+        return orgId != null && !orgId.isBlank() && current.has(PrivilegeCommands.LODGING_ADMIN, orgId)
                 || current.has(PrivilegeCommands.LODGING_ADMIN);
     }
 
@@ -595,7 +594,7 @@ public class OrgCommands {
         if (org == null || personId == null) {
             return fail(Text.get("feedback.orgCommands.removeFailed"), Text.get("api.orgs.unknownOrgOrPerson"));
         }
-        if (!canManageOrg(orgId)) {
+        if (!canManageMembers(orgId)) {
             return fail(Text.get("feedback.shared.notAllowed"), Text.get("api.orgs.removeMembersNeedsOrgAdmin"));
         }
         if (org.isAdmin(personId)) {
@@ -850,10 +849,14 @@ public class OrgCommands {
                 .toList();
     }
 
-    /** Whether the signed-in user may create a trip belonging to this org. */
+    /** Whether the signed-in user may create a trip belonging to this org: its Trip Creators, not its admins. */
     public boolean canCreateTripFor(final String orgId) {
-        return canManageOrg(orgId)
-                || (orgId != null && !orgId.isBlank() && caller().has(PrivilegeCommands.ADD_TRIP, orgId));
+        return orgId != null && !orgId.isBlank() && caller().has(PrivilegeCommands.ADD_TRIP, orgId);
+    }
+
+    /** Who adds, invites and removes this org's members: its admins and its People Admins. */
+    public boolean canManageMembers(final String orgId) {
+        return canViewOrgPeople(orgId);
     }
 
     /**
@@ -894,7 +897,7 @@ public class OrgCommands {
         if (orgId == null || orgId.isBlank()) {
             return false;   // a blank scope would ask the retired site-wide rows
         }
-        return canCreateTripFor(orgId) || canCreateConferenceFor(orgId)
+        return canManageOrg(orgId) || canCreateTripFor(orgId) || canCreateConferenceFor(orgId)
                 || caller().has(PrivilegeCommands.PAYMENTS_ADMIN, orgId)
                 || caller().has(PrivilegeCommands.VIEW_FINANCES, orgId);
     }
@@ -913,7 +916,7 @@ public class OrgCommands {
         return current.has(PrivilegeCommands.MEDIA_ADMIN) || current.isOrgEditor(orgId);
     }
 
-    /** The org People page: admins get the controls, peopleAdmin holders a read-only browse. */
+    /** The org People page's list of members: its admins and its People Admins. */
     public boolean canViewOrgPeople(final String orgId) {
         return canManageOrg(orgId)
                 || (orgId != null && !orgId.isBlank() && caller().has(PrivilegeCommands.PEOPLE_ADMIN, orgId));
@@ -946,13 +949,13 @@ public class OrgCommands {
      * somebody else's sign-in asks here ({@code docs/org-admin.md}, "Changing how someone signs in").
      *
      * <p>Yourself, always, and a site admin. Anyone else needs more than {@link #canAdminPerson}, because that
-     * reach follows membership and membership can be imposed: an org admin adds any account by its address and
-     * may grant themselves {@code peopleAdmin}. Editing a profile on that footing is accepted (owner decision,
-     * 2026-11); deciding where the person's sign-in codes are mailed is taking the account. So, all of: reach
-     * over the person; the person is not a site admin and holds no site-wide privilege; {@code peopleAdmin} in
-     * EVERY organization they belong to, so another tenant's member is never one org's to re-key; and for each
-     * organization they administer, the caller may manage that organization, so a people admin cannot take over
-     * their own org's admin.
+     * reach follows membership and membership can be imposed: an admin or a People Admin adds any account by its
+     * address, and a membership row does not say who made it. Editing a profile on that footing is accepted (owner
+     * decision, 2026-11); deciding where the person's sign-in codes are mailed is taking the account. So, all of:
+     * reach over the person; the person is not a site admin and holds no site-wide privilege; the caller is an
+     * admin of, and holds {@code peopleAdmin} in, EVERY organization they belong to, so People Admin alone re-keys
+     * nobody and another tenant's member is never one org's to re-key ({@link PeopleReach#runsEveryOrgOf}); and
+     * for each organization they administer, the caller may manage it.
      */
     public boolean canChangeSignInOf(final Person.Id subjectId) {
         final Caller current = caller();
@@ -966,8 +969,7 @@ public class OrgCommands {
         final Person subject = DAO.getInstance().getPerson(subjectId, Cached.NO).orElse(null);
         return subject != null
                 && canAdminPerson(subjectId)
-                && subject.getOrgIds().stream()
-                        .allMatch(orgId -> current.has(PrivilegeCommands.PEOPLE_ADMIN, orgId.getValue()))
+                && PeopleReach.runsEveryOrgOf(this, subject)
                 && !PassCommands.isSiteAdminLogin(subject)
                 && !holdsSiteWidePrivilege(subjectId)
                 && managesEveryOrgAdministeredBy(subjectId);
@@ -982,8 +984,8 @@ public class OrgCommands {
      * Whether the signed-in user may REMOVE this person, or merge them away into someone else
      * ({@code docs/person-delete.md}): a site admin; anyone else needs {@code peopleAdmin} in EVERY organization
      * the person belongs to (owner decision 2026-12-19: the removal is global, so one organization's reach is not
-     * enough), and, when the person signs in, the sign-in rule ({@link #canChangeSignInOf}); and management of every
-     * organization the person administers, login or not. Never yourself.
+     * enough), and, when the person signs in, the sign-in rule ({@link #canChangeSignInOf}: an admin of each of
+     * those organizations too); and management of every organization the person administers. Never yourself.
      */
     public boolean canRemovePerson(final Person.Id subjectId) {
         final Caller current = caller();
@@ -1519,7 +1521,7 @@ public class OrgCommands {
         if (caller().isSiteAdmin()) {
             return true;
         }
-        return trip.getOrgId() != null
+        return trip.getOrgId() != null && !trip.getOrgId().isBlank()
                 && caller().has(PrivilegeCommands.EMAIL_ADMIN, trip.getOrgId());
     }
 
@@ -1779,11 +1781,11 @@ public class OrgCommands {
 
     /**
      * The full profile save with the mail-domain and subdomain rows: {@code domains} (the site-admin allow-list) and
-     * {@code slug} (the org's subdomain) are applied ONLY for a site admin -- an org admin's post carries the same
-     * fields, and silently ignoring them is what keeps the shared include safe to render for both. {@code
-     * defaultDomain} is an org-admin choice, kept only while the allow-list still permits it, and so is {@code
-     * allowShared} -- the org side of the shared-site gate ({@link Organization#getAllowSharedSites()}; null = leave it
-     * alone) -- and {@code registerTarget}, where a shared site's Register link sends a visitor ({@link
+     * {@code slug} (the org's subdomain) are applied ONLY for a site admin -- anyone else's post carries the same
+     * fields, and silently ignoring them is what keeps the shared include safe to render for all. {@code
+     * defaultDomain} is a web dev's choice, kept only while the allow-list still permits it; {@code allowShared} is
+     * the org ADMINS' ({@link OrgSaveScope#SHARED_SITES}; the org side of the shared-site gate; null = leave it
+     * alone); and {@code registerTarget}, a web dev's, is where a shared site's Register link sends a visitor ({@link
      * SharedSiteRegisterTarget} name; null = leave it alone, an unknown name = the default). The default is stored as
      * null, like {@code allowShared}, so every existing row already holds it. {@code customDomain} (site admins only,
      * like the slug; null = leave it alone, blank = clear; the pages post through {@link #saveOrgProfile}) is the org's
@@ -1814,7 +1816,7 @@ public class OrgCommands {
             fresh.setSharedSiteRegisterTarget(target == SharedSiteRegisterTarget.DETAIL_PAGE ? null : target.name());
         }
         fresh.setDefaultMailDomain(chosenDefault(fresh, defaultDomain));
-        if (!OrgSaveScope.SITE_CONFIG.save(this, fresh)) {
+        if (!OrgSaveScope.saveAny(this, fresh, OrgSaveScope.SITE_CONFIG, OrgSaveScope.SHARED_SITES)) {
             return false;
         }
         if (fresh.getSlug() != null) {
@@ -1830,7 +1832,7 @@ public class OrgCommands {
      * Seeds the organization's default home page (see {@code OrgPageBootstrap}) the first time it is asked
      * for -- on the subdomain's assignment, and lazily from the org dashboard for an org whose slug predates
      * seeding. Exactly once per org: the org row records the seeding, so an org that later empties its page
-     * keeps it empty. Site admins and the org's own admins may trigger it; everyone else is a no-op.
+     * keeps it empty. Site admins and the org's Org Editors may trigger it; everyone else is a no-op.
      *
      * @return whether the org now has (or already had) its seeded page; false when it has no subdomain, the
      *         caller may not manage it, or the seed failed (with a growl)
@@ -1843,7 +1845,7 @@ public class OrgCommands {
         if (org.getHomePageSeededAt() != null) {
             return true;
         }
-        if (!canManageOrg(orgId)) {
+        if (!OrgSaveScope.SITE_PAGES.allows(this, orgId)) {
             return false;
         }
         return seedHomePage(org);
@@ -2802,14 +2804,13 @@ public class OrgCommands {
      * is a setting name and its new override, blank meaning inherit. Refuses (growl, nothing written) a key
      * that is not org-overridable -- the map is posted from a browser, so the server decides what an org may
      * touch -- and a value that does not parse as the setting's declared type. Applied onto a FRESH read
-     * and written only when something actually changed; site admins, the org's own admins, and (its site's
-     * settings only) its Org Web Devs may save.
+     * and written only when something actually changed; site admins, its Org Web Devs (its site's settings)
+     * and its admins (the Trips and money settings) may save.
      */
     public boolean saveOrgSettings(final String orgId, final Map<String, String> values) {
         final Caller current = caller();
-        // An Org Web Dev may write only the settings on the tabs they see (OrgSettingsTabs.webDevMayWrite).
-        if (!canManageOrg(orgId) && !(current.isOrgWebDev(orgId) && (values == null
-                || values.keySet().stream().allMatch(OrgSettingsTabs::webDevMayWrite)))) {
+        // Each key answers to the owner of its tab (OrgSettingsDoor.mayWrite): a web dev, or the org's admins.
+        if (!OrgSettingsDoor.mayWrite(this, orgId, values)) {
             return fail(Text.get("feedback.shared.notAllowed"), Text.get("feedback.orgCommands.settingsAdmins"));
         }
         final Organization fresh = freshOrg(orgId);

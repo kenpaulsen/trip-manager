@@ -230,7 +230,7 @@ public class ProcessorManagersTest {
     /** A new organization whose admin has set one Stripe processor up as far as Go live (the local stand-in's keys). */
     private static Org orgWithProcessor() throws IOException {
         final Person admin = savedPerson();
-        final String orgId = orgWithAdmin(admin).getId().getValue();
+        final String orgId = orgWithAdmin(admin, PrivilegeCommands.PAYMENTS_ADMIN).getId().getValue();
         final ProcessorSetupCommands setup = as(admin).setup();
         final String cfgId = setup.save(orgId, null, "Main Stripe", "STRIPE", true, "", "pk_test_fake1", 0, 0, null,
                 null, "sk_test_fake1", null, "whsec_test_fake1");

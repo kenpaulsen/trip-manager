@@ -86,9 +86,9 @@ public class ProcessorSetupCommands {
      * Whether the signed-in person may manage this organization's payment processors: the Payment Processors page
      * and its Dashboard card, and every read and write behind them (the configs, their stored-secret hints, a Save
      * with its keys, the tests, Go live and the way back, the wallet domain, the organization's default processor).
-     * An admin of the organization ({@link OrgCommands#canManageOrg}, a site admin among them), or a holder of
-     * {@code paymentsAdmin} scoped to THIS organization: the person an organization names to run its payments, who
-     * need not be an admin of everything else it has.
+     * A holder of {@code paymentsAdmin} scoped to THIS organization, the person an organization names to run its
+     * payments, or a site admin. Being the organization's admin is not enough: an admin who is to manage them is
+     * granted Payments Admin like anybody else.
      *
      * <p>THE rule. The pages ask it as {@code #{procSetup.mayManage(orgId)}}, and every command here and on
      * {@link OrgCommands} asks it again, so changing who manages processors means changing this method alone. A
@@ -106,8 +106,7 @@ public class ProcessorSetupCommands {
             return false;
         }
         final Caller caller = orgs.caller();
-        return caller.isAuthenticated()
-                && (orgs.canManageOrg(orgId) || caller.has(PrivilegeCommands.PAYMENTS_ADMIN, orgId.trim()));
+        return caller.isAuthenticated() && caller.has(PrivilegeCommands.PAYMENTS_ADMIN, orgId.trim());
     }
 
     /** A saved config's checklist, for the page's list of processors. Null config: only the name step. */

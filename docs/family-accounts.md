@@ -41,9 +41,17 @@ who signs in as them. Profile reach follows membership, and an organization can 
 its admin adds, a registration for one of its trips), so on that footing one tenant's people admin could link
 themselves in as the manager of another tenant's family, or pull another tenant's person into their own.
 `adminLink` therefore asks `OrgCommands.canChangeSignInOf` (`docs/org-admin.md`, "Changing how someone signs
-in") over BOTH ends **and over every member already in the anchor's family**: a site admin, or the people
-admin of EVERY organization each of them belongs to. The check runs before the family is created or anything
-is written. Everything is audited (`AuditAction.FAMILY`).
+in") over BOTH ends **and over every member already in the anchor's family**: a site admin, or an admin who is
+also the People Admin of EVERY organization each of them belongs to (People Admin alone links nobody: its holder
+can add any account to the organization). The check runs before the family is created or anything is written.
+Everything is audited (`AuditAction.FAMILY`).
+
+**A manager role given by an admin outside `adminLink` takes the same rule.** Two more admin paths make someone
+the manager of people they did not create: a merge that passes the duplicate's manager role to the person who stays,
+and Make manager in the removal drawer (`docs/person-delete.md`, "Who may pass a family's manager role on"). Both
+ask `PersonRemovalCommands.callerMayHand`: a site admin, or `canChangeSignInOf` over everyone the new manager comes
+to manage. A merge whose keeper joins the duplicate's family hands the keeper to the managers who stay,
+so it asks the same rule over the keeper (`docs/person-delete.md`, "Who may put the keeper in a family").
 
 Write order everywhere: person row that must exist → versioned family put → derived `managedUsers`
 sync computed from the IN-MEMORY objects just saved (a re-read can be stale in production) → audit.

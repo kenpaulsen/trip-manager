@@ -110,7 +110,7 @@ public class SitePageCommandsTest {
     public void aSpanishFirstSiteGetsItsStarterTitlesInSpanishAndKeepsThemThroughAnUnchangedTitle()
             throws Exception {
         final Person orgAdmin = savedPerson();
-        final Organization unhosted = orgWithAdmin(orgAdmin);
+        final Organization unhosted = orgWithAdmin(orgAdmin, PrivilegeCommands.EDITOR);
         final String orgId = unhosted.getId().getValue();
         assertTrue(new OrgCommands(TestCallers::siteAdminHoldingNothing).saveOrgSettings(orgId,
                 Map.of(KnownSettings.SITE_LANGUAGES.getName(), "es,en,hr")));
@@ -133,7 +133,7 @@ public class SitePageCommandsTest {
     @Test
     public void startersAdoptWhatTheSiteAlreadyHas() throws Exception {
         final Person orgAdmin = savedPerson();
-        final Organization org = orgWithAdmin(orgAdmin);
+        final Organization org = orgWithAdmin(orgAdmin, PrivilegeCommands.EDITOR);
         final String orgId = org.getId().getValue();
         final SitePageCommands pages = commandsFor(orgAdmin);
         final ContentInstance authored = new ContentInstance("authored-" + RandomData.genAlpha(8).toLowerCase(),
@@ -160,9 +160,9 @@ public class SitePageCommandsTest {
     }
 
     @Test
-    public void onlyTheOrgsAdminsSeedTheStarters() throws Exception {
+    public void onlyTheOrgsEditorsSeedTheStarters() throws Exception {
         final Person orgAdmin = savedPerson();
-        final Organization org = orgWithAdmin(orgAdmin);
+        final Organization org = orgWithAdmin(orgAdmin, PrivilegeCommands.EDITOR);
         final Organization stored = reread(org);
         stored.setSlug("pages" + RandomData.genAlpha(10).toLowerCase());
         assertTrue(dao.saveOrganization(stored), "a slug written behind the commands' back, still unseeded");
@@ -242,12 +242,11 @@ public class SitePageCommandsTest {
     }
 
     @Test
-    public void anOrgAdminDeletesAPageAndEveryRowIsAudited() throws Exception {
+    public void anOrgEditorDeletesAPageAndEveryRowIsAudited() throws Exception {
         final Person orgAdmin = savedPerson();
         final Organization org = hostedOrgWithAdmin(orgAdmin);
         final String orgId = org.getId().getValue();
         final SitePageCommands pages = commandsFor(orgAdmin);
-        assertFalse(pages.canEditContent(orgId), "he cannot write the page's words...");
         assertTrue(addPage(pages, orgId, "Doomed", "doomed", "ABOUT"));
         assertTrue(addLink(pages, orgId, "Gone", "https://example.org/", "HELP"));
         final String key = OrgPageBootstrap.pageKey(org.getId(), "doomed");
@@ -647,7 +646,7 @@ public class SitePageCommandsTest {
     @Test
     public void anOrgWithoutASiteHasNoViewUrl() throws Exception {
         final Person orgAdmin = savedPerson();
-        final Organization org = orgWithAdmin(orgAdmin);
+        final Organization org = orgWithAdmin(orgAdmin, PrivilegeCommands.EDITOR);
         final SitePageCommands pages = commandsFor(orgAdmin);
         assertTrue(addPage(pages, org.getId().getValue(), "Prepared", "prepared", "ABOUT"));
         assertNull(pages.viewUrl(org.getId().getValue(), pages.pageOf(org.getId().getValue(), "prepared")));
@@ -656,8 +655,19 @@ public class SitePageCommandsTest {
     @Test
     public void canEditContentFollowsTheContentPrivilege() throws Exception {
         final Person orgAdmin = savedPerson();
-        final String orgId = orgWithAdmin(orgAdmin).getId().getValue();
-        assertFalse(commandsFor(orgAdmin).canEditContent(orgId), "an org admin does not write pages by default");
+        final Organization org = orgWithAdmin(orgAdmin);
+        final String orgId = org.getId().getValue();
+        assertFalse(commandsFor(orgAdmin).canEditContent(orgId), "an org admin does not write pages by being one");
+        assertFalse(addPage(commandsFor(orgAdmin), orgId, "Nope", "nope", "ABOUT"), "nor manage the list of them");
+        final Person editor = savedPerson();
+        TenancyFixtures.addMember(org, editor);
+        TenancyFixtures.grant(org, editor, PrivilegeCommands.EDITOR);
+        assertTrue(commandsFor(editor).canEditContent(orgId), "its Org Editor does both");
+        assertTrue(addPage(commandsFor(editor), orgId, "Theirs", "theirs", "ABOUT"));
+        final Person elsewhere = savedPerson();
+        orgWithAdmin(elsewhere, PrivilegeCommands.EDITOR);
+        assertFalse(commandsFor(elsewhere).canEditContent(orgId), "another organization's admin and Org Editor");
+        assertFalse(addPage(commandsFor(elsewhere), orgId, "Seized", "seized", "ABOUT"));
         assertTrue(siteAdmin().canEditContent(orgId));
         assertFalse(siteAdmin().canEditContent(" "));
         assertNotNull(new SitePageCommands(), "the CDI constructor reads the caller only when asked");
@@ -678,7 +688,7 @@ public class SitePageCommandsTest {
         final Person.Id editorId = TestCallers.grant(PrivilegeCommands.EDITOR, orgId);
         final Person.Id webDevId = TestCallers.grant(PrivilegeCommands.WEBDEV, orgId);
         final Person.Id foreignId = TestCallers.grant(PrivilegeCommands.EDITOR,
-                orgWithAdmin(savedPerson()).getId().getValue());
+                orgWithAdmin(savedPerson(), PrivilegeCommands.EDITOR).getId().getValue());
         final SitePageCommands editor = new SitePageCommands(() -> TestCallers.person(editorId));
         final SitePageCommands webDev = new SitePageCommands(() -> TestCallers.person(webDevId));
         final SitePageCommands foreign = new SitePageCommands(() -> TestCallers.person(foreignId));
@@ -707,7 +717,7 @@ public class SitePageCommandsTest {
         assertFalse(names(editor.pagesOf(orgId)).contains("nope"), "a refused add writes nothing");
 
         // Seeding the starters is managing the list, so the editor may do it on a site never seeded.
-        final Organization unseeded = reread(orgWithAdmin(savedPerson()));
+        final Organization unseeded = reread(orgWithAdmin(savedPerson(), PrivilegeCommands.EDITOR));
         unseeded.setSlug("pages" + RandomData.genAlpha(10).toLowerCase());
         assertTrue(dao.saveOrganization(unseeded));
         final String unseededId = unseeded.getId().getValue();
@@ -957,26 +967,41 @@ public class SitePageCommandsTest {
                 .withPlacement(Placement.HIDDEN), "a menu is never mirrored into About for an older build");
     }
 
-    /** A page for the holders of a privilege: they and the organization's admins see it, nobody else. */
+    /**
+     * A page for the holders of a privilege: they and the Org Editor who manages it see it. An admin of the
+     * organization holds no privilege by being one, and another organization's holder holds none here.
+     */
     @Test
-    public void aPrivilegePageAdmitsItsHoldersAndTheAdmins() throws Exception {
+    public void aPrivilegePageAdmitsItsHoldersAndTheOrgEditor() throws Exception {
+        final Person editor = savedPerson();
         final Person orgAdmin = savedPerson();
         final Person holder = savedPerson();
-        final Organization org = hostedOrgWithAdmin(orgAdmin);
+        final Person elsewhere = savedPerson();
+        final Organization org = hostedOrgWithAdmin(editor);
         final String orgId = org.getId().getValue();
         TenancyFixtures.addMember(org, holder);
         TenancyFixtures.grantPeopleAdmin(org, holder);
+        TenancyFixtures.addMember(org, orgAdmin);
+        TenancyFixtures.makeOrgAdmin(org, orgAdmin);
+        TenancyFixtures.orgWithAdmin(elsewhere, PrivilegeCommands.PEOPLE_ADMIN, PrivilegeCommands.EDITOR);
         final SitePage staff = new SitePage("staff", "Staff", null, "ABOUT").withAccess(SitePage.Access.PRIVILEGE)
                 .withPrivilege("peopleAdmin");
 
-        assertTrue(new SitePageCommands(() -> TenancyFixtures.callerFor(holder)).canView(orgId, staff));
-        assertTrue(new SitePageCommands(() -> TenancyFixtures.callerFor(orgAdmin)).canView(orgId, staff));
+        assertTrue(commandsFor(holder).canView(orgId, staff));
+        assertTrue(commandsFor(editor).canView(orgId, staff), "the Org Editor manages the page");
+        assertFalse(commandsFor(orgAdmin).canView(orgId, staff), "an admin without the privilege");
+        assertFalse(commandsFor(elsewhere).canView(orgId, staff), "another organization's admin, holder and editor");
+        assertTrue(commandsFor(orgAdmin).canView(orgId, staff.withAccess(SitePage.Access.ORG_ADMINS)),
+                "a page written for the admins is still theirs");
+        TenancyFixtures.grantPeopleAdmin(org, orgAdmin);
+        assertTrue(commandsFor(orgAdmin).canView(orgId, staff), "an admin holds it by a grant, like anybody");
         assertTrue(siteAdmin().canView(orgId, staff));
-        assertFalse(new SitePageCommands(() -> TenancyFixtures.callerFor(savedPerson())).canView(orgId, staff));
+        assertFalse(commandsFor(savedPerson()).canView(orgId, staff));
         assertFalse(new SitePageCommands(() -> Caller.of(null)).canView(orgId, staff));
-        assertFalse(new SitePageCommands(() -> TenancyFixtures.callerFor(holder)).canView(orgId,
-                staff.withPrivilege(null)), "naming no privilege leaves it to the admins: never open");
-        assertTrue(commandsFor(orgAdmin).canView(orgId, staff.withPrivilege(null)));
+        assertFalse(commandsFor(holder).canView(orgId, staff.withPrivilege(null)),
+                "naming no privilege leaves it to the Org Editor: never open");
+        assertFalse(commandsFor(orgAdmin).canView(orgId, staff.withPrivilege(null)));
+        assertTrue(commandsFor(editor).canView(orgId, staff.withPrivilege(null)));
 
         assertEquals(siteAdmin().accessLabel("PRIVILEGE"), "People who hold a privilege chosen for the page");
         assertTrue(siteAdmin().accessChoicesFor(orgId, staff).contains("PRIVILEGE"),
@@ -1029,7 +1054,7 @@ public class SitePageCommandsTest {
     }
 
     private static Organization hostedWithStarters(final Person orgAdmin) {
-        return host(orgWithAdmin(orgAdmin));
+        return host(orgWithAdmin(orgAdmin, PrivilegeCommands.EDITOR));
     }
 
     /** A hosted org whose starter pages are already gone, so a test starts from an empty list. */
@@ -1041,7 +1066,7 @@ public class SitePageCommandsTest {
     }
 
     static SitePageCommands commandsFor(final Person person) {
-        return new SitePageCommands(() -> TestCallers.holdingNothing(person));
+        return new SitePageCommands(() -> TenancyFixtures.callerFor(person));
     }
 
     static SitePageCommands siteAdmin() {

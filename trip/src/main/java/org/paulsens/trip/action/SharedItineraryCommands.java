@@ -27,19 +27,15 @@ public class SharedItineraryCommands {
 
     private final Supplier<Caller> callerSource;
     private final Supplier<PersonCommands> peopleSource;
-    private final Supplier<OrgCommands> orgSource;
 
     public SharedItineraryCommands() {
-        this(Caller::current, PersonCommands::getPersonCommands,
-                () -> org.paulsens.trip.api.Beans.get(OrgCommands.class));
+        this(Caller::current, PersonCommands::getPersonCommands);
     }
 
     /** Test seam: {@code Caller.current()} and the bean lookups need a FacesContext and a CDI container. */
-    SharedItineraryCommands(final Supplier<Caller> callerSource, final Supplier<PersonCommands> peopleSource,
-            final Supplier<OrgCommands> orgSource) {
+    SharedItineraryCommands(final Supplier<Caller> callerSource, final Supplier<PersonCommands> peopleSource) {
         this.callerSource = callerSource;
         this.peopleSource = peopleSource;
-        this.orgSource = orgSource;
     }
 
     /** {@code FULL}, {@code SHARED} or {@code NONE}, as a string a page can compare. */
@@ -100,8 +96,7 @@ public class SharedItineraryCommands {
             return ItineraryAccess.Level.NONE;
         }
         final Person viewer = caller.personId() == null ? null : people.getPerson(caller.personId());
-        return ItineraryAccess.of(caller, viewer, trip, subject,
-                () -> orgSource.get().canManageOrg(trip.getOrgId()));
+        return ItineraryAccess.of(caller, viewer, trip, subject);
     }
 
     /**

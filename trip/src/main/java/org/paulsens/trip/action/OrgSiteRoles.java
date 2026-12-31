@@ -9,7 +9,7 @@ import java.util.function.Supplier;
  * The org-site roles as pages and beans ask for them (docs/org-admin.md, "Org-site roles", 2026-12): Org Editor
  * ({@code editor}), Org Web Dev ({@code webdev}, implies Org Editor) and Documents Admin ({@code docAdmin}). The
  * privilege test itself is {@link Caller#isOrgEditor} / {@link Caller#isOrgWebDev}; this adds the door each page
- * opens, which is that role OR the organization's admins where the owner kept them in.
+ * opens, which is that role alone: being the organization's admin opens none of them.
  *
  * <p>Here rather than on {@code OrgCommands}, which sits at the checkstyle line cap.
  */
@@ -57,18 +57,17 @@ public class OrgSiteRoles {
         return callerSource.get().hasHere(PrivilegeCommands.EMAIL_ADMIN);
     }
 
-    /** Documents Admin of this organization, or one of its admins: the Administrative Documents page. */
+    /** Documents Admin of this organization: the Administrative Documents page. */
     public boolean canManageDocuments(final String orgId) {
-        return orgs.canManageOrg(orgId) || orgId != null && !orgId.isBlank()
-                && callerSource.get().has(PrivilegeCommands.DOC_ADMIN, orgId);
+        return orgId != null && !orgId.isBlank() && callerSource.get().has(PrivilegeCommands.DOC_ADMIN, orgId);
     }
 
-    /** The Editable Pages list: the organization's admins and its Org Editors. */
+    /** The Editable Pages list: the organization's Org Editors. */
     public boolean canEditSitePages(final String orgId) {
         return OrgSaveScope.SITE_PAGES.allows(orgs, orgId);
     }
 
-    /** The Organization Settings page (the tabs a web dev may see): admins and Org Web Devs. */
+    /** The site's own settings (the tabs a web dev sees, the palettes, the uploads): Org Web Devs. */
     public boolean canConfigureSite(final String orgId) {
         return OrgSaveScope.SITE_CONFIG.allows(orgs, orgId);
     }

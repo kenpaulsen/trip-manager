@@ -155,20 +155,12 @@ public class TripPictureCommands extends PhotoUploadBean {
         if (trip == null || trip.getId() == null || caller == null || !caller.isAuthenticated()) {
             return false;
         }
-        return caller.isSiteAdmin() || caller.has("tripMgr", trip.getId()) || isOrgAdmin(caller, trip.getOrgId());
+        return caller.has(PrivilegeCommands.TRIP_MGR, trip.getId());
     }
 
     /** {@link #mayEdit(Caller, Trip)} for the signed-in user, for the editor's {@code rendered=}. */
     public boolean mayEdit(final Trip trip) {
         return mayEdit(caller(), trip);
-    }
-
-    /**
-     * Seam: whether the caller manages the trip's organization, asked of {@link OrgCommands#canManageOrg} as every
-     * other trip-side gate does, so a change to who manages an org reaches the pictures too.
-     */
-    protected boolean isOrgAdmin(final Caller caller, final String orgId) {
-        return new OrgCommands(() -> caller).canManageOrg(orgId);
     }
 
     // ------------------------------------------------------------------ the writes, caller explicit
@@ -354,7 +346,9 @@ public class TripPictureCommands extends PhotoUploadBean {
      */
     private Appended appendToStored(final Caller caller, final String tripId, final List<TripPicture> pictures) {
         final Optional<Trip> found = readStored(tripId);
-        final PictureResult refusal = earlyRefusal(caller, found);
+        // Asked anew: a caller remembers its answers, so the one who passed before the processing would pass again
+        // though the role was taken away meanwhile.
+        final PictureResult refusal = earlyRefusal(caller.reasked(), found);
         if (refusal != null) {
             return new Appended(List.of(), false, refusal, null);
         }

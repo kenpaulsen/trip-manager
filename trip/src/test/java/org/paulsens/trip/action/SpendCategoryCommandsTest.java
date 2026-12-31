@@ -163,7 +163,7 @@ public class SpendCategoryCommandsTest {
     // ------------------------------------------------------------------ who may edit
 
     @Test
-    public void financeAdminsAndOrgAdminsEditTheListAndNobodyElse() {
+    public void financeAdminsEditTheListAndNobodyElse() {
         final Organization org = TenancyFixtures.org("Gate");
         final String id = TenancyFixtures.tripOwnedBy(org).getId();
         assertTrue(admin.canEdit(id), "a site admin");
@@ -179,15 +179,15 @@ public class SpendCategoryCommandsTest {
                 "another trip's finance admin");
         assertFalse(as(Person.Id.newInstance()).canEdit(id), "a stranger");
 
-        // An org admin who also reads the org's finances (one who does not: anOrgAdminWithNoFinanceGrantSeesNoEditor).
+        // An org admin edits none by being one, whatever they may read of the org's finances.
         final Person orgAdmin = TenancyFixtures.savedPerson("CatAdmin");
         TenancyFixtures.makeOrgAdmin(org, orgAdmin);
         final PrivilegeCommands privileges = new PrivilegeCommands();
         assertTrue(privileges.savePrivilege(privileges.getOrCreate(PrivilegeCommands.VIEW_FINANCES,
                 org.getId().getValue(), PrivilegeCommands.VIEW_FINANCES).withNewPerson(orgAdmin.getId())));
         final SpendCategoryCommands orgAdmins = new SpendCategoryCommands(() -> TenancyFixtures.callerFor(orgAdmin));
-        assertTrue(orgAdmins.canEdit(id), "an admin of the trip's organization");
-        assertNotNull(orgAdmins.editForm(id, null));
+        assertFalse(orgAdmins.canEdit(id), "an admin of the trip's organization");
+        assertNull(orgAdmins.editForm(id, null));
         assertFalse(as(grant(PrivilegeCommands.VIEW_FINANCES, org.getId().getValue())).canEdit(id),
                 "reading the org's finances alone is not enough");
         final Person otherAdmin = TenancyFixtures.savedPerson("CatOther");

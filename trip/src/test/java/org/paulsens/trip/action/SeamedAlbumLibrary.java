@@ -1,7 +1,6 @@
 package org.paulsens.trip.action;
 
 import java.util.function.BiConsumer;
-import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import org.mockito.Mockito;
@@ -17,17 +16,14 @@ final class SeamedAlbumLibrary extends AlbumLibrary {
 
     private final Supplier<Caller> who;
     private final Supplier<String> siteOrg;
-    private final BooleanSupplier orgAdmin;
     private final Predicate<MediaItem> recorder;
     private final BiConsumer<String, Object> params;
     private final String origin;
 
-    @SuppressWarnings("checkstyle:ParameterNumber")
-    SeamedAlbumLibrary(final Supplier<Caller> who, final Supplier<String> siteOrg, final BooleanSupplier orgAdmin,
+    SeamedAlbumLibrary(final Supplier<Caller> who, final Supplier<String> siteOrg,
             final Predicate<MediaItem> recorder, final BiConsumer<String, Object> params, final String origin) {
         this.who = who;
         this.siteOrg = siteOrg;
-        this.orgAdmin = orgAdmin;
         this.recorder = recorder;
         this.params = params;
         this.origin = origin;
@@ -50,11 +46,6 @@ final class SeamedAlbumLibrary extends AlbumLibrary {
     @Override
     protected String siteOrgId() {
         return siteOrg.get();
-    }
-
-    @Override
-    protected boolean isOrgAdmin(final Caller caller, final String orgId) {
-        return orgAdmin.getAsBoolean() && orgId != null;
     }
 
     @Override

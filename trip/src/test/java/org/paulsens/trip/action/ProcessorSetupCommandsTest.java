@@ -39,10 +39,10 @@ public class ProcessorSetupCommandsTest {
     @Test
     public void theSaveStoresConfigAndSecretsTogetherAndTheChecklistFollows() throws IOException {
         final Person admin = savedPerson();
-        final Organization acme = orgWithAdmin(admin);
+        final Organization acme = orgWithAdmin(admin, PrivilegeCommands.PAYMENTS_ADMIN);
         final String orgId = acme.getId().getValue();
         final ProcessorSetupCommands cmds = offline(admin);
-        final OrgCommands orgs = new OrgCommands(() -> holdingNothing(admin));
+        final OrgCommands orgs = new OrgCommands(() -> TenancyFixtures.callerFor(admin));
 
         assertNull(cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "", 0, 0, null, null,
                 "sk_test_1", null, null), "no publishable key: refused, nothing stored");
@@ -109,9 +109,9 @@ public class ProcessorSetupCommandsTest {
     @Test
     public void theMethodPricesAreSavedFromTheViewAndLoadBack() throws IOException {
         final Person admin = savedPerson();
-        final String orgId = orgWithAdmin(admin).getId().getValue();
+        final String orgId = orgWithAdmin(admin, PrivilegeCommands.PAYMENTS_ADMIN).getId().getValue();
         final ProcessorSetupCommands cmds = offline(admin);
-        final OrgCommands orgs = new OrgCommands(() -> holdingNothing(admin));
+        final OrgCommands orgs = new OrgCommands(() -> TenancyFixtures.callerFor(admin));
         final Map<String, Object> view = new HashMap<>(ProcessorSetupCommands.viewValues(null));
         assertTrue(view.keySet().stream().noneMatch(key -> key.startsWith("procMethodOn_")), "no switch at all");
         assertTrue(view.containsKey("procMethodBps_us_bank_account"));
@@ -169,7 +169,7 @@ public class ProcessorSetupCommandsTest {
     @Test
     public void aSavedSecretShowsItsKindAndLastFourToItsOwnAdminOnly() throws IOException {
         final Person admin = savedPerson();
-        final String orgId = orgWithAdmin(admin).getId().getValue();
+        final String orgId = orgWithAdmin(admin, PrivilegeCommands.PAYMENTS_ADMIN).getId().getValue();
         final ProcessorSetupCommands cmds = offline(admin);
         final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "pk_test_1", 0, 0, null, null,
                 "sk_test_1234567890abcd", null, "whsec_abcdefghij1234");
@@ -178,7 +178,7 @@ public class ProcessorSetupCommandsTest {
         assertTrue(cmds.secretHints(orgId, "").isEmpty(), "a new config has none");
         assertTrue(new ProcessorSetupCommands(() -> holdingNothing(savedPerson())).secretHints(orgId, cfgId)
                 .isEmpty(), "an outsider sees nothing");
-        final String otherOrg = orgWithAdmin(admin).getId().getValue();
+        final String otherOrg = orgWithAdmin(admin, PrivilegeCommands.PAYMENTS_ADMIN).getId().getValue();
         assertTrue(cmds.secretHints(otherOrg, cfgId).isEmpty(), "a config is read through its own organization");
     }
 
@@ -190,10 +190,10 @@ public class ProcessorSetupCommandsTest {
     @Test
     public void goLiveTestsFirstAndTheWayBackIsEasy() throws IOException {
         final Person admin = savedPerson();
-        final String orgId = orgWithAdmin(admin).getId().getValue();
+        final String orgId = orgWithAdmin(admin, PrivilegeCommands.PAYMENTS_ADMIN).getId().getValue();
         // A closed port stands in for Stripe: a real-looking key is tested and fails, without the network.
         final ProcessorSetupCommands cmds = offline(admin);
-        final OrgCommands orgs = new OrgCommands(() -> holdingNothing(admin));
+        final OrgCommands orgs = new OrgCommands(() -> TenancyFixtures.callerFor(admin));
         final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "pk_test_fake1", 0, 0, null,
                 null, "sk_test_fake1", null, "whsec_test_fake1");
         assertFalse(cmds.goLive(orgId, cfgId), "no live keys yet");
@@ -237,17 +237,17 @@ public class ProcessorSetupCommandsTest {
     @Test
     public void goLiveStopsAtAMissingLiveEndpoint() throws IOException {
         final Person admin = savedPerson();
-        final String orgId = orgWithAdmin(admin).getId().getValue();
+        final String orgId = orgWithAdmin(admin, PrivilegeCommands.PAYMENTS_ADMIN).getId().getValue();
         final ProcessorPing ping = Mockito.mock(ProcessorPing.class);
         Mockito.when(ping.ping(Mockito.any(), Mockito.anyBoolean(), Mockito.any())).thenReturn(null);
         Mockito.when(ping.stripeAccount(Mockito.any())).thenReturn(new ProcessorPing.AccountRead(null, null));
         Mockito.when(ping.webhookEndpoint(Mockito.any(), Mockito.eq(false), Mockito.any(), Mockito.anyBoolean()))
                 .thenReturn("No live-mode endpoint");
-        final ProcessorSetupCommands cmds = new ProcessorSetupCommands(() -> holdingNothing(admin), ping);
+        final ProcessorSetupCommands cmds = new ProcessorSetupCommands(() -> TenancyFixtures.callerFor(admin), ping);
         final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "pk_live_real", "pk_test_fake1",
                 0, 0, null, "sk_live_real1234567890", "sk_test_fake1", "whsec_live_1", "whsec_test_fake1");
         assertFalse(cmds.goLive(orgId, cfgId));
-        assertEquals(mode(new OrgCommands(() -> holdingNothing(admin)), orgId, cfgId),
+        assertEquals(mode(new OrgCommands(() -> TenancyFixtures.callerFor(admin)), orgId, cfgId),
                 PaymentProcessorConfig.ProcessorMode.SANDBOX);
         Mockito.verify(ping).webhookEndpoint(Mockito.any(), Mockito.eq(false), Mockito.eq("sk_live_real1234567890"),
                 Mockito.eq(true));
@@ -257,9 +257,9 @@ public class ProcessorSetupCommandsTest {
     @Test
     public void theWayBackNeedsTheTestKeys() throws IOException {
         final Person admin = savedPerson();
-        final String orgId = orgWithAdmin(admin).getId().getValue();
-        final ProcessorSetupCommands cmds = new ProcessorSetupCommands(() -> holdingNothing(admin));
-        final OrgCommands orgs = new OrgCommands(() -> holdingNothing(admin));
+        final String orgId = orgWithAdmin(admin, PrivilegeCommands.PAYMENTS_ADMIN).getId().getValue();
+        final ProcessorSetupCommands cmds = new ProcessorSetupCommands(() -> TenancyFixtures.callerFor(admin));
+        final OrgCommands orgs = new OrgCommands(() -> TenancyFixtures.callerFor(admin));
         final String cfgId = orgs.saveProcessorConfig(orgId, null,
                 new ProcessorForm("Live only", "PAYPAL", "LIVE", true, "live_id", "", 0, 0, null));
         assertEquals(mode(orgs, orgId, cfgId), PaymentProcessorConfig.ProcessorMode.LIVE,
@@ -272,8 +272,8 @@ public class ProcessorSetupCommandsTest {
     @Test
     public void checkEndpointNeedsTheSigningSecret() throws IOException {
         final Person admin = savedPerson();
-        final String orgId = orgWithAdmin(admin).getId().getValue();
-        final ProcessorSetupCommands cmds = new ProcessorSetupCommands(() -> holdingNothing(admin));
+        final String orgId = orgWithAdmin(admin, PrivilegeCommands.PAYMENTS_ADMIN).getId().getValue();
+        final ProcessorSetupCommands cmds = new ProcessorSetupCommands(() -> TenancyFixtures.callerFor(admin));
         final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "pk_test_fake1", 0, 0, null,
                 null, "sk_test_fake1", null, null);
         assertFalse(cmds.checkWebhook(orgId, cfgId, "TEST"), "no signing secret saved");
@@ -294,9 +294,9 @@ public class ProcessorSetupCommandsTest {
     @Test
     public void anotherAccountsKeyIsRefusedWhileItsSetHasOpenPayments() throws IOException {
         final Person admin = savedPerson();
-        final String orgId = orgWithAdmin(admin).getId().getValue();
+        final String orgId = orgWithAdmin(admin, PrivilegeCommands.PAYMENTS_ADMIN).getId().getValue();
         final ProcessorSetupCommands cmds = offline(admin);
-        final OrgCommands orgs = new OrgCommands(() -> holdingNothing(admin));
+        final OrgCommands orgs = new OrgCommands(() -> TenancyFixtures.callerFor(admin));
         final String cfgId = cmds.save(orgId, null, "Acme Stripe", "STRIPE", true, "", "pk_test_fake1", 0, 0, null,
                 null, "sk_test_fake1", null, "whsec_test_fake1");
         assertEquals(stored(cfgId, KeySet.TEST.accountField()), "acct_fake", "a new config's key keeps its account");
@@ -334,14 +334,14 @@ public class ProcessorSetupCommandsTest {
     @Test
     public void aSavedConfigKeepsItsType() throws IOException {
         final Person admin = savedPerson();
-        final String orgId = orgWithAdmin(admin).getId().getValue();
+        final String orgId = orgWithAdmin(admin, PrivilegeCommands.PAYMENTS_ADMIN).getId().getValue();
         final ProcessorSetupCommands cmds = offline(admin);
         final String cfgId = cmds.save(orgId, null, "Acme PayPal", "PAYPAL", true, "live_id", "sb_id", 0, 0, null,
                 "live_secret", "sb_secret", null, null);
         assertNull(cmds.save(orgId, cfgId, "Acme PayPal", "STRIPE", true, "pk_live_1", "pk_test_1", 0, 0, null,
                 "sk_live_fake1", null, null, null));
-        assertEquals(new OrgCommands(() -> holdingNothing(admin)).findProcessorConfig(orgId, cfgId).getType(),
-                ProcessorType.PAYPAL);
+        assertEquals(new OrgCommands(() -> TenancyFixtures.callerFor(admin)).findProcessorConfig(orgId, cfgId)
+                .getType(), ProcessorType.PAYPAL);
         assertEquals(stored(cfgId, KeySet.LIVE.secretField()), "live_secret");
     }
 
@@ -352,11 +352,11 @@ public class ProcessorSetupCommandsTest {
      * default (the page warns), and the dialog says it is off; clearing it leaves none.
      */
     @Test
-    public void anOrgAdminSetsTheDefaultProcessor() throws IOException {
+    public void aPaymentsAdminSetsTheDefaultProcessor() throws IOException {
         final Person admin = savedPerson();
-        final String orgId = orgWithAdmin(admin).getId().getValue();
+        final String orgId = orgWithAdmin(admin, PrivilegeCommands.PAYMENTS_ADMIN).getId().getValue();
         final ProcessorSetupCommands cmds = offline(admin);
-        final OrgCommands orgs = new OrgCommands(() -> holdingNothing(admin));
+        final OrgCommands orgs = new OrgCommands(() -> TenancyFixtures.callerFor(admin));
         final String on = orgs.saveProcessorConfig(orgId, null,
                 new ProcessorForm("Main PayPal", "PAYPAL", null, true, "live_id", "sb_id", 0, 0, null));
         final String off = orgs.saveProcessorConfig(orgId, null,
@@ -369,8 +369,9 @@ public class ProcessorSetupCommandsTest {
         assertFalse(cmds.setDefault(orgId, off), "a processor that is off cannot become the default");
         assertFalse(cmds.setDefault(orgId, "no-such-config"));
         final Person otherAdmin = savedPerson();
-        final String otherOrg = orgWithAdmin(otherAdmin).getId().getValue();
-        final String theirs = new OrgCommands(() -> holdingNothing(otherAdmin)).saveProcessorConfig(otherOrg, null,
+        final String otherOrg = orgWithAdmin(otherAdmin, PrivilegeCommands.PAYMENTS_ADMIN).getId().getValue();
+        final String theirs = new OrgCommands(() -> TenancyFixtures.callerFor(otherAdmin)).saveProcessorConfig(
+                otherOrg, null,
                 new ProcessorForm("Their PayPal", "PAYPAL", null, true, "live_id", "sb_id", 0, 0, null));
         assertFalse(cmds.setDefault(orgId, theirs), "another organization's processor is not ours to pick");
         assertFalse(new ProcessorSetupCommands(() -> holdingNothing(savedPerson())).setDefault(orgId, on),
@@ -404,7 +405,7 @@ public class ProcessorSetupCommandsTest {
 
     /** The commands with a closed port standing in for Stripe: a real-looking key fails without the network. */
     private static ProcessorSetupCommands offline(final Person admin) {
-        return new ProcessorSetupCommands(() -> holdingNothing(admin),
+        return new ProcessorSetupCommands(() -> TenancyFixtures.callerFor(admin),
                 new ProcessorPing(java.net.http.HttpClient.newHttpClient(), "http://127.0.0.1:1"));
     }
 
@@ -415,7 +416,7 @@ public class ProcessorSetupCommandsTest {
 
     @Test
     public void anOutsiderSavesNothing() throws IOException {
-        final Organization acme = orgWithAdmin(savedPerson());
+        final Organization acme = orgWithAdmin(savedPerson(), PrivilegeCommands.PAYMENTS_ADMIN);
         final Person outsider = savedPerson();
         assertNull(new ProcessorSetupCommands(() -> holdingNothing(outsider)).save(acme.getId().getValue(), null,
                 "Theirs", "STRIPE", true, "", "pk_test_1", 0, 0, null, null, "sk_test_1", null, null));
@@ -454,9 +455,9 @@ public class ProcessorSetupCommandsTest {
     @Test
     public void openingAConfigFillsTheViewAndAnythingElseEmptiesIt() throws IOException {
         final Person admin = savedPerson();
-        final String orgId = orgWithAdmin(admin).getId().getValue();
-        final ProcessorSetupCommands cmds = new ProcessorSetupCommands(() -> holdingNothing(admin));
-        final String cfgId = new OrgCommands(() -> holdingNothing(admin)).saveProcessorConfig(orgId, null,
+        final String orgId = orgWithAdmin(admin, PrivilegeCommands.PAYMENTS_ADMIN).getId().getValue();
+        final ProcessorSetupCommands cmds = new ProcessorSetupCommands(() -> TenancyFixtures.callerFor(admin));
+        final String cfgId = new OrgCommands(() -> TenancyFixtures.callerFor(admin)).saveProcessorConfig(orgId, null,
                 new ProcessorForm("Acme Stripe", "STRIPE", "LIVE", true, "pk_live_1", "pk_test_1", 250, 30, null));
         assertNotNull(cfgId);
 

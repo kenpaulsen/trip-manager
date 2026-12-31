@@ -45,7 +45,7 @@ import org.paulsens.trip.util.PersonNames;
  * row's organization, the same one {@code TransactionsCommands.getTransactions} applies. The VIEWER gate is new:
  * the subject themself, someone who may act for them ({@code Person.managedUsers}, the family switcher's reach)
  * and a site admin see every organization the site lists; anyone else is staff and sees only the organizations
- * they manage or hold {@code peopleAdmin} in ({@link PeopleReach}) or hold {@code viewFinances} in. Staff never
+ * they hold {@code viewFinances} in (not the ones they administer or hold {@code peopleAdmin} in). Staff never
  * see a row with no organization.
  *
  * <p><b>One share rule.</b> Every figure is a fold of {@code TransactionsCommands.getUserAmount} (the exact
@@ -503,6 +503,24 @@ public class LedgerCommands {
         return balancesOf(snapshot(subjects));
     }
 
+    /**
+     * Whether some of this person's money is kept from the viewer who administers them: an organization of theirs
+     * that this site lists, in which the viewer holds {@code peopleAdmin} and no {@code viewFinances}. The admin
+     * person page then says which privilege shows the balances: {@link #orgBalances} leaves that organization
+     * out, and an empty list would read as "No transactions". Only ever about an organization whose people the
+     * viewer administers, so it tells them nothing of another one.
+     */
+    public boolean moneyWithheld(final Person.Id subject) {
+        final Viewer viewer = new Viewer();
+        if (subject == null || viewer.full(subject)) {
+            return false;
+        }
+        return DAO.getInstance().getPerson(subject, Cached.YES).map(Person::getOrgIds).orElse(List.of()).stream()
+                .map(Organization.Id::getValue)
+                .anyMatch(orgId -> viewer.site.reaches(orgId) && !viewer.staffSees(orgId)
+                        && viewer.caller.has(PrivilegeCommands.PEOPLE_ADMIN, orgId));
+    }
+
     private OrgBalance balanceWith(final Snapshot snap, final String orgId) {
         return balancesOf(snap).stream().filter(entry -> entry.orgId().equals(orgId)).findFirst()
                 .orElseGet(() -> new OrgBalance(orgId, snap.viewer.nameOfReachable(snap.subjects, orgId), false,
@@ -803,7 +821,6 @@ public class LedgerCommands {
         private final ListingScope site = ListingScope.forSite();
         private final Set<Person.Id> managed = managedBy(caller);
         private final Map<String, Boolean> staffAnswers = new HashMap<>();
-        private PeopleReach people;
 
         /** The subject themself, someone who may act for them, or a site admin: every org the site lists. */
         boolean full(final Person.Id subject) {
@@ -824,20 +841,12 @@ public class LedgerCommands {
         }
 
         private boolean staffHolds(final String orgId) {
-            return caller.isAuthenticated()
-                    && (people().admits(orgId) || caller.has(PrivilegeCommands.VIEW_FINANCES, orgId));
-        }
-
-        private PeopleReach people() {
-            if (people == null) {
-                people = PeopleReach.of(orgs);
-            }
-            return people;
+            return caller.isAuthenticated() && caller.has(PrivilegeCommands.VIEW_FINANCES, orgId);
         }
 
         boolean hasStaffReach() {
-            return caller.isAuthenticated() && (!people().isNone() || orgs.getOrganizations().stream()
-                    .anyMatch(org -> caller.has(PrivilegeCommands.VIEW_FINANCES, org.getId().getValue())));
+            return caller.isAuthenticated() && orgs.getOrganizations().stream()
+                    .anyMatch(org -> caller.has(PrivilegeCommands.VIEW_FINANCES, org.getId().getValue()));
         }
 
         /** The organization's name when any subject's rows of it would be shown; blank for one out of reach. */

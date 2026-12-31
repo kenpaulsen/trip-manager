@@ -254,16 +254,26 @@ public class OrgSendingAddressTest {
     }
 
     @Test
-    public void theSendingChoiceIsTheAdminsAndCustomIsASiteAdmins() throws IOException {
+    public void theSendingChoiceIsTheEmailAdminsAndCustomIsASiteAdmins() throws IOException {
         final Person admin = TenancyFixtures.savedPerson("sendchoice");
-        final Organization acme = TenancyFixtures.orgWithAdmin(admin);
+        final Organization acme = TenancyFixtures.orgWithAdmin(admin, PrivilegeCommands.EMAIL_ADMIN);
         final String orgId = acme.getId().getValue();
         final OrgSendingAddress real = new OrgSendingAddress();
         final OrgCommands asAdmin = TenancyFixtures.orgsFor(admin);
+        final Person bare = TenancyFixtures.savedPerson("sendbare");
+        TenancyFixtures.makeOrgAdmin(acme, bare);
+        TenancyFixtures.grant(acme, bare, PrivilegeCommands.WEBDEV);
+        assertFalse(real.saveSendingChoice(TenancyFixtures.orgsFor(bare), orgId, OrgSendingAddress.NOREPLY, null,
+                null, null), "an admin and web dev with no Email Admin grant chooses nothing");
+        final Person elsewhere = TenancyFixtures.savedPerson("sendelsewhere");
+        TenancyFixtures.orgWithAdmin(elsewhere, PrivilegeCommands.EMAIL_ADMIN);
+        assertFalse(real.saveSendingChoice(TenancyFixtures.orgsFor(elsewhere), orgId, OrgSendingAddress.NOREPLY,
+                null, null, null), "nor does another organization's admin and Email Admin");
+        assertNull(stored(acme).getMailFromMode(), "nothing was saved");
         assertTrue(real.saveSendingChoice(asAdmin, orgId, OrgSendingAddress.NOREPLY, null, null, null));
         assertEquals(stored(acme).getMailFromMode(), OrgSendingAddress.NOREPLY);
         assertFalse(real.saveSendingChoice(asAdmin, orgId, OrgSendingAddress.CUSTOM, "A", "a", "example.com"),
-                "an org admin cannot set a custom From");
+                "an Email Admin cannot set a custom From");
         assertFalse(real.saveSendingChoice(asAdmin, orgId, OrgSendingAddress.CONTACT, null, null, null),
                 "nor choose a contact SES cannot send as");
         assertFalse(real.saveSendingChoice(asAdmin, orgId, "bogus", null, null, null));
@@ -276,7 +286,7 @@ public class OrgSendingAddressTest {
                 "", "postmaster", "unitetrip.com"), "a role mailbox is never anyone's custom From");
         assertEquals(stored(acme).getMailFrom(), "Acme Office <office@example.com>", "and nothing was saved");
         assertTrue(real.saveSendingChoice(asAdmin, orgId, OrgSendingAddress.CUSTOM, null, null, null),
-                "an org admin's Save that posts the stored Custom back keeps it");
+                "an Email Admin's Save that posts the stored Custom back keeps it");
         assertEquals(stored(acme).getMailFromMode(), OrgSendingAddress.CUSTOM);
         assertEquals(stored(acme).getMailFrom(), "Acme Office <office@example.com>", "untouched");
         assertTrue(real.saveSendingChoice(asAdmin, orgId, "", null, null, null));
@@ -298,7 +308,7 @@ public class OrgSendingAddressTest {
     @Test
     public void aSaveThatPostsTheStoredChoiceBackKeepsIt() throws IOException {
         final Person admin = TenancyFixtures.savedPerson("keepchoice");
-        final Organization acme = TenancyFixtures.orgWithAdmin(admin);
+        final Organization acme = TenancyFixtures.orgWithAdmin(admin, PrivilegeCommands.EMAIL_ADMIN);
         final String orgId = acme.getId().getValue();
         final OrgSendingAddress real = new OrgSendingAddress();
         final OrgCommands asAdmin = TenancyFixtures.orgsFor(admin);
