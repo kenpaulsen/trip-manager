@@ -24,6 +24,7 @@ import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.Language;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.security.Digests;
 import org.paulsens.trip.site.SiteContext;
 import org.paulsens.trip.web.ContentAddress;
@@ -73,8 +74,7 @@ public class TextCommands {
      * null, because EL hands a method a null String as {@code ""}.
      */
     public String forTrip(final Trip trip, final String key, final Object... args) {
-        return key == null || key.isBlank() ? ""
-                : Text.forKind(trip == null ? null : trip.getKind(), key, args);
+        return key == null || key.isBlank() ? "" : Text.forKind(TripKind.of(trip), key, args);
     }
 
     /**
@@ -83,8 +83,7 @@ public class TextCommands {
      * bundle's own markup. {@code <h:outputText value="#{text.htmlForTrip(theTrip, 'k', name)}" escape="false"/>}.
      */
     public String htmlForTrip(final Trip trip, final String key, final Object... args) {
-        return MailTemplates.html(RequestContext.currentLocale(),
-                Text.keyForKind(trip == null ? null : trip.getKind(), key), args).html();
+        return MailTemplates.html(RequestContext.currentLocale(), Text.keyForKind(TripKind.of(trip), key), args).html();
     }
 
     /**
@@ -96,8 +95,7 @@ public class TextCommands {
      */
     public String forStaff(final String address, final Trip trip, final String key, final Object... args) {
         final Organization org = trip != null ? trip.getOrganization() : siteOrganization();
-        return Text.forKindIn(ReaderLanguage.ofStaffAddress(address, org),
-                trip == null ? null : trip.getKind(), key, args);
+        return Text.forKindIn(ReaderLanguage.ofStaffAddress(address, org), TripKind.of(trip), key, args);
     }
 
     /** The organization whose site this request is on; null on the shared and marketing sites. */

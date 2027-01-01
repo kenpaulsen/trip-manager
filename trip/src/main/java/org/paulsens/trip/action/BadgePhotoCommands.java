@@ -113,17 +113,12 @@ public class BadgePhotoCommands extends PhotoUploadBean {
         return trip == null ? null : trip.getId();
     }
 
-    /** The kind a refusal about this trip is worded for: none where the gate was asked about no trip at all. */
-    private static TripKind kindOf(final Trip trip) {
-        return trip == null ? null : trip.getKind();
-    }
-
     /** Only the trip's managers; the album listing asks this too, so the image limit still lists (and says so). */
     @Override
     protected UploadGate authorization() {
         final Trip trip = subjectTrip();
         return mayEdit(trip) ? UploadGate.allow()
-                : UploadGate.deny(Text.forKind(kindOf(trip), "feedback.badgePhotoCommands.addGate"));
+                : UploadGate.deny(Text.forKind(TripKind.of(trip), "feedback.badgePhotoCommands.addGate"));
     }
 
     @Override
@@ -177,7 +172,7 @@ public class BadgePhotoCommands extends PhotoUploadBean {
      */
     public boolean applyCrop(final Trip trip, final CroppedImage crop) {
         if (!mayEdit(trip)) {
-            error(Text.forKind(kindOf(trip), "feedback.badgePhotoCommands.addGate"));
+            error(Text.forKind(TripKind.of(trip), "feedback.badgePhotoCommands.addGate"));
             return false;
         }
         final Optional<PendingUploads.Pending> claimed = claim(trip.getId());
@@ -227,7 +222,7 @@ public class BadgePhotoCommands extends PhotoUploadBean {
      */
     public boolean delete(final Trip trip, final String key) {
         if (!mayEdit(trip)) {
-            error(Text.forKind(kindOf(trip), "feedback.badgePhotoCommands.deleteGate"));
+            error(Text.forKind(TripKind.of(trip), "feedback.badgePhotoCommands.deleteGate"));
             return false;
         }
         final BadgeImage image = trip.getBadgeImage(key);
@@ -271,7 +266,7 @@ public class BadgePhotoCommands extends PhotoUploadBean {
      */
     public boolean rotate(final Trip trip, final String key, final QuarterTurn turn) {
         if (!mayEdit(trip)) {
-            error(Text.forKind(kindOf(trip), "feedback.badgePhotoCommands.rotateGate"));
+            error(Text.forKind(TripKind.of(trip), "feedback.badgePhotoCommands.rotateGate"));
             return false;
         }
         final BadgeImage image = trip.getBadgeImage(key);

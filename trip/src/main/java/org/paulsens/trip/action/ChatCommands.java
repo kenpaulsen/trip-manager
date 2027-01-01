@@ -429,7 +429,7 @@ public class ChatCommands {
         }
         final Instant now = Instant.now();
         final Trip trip = tripOf(channel);
-        final TripKind kind = (trip == null) ? null : trip.getKind();
+        final TripKind kind = TripKind.of(trip);
         if (ChatVisibility.isArchived(channel, trip, now)) {
             return Text.forKind(kind, "feedback.chatCommands.closedTripOver");
         }

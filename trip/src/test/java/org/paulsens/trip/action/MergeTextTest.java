@@ -6,6 +6,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.paulsens.trip.i18n.Text;
 import org.testng.Assert;
 import org.testng.annotations.Test;
 
@@ -70,12 +71,12 @@ public class MergeTextTest {
         Assert.assertEquals(groups.size(), MergeText.Kind.values().length);
         Assert.assertEquals(groups.stream().mapToInt(group -> group.fields().size()).sum(), MergeText.FIELDS.size());
         for (final MergeText.Group group : groups) {
-            Assert.assertFalse(group.label().isBlank());
-            group.fields().forEach(field -> Assert.assertEquals(field.getKind().getLabel(), group.label()));
+            Assert.assertFalse(Text.get(group.kind().getLabelKey()).startsWith("???"), group.kind().name());
+            group.fields().forEach(field -> Assert.assertEquals(field.getKind(), group.kind()));
         }
         final MergeText.Field first = MergeText.FIELDS.get(0);
         Assert.assertEquals(first.getMarkup(), "{{firstName}}");
-        Assert.assertFalse(first.getHelp().isBlank());
+        Assert.assertFalse(Text.get(first.getHelpKey()).startsWith("???"));
         Assert.assertTrue(MergeText.Kind.TRIP.isNeedsTrip());
         Assert.assertFalse(MergeText.Kind.CONTACT.isNeedsTrip());
     }

@@ -878,8 +878,8 @@ public class BudgetCommands {
         }
         final Trip trip = knownTrip(tripId);
         final Organization org = trip.getOrganization();
-        return BudgetPdf.render(budgetPage(tripId), trip.getTitle(), trip.getKind(),
-                (org == null) ? null : org.getName());
+        return BudgetPdf.render(budgetPage(tripId), trip.getTitle(), (org == null) ? null : org.getName(),
+                trip.getKind());
     }
 
     // ================================================================== writes

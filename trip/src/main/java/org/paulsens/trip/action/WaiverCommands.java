@@ -31,6 +31,7 @@ import org.paulsens.trip.model.AdminDocKind;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.model.TripWaiver;
 import org.paulsens.trip.model.WaiverAcceptance;
 import org.paulsens.trip.model.WaiverDocument;
@@ -891,7 +892,7 @@ public class WaiverCommands {
             return new AcceptResult(AcceptResult.NOT_ALLOWED, Text.get("feedback.waiverCommands.signInToAgree"), null);
         }
         if (trip == null || subject == null) {
-            return new AcceptResult(AcceptResult.NOT_FOUND, Text.forKind(trip == null ? null : trip.getKind(),
+            return new AcceptResult(AcceptResult.NOT_FOUND, Text.forKind(TripKind.of(trip),
                     "feedback.waiverCommands.unknownTripOrTraveler"), null);
         }
         if (!agreed || !authorityAttested) {

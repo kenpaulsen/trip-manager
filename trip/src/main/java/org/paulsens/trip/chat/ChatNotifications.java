@@ -125,7 +125,7 @@ public final class ChatNotifications {
         }
         final ChatNotification notification = new ChatNotification(
                 channel.getId(), message.getId(), channel.getTripId(),
-                trip == null ? null : trip.getTitle(), kindOf(trip), message.getAuthorId(), authorName,
+                trip == null ? null : trip.getTitle(), TripKind.of(trip), message.getAuthorId(), authorName,
                 everyMessage,
                 includeContent(channel) ? snippet(message.getBody()) : null,
                 ChatNotification.Reason.ALL_MESSAGES, null, message.getSentAt(),
@@ -155,7 +155,7 @@ public final class ChatNotifications {
         }
         final ChatNotification notification = new ChatNotification(
                 channel.getId(), message.getId(), channel.getTripId(),
-                trip == null ? null : trip.getTitle(), kindOf(trip), message.getAuthorId(), authorName,
+                trip == null ? null : trip.getTitle(), TripKind.of(trip), message.getAuthorId(), authorName,
                 List.of(repliedTo), includeContent(channel) ? snippet(message.getBody()) : null,
                 ChatNotification.Reason.REPLY, null, message.getSentAt(),
                 includeContent(channel) ? imageUrlFor(message, trip) : null);
@@ -200,7 +200,7 @@ public final class ChatNotifications {
         if (!recipients.isEmpty()) {
             final ChatNotification notification = new ChatNotification(
                     photoChannel.getId(), comment.getId(), photoChannel.getTripId(),
-                    trip == null ? null : trip.getTitle(), kindOf(trip), comment.getAuthorId(), authorName,
+                    trip == null ? null : trip.getTitle(), TripKind.of(trip), comment.getAuthorId(), authorName,
                     recipients,
                     includeContent(photoChannel) ? snippet(comment.getBody()) : null,
                     ChatNotification.Reason.MENTION, null, comment.getSentAt(), image);
@@ -213,7 +213,7 @@ public final class ChatNotifications {
         }
         final ChatNotification ownerNote = new ChatNotification(
                 photoChannel.getId(), comment.getId(), photoChannel.getTripId(),
-                trip == null ? null : trip.getTitle(), kindOf(trip), comment.getAuthorId(), authorName,
+                trip == null ? null : trip.getTitle(), TripKind.of(trip), comment.getAuthorId(), authorName,
                 List.of(photoOwner), includeContent(photoChannel) ? snippet(comment.getBody()) : null,
                 ChatNotification.Reason.PHOTO_COMMENT, null, comment.getSentAt(), image);
         TripThreads.startAs(AuditActor.system(), () -> dispatch(ownerNote));
@@ -275,11 +275,6 @@ public final class ChatNotifications {
         return all.stream().filter(id -> id != null && !id.equals(author)).toList();
     }
 
-    /** The kind a notification about {@code trip} is worded for; none (a trip's wording) when the trip is unknown. */
-    private static TripKind kindOf(final Trip trip) {
-        return trip == null ? null : trip.getKind();
-    }
-
     private static void dispatch(final ChatNotification notification) {
         try {
             notifier().notify(notification);
@@ -305,7 +300,7 @@ public final class ChatNotifications {
                 message.getId(),
                 channel.getTripId(),
                 trip == null ? null : trip.getTitle(),
-                kindOf(trip),
+                TripKind.of(trip),
                 message.getAuthorId(),
                 authorName,
                 recipients,

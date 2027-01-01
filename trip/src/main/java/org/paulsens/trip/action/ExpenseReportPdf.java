@@ -62,31 +62,18 @@ public final class ExpenseReportPdf {
     private ExpenseReportPdf() {
     }
 
-    /** The whole document in English, printed today; {@code receiptLabels} maps an expense id to "R1, R2". */
-    public static byte[] render(final ExpensePage page, final Map<String, String> receiptLabels,
-            final List<ReceiptDoc> receipts) {
-        return render(page, receiptLabels, receipts, Locale.ENGLISH, null);
-    }
-
     /**
-     * The whole document, printed today, for a reader of {@code locale}. {@code kind} is the trip's, which words
-     * the lines that name it ("Conference cost", as the page's totals say); null reads a trip's words.
+     * The whole document, printed today, for a reader of {@code locale}; {@code receiptLabels} maps an expense id
+     * to "R1, R2". {@code kind} is the trip's, which words the lines that name it ("Conference cost", as the
+     * page's totals say); null reads a trip's words. The ONE way in, with the kind last as in {@link BudgetPdf}:
+     * a shorter overload without it would let a later caller print "Trip cost" on a conference's report.
      */
     public static byte[] render(final ExpensePage page, final Map<String, String> receiptLabels,
             final List<ReceiptDoc> receipts, final Locale locale, final TripKind kind) {
         return render(page, receiptLabels, receipts, LocalDate.now(), locale, kind);
     }
 
-    static byte[] render(final ExpensePage page, final Map<String, String> receiptLabels,
-            final List<ReceiptDoc> receipts, final LocalDate printed) {
-        return render(page, receiptLabels, receipts, printed, Locale.ENGLISH, null);
-    }
-
-    static byte[] render(final ExpensePage page, final Map<String, String> receiptLabels,
-            final List<ReceiptDoc> receipts, final LocalDate printed, final Locale locale) {
-        return render(page, receiptLabels, receipts, printed, locale, null);
-    }
-
+    /** As the public render, printed on a day the test names. */
     static byte[] render(final ExpensePage page, final Map<String, String> receiptLabels,
             final List<ReceiptDoc> receipts, final LocalDate printed, final Locale locale, final TripKind kind) {
         final String title = Text.forLocale(locale, "pdf.expenseReport.title", (page.getTripTitle() == null)

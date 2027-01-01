@@ -260,7 +260,7 @@ public class PaymentMailer {
         }
         final java.time.LocalDate due = trip == null ? null : trip.getCheckout().getBalanceDueOn();
         final String balance = MoneyMath.formatCents(prices - credited);
-        final TripKind kind = trip == null ? null : trip.getKind();
+        final TripKind kind = TripKind.of(trip);
         return " " + (due == null ? Text.forKindIn(locale, kind, "mail.payment.balance", balance)
                 : Text.forKindIn(locale, kind, "mail.payment.balanceDue", balance, Formats.longDate(due, locale)));
     }

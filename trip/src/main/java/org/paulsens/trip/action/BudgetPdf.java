@@ -27,7 +27,7 @@ import static org.paulsens.trip.action.PdfSheet.safeTitle;
  *
  * <p>The sheet's own words (headings, column titles, labels) come from the {@code pdf} bundle in the READER's
  * language. The budget is only ever drawn for the person asking for it, so {@link #render(BudgetPage, String,
- * String)} reads the request's language; the page's values (categories, quantities, the bottom line's label)
+ * String, TripKind)} reads the request's language; the page's values (categories, quantities, the bottom line's label)
  * arrive already worded by whoever built the page.
  */
 public final class BudgetPdf {
@@ -50,27 +50,17 @@ public final class BudgetPdf {
 
     /**
      * The whole document, printed today, in the language of the request asking for it. {@code kind} is the
-     * trip's, which words every line that names it ("Conference nights"); null reads a trip's words.
+     * trip's, which words every line that names it ("Conference nights"); null reads a trip's words. The ONE way
+     * in, with the kind last as in {@link ExpenseReportPdf}.
      */
-    public static byte[] render(final BudgetPage page, final String tripTitle, final TripKind kind,
-            final String orgName) {
-        return render(page, tripTitle, kind, orgName, LocalDate.now(), RequestContext.currentLocale());
+    public static byte[] render(final BudgetPage page, final String tripTitle, final String orgName,
+            final TripKind kind) {
+        return render(page, tripTitle, orgName, LocalDate.now(), RequestContext.currentLocale(), kind);
     }
 
-    /** As the request's own render, printed on a day the test names, for a trip that is no conference. */
+    /** As the public render, printed on a day the test names, for a reader of {@code locale}. */
     static byte[] render(final BudgetPage page, final String tripTitle, final String orgName,
-            final LocalDate printed) {
-        return render(page, tripTitle, null, orgName, printed, RequestContext.currentLocale());
-    }
-
-    /** {@link #render(BudgetPage, String, String, LocalDate)} for a reader of {@code locale}. */
-    static byte[] render(final BudgetPage page, final String tripTitle, final String orgName,
-            final LocalDate printed, final Locale locale) {
-        return render(page, tripTitle, null, orgName, printed, locale);
-    }
-
-    static byte[] render(final BudgetPage page, final String tripTitle, final TripKind kind, final String orgName,
-            final LocalDate printed, final Locale locale) {
+            final LocalDate printed, final Locale locale, final TripKind kind) {
         final String title = Text.forLocale(locale, "pdf.budget.title",
                 (tripTitle == null) ? Text.forKindIn(locale, kind, "common.trip") : tripTitle);
         try {

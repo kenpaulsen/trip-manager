@@ -47,7 +47,7 @@ public class ReminderTextTest {
     public void everyTokenHasHelpMarkupAndASampleValue() {
         final Map<String, String> samples = ReminderText.sampleValues();
         for (final ReminderText.Token token : ReminderText.TOKENS) {
-            assertFalse(token.getHelp().isBlank());
+            assertFalse(Text.get(token.getHelpKey()).startsWith("???"), token.getName());
             assertEquals(token.getMarkup(), "{{" + token.getName() + "}}");
             assertNotNull(samples.get(token.getName()), token.getName());
         }
@@ -58,7 +58,7 @@ public class ReminderTextTest {
     @Test
     public void tokenHelpIsReadInTheReadersLanguage() {
         for (final ReminderText.Token token : ReminderText.TOKENS) {
-            final String english = token.getHelp();
+            final String english = Text.get(token.getHelpKey());
             assertFalse(english.startsWith("???"), token.getName() + " has no English help");
             for (final String reader : List.of("es", "hr")) {
                 final String help = helpFor(reader, token);
@@ -66,21 +66,21 @@ public class ReminderTextTest {
                 assertFalse(help.equals(english), token.getName() + " is still English for " + reader);
             }
         }
-        assertEquals(ReminderText.TOKENS.get(0).getHelp(), "The first name of the person receiving the message.");
+        assertEquals(Text.get(ReminderText.TOKENS.get(0).getHelpKey()),
+                "The first name of the person receiving the message.");
         assertEquals(helpFor("es", ReminderText.TOKENS.get(0)), "El nombre de la persona que recibe el mensaje.");
     }
 
     /**
      * A page that holds one trip reads a token's help for that trip's kind, from the key the token hands it: the
-     * list of tokens knows no trip, so its own help stays a trip's.
+     * list of tokens knows no trip and hands out no sentence, and a page with no trip reads a trip's words.
      */
     @Test
     public void aTokensHelpHasAConferencesWording() {
         final ReminderText.Token title = ReminderText.TOKENS.stream()
                 .filter(token -> ReminderText.TRIP_TITLE.equals(token.getName())).findFirst().orElseThrow();
-        assertEquals(title.getHelp(), "The trip's title.");
+        assertEquals(Text.forKind(null, title.getHelpKey()), "The trip's title.");
         assertEquals(Text.forKind(TripKind.CONFERENCE, title.getHelpKey()), "The conference's title.");
-        assertEquals(Text.forKind(null, title.getHelpKey()), title.getHelp());
         final ReminderText.Token name = ReminderText.TOKENS.stream()
                 .filter(token -> ReminderText.TRAVELER_NAME.equals(token.getName())).findFirst().orElseThrow();
         assertTrue(Text.forKind(TripKind.CONFERENCE, name.getHelpKey()).startsWith("The attendee "));
@@ -88,7 +88,7 @@ public class ReminderTextTest {
 
     private static String helpFor(final String tag, final ReminderText.Token token) {
         return ScopedValue.where(RequestContext.SCOPE, RequestContext.system().withLocale(Locale.forLanguageTag(tag)))
-                .call(token::getHelp);
+                .call(() -> Text.get(token.getHelpKey()));
     }
 
     @Test

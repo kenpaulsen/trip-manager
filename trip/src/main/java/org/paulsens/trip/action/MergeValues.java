@@ -71,7 +71,7 @@ final class MergeValues {
 
     /** The chosen trip's kind, which words what the page says about that trip; null when no trip was chosen. */
     TripKind tripKind() {
-        return (trip == null) ? null : trip.getKind();
+        return TripKind.of(trip);
     }
 
     /** Whether this person is on the chosen trip's roster; false when no trip was chosen. */

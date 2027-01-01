@@ -5,7 +5,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import org.paulsens.trip.i18n.Text;
 
 /**
  * The wording side of a trip reminder: the {@code {{token}}} vocabulary a facilitator may use, the check that a
@@ -38,15 +37,10 @@ public final class ReminderText {
             return name;
         }
 
-        /** The help in the language of the request in progress. */
-        public String getHelp() {
-            return Text.get(helpKey);
-        }
-
         /**
-         * The help's message key, for a page that holds ONE trip: it reads the key for that trip's kind
-         * ({@code text.forTrip}), so a conference's field is described in a conference's words. The token list
-         * itself knows no trip, which is why {@link #getHelp} reads the plain sentence.
+         * The help's message key. The token list knows no trip, so it hands out no sentence of its own: the
+         * page reads the key for the trip it holds ({@code text.forTrip}), and a conference's field is described
+         * in a conference's words.
          */
         public String getHelpKey() {
             return helpKey;

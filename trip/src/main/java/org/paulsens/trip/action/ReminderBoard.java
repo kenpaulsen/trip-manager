@@ -218,7 +218,7 @@ public final class ReminderBoard {
         final String to = (row == null || row.getToEmail() == null) ? "" : row.getToEmail();
         final String name = (entry.name() == null) ? "" : entry.name();
         final String action = actionOf(reminder, entry, sendable);
-        final TripKind kind = (trip == null) ? null : trip.getKind();
+        final TripKind kind = TripKind.of(trip);
         return ReminderViews.PersonLine.builder()
                 .personId((entry.personId() == null) ? "" : entry.personId().getValue())
                 .name(name)

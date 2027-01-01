@@ -899,8 +899,7 @@ public class TripCommands {
         final TripEvent event = trip == null ? null : trip.getTripEvent(eventId);
         if (event == null) {
             PageFeedback.callbackParam("openFailed", true);
-            PageFeedback.error(Text.forKind(trip == null ? null : trip.getKind(),
-                    "feedback.tripCommands.eventGone"));
+            PageFeedback.error(Text.forKind(TripKind.of(trip), "feedback.tripCommands.eventGone"));
             return null;
         }
         form.setMode(TripEventForm.EDIT);

@@ -191,7 +191,7 @@ public class ExpenseReportPdfTest {
                 new ReceiptDoc("R2", "Van", "broken.pdf", ExpenseReceipts.PDF, new byte[] {1, 2, 3}),
                 new ReceiptDoc("R3", "Van", "broken.png", "image/png", new byte[] {1, 2, 3}));
         final String text = String.join("\n", PdfText.pages(ExpenseReportPdf.render(page, Map.of(), docs,
-                LocalDate.of(2026, 10, 26))));
+                LocalDate.of(2026, 10, 26), Locale.ENGLISH, null)));
         assertTrue(text.contains("gone.jpg") && text.contains("missing"), text);
         assertTrue(text.contains("broken.pdf"), text);
         assertTrue(text.contains("This receipt's image could not be drawn."), text);
@@ -304,7 +304,8 @@ public class ExpenseReportPdfTest {
     @Test
     public void aCroatianReaderGetsCroatianHeadingsAndNamesIntact() throws IOException {
         final String text = String.join("\n", PdfText.pages(ExpenseReportPdf.render(fullPage(),
-                Map.of("guide", "R1, R2"), twoReceipts(), LocalDate.of(2026, 10, 26), Locale.forLanguageTag("hr"))));
+                Map.of("guide", "R1, R2"), twoReceipts(), LocalDate.of(2026, 10, 26), Locale.forLanguageTag("hr"),
+                null)));
         for (final String expected : List.of("Šibenik 2027: Izvještaj o troškovima", "Status: Draft",
                 "Napomena: EUR has no rate.", "Šibenik Đurđević", "Predujam u gotovini", "Predujam ukupno", "Valute",
                 "šifra:", "Tečaj", "Proračun", "Troškovi", "Vodič Željko Čačić", "Trošak",
@@ -322,7 +323,8 @@ public class ExpenseReportPdfTest {
     @Test
     public void aSpanishReaderGetsSpanishHeadings() throws IOException {
         final String text = String.join("\n", PdfText.pages(ExpenseReportPdf.render(fullPage(),
-                Map.of("guide", "R1, R2"), twoReceipts(), LocalDate.of(2026, 10, 26), Locale.forLanguageTag("es"))));
+                Map.of("guide", "R1, R2"), twoReceipts(), LocalDate.of(2026, 10, 26), Locale.forLanguageTag("es"),
+                null)));
         for (final String expected : List.of("Šibenik 2027: Informe de gastos", "Estado: Draft", "Presentado por",
                 "Efectivo anticipado", "código:", "Monedas", "Presupuesto", "Gastos", "Costo del",
                 "2 gastos no tienen recibo.", "registrados", "Totales", "Firma: ", "Recibos",
@@ -352,11 +354,11 @@ public class ExpenseReportPdfTest {
         assertTrue(croatian.contains("Trošak konferencije"), croatian);
     }
 
-    /** The treasurer's copy is mailed, so no request names its language: without one it is English. */
+    /** The sheet is drawn in the language its caller names: for an English reader, every word of its own. */
     @Test
-    public void withoutAReaderNamedTheSheetIsEnglish() throws IOException {
+    public void anEnglishReaderGetsTheSheetInEnglish() throws IOException {
         final String text = String.join("\n", PdfText.pages(ExpenseReportPdf.render(fullPage(), Map.of(),
-                List.of(), LocalDate.of(2026, 10, 26))));
+                List.of(), LocalDate.of(2026, 10, 26), Locale.ENGLISH, null)));
         assertTrue(text.contains("Šibenik 2027: Expense Report") && text.contains("2 expenses have no receipt."),
                 text);
         assertTrue(text.contains("(plus $1,000.00"), "a split budget line says where the rest of it is:\n" + text);
@@ -373,7 +375,7 @@ public class ExpenseReportPdfTest {
     @Test
     public void theExpensesComeBeforeTheBudgetAsOnThePage() throws IOException {
         final String text = String.join("\n", PdfText.pages(ExpenseReportPdf.render(fullPage(), Map.of(),
-                List.of(), LocalDate.of(2026, 10, 26))));
+                List.of(), LocalDate.of(2026, 10, 26), Locale.ENGLISH, null)));
         final int tripCost = text.indexOf("Trip cost");
         final int noReceipt = text.indexOf("2 expenses have no receipt.");
         final int fund = text.indexOf("Fund (not split");

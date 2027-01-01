@@ -357,7 +357,7 @@ public class ChatDigestSender {
         values.put("countLine", Text.forLocale(locale, "mail.digest.count", newsIn(candidate.page()).size()));
         values.put("messageBlock", messageBlock(candidate, locale));
         values.put("linkLabel", Text.forLocale(locale, "mail.chat.openChat"));
-        final TripKind kind = kindOf(candidate);
+        final TripKind kind = TripKind.of(candidate.trip());
         values.put("footerNote", onBehalfOf == null ? Text.forKindIn(locale, kind, "mail.digest.footerSelf")
                 : Text.forKindIn(locale, kind, "mail.digest.footerOther",
                         EmailChatNotifier.nameOf(onBehalfOf, locale)));
@@ -430,12 +430,7 @@ public class ChatDigestSender {
     private String tripTitle(final Candidate candidate, final Locale locale) {
         final Trip trip = candidate.trip();
         return trip == null || trip.getTitle() == null
-                ? Text.forKindIn(locale, kindOf(candidate), "mail.chat.untitledTrip") : trip.getTitle();
-    }
-
-    /** The kind the digest is worded for ({@code docs/i18n.md}, "A trip's kind"); none when the trip is gone. */
-    private static TripKind kindOf(final Candidate candidate) {
-        return candidate.trip() == null ? null : candidate.trip().getKind();
+                ? Text.forKindIn(locale, TripKind.of(trip), "mail.chat.untitledTrip") : trip.getTitle();
     }
 
     /** The link's site comes from the digest TRIP's organization (its own site when it has one), never a host. */

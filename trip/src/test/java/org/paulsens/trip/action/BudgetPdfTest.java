@@ -110,7 +110,8 @@ public class BudgetPdfTest {
 
     @Test
     public void everySectionOfThePagePrints() throws IOException {
-        final byte[] pdf = BudgetPdf.render(page(), "Holy Angels", "CFPW", LocalDate.of(2026, 10, 26));
+        final byte[] pdf = BudgetPdf.render(page(), "Holy Angels", "CFPW", LocalDate.of(2026, 10, 26),
+                Locale.ENGLISH, null);
         final String text = String.join("\n", PdfText.pages(pdf));
         for (final String expected : List.of("Holy Angels: Budget", "CFPW", "46 people, 10 trip nights",
                 "Note: A lodging option has no hotel cost yet.", "Inputs", "$1,000.00 to $1,200.00",
@@ -143,21 +144,21 @@ public class BudgetPdfTest {
     public void aConferencesBudgetSaysConferenceWhereATripsSaysTrip() throws IOException {
         final LocalDate printed = LocalDate.of(2026, 10, 26);
         final String conference = String.join("\n", PdfText.pages(BudgetPdf.render(page(), null,
-                TripKind.CONFERENCE, "CFPW", printed, Locale.ENGLISH)));
+                "CFPW", printed, Locale.ENGLISH, TripKind.CONFERENCE)));
         for (final String expected : List.of("Conference: Budget", "46 people, 10 conference nights",
                 "Conference nights", "Tips (paid before conference)", "Payments During Conference",
                 "Estimated conference total")) {
             assertTrue(conference.contains(expected), "missing '" + expected + "' in:\n" + conference);
         }
         assertFalse(conference.contains("Trip nights") || conference.contains("Payments During Trip"), conference);
-        final String trip = String.join("\n", PdfText.pages(BudgetPdf.render(page(), null, null, "CFPW", printed,
-                Locale.ENGLISH)));
+        final String trip = String.join("\n", PdfText.pages(BudgetPdf.render(page(), null, "CFPW", printed,
+                Locale.ENGLISH, null)));
         for (final String expected : List.of("Trip: Budget", "46 people, 10 trip nights", "Trip nights",
                 "Tips (paid before trip)", "Payments During Trip", "Estimated trip total")) {
             assertTrue(trip.contains(expected), "missing '" + expected + "' in:\n" + trip);
         }
         final String spanish = String.join("\n", PdfText.pages(BudgetPdf.render(page(), null,
-                TripKind.CONFERENCE, "CFPW", printed, Locale.forLanguageTag("es"))));
+                "CFPW", printed, Locale.forLanguageTag("es"), TripKind.CONFERENCE)));
         assertTrue(spanish.contains("10 noches de conferencia")
                 && spanish.contains("Pagos durante la conferencia"), spanish);
     }
@@ -168,7 +169,8 @@ public class BudgetPdfTest {
         for (int i = 0; i < 80; i++) {
             page.getSharedRows().add(line("Line " + i, "Other", "$" + i + ".00"));
         }
-        final List<String> pages = PdfText.pages(BudgetPdf.render(page, null, null, LocalDate.of(2026, 10, 26)));
+        final List<String> pages = PdfText.pages(BudgetPdf.render(page, null, null, LocalDate.of(2026, 10, 26),
+                Locale.ENGLISH, null));
         assertTrue(pages.size() >= 3, "80 more lines run past a page: " + pages.size());
         assertTrue(pages.get(1).contains("Trip: Budget"), "a continuation page names the document");
         assertTrue(pages.get(1).contains("Name") && pages.get(1).contains("Amount"), "and repeats the headings");
@@ -190,7 +192,7 @@ public class BudgetPdfTest {
     @Test
     public void aCroatianReaderGetsCroatianHeadingsAndNamesIntact() throws IOException {
         final String text = String.join("\n", PdfText.pages(BudgetPdf.render(pageWithACroatianPayee(),
-                "Šibenik 2027", "CFPW", LocalDate.of(2026, 10, 26), Locale.forLanguageTag("hr"))));
+                "Šibenik 2027", "CFPW", LocalDate.of(2026, 10, 26), Locale.forLanguageTag("hr"), null)));
         for (final String expected : List.of("Šibenik 2027: Proračun", "46 osoba, 10 noćenja", "Ulazni podaci",
                 "Zajednički troškovi", "Tips (plaćeno prije putovanja)", "Smještaj", "Pansion Dragićević",
                 "postavljeno", "Snacks (po noćenju)", "Primatelji", "Šibenik Đurđević",
@@ -206,7 +208,7 @@ public class BudgetPdfTest {
     @Test
     public void aSpanishReaderGetsSpanishHeadings() throws IOException {
         final String text = String.join("\n", PdfText.pages(BudgetPdf.render(pageWithACroatianPayee(), null,
-                "CFPW", LocalDate.of(2026, 10, 26), Locale.forLanguageTag("es"))));
+                "CFPW", LocalDate.of(2026, 10, 26), Locale.forLanguageTag("es"), null)));
         for (final String expected : List.of("Viaje: Presupuesto", "46 personas, 10 noches de viaje",
                 "Gastos compartidos", "Tips (pagado antes del viaje)", "Alojamiento", "sin definir",
                 "Beneficiarios", "Šibenik Đurđević", "Pagos durante el viaje", "Resumen",

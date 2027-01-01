@@ -1906,7 +1906,7 @@ public class ExpenseCommands {
             return "";
         }
         return switch (parsed) {
-            case CASH -> Text.forKind(trip == null ? null : trip.getKind(), "feedback.expenseCommands.typeHelp.CASH");
+            case CASH -> Text.forKind(TripKind.of(trip), "feedback.expenseCommands.typeHelp.CASH");
             case CREDIT -> Text.get("feedback.expenseCommands.typeHelp.CREDIT");
             case PARTICIPANT -> Text.get("feedback.expenseCommands.typeHelp.PARTICIPANT");
             case RETURNED -> Text.get("feedback.expenseCommands.typeHelp.RETURNED");

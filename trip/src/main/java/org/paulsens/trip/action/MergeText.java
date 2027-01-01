@@ -8,7 +8,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
-import org.paulsens.trip.i18n.Text;
 
 /**
  * The mail merge's wording: the {@code {{field}}} vocabulary its author may use, the checks that a message uses
@@ -42,12 +41,10 @@ public final class MergeText {
             this.needsTrip = needsTrip;
         }
 
-        /** The label in the language of the request in progress. */
-        public String getLabel() {
-            return Text.get(labelKey);
-        }
-
-        /** The label's message key, for a page that words it for the chosen trip's kind ({@code text.forTrip}). */
+        /**
+         * The label's message key: the page words it for the chosen trip's kind ({@code text.forTrip}), so the
+         * kind hands out no sentence of its own.
+         */
         public String getLabelKey() {
             return labelKey;
         }
@@ -122,8 +119,8 @@ public final class MergeText {
             new Field(ReminderText.PASSPORT_ISSUE, Kind.TRAVEL_DOCUMENTS,
                     "feedback.mergeText.helpPassportIssue"));
 
-    /** The fields of one {@link Kind}, under its label, as the page lists them. */
-    public record Group(Kind kind, String label, List<Field> fields) {
+    /** The fields of one {@link Kind}, as the page lists them under the kind's label. */
+    public record Group(Kind kind, List<Field> fields) {
     }
 
     private static final Map<String, Kind> KINDS = kindsOf(FIELDS);
@@ -144,8 +141,7 @@ public final class MergeText {
     private static List<Group> groupsOf(final List<Field> fields) {
         final List<Group> groups = new ArrayList<>();
         for (final Kind kind : Kind.values()) {
-            groups.add(new Group(kind, kind.getLabel(),
-                    fields.stream().filter(field -> field.getKind() == kind).toList()));
+            groups.add(new Group(kind, fields.stream().filter(field -> field.getKind() == kind).toList()));
         }
         return List.copyOf(groups);
     }

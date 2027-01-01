@@ -26,6 +26,14 @@ public enum TripKind {
         return Optional.empty();
     }
 
+    /**
+     * The kind of {@code trip}, and null when there is no trip: words chosen for no kind read as a trip's
+     * ({@code Text.forKind}), so a caller that may hold no trip asks here instead of writing the test out.
+     */
+    public static TripKind of(final Trip trip) {
+        return trip == null ? null : trip.getKind();
+    }
+
     public String getDisplayValue() {
         return EnumLabels.of(this);
     }

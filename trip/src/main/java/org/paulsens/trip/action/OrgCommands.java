@@ -45,6 +45,7 @@ import org.paulsens.trip.model.ProcessorType;
 import org.paulsens.trip.model.SharedSiteRegisterTarget;
 import org.paulsens.trip.model.SpendCategories;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.model.TripPaymentConfig;
 import org.paulsens.trip.pay.KeySet;
 import org.paulsens.trip.pay.PricedMethod;
@@ -2639,7 +2640,7 @@ public class OrgCommands {
         final String from = sendablePaymentFrom(trip, effective);
         if (from == null) {
             return fail(Text.get("feedback.orgCommands.noFrom"),
-                    Text.forKind(trip == null ? null : trip.getKind(), "feedback.orgCommands.setFrom"));
+                    Text.forKind(TripKind.of(trip), "feedback.orgCommands.setFrom"));
         }
         // The test must be the real thing: the trip's org picks the copy, and the From, exactly as the live send does.
         final boolean sent = mailSource.get().sendManagedTemplateForOrg(

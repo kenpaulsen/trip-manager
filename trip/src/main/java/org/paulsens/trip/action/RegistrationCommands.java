@@ -24,6 +24,7 @@ import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.PersonDataValue;
 import org.paulsens.trip.model.Registration;
 import org.paulsens.trip.model.RegistrationOption;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.security.TicketCodes;
 import org.paulsens.trip.util.PersonNames;
 
@@ -294,8 +295,7 @@ public class RegistrationCommands {
             final java.util.Map<String, Object> waiverChecks) {
         if (trip == null || currentPerson() == null || selected == null || regs == null) {
             PageFeedback.error(Text.get("feedback.registrationCommands.nothingRegistered"),
-                    Text.forKind(trip == null ? null : trip.getKind(),
-                            "feedback.registrationCommands.selectTraveler"));
+                    Text.forKind(TripKind.of(trip), "feedback.registrationCommands.selectTraveler"));
             return new java.util.ArrayList<>();
         }
         final PartyOutcome outcome = registerPartyOutcome(trip, selected, regs, digests,
@@ -1028,8 +1028,7 @@ public class RegistrationCommands {
                 : DAO.getInstance().getTrip(tripId, Cached.YES).orElse(null);
         if (current.getStatus() == Registration.Status.NOT_REGISTERED && !withinStaffReach(trip, userId)) {
             // A crafted row id must not turn a stranger into a traveler (withinStaffReach).
-            PageFeedback.warn(Text.forKind(trip == null ? null : trip.getKind(),
-                    "feedback.registrationCommands.outOfReach"));
+            PageFeedback.warn(Text.forKind(TripKind.of(trip), "feedback.registrationCommands.outOfReach"));
             return false;
         }
         return switch (to) {

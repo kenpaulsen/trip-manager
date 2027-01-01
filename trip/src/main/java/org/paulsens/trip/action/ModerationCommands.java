@@ -234,7 +234,7 @@ public class ModerationCommands {
                     trip == null ? null : trip.getOrgId(), locale,
                     Map.of("tripTitle", tripTitle, "reportTable", new MailTemplates.Raw(table)),
                     () -> new EditableMail.Words(Text.forLocale(locale, "mail.moderation.subject", tripTitle),
-                            body(table, trip == null ? null : trip.getKind(), locale)));
+                            body(table, TripKind.of(trip), locale)));
             mailSource.get().send(from, to, bcc == null || bcc.isBlank() ? null : bcc, null, words.subject(),
                     words.body(), caller.auditActor());
         } catch (final RuntimeException ex) {
@@ -263,7 +263,7 @@ public class ModerationCommands {
         final StringBuilder html = new StringBuilder(1024);
         html.append("<table cellpadding=\"4\">");
         // The row's label follows the trip's kind, as the sentences around the table do ("Conference").
-        row(html, locale, Text.keyForKind(report.trip() == null ? null : report.trip().getKind(), "common.trip"),
+        row(html, locale, Text.keyForKind(TripKind.of(report.trip()), "common.trip"),
                 report.trip() == null ? escape(target.tripId()) : escape(report.trip().getTitle()));
         row(html, locale, "mail.moderation.reportedBy", reporter == null
                 ? escape(report.caller().auditActor().email())
