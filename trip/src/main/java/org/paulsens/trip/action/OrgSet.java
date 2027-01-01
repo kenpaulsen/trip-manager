@@ -136,8 +136,9 @@ public final class OrgSet {
     }
 
     /**
-     * The trip partners a Trip Listings section on THIS organization's own site picked ({@link PartnerPicks}: a
-     * whole organization, or the organization of a picked trip) that still grant this organization their trips
+     * The trip partners a Trip Listings or Photo Albums section on THIS organization's own site picked
+     * ({@link PartnerPicks}: a whole organization, or the organization of a picked trip) that still grant this
+     * organization their trips
      * ({@link ListingScope#partnerShares}). Anyone may build it: it names only what the section then shows anyone,
      * and the section still lists each trip only through {@link ListingScope#listsInTripListing}. Empty on every
      * other site, and never part of {@link #reachableHere}: a partner's trips are listed here, never served.

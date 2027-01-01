@@ -224,8 +224,9 @@ public final class Organization implements Serializable {
      * ({@code docs/org-admin.md}, "Trip partners"). A partner's own site may then list these trips in its Trip
      * Listings section, but only the ones its editors pick there -- the RECEIVING half -- and only while both
      * orgs have a site of their own ({@code ListingScope.partnerShares}). A deliberate, owner-requested exception
-     * to "no data crosses organizations" (2026-12-03): listing only, every page about the trip stays on this
-     * org's host. Independent of {@link #allowSharedSites}: a grant names one organization explicitly.
+     * to "no data crosses organizations" (2026-12-03): the partner lists the trips and, since 2026-12-31, may show
+     * their public albums; every page about the trip stays on this org's host. Independent of
+     * {@link #allowSharedSites}: a grant names one organization explicitly.
      * {@code null} or empty = shares with nobody (every existing row). Org-admin controlled
      * ({@code OrgTripPartners}); neither the Web Dev's nor the Editor's save scope carries it. Setter-populated,
      * outside the 8-arg creator like {@link #paymentDefaults}.

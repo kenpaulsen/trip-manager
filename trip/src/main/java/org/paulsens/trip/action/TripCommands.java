@@ -1595,7 +1595,7 @@ public class TripCommands {
     /**
      * Whether {@code trip} is a trip partner's on {@code site}: the site is an organization's own (one that may list
      * partners, {@link ListingScope#partnerReceiver}) and the trip belongs to another organization. Only a Trip
-     * Listings section ever lists such a trip there.
+     * Listings section ever lists such a trip there, and only a Trip Photo Albums section shows its public album.
      */
     static boolean isPartnerTrip(final Trip trip, final SiteContext site) {
         return ListingScope.partnerReceiver(site) != null && trip.getOrgId() != null && !trip.getOrgId().isBlank()
@@ -1658,10 +1658,27 @@ public class TripCommands {
      * {@link ListingScope#listsInTripListing} decides each one a section shows.
      */
     public List<Trip> partnerTrips(final PartnerPicks picks) {
-        final OrgSet partners = OrgSet.tripPartnersHere(picks);
-        return partners.isEmpty() ? List.of()
-                : publicTripsOf(listed(() -> partners,
-                        TripWindow.active(LocalDateTime.now().minus(PUBLIC_PAST_DAYS, DAYS))));
+        return partnerTrips(picks, PUBLIC_PAST_DAYS);
+    }
+
+    /**
+     * {@link #partnerTrips(PartnerPicks)} kept for {@code pastDays} after a trip ends: the read a Photo Albums
+     * section shares, whose window is its own. Empty (logged) when the read fails, the partner set included
+     * (building it reads organizations and picked trips), so a page that shows a partner's trips or albums still
+     * draws its own.
+     */
+    public List<Trip> partnerTrips(final PartnerPicks picks, final int pastDays) {
+        return publicTripsOf(listedOfPartners(picks, TripWindow.active(LocalDateTime.now().minusDays(pastDays))));
+    }
+
+    private static List<Trip> listedOfPartners(final PartnerPicks picks, final TripWindow window) {
+        try {
+            final OrgSet partners = OrgSet.tripPartnersHere(picks);
+            return partners.isEmpty() ? List.of() : DAO.getInstance().listTrips(partners, window, Cached.YES);
+        } catch (final RuntimeException ex) {
+            log.error("Failed to list the trip partners' trips", ex);
+            return List.of();
+        }
     }
 
     private static List<Trip> publicTripsOf(final Collection<Trip> trips) {

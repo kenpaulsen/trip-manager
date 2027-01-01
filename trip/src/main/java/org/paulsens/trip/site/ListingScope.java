@@ -32,12 +32,13 @@ import org.paulsens.trip.model.Trip;
  *       the site picked. Org-less content stays listed, as it always was (a legacy ledger row; every TRIP has an
  *       organization since 2026-12-01).</li>
  * </ul>
- * One widening, for one surface only: an organization's own Trip Listings section may also list a TRIP PARTNER's
- * trips ({@link #forTripListing}, {@link #listsInTripListing}): a trip of an organization that grants this one
- * ({@link #partnerShares}) and that this section picked ({@link PartnerPicks}). Owner-requested 2026-12-03 as a
- * named exception to "no data crosses organizations": it lists, it never serves -- {@link #shows},
- * {@link #listsSiteWide} and {@link #reaches} ignore partners, so menus, albums and every page about such a trip
- * stay on its own organization's host.
+ * One widening, for two sections only: an organization's own Trip Listings section may also list a TRIP PARTNER's
+ * trips, and its Photo Albums section those trips' public albums ({@link #forTripListing},
+ * {@link #listsInTripListing}): a trip of an organization that grants this one ({@link #partnerShares}) and that
+ * the section picked ({@link PartnerPicks}). Owner-requested as a named exception to "no data crosses
+ * organizations" (the trips 2026-12-03, their public albums 2026-12-31): it shows, it never serves --
+ * {@link #shows}, {@link #listsSiteWide} and {@link #reaches} ignore partners, so menus, a trip's own album page,
+ * the comments on its photos and every page about such a trip stay on its own organization's host.
  * <p>
  * {@link #reaches} is the same rule asked of a single PAGE rather than a listing (a trip's contacts page, a
  * chat, a ledger row): what a site does not list, it does not serve either. Reads go through the cached org
@@ -97,9 +98,10 @@ public final class ListingScope {
     }
 
     /**
-     * The rule for a Trip Listings section ({@code TripCommands.getPublicTripsFor}) and nothing else:
-     * {@link #forInstance} plus the section's trip-partner picks ({@link PartnerPicks#PROPERTY}), which only
-     * {@link #listsInTripListing} reads. No other surface may build this scope.
+     * The rule for a Trip Listings section ({@code TripCommands.getPublicTripsFor}) and a Photo Albums section
+     * ({@code MediaCommands.getHomeAlbumsFor}), and nothing else: {@link #forInstance} plus the section's
+     * trip-partner picks ({@link PartnerPicks#PROPERTY}), which only {@link #listsInTripListing} reads. No other
+     * surface may build this scope.
      */
     public static ListingScope forTripListing(final Map<String, String> instanceValues) {
         final SiteContext site = SiteContext.current();
@@ -152,9 +154,9 @@ public final class ListingScope {
     }
 
     /**
-     * Whether a Trip Listings section lists {@code trip}: {@link #shows} for its organization, or, on an
-     * organization's own site, a trip partner's trip this section picked ({@link PartnerPicks#picks}) whose
-     * organization still grants this one ({@link #partnerShares}).
+     * Whether a Trip Listings section lists {@code trip} (and a Photo Albums section may show its public album):
+     * {@link #shows} for its organization, or, on an organization's own site, a trip partner's trip this section
+     * picked ({@link PartnerPicks#picks}) whose organization still grants this one ({@link #partnerShares}).
      */
     public boolean listsInTripListing(final Trip trip) {
         if (trip == null) {

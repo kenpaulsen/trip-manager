@@ -6,11 +6,12 @@ import org.paulsens.trip.model.ContentInstance;
 import org.paulsens.trip.model.Trip;
 
 /**
- * What an organization's own Trip Listings section picked from its trip partners ({@code docs/org-admin.md}, "Trip
- * partners"): whole partner organizations ({@value #ORG_PREFIX}{id}, every public trip of theirs, new ones
- * included) and single partner trips ({@value #TRIP_PREFIX}{id}, that trip only). Stored comma-separated in the
- * section's {@value #PROPERTY} property, the MULTI_CHOICE stored form. A pick says only what the RECEIVING site
- * wants: whether the partner still grants it is {@link ListingScope#partnerShares}, asked at every render.
+ * What an organization's own Trip Listings section, or its Trip Photo Albums section, picked from its trip
+ * partners ({@code docs/org-admin.md}, "Trip partners"): whole partner organizations ({@value #ORG_PREFIX}{id},
+ * every public trip of theirs, new ones included) and single partner trips ({@value #TRIP_PREFIX}{id}, that trip
+ * only). Stored comma-separated in the section's {@value #PROPERTY} property, the MULTI_CHOICE stored form. A pick
+ * says only what the RECEIVING site wants: whether the partner still grants it is
+ * {@link ListingScope#partnerShares}, asked at every render.
  *
  * @param orgs  the partner organizations picked whole
  * @param trips the single partner trips picked

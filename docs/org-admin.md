@@ -933,7 +933,8 @@ no script, no DNS step, no deploy (wildcard DNS and the wildcard certificate alr
   the user-run `cdk deploy TripPipeline`, never via the pipeline.
 - **What the site shows** is decided by the request's `SiteContext` (`#{site}`), never by the session: the
   org's page key, its name as the page title, only its own public trips (plus, in a Trip Listings section, the
-  trip partners' trips it picked: "Trip partners" below), albums, documents and Trips-menu
+  trip partners' trips it picked, and in a Trip Photo Albums section those trips' public albums: "Trip partners"
+  below), albums, documents and Trips-menu
   entries (`TripCommands.getMenuTrips/getMenuOldTrips`, seeded by `template.xhtml`), and only that org in
   the admin menu's org list (`visibleOrgs`). Editing happens on the org's site, in the same edit mode as
   the shared page, by a site admin, a global `contentAdmin`, or the org-scoped `contentAdmin@{org}` grant
@@ -1587,8 +1588,9 @@ registered visitor's chip, the radio's disabled states) and the unit tests on `p
 Two organizations with sites of their own may show each other's public trips on their own home pages (owner
 request 2026-12-03: two organizations coordinating a men's and a women's retreat, each listed on both orgs' own
 sites). It is a **named, owner-requested exception to "no data crosses organizations"**, and it
-is a LISTING exception only: a partner's trip appears as a card in a Trip Listings section, and every page about
-it stays on its own organization's host.
+is a SHOWING exception only: a partner's trip appears as a card in a Trip Listings section, its public album in a
+Trip Photo Albums section ("A partner's public albums" below, owner request 2026-12-31), and every page about it
+stays on its own organization's host.
 
 **Both sides consent, each on its own:**
 
@@ -1621,18 +1623,52 @@ must still be "Show on homepage" (`openToPublic`), active, and not a conference,
 max count apply, exactly as for the org's own trips. Independent of "Shared sites": a grant names one
 organization, and unticking Shared sites does not withdraw it.
 
-**Where it reaches, and where it does not.** Only `TripCommands.getPublicTripsFor` builds the partner scope
-(`ListingScope.forTripListing`, `listsInTripListing`), and it reads the partners' trips through
+**Where it reaches, and where it does not.** Only `TripCommands.getPublicTripsFor` and (for a partner's public
+albums, below) `MediaCommands.getHomeAlbumsFor` build the partner scope
+(`ListingScope.forTripListing`, `listsInTripListing`), and they read the partners' trips through
 `OrgSet.tripPartnersHere`, which is never part of `OrgSet.reachableHere`. So `shows`, `listsSiteWide` and
-`reaches` are unchanged: the Trips menu, sidebar, countdown, albums, the org host's `/api` listings and every trip
+`reaches` are unchanged: the Trips menu, sidebar, countdown, the site-wide albums, the org host's `/api` listings
+and every trip
 page (details, registration, payment, chat) still answer only the org's own trips on its own host (a partner's
-trip there is the blank `getTrip` an unknown id gets; pinned by `TripPartnerSiteTest`).
+trip there is the blank `getTrip` an unknown id gets; pinned by `TripPartnerSiteTest`). The one other reader of
+the partner scope is a Trip Photo Albums section, below.
 
 **The card** (`TripCardCommands`, `WEB-INF/tripCard.xhtml`) says "Hosted by X" (`Card.partner`), shows no
 staff-only pending chip, and links to the trip's page on its OWN organization's site for every visitor, registered
 or not (`TripCommands.publicTripUrl`, `isPartnerTrip`; an external trip keeps its external address for a visitor
 not registered). Registration, payment, chat and the audit trail never leave the owner's host. A custom-domain
 owner means signing in again there (SSO across registrable domains is deferred).
+
+**A partner's public albums (owner request 2026-12-31).** A Trip Photo Albums section on an organization's own
+site has the same prompt, "Partner albums shown" (`PartnerPickChoices`, ONE declaration and provider for both
+types, stored in the same `includePartners` form). The SAME grant covers it: an organization that shares its
+trips with a partner shares those trips' public albums too, and the Profile tab's panel says so. What a picked
+album needs is what the section asks of its own (`MediaCommands.getHomeAlbumsFor`): the trip is public, has
+started, is inside the section's window and has the section's minimum of visible photos; and, as for a listing,
+its organization still grants this one and it is not a conference (`MediaCommands.partnerAlbumTrips`,
+`ListingScope.listsInTripListing`, asked at every render). A photo its uploader kept out of public view is not
+shown and not counted.
+
+**The stricter of both sides.** A partner's album is also held to the limits its OWN organization set for its own
+site, `home.photos.windowDays` and `home.photos.minCount` (that organization's override, else the site's value):
+the showing site may show less than the owner does, never more, so an album the owner's site has stopped showing
+is not kept alive on another organization's. These are the organization's settings, not the numbers one of its
+own sections may hold. The prompt offers a trip one by one only while it has an album to show under both windows;
+a picked trip that is still shared and public but has none (not started, outside a window, a conference) is
+kept in the menu under its name, "still shared, with no album to show now", and not as "no longer shared". A
+failed read of the partners' trips is logged and shows none of theirs: the site's own albums still draw.
+
+**What is sent and what is not.** Of a partner's trip, the page carries its short title, its dates, its
+organization's name and the address of its page on that organization's site; of each photo, the 800px display
+copy, its caption and that copy's key. The ORIGINAL's address is never written for a partner's photo (an original
+keeps its camera data, and only a trip's own site offers it, as a download), and no comment, reaction, count,
+uploader or person.
+
+It shows and never serves. The album says "Hosted by X" and links to the trip's page on X's own site
+(`MediaCommands.albumHost`). Its photos open in the viewer's PLAIN mode (`albums.js`): this host is never asked
+for a partner photo's comments, reactions, counts or deep link, which stay on the owner's host with the rest of
+the trip. The site-wide album read (`MediaCommands.getHomeAlbums(int, int)`), one event's album on its own page,
+the trip's album page and the `/api` media reads are unchanged: own organization only.
 
 Tests: `TripPartnerListingTest`, `PartnerPicksTest`, `OrgTripPartnersTest`, `TripPartnerSiteTest`,
 `PublicTripUrlTest`, `OrgEditAuditTest`; webtest `TripPartnersPwIT`.

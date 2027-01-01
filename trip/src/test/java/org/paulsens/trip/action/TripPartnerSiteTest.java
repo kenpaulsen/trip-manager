@@ -10,10 +10,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.mockito.Mockito;
+import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.content.ProgrammaticContentTemplate;
 import org.paulsens.trip.content.ProgrammaticTypes;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.ContentInstance;
+import org.paulsens.trip.model.MediaItem;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripKind;
@@ -179,8 +181,210 @@ public class TripPartnerSiteTest {
         Assert.assertTrue(type.showsOn(SiteContext.shared("localhost"), ListingScope.INCLUDE_ORGS_PROPERTY));
         Assert.assertFalse(type.showsOn(receiverSite, ListingScope.INCLUDE_ORGS_PROPERTY),
                 "includeOrgs stays shared-site-only");
-        Assert.assertFalse(ProgrammaticTypes.byId("photo-albums").orElseThrow().getProperties().stream()
-                .anyMatch(ph -> PartnerPicks.PROPERTY.equals(ph.getName())), "albums never list partners");
+        final ProgrammaticContentTemplate albums = ProgrammaticTypes.byId("photo-albums").orElseThrow();
+        Assert.assertTrue(albums.getProperties().stream().anyMatch(ph -> PartnerPicks.PROPERTY.equals(ph.getName())),
+                "a Photo Albums section has the same prompt, stored the same way");
+        Assert.assertTrue(albums.showsOn(receiverSite, PartnerPicks.PROPERTY));
+        Assert.assertFalse(albums.showsOn(grantorSite, PartnerPicks.PROPERTY), "nobody grants the grantor");
+        Assert.assertFalse(albums.showsOn(SiteContext.shared("localhost"), PartnerPicks.PROPERTY));
+        Assert.assertTrue(albums.showsOn(SiteContext.shared("localhost"), ListingScope.INCLUDE_ORGS_PROPERTY));
+    }
+
+    // --- a partner's public albums (Photo Albums section) ---
+
+    private static ContentInstance albumSection(final String picks) {
+        final Map<String, String> values = new HashMap<>();
+        values.put("minPhotos", "1");
+        if (picks != null) {
+            values.put(PartnerPicks.PROPERTY, picks);
+        }
+        return new ContentInstance("pa-" + unique(), null, "", "photo-albums", 0, values, null, 0, 0, null, null);
+    }
+
+    /**
+     * A public trip of {@code owner} that started ten days ago, with {@code photos} visible photos in its album.
+     * Its organization asks for one photo at least on its own site: a partner's album is held to its owner's
+     * minimum too, and the site's default of ten would hide every album these tests make.
+     */
+    private static Trip tripWithAlbum(final Organization owner, final String title, final int photos)
+            throws IOException {
+        TenancyFixtures.orgSetting(owner.getId().getValue(), KnownSettings.HOME_PHOTOS_MIN_COUNT, "1");
+        final Trip trip = publicTrip(owner, title, -10, true);
+        for (int i = 0; i < photos; i++) {
+            savePhoto(trip, "p" + i, null);
+        }
+        return trip;
+    }
+
+    /** One photo in the trip's album; {@code hidden} as its uploader left it (null: public). */
+    private static void savePhoto(final Trip trip, final String name, final Boolean hidden) {
+        Assert.assertTrue(DAO.getInstance().saveMedia(new MediaItem("pa-" + trip.getId() + "-" + name,
+                "chat/" + trip.getId() + "/" + name + ".jpg", name, null, "image/jpeg", 100L,
+                ChatPhotos.slotFor(trip.getId()), 0, LocalDateTime.now().minusDays(9), "seed", null, hidden)));
+    }
+
+    /** The trip's dates moved so that it ended {@code daysAgo} days ago, after a week. */
+    private static Trip endedDaysAgo(final Trip trip, final int daysAgo) throws IOException {
+        trip.setStartDate(LocalDateTime.now().minusDays(daysAgo + 7L));
+        trip.setEndDate(LocalDateTime.now().minusDays(daysAgo));
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(trip)));
+        return trip;
+    }
+
+    /**
+     * A partner's album is held to BOTH sides' limits: the section's own window and minimum, and the ones its
+     * own organization set for its own site. The showing site may show less than the owner does, never more.
+     */
+    @Test
+    public void aPartnersAlbumKeepsToTheStricterWindowAndMinimumOfBothSides() throws IOException {
+        final Trip old = endedDaysAgo(tripWithAlbum(grantor, "Ended Two Months Ago", 2), 60);
+        final String pick = "org:" + grantorId();
+        final ProgrammaticContentTemplate type = ProgrammaticTypes.byId("photo-albums").orElseThrow();
+        try {
+            Assert.assertTrue(albumsShown(albumSection(pick)).contains(old.getId()), "inside the default window");
+            Assert.assertTrue(offeredAlbumPicks(type, albumSection(pick)).contains("trip:" + old.getId()));
+
+            final ContentInstance month = albumSection(pick);
+            month.getValues().put("windowDays", "30");
+            Assert.assertFalse(albumsShown(month).contains(old.getId()), "the section's own 30 days leave it out");
+            Assert.assertFalse(offeredAlbumPicks(type, month).contains("trip:" + old.getId()),
+                    "and the prompt does not offer what the section could not show");
+
+            TenancyFixtures.orgSetting(grantorId(), KnownSettings.HOME_PHOTOS_WINDOW_DAYS, "30");
+            Assert.assertFalse(albumsShown(albumSection(pick)).contains(old.getId()),
+                    "the owner's own site stopped showing it: another organization's does not keep it");
+            TenancyFixtures.orgSetting(grantorId(), KnownSettings.HOME_PHOTOS_WINDOW_DAYS, null);
+
+            TenancyFixtures.orgSetting(grantorId(), KnownSettings.HOME_PHOTOS_MIN_COUNT, "3");
+            Assert.assertFalse(albumsShown(albumSection(pick)).contains(old.getId()),
+                    "two photos are under the owner's own minimum, whatever the section asks");
+        } finally {
+            TenancyFixtures.orgSetting(grantorId(), KnownSettings.HOME_PHOTOS_WINDOW_DAYS, null);
+            TenancyFixtures.orgSetting(grantorId(), KnownSettings.HOME_PHOTOS_MIN_COUNT, null);
+        }
+    }
+
+    private List<String> offeredAlbumPicks(final ProgrammaticContentTemplate type, final ContentInstance section) {
+        return onSite(receiverSite, () -> type.choicesFor(PartnerPicks.PROPERTY, section)).stream()
+                .map(ProgrammaticContentTemplate.Choice::value).toList();
+    }
+
+    /** A photo its uploader kept out of public view is not shown on a partner's site, nor counted. */
+    @Test
+    public void aHiddenPhotoIsNeitherShownNorCountedInAPartnersAlbum() throws IOException {
+        final Trip theirs = tripWithAlbum(grantor, "One Hidden", 1);
+        savePhoto(theirs, "kept-back", true);
+        final MediaCommands.TripAlbum album = onSite(receiverSite,
+                () -> new MediaCommands().getHomeAlbumsFor(albumSection("org:" + grantorId()))).stream()
+                .filter(shown -> shown.trip().getId().equals(theirs.getId())).findFirst().orElseThrow();
+        Assert.assertEquals(album.photos().size(), 1, "the public photo only");
+        Assert.assertTrue(album.photos().stream().noneMatch(MediaItem::getHidden));
+
+        final ContentInstance two = albumSection("org:" + grantorId());
+        two.getValues().put("minPhotos", "2");
+        Assert.assertFalse(albumsShown(two).contains(theirs.getId()), "a hidden photo does not count");
+    }
+
+    /** A picked trip that is still shared but has no album to show is named, not called no longer shared. */
+    @Test
+    public void aHeldPickThatIsStillSharedSaysSo() throws IOException {
+        final ProgrammaticContentTemplate type = ProgrammaticTypes.byId("photo-albums").orElseThrow();
+        final ContentInstance section = albumSection("trip:" + shared1.getId() + ",trip:no-such-trip");
+        final List<ProgrammaticContentTemplate.Choice> choices = onSite(receiverSite,
+                () -> type.choicesFor(PartnerPicks.PROPERTY, section));
+        final String upcoming = choices.stream().filter(choice -> choice.value().equals("trip:" + shared1.getId()))
+                .findFirst().orElseThrow().label();
+        Assert.assertTrue(upcoming.startsWith(grantor.getName() + ": " + shared1.getTitle())
+                && upcoming.endsWith("(still shared, with no album to show now)"), upcoming);
+        Assert.assertEquals(choices.getLast().label(),
+                "A partner pick no longer shared (kept; shows again if shared again)", "a trip that is gone");
+
+        grant(grantor, null);
+        Assert.assertEquals(onSite(receiverSite, () -> type.choicesFor(PartnerPicks.PROPERTY, section)).stream()
+                .map(ProgrammaticContentTemplate.Choice::label).distinct().toList(),
+                List.of("A partner pick no longer shared (kept; shows again if shared again)"),
+                "once the grant is gone, so is the name");
+    }
+
+    private List<String> albumsShown(final ContentInstance section) {
+        return onSite(receiverSite, () -> new MediaCommands().getHomeAlbumsFor(section)).stream()
+                .map(album -> album.trip().getId()).toList();
+    }
+
+    @Test
+    public void aPhotoAlbumsSectionShowsThePublicAlbumsItPickedOfAGrantingPartner() throws IOException {
+        final Trip theirs = tripWithAlbum(grantor, "Partner Album", 2);
+        final Trip theirsToo = tripWithAlbum(grantor, "Partner Second Album", 1);
+        final Trip ours = tripWithAlbum(receiver, "Own Album", 1);
+
+        Assert.assertEquals(albumsShown(albumSection(null)), List.of(ours.getId()),
+                "nothing of a partner until picked");
+        final List<String> whole = albumsShown(albumSection("org:" + grantorId()));
+        Assert.assertTrue(whole.containsAll(List.of(ours.getId(), theirs.getId(), theirsToo.getId()))
+                && whole.size() == 3, "all of the partner's public albums beside its own: " + whole);
+        Assert.assertEquals(albumsShown(albumSection("trip:" + theirs.getId())).stream().sorted().toList(),
+                List.of(ours.getId(), theirs.getId()).stream().sorted().toList(), "one picked trip, that album only");
+
+        final ContentInstance choosy = albumSection("org:" + grantorId());
+        choosy.getValues().put("minPhotos", "2");
+        Assert.assertEquals(albumsShown(choosy), List.of(theirs.getId()),
+                "the section's own minimum applies to a partner's album as to its own");
+        Assert.assertFalse(onSite(receiverSite, () -> new MediaCommands().getHomeAlbums(3650, 0)).stream()
+                .anyMatch(album -> grantorId().equals(album.trip().getOrgId())),
+                "the site-wide album read never shows a partner's, whatever a section picked");
+
+        grant(grantor, null);
+        Assert.assertEquals(albumsShown(albumSection("org:" + grantorId() + ",trip:" + theirs.getId())),
+                List.of(ours.getId()), "a withdrawn grant takes the albums off at once");
+    }
+
+    /** What a grant never covers, picked whole or by id: a trip not yet started, one off its homepage, a conference. */
+    @Test
+    public void aPartnersAlbumNeedsAStartedPublicTripThatIsNoConference() throws IOException {
+        final Trip started = tripWithAlbum(grantor, "Started", 1);
+        final Trip conference = tripWithAlbum(grantor, "Partner Conference Album", 1);
+        conference.setKind(TripKind.CONFERENCE);
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(conference)));
+        final Trip hidden = tripWithAlbum(grantor, "Hidden", 1);
+        hidden.setOpenToPublic(false);
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(hidden)));
+        Assert.assertTrue(DAO.getInstance().saveMedia(new MediaItem("pa-future-" + unique(),
+                "chat/" + shared1.getId() + "/f.jpg", "F", null, "image/jpeg", 100L,
+                ChatPhotos.slotFor(shared1.getId()), 0, LocalDateTime.now(), "seed", null, null)));
+
+        final String everything = "org:" + grantorId() + ",trip:" + conference.getId() + ",trip:" + hidden.getId()
+                + ",trip:" + shared1.getId();
+        Assert.assertEquals(albumsShown(albumSection(everything)), List.of(started.getId()));
+
+        final ProgrammaticContentTemplate type = ProgrammaticTypes.byId("photo-albums").orElseThrow();
+        Assert.assertEquals(onSite(receiverSite, () -> type.choicesFor(PartnerPicks.PROPERTY, albumSection(null)))
+                .stream().map(ProgrammaticContentTemplate.Choice::value).toList(),
+                List.of(PartnerPicks.orgChoice(grantorId()), PartnerPicks.tripChoice(started.getId())),
+                "the prompt offers the partner whole, then each trip whose album could show");
+        Assert.assertEquals(onSite(receiverSite,
+                () -> type.choicesFor(PartnerPicks.PROPERTY, albumSection("trip:" + hidden.getId()))).getLast().label(),
+                "A partner pick no longer shared (kept; shows again if shared again)", "a held pick is kept");
+        Assert.assertTrue(onSite(SiteContext.shared("localhost"), () -> type.choicesFor(PartnerPicks.PROPERTY))
+                .isEmpty(), "nothing to pick off an organization's own site");
+    }
+
+    /** A partner's album says whose it is; the site's own names nobody. */
+    @Test
+    public void aPartnersAlbumNamesItsOrganization() throws IOException {
+        final Trip theirs = tripWithAlbum(grantor, "Hosted Album", 1);
+        final Trip ours = tripWithAlbum(receiver, "Home Album", 1);
+        final MediaCommands media = new MediaCommands();
+        final List<MediaCommands.TripAlbum> albums = onSite(receiverSite,
+                () -> media.getHomeAlbumsFor(albumSection("org:" + grantorId())));
+        final MediaCommands.TripAlbum partner = albums.stream()
+                .filter(album -> album.trip().getId().equals(theirs.getId())).findFirst().orElseThrow();
+        final MediaCommands.TripAlbum own = albums.stream()
+                .filter(album -> album.trip().getId().equals(ours.getId())).findFirst().orElseThrow();
+        Assert.assertTrue(onSite(receiverSite, () -> media.isPartnerAlbum(partner)));
+        Assert.assertEquals(onSite(receiverSite, () -> media.albumHost(partner)), grantor.getName());
+        Assert.assertFalse(onSite(receiverSite, () -> media.isPartnerAlbum(own)));
+        Assert.assertNull(onSite(receiverSite, () -> media.albumHost(own)));
+        Assert.assertFalse(onSite(receiverSite, () -> media.isPartnerAlbum(null)));
     }
 
     /**

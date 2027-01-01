@@ -1,20 +1,15 @@
 package org.paulsens.trip.content;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.paulsens.trip.action.OrgTripPartners;
 import org.paulsens.trip.action.TripCardCommands;
 import org.paulsens.trip.action.TripCommands;
-import org.paulsens.trip.cache.Cached;
-import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.ContentInstance;
 import org.paulsens.trip.model.Language;
@@ -102,9 +97,8 @@ final class PilgrimagesType implements ProgrammaticContentTemplate {
                         Text.get("server.types.pilgrimages.tripLinksLabel"),
                         Text.get("server.types.pilgrimages.tripLinksHint"), false),
                 SharedSiteOrgChoices.property(),
-                new Placeholder(PROP_INCLUDE_PARTNERS, Placeholder.Type.MULTI_CHOICE,
-                        Text.get("server.types.pilgrimages.partnersLabel"),
-                        Text.get("server.types.pilgrimages.partnersHint"), false));
+                PartnerPickChoices.property("server.types.pilgrimages.partnersLabel",
+                        "server.types.pilgrimages.partnersHint"));
     }
 
     /** Lists other trips, so a single trip's page never offers it. */
@@ -203,8 +197,7 @@ final class PilgrimagesType implements ProgrammaticContentTemplate {
     @Override
     public boolean showsOn(final SiteContext site, final String propertyName) {
         if (PROP_INCLUDE_PARTNERS.equals(propertyName)) {
-            final String receiver = ListingScope.partnerReceiver(site);
-            return receiver != null && !OrgTripPartners.grantorsOf(receiver, organizations()).isEmpty();
+            return PartnerPickChoices.offeredOn(site);
         }
         // An order takes two: a site that can only ever list one organization has nothing to put in order.
         if (PROP_ORG_ORDER.equals(propertyName) || PROP_ORG_ORDER_LIST.equals(propertyName)) {
@@ -230,7 +223,8 @@ final class PilgrimagesType implements ProgrammaticContentTemplate {
             return SharedSiteOrgChoices.choices();
         }
         if (PROP_INCLUDE_PARTNERS.equals(propertyName)) {
-            return partnerChoices(ListingScope.partnerReceiver(SiteContext.current()));
+            return PartnerPickChoices.choices(ListingScope.partnerReceiver(SiteContext.current()),
+                    PilgrimagesType::listedTripsOf);
         }
         // Each MENU below leaves its first choice as what a blank value already means, so the menu's own "Choose"
         // row and that choice draw the same page: a section saved before the property existed is unchanged. (The
@@ -263,28 +257,12 @@ final class PilgrimagesType implements ProgrammaticContentTemplate {
         return List.of();
     }
 
-    /**
-     * The section's own trip-partner picks are kept even when no longer offered (a grant withdrawn, a trip taken
-     * off its homepage), under a neutral label: they post back unchanged, list nothing while the grant is gone
-     * ({@link ListingScope#listsInTripListing} asks at every render), and list again once it is back.
-     */
+    /** The section's own trip-partner picks are kept even when no longer offered ({@link PartnerPickChoices}). */
     @Override
     public List<Choice> choicesFor(final String propertyName, final ContentInstance instance) {
         final List<Choice> offered = choicesFor(propertyName);
-        if (!PROP_INCLUDE_PARTNERS.equals(propertyName) || instance == null) {
-            return offered;
-        }
-        return withHeldPicks(offered, ContentInstance.splitList(instance.getValues().get(propertyName)));
-    }
-
-    /** {@code offered}, then each of {@code held} it does not offer, labeled as no longer shared. */
-    static List<Choice> withHeldPicks(final List<Choice> offered, final List<String> held) {
-        final Set<String> values = offered.stream().map(Choice::value).collect(Collectors.toSet());
-        final List<Choice> choices = new ArrayList<>(offered);
-        held.stream()
-                .filter(pick -> !values.contains(pick))
-                .forEach(pick -> choices.add(new Choice(pick, Text.get("server.types.pilgrimages.heldPartnerPick"))));
-        return choices;
+        return PROP_INCLUDE_PARTNERS.equals(propertyName)
+                ? PartnerPickChoices.keepingPicksOf(instance, offered) : offered;
     }
 
     /**
@@ -298,7 +276,7 @@ final class PilgrimagesType implements ProgrammaticContentTemplate {
         if (receiver == null) {
             return site != null && site.isShared() ? SharedSiteOrgChoices.choices() : List.of();
         }
-        final List<Organization> all = organizations();
+        final List<Organization> all = PartnerPickChoices.organizations();
         final Stream<Organization> own = all.stream().filter(org -> receiver.equals(org.getId().getValue()));
         final Stream<Organization> partners = OrgTripPartners.grantorsOf(receiver, all).stream()
                 .sorted(Comparator.comparing(Organization::getName, String.CASE_INSENSITIVE_ORDER));
@@ -308,47 +286,13 @@ final class PilgrimagesType implements ProgrammaticContentTemplate {
     }
 
     /**
-     * The trip-partner picks offered on {@code receiver}'s own site: per granting organization (by name), "All of
-     * X's trips" first, then each of its public trips, soonest first. Each trip is one this site may list
-     * (public, active, not a conference, as the section's own trips); its title is already public on its own
-     * organization's site. Empty off an organization's own site.
+     * The trips of the granting organizations a section may pick one by one: each one this site may list (public,
+     * active, not a conference, as the section's own trips), soonest first.
      */
-    static List<Choice> partnerChoices(final String receiver) {
-        if (receiver == null) {
-            return List.of();
-        }
-        final List<Organization> grantors = OrgTripPartners.grantorsOf(receiver, organizations()).stream()
-                .sorted(Comparator.comparing(Organization::getName, String.CASE_INSENSITIVE_ORDER))
-                .toList();
-        if (grantors.isEmpty()) {
-            return List.of();
-        }
-        final Set<String> grantorIds = grantors.stream().map(org -> org.getId().getValue())
-                .collect(Collectors.toCollection(LinkedHashSet::new));
-        final Map<String, List<Trip>> tripsByOrg = new TripCommands()
-                .partnerTrips(new PartnerPicks(grantorIds, Set.of())).stream()
+    private static List<Trip> listedTripsOf(final Set<String> grantorIds) {
+        return new TripCommands().partnerTrips(new PartnerPicks(grantorIds, Set.of())).stream()
                 .filter(trip -> !trip.isConference())
-                .collect(Collectors.groupingBy(Trip::getOrgId));
-        final List<Choice> choices = new ArrayList<>();
-        for (final Organization org : grantors) {
-            final String orgId = org.getId().getValue();
-            choices.add(new Choice(PartnerPicks.orgChoice(orgId),
-                    Text.get("server.types.pilgrimages.allPartnerTrips", org.getName())));
-            for (final Trip trip : tripsByOrg.getOrDefault(orgId, List.of())) {
-                choices.add(new Choice(PartnerPicks.tripChoice(trip.getId()), Text.get(
-                        "server.types.pilgrimages.partnerTrip", org.getName(), trip.getTitle(),
-                        trip.getTripDateRange())));
-            }
-        }
-        return choices;
-    }
-
-    private static List<Organization> organizations() {
-        try {
-            return DAO.getInstance().getOrganizations(Cached.YES);
-        } catch (final RuntimeException ex) {
-            return List.of();
-        }
+                .toList();
     }
 
     private static Choice languageChoice(final Language language) {

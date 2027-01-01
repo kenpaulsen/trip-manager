@@ -262,6 +262,15 @@ ticket's code, an invitation's token, a payment's return, a photo, whose itinera
 shape the application mints, never a return target), and it reads no session. A trip of an organization
 that granted nothing is served as usual there (no trip at all), and no other host ever answers this way.
 
+**Their public albums too (owner-requested, 2026-12-31).** The same grant and the same picks let a Trip Photo
+Albums section on the receiving organization's own site show a picked trip's PUBLIC album (`org-admin.md`, "A
+partner's public albums"; `MediaCommands.getHomeAlbumsFor`). The owner decided that the existing grant covers
+albums, with no second switch. What crosses is an allow-list, as for Discover's public album: the trip's short
+title, dates, organization name and the address of its page on its own site; per photo the display copy, its
+caption and that copy's key. Never the original's address, a comment, a reaction, a count or a person, and the
+album is held to the stricter of both organizations' album window and minimum. Adding a field to the album
+fragment sends it to other organizations' sites: decide that when adding one.
+
 ## Storefront: the second anonymous surface (2026-12, `docs/store.md`)
 
 `StorefrontResource` (`/api/storefront/{orgId}`, `.../products/{id}`, `.../quote`) answers anyone too, and is

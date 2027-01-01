@@ -21,6 +21,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.paulsens.trip.audit.Audit;
@@ -36,8 +37,10 @@ import org.paulsens.trip.model.AuditAction;
 import org.paulsens.trip.model.AuditOutcome;
 import org.paulsens.trip.model.ContentInstance;
 import org.paulsens.trip.model.MediaItem;
+import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.site.ListingScope;
+import org.paulsens.trip.site.PartnerPicks;
 import org.paulsens.trip.site.SiteContext;
 import org.paulsens.trip.util.Env;
 import org.paulsens.trip.util.Util;
@@ -490,7 +493,9 @@ public class MediaCommands {
      * visible photos in its chat-photo slot. Everything reads from caches (trip index + media hash), so this
      * is safe on a public page render. The albums follow the trips through {@link ListingScope}: an
      * organization's site shows only its own, a shared site the orgs it curates -- a tenant's site never
-     * shows another tenant's pictures.
+     * shows another tenant's pictures. The one addition is a Photo Albums SECTION on an organization's own site,
+     * which may also show the public albums of the trip partners it picked ({@link #getHomeAlbumsFor},
+     * {@code docs/org-admin.md} "Trip partners"); this site-wide read never does.
      */
     public List<TripAlbum> getHomeAlbums(final int windowDays, final int minPhotos) {
         return getHomeAlbums(windowDays, minPhotos, ListingScope.forSite());
@@ -499,12 +504,17 @@ public class MediaCommands {
     private List<TripAlbum> getHomeAlbums(final int windowDays, final int minPhotos, final ListingScope scope) {
         final LocalDateTime now = LocalDateTime.now();
         try {
-            return DAO.getInstance().listTrips(OrgSet.reachableHere(), TripWindow.active(now.minusDays(windowDays)),
-                    Cached.YES).stream()
+            final Stream<Trip> own = DAO.getInstance().listTrips(OrgSet.reachableHere(),
+                    TripWindow.active(now.minusDays(windowDays)), Cached.YES).stream()
                     .filter(trip -> Boolean.TRUE.equals(trip.getOpenToPublic()))
                     .filter(trip -> scope.listsSiteWide(trip.getOrgId()))
-                    .filter(trip -> trip.getStartDate() != null && !trip.getStartDate().isAfter(now))
+                    .filter(trip -> trip.getStartDate() != null && !trip.getStartDate().isAfter(now));
+            // A partner's trip is never one this site reaches, so no trip is in both halves.
+            final Stream<TripAlbum> partners = partnerAlbumTrips(scope.partnerPicks(), windowDays).stream()
+                    .filter(scope::listsInTripListing)
                     .map(this::toAlbum)
+                    .filter(album -> album.photos().size() >= ownersMinimum(album.trip()));
+            return Stream.concat(own.map(this::toAlbum), partners)
                     .filter(album -> album.photos().size() >= minPhotos)
                     .sorted(Comparator.comparing(album -> album.trip().getStartDate(),
                             Comparator.reverseOrder()))
@@ -514,6 +524,72 @@ public class MediaCommands {
             log.error("Unable to build home-page albums", ex);
             return List.of();
         }
+    }
+
+    /**
+     * The trips whose public albums a Photo Albums section on this organization's own site may show from the trip
+     * partners {@code picks} names that still grant it their trips ({@link TripCommands#partnerTrips(PartnerPicks,
+     * int)}; empty on every other site, and when the read fails): publicly listed, started, not a conference (the
+     * terms of a grant leave conferences out), and inside BOTH windows, this section's and the one the trip's own
+     * organization set for its own site ({@link #insideOwnersWindow}), newest first. Whole organizations' trips,
+     * whatever the picks narrow them to: the section's prompt offers them one by one, and
+     * {@link ListingScope#listsInTripListing} decides each one a section shows.
+     */
+    public List<Trip> partnerAlbumTrips(final PartnerPicks picks, final int windowDays) {
+        if (picks == null || picks.isEmpty()) {
+            return List.of();
+        }
+        final LocalDateTime now = LocalDateTime.now();
+        return new TripCommands().partnerTrips(picks, windowDays).stream()
+                .filter(trip -> !trip.isConference())
+                .filter(trip -> trip.getStartDate() != null && !trip.getStartDate().isAfter(now))
+                .filter(trip -> insideOwnersWindow(trip, now))
+                .sorted(Comparator.comparing(Trip::getStartDate, Comparator.reverseOrder()))
+                .toList();
+    }
+
+    /**
+     * Whether a partner's trip is still inside the album window of ITS OWN organization
+     * ({@code home.photos.windowDays}, that organization's override or the site's value). A partner's album is
+     * held to the stricter of the two sides: the site showing it may show less than the owner does, never more,
+     * so an album the owner's own site has stopped showing is not kept alive on another organization's.
+     */
+    private boolean insideOwnersWindow(final Trip trip, final LocalDateTime now) {
+        final int days = config.getInt(KnownSettings.HOME_PHOTOS_WINDOW_DAYS, ownerOf(trip));
+        return trip.getEndDate() == null || !trip.getEndDate().isBefore(now.minusDays(days));
+    }
+
+    /**
+     * The fewest visible photos a partner's album needs by its OWN organization's setting
+     * ({@code home.photos.minCount}); the section's own minimum applies as well ({@link #insideOwnersWindow} says
+     * why the stricter side wins).
+     */
+    private int ownersMinimum(final Trip trip) {
+        return config.getInt(KnownSettings.HOME_PHOTOS_MIN_COUNT, ownerOf(trip));
+    }
+
+    private static Organization ownerOf(final Trip trip) {
+        return TripCommands.ownerOf(trip.getOrgId()).orElse(null);
+    }
+
+    /** The days after a trip ends that a Photo Albums section still shows its album: its own, else the site's. */
+    public int albumWindowDays(final ContentInstance instance) {
+        return parsePositive(instance == null ? null : instance.getValues().get("windowDays"),
+                config.getInt(KnownSettings.HOME_PHOTOS_WINDOW_DAYS));
+    }
+
+    /**
+     * The organization a trip partner's album belongs to, for the "Hosted by" line under its title; null for an
+     * album of this site's own, which names nobody, as before.
+     */
+    public String albumHost(final TripAlbum album) {
+        return !isPartnerAlbum(album) ? null
+                : TripCommands.ownerOf(album.trip().getOrgId()).map(Organization::getName).orElse(null);
+    }
+
+    /** Whether the album is a trip partner's here: shown, and never served ({@link TripCommands#isPartnerTrip}). */
+    public boolean isPartnerAlbum(final TripAlbum album) {
+        return album != null && TripCommands.isPartnerTrip(album.trip(), SiteContext.current());
     }
 
     /**
@@ -610,7 +686,9 @@ public class MediaCommands {
     /**
      * {@link #getHomeAlbums(int, int)} driven by a "Photo Albums" programmatic content instance: blank or
      * unparsable properties fall back to the site-wide settings, so an empty instance behaves like v1 did;
-     * on a shared site the instance's curated {@code includeOrgs} list picks whose albums appear.
+     * on a shared site the instance's curated {@code includeOrgs} list picks whose albums appear, and on an
+     * organization's own site its trip-partner picks add the public albums of the partners' trips it picked
+     * ({@link PartnerPicks}), each only while its organization still grants this one.
      */
     public List<TripAlbum> getHomeAlbumsFor(final ContentInstance instance) {
         return getHomeAlbumsFor(instance, null);
@@ -630,11 +708,10 @@ public class MediaCommands {
         if (tripId != null) {
             return albumOf(tripId);
         }
-        final int window = parsePositive(instance.getValues().get("windowDays"),
-                config.getInt(KnownSettings.HOME_PHOTOS_WINDOW_DAYS));
         final int minPhotos = parsePositive(instance.getValues().get("minPhotos"),
                 config.getInt(KnownSettings.HOME_PHOTOS_MIN_COUNT));
-        return getHomeAlbums(window, minPhotos, ListingScope.forInstance(instance.getValues()));
+        return getHomeAlbums(albumWindowDays(instance), minPhotos,
+                ListingScope.forTripListing(instance.getValues()));
     }
 
     /**
