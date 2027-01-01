@@ -39,10 +39,12 @@ public final class Placeholder implements Serializable {
      * one string value comma-separated ({@code ContentInstance.getListValues()} is the list view).
      * {@link #PERSON} picks one person through an autocomplete and stores that person's ID (never a name or
      * email, which the person may change); like CHOICE it only means something to a programmatic type,
-     * whose fragment resolves the id at render.
+     * whose fragment resolves the id at render. {@link #ORDER} puts ALL of a provider's choices in an order the
+     * author chooses: the editor shows them as a list to drag, and the order is stored in the one string value
+     * comma-separated, as MULTI_CHOICE stores its picks.
      */
     public enum Type {
-        TEXT, RICH_TEXT, IMAGE_URL, VIDEO_URL, URL, CHOICE, MULTI_CHOICE, PERSON
+        TEXT, RICH_TEXT, IMAGE_URL, VIDEO_URL, URL, CHOICE, MULTI_CHOICE, PERSON, ORDER
     }
 
     /**
@@ -50,7 +52,7 @@ public final class Placeholder implements Serializable {
      * editor may pick) come from code, not from anything a hand-authored template could supply.
      */
     public static boolean isProviderBacked(final Type type) {
-        return type == Type.CHOICE || type == Type.MULTI_CHOICE || type == Type.PERSON;
+        return type == Type.CHOICE || type == Type.MULTI_CHOICE || type == Type.PERSON || type == Type.ORDER;
     }
 
     /**

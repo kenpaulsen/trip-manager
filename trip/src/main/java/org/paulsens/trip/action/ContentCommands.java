@@ -29,6 +29,7 @@ import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.content.ContentRenderer;
 import org.paulsens.trip.content.HtmlCheck;
 import org.paulsens.trip.content.MarkupLoss;
+import org.paulsens.trip.content.OrderValues;
 import org.paulsens.trip.content.OrgPageBootstrap;
 import org.paulsens.trip.content.PageHtml;
 import org.paulsens.trip.content.PageVersions;
@@ -656,6 +657,7 @@ public class ContentCommands {
             case RICH_TEXT -> "phRich";
             case PERSON -> "phPerson";
             case MULTI_CHOICE -> "phMulti";
+            case ORDER -> "phOrder";
             case CHOICE -> "phChoice";
             default -> "phText";
         };
@@ -2851,6 +2853,11 @@ public class ContentCommands {
         return typeId.isEmpty() || ProgrammaticTypes.byId(typeId)
                 .map(type -> type.showsOn(SiteContext.current(), propertyName))
                 .orElse(true);
+    }
+
+    /** An ORDER prompt's list for the editor: every choice of the prompt, in the section's own order. */
+    public OrderValues orderValues(final ContentInstance instance) {
+        return new OrderValues(instance, property -> getChoices(instance, property));
     }
 
     /**

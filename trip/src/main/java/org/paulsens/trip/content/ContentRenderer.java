@@ -135,7 +135,7 @@ public final class ContentRenderer {
             return Placeholder.isLength(raw) ? raw.trim() : "";
         }
         return switch (declared.getType()) {
-            case TEXT, CHOICE, MULTI_CHOICE, PERSON -> Html.escape(raw);
+            case TEXT, CHOICE, MULTI_CHOICE, PERSON, ORDER -> Html.escape(raw);
             case RICH_TEXT -> PageHtml.clean(raw);
             case IMAGE_URL -> Html.escape(requireHttpUrl(raw));
             case URL -> Html.escape(requireLinkUrl(linkTarget.apply(raw)));

@@ -212,6 +212,60 @@ public class TripPartnerSiteTest {
                 onSite(receiverSite, () -> type.choicesFor("language")), "other menus are untouched");
     }
 
+    /**
+     * What the section's author may put in order: the site's own organization, then each partner that shares with
+     * it, by id and labeled by name. With nobody sharing there is one organization and nothing to order.
+     */
+    @Test
+    public void theSitesOwnOrganizationAndItsPartnersAreWhatAnAuthorPutsInOrder() throws IOException {
+        final ProgrammaticContentTemplate type = ProgrammaticTypes.byId("pilgrimages").orElseThrow();
+        final List<ProgrammaticContentTemplate.Choice> offered = onSite(receiverSite,
+                () -> type.choicesFor(TripCardCommands.PROP_ORG_ORDER_LIST, listing(null)));
+        Assert.assertEquals(offered, List.of(
+                new ProgrammaticContentTemplate.Choice(receiver.getId().getValue(), receiver.getName()),
+                new ProgrammaticContentTemplate.Choice(grantorId(), grantor.getName())));
+        Assert.assertTrue(type.showsOn(receiverSite, TripCardCommands.PROP_ORG_ORDER));
+        Assert.assertTrue(type.showsOn(receiverSite, TripCardCommands.PROP_ORG_ORDER_LIST));
+
+        grant(grantor, null);
+        Assert.assertFalse(type.showsOn(receiverSite, TripCardCommands.PROP_ORG_ORDER),
+                "one organization: nothing to put in order");
+        Assert.assertFalse(type.showsOn(receiverSite, TripCardCommands.PROP_ORG_ORDER_LIST));
+        Assert.assertFalse(type.showsOn(null, TripCardCommands.PROP_ORG_ORDER_LIST), "no site, no organizations");
+
+        final SiteContext shared = SiteContext.shared("www.visitqueenofpeace.com");
+        final List<String> onShared = onSite(shared, () -> type.choicesFor(TripCardCommands.PROP_ORG_ORDER_LIST))
+                .stream().map(ProgrammaticContentTemplate.Choice::value).toList();
+        Assert.assertTrue(onShared.containsAll(List.of(receiver.getId().getValue(), grantorId())),
+                "a shared site orders the organizations its sections choose among");
+        Assert.assertTrue(type.showsOn(shared, TripCardCommands.PROP_ORG_ORDER_LIST));
+    }
+
+    /** The order reaches the page: the site's own organization ahead of a partner whose trip leaves sooner. */
+    @Test
+    public void theAuthorsOrderDecidesWhichOrganizationsBlockComesFirst() {
+        final TripCardCommands cards = new TripCardCommands(() -> trips,
+                () -> Mockito.mock(RegistrationCommands.class), () -> Mockito.mock(TripPageCommands.class),
+                () -> Mockito.mock(TripPictureCommands.class), org -> null, () -> receiverSite, LocalDateTime::now,
+                HashMap::new, org -> null, org -> "https://" + org.getSlug() + ".example/");
+        final ContentInstance bySoonest = listing("org:" + grantorId());
+        bySoonest.getValues().put(TripCardCommands.PROP_LAYOUT, TripCardCommands.LAYOUT_ORGANIZATIONS);
+        Assert.assertEquals(namesOf(cards, bySoonest), List.of(grantor.getName(), receiver.getName()),
+                "the partner's trip leaves first, so by default its block leads");
+
+        final ContentInstance chosen = listing("org:" + grantorId());
+        chosen.getValues().put(TripCardCommands.PROP_LAYOUT, TripCardCommands.LAYOUT_ORGANIZATIONS);
+        chosen.getValues().put(TripCardCommands.PROP_ORG_ORDER, TripCardCommands.ORDER_CHOSEN);
+        chosen.getValues().put(TripCardCommands.PROP_ORG_ORDER_LIST,
+                receiver.getId().getValue() + "," + grantorId());
+        Assert.assertEquals(namesOf(cards, chosen), List.of(receiver.getName(), grantor.getName()));
+    }
+
+    private List<String> namesOf(final TripCardCommands cards, final ContentInstance section) {
+        return onSite(receiverSite, () -> cards.organizations(section, null)).stream()
+                .map(TripCardCommands.OrgGroup::getName).toList();
+    }
+
     @Test
     public void aPartnersCardSaysWhoseItIsAndLinksThere() {
         final TripCardCommands cards = new TripCardCommands(() -> trips,

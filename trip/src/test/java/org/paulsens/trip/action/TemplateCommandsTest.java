@@ -259,13 +259,14 @@ public class TemplateCommandsTest {
 
     @Test
     public void placeholderTypesForTheMenu() {
-        // MULTI_CHOICE and PERSON are dialog-meaningless without a programmatic type behind them; CHOICE is a menu
-        // of the row's own Options since 2026-11-25.
+        // MULTI_CHOICE, PERSON and ORDER are dialog-meaningless without a programmatic type behind them; CHOICE is
+        // a menu of the row's own Options since 2026-11-25.
         final List<Placeholder.Type> types = as(true).getPlaceholderTypes();
         Assert.assertTrue(types.contains(Placeholder.Type.CHOICE));
         Assert.assertFalse(types.contains(Placeholder.Type.MULTI_CHOICE));
         Assert.assertFalse(types.contains(Placeholder.Type.PERSON));
-        Assert.assertEquals(types.size(), Placeholder.Type.values().length - 2);
+        Assert.assertFalse(types.contains(Placeholder.Type.ORDER));
+        Assert.assertEquals(types.size(), Placeholder.Type.values().length - 3);
         Assert.assertEquals(as(true).getPlaceholderFormats(), List.of(Placeholder.FORMAT_CSS_LENGTH));
     }
 

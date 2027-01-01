@@ -509,13 +509,15 @@ registry never changes at runtime.
 
 ### Trip Listings: picture cards, or one block per organization (2026-12-26)
 
-A Trip Listings section (`pilgrimages`) has four optional properties besides its filters. Each one's blank value,
+A Trip Listings section (`pilgrimages`) has six optional properties besides its filters. Each one's blank value,
 and the first choice of its menu, is what the section drew before the property existed.
 
 | Property | Values | What it does |
 |----------|--------|--------------|
 | `layout` | `cards` (blank), `organizations` | `organizations` draws one block per organization |
 | `perOrg` | a number (blank = 3) | By organization: how many of an organization's trips its block lists |
+| `orgOrder` | `departure` (blank), `chosen` | By organization: what decides which organization's block comes first |
+| `orgOrderList` | organization ids, comma-separated | the author's own order, used only when `orgOrder` is `chosen` |
 | `conferences` | `false` (blank), `true` | lists the site's public conferences too, never a trip partner's |
 | `tripLinks` | `org-choice` (blank), `own-site` | shared sites only: where a trip opens |
 
@@ -530,6 +532,17 @@ legacy trips with no organization, which group under their provider's name), its
 picture leads the block), the trips it lists and how many more it leaves to the organization's site. A block with
 no site to go on to lists ALL its trips: it is then the only place they are listed. An organization with nothing
 listed has no block.
+
+**The order of the blocks** can be the author's own (owner, 2026-12-31). `orgOrderList` is an `ORDER` prompt
+(`Placeholder.Type.ORDER`): the dialog lists every organization the section could list as rows to drag, through
+`ContentCommands.orderValues` (`content.OrderValues`), and stores their ids in that order. The choices are
+`PilgrimagesType.orderChoices`: on an organization's own site, that organization and then each trip partner that
+shares with it; on a shared site, the organizations its sections choose among. Both properties are hidden where
+there is only one organization to list. The dialog posts the list with EVERY save, so the list alone decides
+nothing: `TripCardCommands` reads it only when `orgOrder` is `chosen`, which is what keeps a section saved for
+another reason drawing in the order it always did. Organizations the list names come first, as named; the rest
+(one that joined since, a provider with no organization) follow, soonest departure first. An organization with
+nothing listed still has no block, whatever the list says.
 
 The logo follows the cards' rule for a cover's stand-in: only an image the organization UPLOADED here
 (`BrandingPhotos.firstUploadOf`), never a typed address on another host, because a shared listing is read by

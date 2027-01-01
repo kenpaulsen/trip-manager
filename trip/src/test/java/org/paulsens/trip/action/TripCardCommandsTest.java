@@ -468,6 +468,46 @@ public class TripCardCommandsTest {
         Assert.assertSame(only.getLead().getTrip(), acmeGone, "with nothing still to start, what is listed leads");
     }
 
+    /** The lead trip of each block, in the order the blocks are drawn. */
+    private List<String> leads() {
+        requestMap.clear();
+        return grouping().organizations(instance, null).stream()
+                .map(group -> group.getLead().getTrip().getId()).toList();
+    }
+
+    /**
+     * The section's author may put the organizations in order: the ones the order names come first, as named, and
+     * the rest follow as before, soonest departure first. The order is kept whatever the section says to go by,
+     * and is used only when it says so.
+     */
+    @Test
+    public void anAuthorsOrderPutsTheOrganizationsItNamesFirst() {
+        final Trip legacy = trip("legacy1", 5);
+        legacy.setProvider("Old Tours");
+        listed(legacy, tripOf("acme1", 10, FakeData.ACME_ORG_ID), tripOf("cfpw1", 20, FakeData.CFPW_ORG_ID),
+                tripOf("beta1", 30, FakeData.BETA_ORG_ID));
+        final String betaThenCfpw = " " + FakeData.BETA_ORG_ID + ", " + FakeData.CFPW_ORG_ID;
+
+        Assert.assertEquals(leads(), List.of("legacy1", "acme1", "cfpw1", "beta1"), "soonest departure first");
+        values(Map.of(TripCardCommands.PROP_ORG_ORDER_LIST, betaThenCfpw));
+        Assert.assertEquals(leads(), List.of("legacy1", "acme1", "cfpw1", "beta1"),
+                "an order is kept with every save, and does nothing until the section says to use it");
+        values(Map.of(TripCardCommands.PROP_ORG_ORDER, TripCardCommands.ORDER_DEPARTURE,
+                TripCardCommands.PROP_ORG_ORDER_LIST, betaThenCfpw));
+        Assert.assertEquals(leads(), List.of("legacy1", "acme1", "cfpw1", "beta1"));
+
+        values(Map.of(TripCardCommands.PROP_ORG_ORDER, TripCardCommands.ORDER_CHOSEN,
+                TripCardCommands.PROP_ORG_ORDER_LIST, betaThenCfpw));
+        Assert.assertEquals(leads(), List.of("beta1", "cfpw1", "legacy1", "acme1"),
+                "the named organizations in their order, then the rest, soonest first");
+        values(Map.of(TripCardCommands.PROP_ORG_ORDER, TripCardCommands.ORDER_CHOSEN,
+                TripCardCommands.PROP_ORG_ORDER_LIST, "no-such-org," + FakeData.CFPW_ORG_ID));
+        Assert.assertEquals(leads(), List.of("cfpw1", "legacy1", "acme1", "beta1"),
+                "an organization with nothing listed takes no place");
+        values(Map.of(TripCardCommands.PROP_ORG_ORDER, TripCardCommands.ORDER_CHOSEN));
+        Assert.assertEquals(leads(), List.of("legacy1", "acme1", "cfpw1", "beta1"), "no order set yet");
+    }
+
     @Test
     public void theSectionSaysHowManyTripsEachBlockLists() {
         listed(tripOf("a1", 10, FakeData.ACME_ORG_ID), tripOf("a2", 20, FakeData.ACME_ORG_ID));

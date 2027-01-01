@@ -41,6 +41,9 @@ final class PilgrimagesType implements ProgrammaticContentTemplate {
     /** How the section draws its trips, and what By organization lists: {@link TripCardCommands} acts on both. */
     static final String PROP_LAYOUT = TripCardCommands.PROP_LAYOUT;
     static final String PROP_PER_ORG = TripCardCommands.PROP_PER_ORG;
+    /** By organization: what orders the blocks, and the author's own order of them ({@link TripCardCommands}). */
+    static final String PROP_ORG_ORDER = TripCardCommands.PROP_ORG_ORDER;
+    static final String PROP_ORG_ORDER_LIST = TripCardCommands.PROP_ORG_ORDER_LIST;
     /** Whether public conferences are listed too ({@code TripCommands.LISTING_CONFERENCES}); blank = no. */
     static final String PROP_CONFERENCES = TripCommands.LISTING_CONFERENCES;
     /** Where a trip opens on a shared site ({@link TripCardCommands#PROP_TRIP_LINKS}). */
@@ -86,6 +89,12 @@ final class PilgrimagesType implements ProgrammaticContentTemplate {
                 new Placeholder(PROP_PER_ORG, Placeholder.Type.TEXT,
                         Text.get("server.types.pilgrimages.perOrgLabel"),
                         Text.get("server.types.pilgrimages.perOrgHint"), false).notTranslated(),
+                new Placeholder(PROP_ORG_ORDER, Placeholder.Type.CHOICE,
+                        Text.get("server.types.pilgrimages.orgOrderLabel"),
+                        Text.get("server.types.pilgrimages.orgOrderHint"), false),
+                new Placeholder(PROP_ORG_ORDER_LIST, Placeholder.Type.ORDER,
+                        Text.get("server.types.pilgrimages.orgOrderListLabel"),
+                        Text.get("server.types.pilgrimages.orgOrderListHint"), false),
                 new Placeholder(PROP_CONFERENCES, Placeholder.Type.CHOICE,
                         Text.get("server.types.pilgrimages.conferencesLabel"),
                         Text.get("server.types.pilgrimages.conferencesHint"), false),
@@ -197,6 +206,10 @@ final class PilgrimagesType implements ProgrammaticContentTemplate {
             final String receiver = ListingScope.partnerReceiver(site);
             return receiver != null && !OrgTripPartners.grantorsOf(receiver, organizations()).isEmpty();
         }
+        // An order takes two: a site that can only ever list one organization has nothing to put in order.
+        if (PROP_ORG_ORDER.equals(propertyName) || PROP_ORG_ORDER_LIST.equals(propertyName)) {
+            return orderChoices(site).size() > 1;
+        }
         return ProgrammaticContentTemplate.super.showsOn(site, propertyName);
     }
 
@@ -219,13 +232,23 @@ final class PilgrimagesType implements ProgrammaticContentTemplate {
         if (PROP_INCLUDE_PARTNERS.equals(propertyName)) {
             return partnerChoices(ListingScope.partnerReceiver(SiteContext.current()));
         }
-        // Each of the three below leaves its first choice as what a blank value already means, so the menu's own
-        // "Choose" row and that choice draw the same page: a section saved before the property existed is unchanged.
+        // Each MENU below leaves its first choice as what a blank value already means, so the menu's own "Choose"
+        // row and that choice draw the same page: a section saved before the property existed is unchanged. (The
+        // order LIST at the end is no menu: it has no blank row, and is read only when its menu says so.)
         if (PROP_LAYOUT.equals(propertyName)) {
             return List.of(
                     new Choice(TripCardCommands.LAYOUT_CARDS, Text.get("server.types.pilgrimages.layoutCards")),
                     new Choice(TripCardCommands.LAYOUT_ORGANIZATIONS,
                             Text.get("server.types.pilgrimages.layoutOrganizations")));
+        }
+        if (PROP_ORG_ORDER.equals(propertyName)) {
+            return List.of(
+                    new Choice(TripCardCommands.ORDER_DEPARTURE,
+                            Text.get("server.types.pilgrimages.orgOrderDeparture")),
+                    new Choice(TripCardCommands.ORDER_CHOSEN, Text.get("server.types.pilgrimages.orgOrderChosen")));
+        }
+        if (PROP_ORG_ORDER_LIST.equals(propertyName)) {
+            return orderChoices(SiteContext.current());
         }
         if (PROP_CONFERENCES.equals(propertyName)) {
             return List.of(new Choice("false", Text.get("server.types.pilgrimages.conferencesOut")),
@@ -262,6 +285,26 @@ final class PilgrimagesType implements ProgrammaticContentTemplate {
                 .filter(pick -> !values.contains(pick))
                 .forEach(pick -> choices.add(new Choice(pick, Text.get("server.types.pilgrimages.heldPartnerPick"))));
         return choices;
+    }
+
+    /**
+     * The organizations a section on {@code site} could list, which is what its author may put in order: on an
+     * organization's own site, that organization and then every trip partner that shares with it, by name (whether
+     * or not the section picked it yet, so an order can be set before the first pick); on a shared site, the
+     * organizations its sections choose among. Each choice's value is the organization's id. Nothing elsewhere.
+     */
+    static List<Choice> orderChoices(final SiteContext site) {
+        final String receiver = ListingScope.partnerReceiver(site);
+        if (receiver == null) {
+            return site != null && site.isShared() ? SharedSiteOrgChoices.choices() : List.of();
+        }
+        final List<Organization> all = organizations();
+        final Stream<Organization> own = all.stream().filter(org -> receiver.equals(org.getId().getValue()));
+        final Stream<Organization> partners = OrgTripPartners.grantorsOf(receiver, all).stream()
+                .sorted(Comparator.comparing(Organization::getName, String.CASE_INSENSITIVE_ORDER));
+        return Stream.concat(own, partners)
+                .map(org -> new Choice(org.getId().getValue(), org.getName()))
+                .toList();
     }
 
     /**

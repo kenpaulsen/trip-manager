@@ -144,6 +144,7 @@ public class ProgrammaticTypesTest {
     public void aListingsLayoutPropertiesAreOptionalAndBlankKeepsTodaysCards() {
         final ProgrammaticContentTemplate listings = ProgrammaticTypes.byId("pilgrimages").orElseThrow();
         for (final String name : List.of(PilgrimagesType.PROP_LAYOUT, PilgrimagesType.PROP_PER_ORG,
+                PilgrimagesType.PROP_ORG_ORDER, PilgrimagesType.PROP_ORG_ORDER_LIST,
                 PilgrimagesType.PROP_CONFERENCES, PilgrimagesType.PROP_TRIP_LINKS)) {
             final Placeholder property = listings.getProperties().stream()
                     .filter(ph -> ph.getName().equals(name)).findFirst().orElseThrow();
@@ -151,6 +152,8 @@ public class ProgrammaticTypesTest {
         }
         Assert.assertEquals(values(listings, PilgrimagesType.PROP_LAYOUT),
                 List.of(TripCardCommands.LAYOUT_CARDS, TripCardCommands.LAYOUT_ORGANIZATIONS));
+        Assert.assertEquals(values(listings, PilgrimagesType.PROP_ORG_ORDER),
+                List.of(TripCardCommands.ORDER_DEPARTURE, TripCardCommands.ORDER_CHOSEN));
         Assert.assertEquals(values(listings, PilgrimagesType.PROP_CONFERENCES), List.of("false", "true"));
         Assert.assertEquals(values(listings, PilgrimagesType.PROP_TRIP_LINKS),
                 List.of(TripCardCommands.LINKS_ORG_CHOICE, TripCardCommands.LINKS_OWN_SITE));

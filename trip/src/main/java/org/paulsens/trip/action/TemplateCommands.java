@@ -1170,8 +1170,8 @@ public class TemplateCommands {
 
     /**
      * The placeholder types, for the type menu (bound at render time, per the dialog rules). CHOICE is offered
-     * (a menu of the row's own Options, 2026-11-25); MULTI_CHOICE and PERSON are not: they only mean something
-     * with a programmatic type's provider behind them.
+     * (a menu of the row's own Options, 2026-11-25); MULTI_CHOICE, PERSON and ORDER are not: they only mean
+     * something with a programmatic type's provider behind them.
      */
     public List<Placeholder.Type> getPlaceholderTypes() {
         return Arrays.stream(Placeholder.Type.values())

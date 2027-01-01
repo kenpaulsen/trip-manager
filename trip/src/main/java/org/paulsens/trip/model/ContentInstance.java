@@ -214,7 +214,7 @@ public final class ContentInstance implements Serializable {
     }
 
     /** A select-many submission as a list: an array, a collection, or a stored-form string; anything else = none. */
-    static List<String> pickedItems(final Object picked) {
+    public static List<String> pickedItems(final Object picked) {
         if (picked instanceof Object[] array) {
             return pickedItems(Arrays.asList(array));
         }

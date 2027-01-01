@@ -72,6 +72,22 @@ public class TripCardCommands {
     /** {@link #PROP_PER_ORG} left blank: enough to choose from, short enough that six organizations fit a page. */
     public static final int DEFAULT_PER_ORG = 3;
     /**
+     * By organization only: what decides which organization's block comes first. Blank or
+     * {@link #ORDER_DEPARTURE}, the organization whose next departure is soonest; {@link #ORDER_CHOSEN}, the
+     * order the section's author set in {@link #PROP_ORG_ORDER_LIST}.
+     */
+    public static final String PROP_ORG_ORDER = "orgOrder";
+    public static final String ORDER_DEPARTURE = "departure";
+    public static final String ORDER_CHOSEN = "chosen";
+    /**
+     * The organizations in the order {@link #ORDER_CHOSEN} draws their blocks: organization ids, comma-separated.
+     * Kept whatever {@link #PROP_ORG_ORDER} says (the editor posts it with every save), and read only when that
+     * says {@link #ORDER_CHOSEN}, so saving a section for another reason never changes the order it draws in.
+     */
+    public static final String PROP_ORG_ORDER_LIST = "orgOrderList";
+    /** The start of an owner key that names an organization ({@link #ownerKeyOf}). */
+    private static final String ORG_OWNER = "org:";
+    /**
      * The section property naming where a trip opens: blank or {@link #LINKS_ORG_CHOICE} what its organization
      * chose for shared sites, {@link #LINKS_OWN_SITE} always its page on that organization's own site.
      */
@@ -288,6 +304,10 @@ public class TripCardCommands {
      * own next departure, and a trip that has left or ended is listed after them. Every listed trip is in exactly
      * one group; trips with no organization (legacy rows) share one group per provider name, which has no site to
      * link. An organization with nothing listed has no group: the section says who is going, not who exists.
+     *
+     * <p>A section whose author chose the order ({@link #ORDER_CHOSEN}) draws the organizations it names first, in
+     * that order; any it does not name (one that joined since, a provider with no organization) follow, soonest
+     * departure first as before.
      */
     public List<OrgGroup> organizations(final ContentInstance instance, final Person.Id viewer) {
         if (instance == null) {
@@ -303,7 +323,26 @@ public class TripCardCommands {
         for (final Card card : upcomingFirst(cards(instance, viewer), clock.get().toLocalDate())) {
             byOwner.computeIfAbsent(ownerKeyOf(card.getTrip()), owner -> new ArrayList<>()).add(card);
         }
-        return byOwner.values().stream().map(cards -> groupOf(cards, shown)).toList();
+        final List<String> chosen = chosenOrder(instance);
+        // A stable sort: owners the chosen order does not name keep the order they came in, soonest first.
+        return byOwner.entrySet().stream()
+                .sorted(Comparator.comparingInt(owned -> placeOf(owned.getKey(), chosen)))
+                .map(owned -> groupOf(owned.getValue(), shown)).toList();
+    }
+
+    /** The owner keys of the organizations the author put in order; none unless the section says to use it. */
+    private static List<String> chosenOrder(final ContentInstance instance) {
+        if (!ORDER_CHOSEN.equals(valueOf(instance, PROP_ORG_ORDER))) {
+            return List.of();
+        }
+        return ContentInstance.splitList(valueOf(instance, PROP_ORG_ORDER_LIST)).stream()
+                .map(orgId -> ORG_OWNER + orgId).toList();
+    }
+
+    /** An owner's place in the chosen order; one it does not name goes after every one it does. */
+    private static int placeOf(final String ownerKey, final List<String> chosen) {
+        final int place = chosen.indexOf(ownerKey);
+        return place < 0 ? chosen.size() : place;
     }
 
     /**
@@ -320,7 +359,7 @@ public class TripCardCommands {
     /** What two trips share when one block lists them both: their organization, else their provider's name. */
     private static String ownerKeyOf(final Trip trip) {
         final String orgId = trip.getOrgId();
-        return orgId == null || orgId.isBlank() ? "provider:" + providerOf(trip) : "org:" + orgId;
+        return orgId == null || orgId.isBlank() ? "provider:" + providerOf(trip) : ORG_OWNER + orgId;
     }
 
     private static String providerOf(final Trip trip) {
