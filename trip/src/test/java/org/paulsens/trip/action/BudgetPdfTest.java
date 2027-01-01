@@ -9,6 +9,7 @@ import org.paulsens.trip.action.BudgetViews.LineRow;
 import org.paulsens.trip.action.BudgetViews.LodgingRow;
 import org.paulsens.trip.action.BudgetViews.OtherRow;
 import org.paulsens.trip.action.BudgetViews.PayeeRow;
+import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.TripKind;
 import org.testng.annotations.Test;
 
@@ -124,6 +125,17 @@ public class BudgetPdfTest {
                 "$2,000.00", "Holy Angels: Budget, printed Oct 26, 2026", "Page 1 of")) {
             assertTrue(text.contains(expected), "missing '" + expected + "' in:\n" + text);
         }
+    }
+
+    /** The subtitle counts one of each in the singular ("1 people, 1 trip nights" shipped until 2026-12-31). */
+    @Test
+    public void oneNightAndOnePersonAreCountedInTheSingular() {
+        assertEquals(Text.forKindIn(Locale.ENGLISH, null, "pdf.budget.peopleAndNights", 1, 1),
+                "1 person, 1 trip night");
+        assertEquals(Text.forKindIn(Locale.ENGLISH, TripKind.CONFERENCE, "pdf.budget.peopleAndNights", 1, 2),
+                "1 person, 2 conference nights");
+        assertEquals(Text.forKindIn(Locale.ENGLISH, TripKind.CONFERENCE, "pdf.budget.peopleAndNights", 46, 1),
+                "46 people, 1 conference night");
     }
 
     /** A conference's budget names it wherever a trip's names the trip, the title's stand-in included. */

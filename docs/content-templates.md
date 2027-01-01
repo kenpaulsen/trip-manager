@@ -443,9 +443,11 @@ locale, values)`:
 | `OrgCommands.sendPaymentTestMail` / the payment-mail preview | the signed-in admin's, about the trip |
 | `ReminderCommands` "Add suggested messages" and the automatic-mail list | the TRIP's: a trip's messages are written in its language |
 
-Still English (the old signature): the support-request notice (site staff, nobody's behalf) and the approval
-preview on `admin/tripRegistrations.xhtml`. The code-built token values inside these emails (fee notes,
-amounts blocks, dates) are not yet in the recipient's language.
+Still English (the old signature): the support-request notice (site staff, nobody's behalf). The approval
+preview on `admin/tripRegistrations.xhtml` draws the version the send picks
+(`RegistrationCommands.approvalPreviewSubject` / `approvalPreviewBody`). The code-built token values inside these
+emails (fee notes, amounts blocks, dates) are not yet in the recipient's language; the two registration emails'
+link words follow the language the email is written in (`MailCommands.writtenLocale`).
 
 **Shipped versions.** `content/StarterTranslations` holds Spanish and Croatian versions of the nine
 transactional starters and the four reminder starting texts, reviewed and approved by the owner with the bundles

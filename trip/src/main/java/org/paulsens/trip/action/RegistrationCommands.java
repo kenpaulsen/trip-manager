@@ -468,9 +468,10 @@ public class RegistrationCommands {
                     notice.body(), actor);
             // In the registrant's own language (the email's version in it, when one is written).
             final Locale registrantLanguage = ReaderLanguage.of(me, trip);
-            mail.sendManagedTemplateForOrgLater("registration-received",
-                    trip.getOrgId() == null ? "" : trip.getOrgId(),
-                    registrantLanguage, receivedMailValues(trip, registered, registrantLanguage),
+            final String orgId = trip.getOrgId() == null ? "" : trip.getOrgId();
+            mail.sendManagedTemplateForOrgLater("registration-received", orgId, registrantLanguage,
+                    receivedMailValues(trip, registered,
+                            mail.writtenLocale("registration-received", orgId, registrantLanguage)),
                     me == null ? null : me.getEmail(),
                     addresses.tripFromFor("reg.mail.from", trip), addresses.replyToFor("reg.mail.replyTo", trip), null,
                     actor);
@@ -678,9 +679,11 @@ public class RegistrationCommands {
     }
 
     /**
-     * Tokens for the registration-received MAIL template: one email to the submitting owner, who reads
-     * {@code locale}. {@code tripLinkLabel} is the link's words, for the kind of trip: the template holds the
-     * link and the code its words, so one stored template serves a trip and a conference.
+     * Tokens for the registration-received MAIL template: one email to the submitting owner, written in
+     * {@code locale} ({@code MailCommands.writtenLocale}: the owner's language when that version exists, else
+     * English, so the link never reads in another language than the email around it). {@code tripLinkLabel} is the
+     * link's words, for the kind of trip: the template holds the link and the code its words, so one stored
+     * template serves a trip and a conference.
      */
     public java.util.Map<String, Object> receivedMailValues(final org.paulsens.trip.model.Trip trip,
             final List<Person> travelers, final Locale locale) {
@@ -726,8 +729,43 @@ public class RegistrationCommands {
                 "firstName", person.getPreferredName() == null ? "" : person.getPreferredName(),
                 "itineraryUrl", regBaseUrl(trip) + "/trip/itinerary.jsf?trip=" + trip.getId()
                         + "&id=" + person.getId().getValue(),
-                "itineraryLinkLabel", Text.forKindIn(locale, trip.getKind(), "mail.reg.approved.linkLabel"),
+                // In the language the email is WRITTEN in, which is English when the reader's version is not
+                // installed: a Spanish link in an organization's English-only copy would be the one foreign line.
+                "itineraryLinkLabel", Text.forKindIn(approvalWrittenIn(trip, locale), trip.getKind(),
+                        "mail.reg.approved.linkLabel"),
                 "profileUrl", regBaseUrl(trip) + "/account/person.jsf?id=" + person.getId().getValue());
+    }
+
+    /**
+     * The language the approval email about {@code person} is sent in (the person's, also when their family's
+     * managers are the ones mailed): the page's preview asks for the same version the send picks.
+     */
+    public Locale approvalLanguage(final org.paulsens.trip.model.Trip trip, final Person person) {
+        return ReaderLanguage.of(person, trip);
+    }
+
+    /**
+     * The approval email's subject as it would be sent about {@code person}, for the page's preview: the version
+     * and the values the send uses, so a Spanish reader's preview is the Spanish email.
+     */
+    public String approvalPreviewSubject(final org.paulsens.trip.model.Trip trip, final Person person) {
+        return mailSource.get().renderManagedSubjectForOrg(
+                org.paulsens.trip.content.StarterTemplates.REGISTRATION_APPROVED_ID,
+                trip.getOrgId() == null ? "" : trip.getOrgId(), approvalLanguage(trip, person),
+                approvedMailValues(trip, person));
+    }
+
+    /** The body half of {@link #approvalPreviewSubject}, cleaned as every previewed mail body is. */
+    public String approvalPreviewBody(final org.paulsens.trip.model.Trip trip, final Person person) {
+        return mailSource.get().renderManagedBodyForOrg(
+                org.paulsens.trip.content.StarterTemplates.REGISTRATION_APPROVED_ID,
+                trip.getOrgId() == null ? "" : trip.getOrgId(), approvalLanguage(trip, person),
+                approvedMailValues(trip, person));
+    }
+
+    private Locale approvalWrittenIn(final org.paulsens.trip.model.Trip trip, final Locale reader) {
+        return mailSource.get().writtenLocale(org.paulsens.trip.content.StarterTemplates.REGISTRATION_APPROVED_ID,
+                trip.getOrgId(), reader);
     }
 
     /**

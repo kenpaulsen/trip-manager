@@ -18,6 +18,8 @@ import org.paulsens.trip.model.ContentTemplate;
 import org.paulsens.trip.model.Language;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.TemplateKind;
+import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
 import org.testng.Assert;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
@@ -191,6 +193,47 @@ public class MailTemplateVersionsTest {
             Assert.assertEquals(mail.writtenLocale("no-such-" + id, BETA, ES), Locale.ENGLISH);
         } finally {
             delete(id + "@es", id);
+        }
+    }
+
+    /**
+     * The approval email's link is worded in the language the email is WRITTEN in: Spanish in the Spanish version,
+     * English in an organization's own copy that has no Spanish version, whatever the reader's language. The
+     * page's preview renders the version the send picks, so its words and its link read in one language.
+     */
+    @Test
+    public void theApprovalLinkIsWordedInTheLanguageTheEmailIsWrittenIn() {
+        final Person reader = Person.builder().first("Ana").last("Lectora").build();
+        reader.setLanguage("es");
+        final Trip conference = Trip.builder().id(uniqueId()).title("Conf").kind(TripKind.CONFERENCE).build();
+        conference.setOrgId(BETA);
+        final RegistrationCommands reg = new RegistrationCommands();
+        final MailCommands mail = new MailCommands();
+        final String id = StarterTemplates.REGISTRATION_APPROVED_ID;
+        final String betaCopy = id + "-beta";
+        try {
+            Assert.assertEquals(reg.approvalLanguage(conference, reader), ES);
+            final Map<String, Object> spanish = reg.approvedMailValues(conference, reader);
+            Assert.assertEquals(spanish.get("itineraryLinkLabel"), "Ver tu conferencia");
+            final String preview = reg.approvalPreviewBody(conference, reader);
+            Assert.assertTrue(preview.contains(">Ver tu conferencia</a>"), preview);
+            Assert.assertEquals(preview, mail.renderManagedBodyForOrg(id, BETA, ES, spanish));
+            Assert.assertEquals(reg.approvalPreviewSubject(conference, reader),
+                    mail.renderManagedTemplateForOrg(id, BETA, ES, spanish).subject(), "the Spanish version's");
+            Assert.assertNotEquals(reg.approvalPreviewSubject(conference, reader),
+                    mail.renderManagedSubjectForOrg(id, BETA, spanish), "not the English row");
+
+            final ContentTemplate copy = new ContentTemplate(betaCopy, 0, "Beta approved", "fixture",
+                    "<p><a href=\"{{itineraryUrl}}\">{{itineraryLinkLabel}}</a></p>", List.of(), null, null,
+                    TemplateKind.MAIL, null, null, null);
+            copy.setOrgId(BETA);
+            Assert.assertTrue(DAO.getInstance().saveTemplate(copy, 5));
+            final Map<String, Object> english = reg.approvedMailValues(conference, reader);
+            Assert.assertEquals(english.get("itineraryLinkLabel"), "See your conference",
+                    "an English-only copy gets an English link, also for a reader of Spanish");
+            Assert.assertTrue(reg.approvalPreviewBody(conference, reader).contains(">See your conference</a>"));
+        } finally {
+            delete(betaCopy);
         }
     }
 

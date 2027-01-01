@@ -435,6 +435,9 @@ public class FamilyRegistrationAndMailTest {
                 ArgumentMatchers.eq(owner.getEmail()), ArgumentMatchers.eq("from@example.com"),
                 ArgumentMatchers.eq("reply@example.com"), ArgumentMatchers.isNull(),
                 ArgumentMatchers.any());
+        // The link's words are asked for in the language the receipt is written in, not simply the reader's.
+        org.mockito.Mockito.verify(mail).writtenLocale(ArgumentMatchers.eq("registration-received"),
+                ArgumentMatchers.eq(trip.getOrgId()), ArgumentMatchers.any());
 
         // Nothing registered, nothing sent; and a mail failure never reaches the caller -- the rows are saved.
         commands.sendRegistrationMail(trip, List.of());

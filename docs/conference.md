@@ -40,8 +40,8 @@ are worded since 2026-12-31, in the recipient's language; an email wording an or
 words, and so does a starter already installed. The PDFs are worded, and the two registration emails fill their
 link's words for the kind in a new install (`docs/i18n.md`). The staff's pages of one trip (the trip editor,
 lodging, reports, registrations, chat settings, check-in, events, the trip's ledger) and the messages their
-beans raise are worded too; the editor words itself for the Kind being edited, so a dialog opened after Kind
-changes already says the new one.
+beans raise are worded too; the editor words itself for the Kind being edited, so the body of a dialog opened
+after Kind changes already says the new one (what was drawn with the page follows on Save).
 
 ## Access: Conference Creator
 

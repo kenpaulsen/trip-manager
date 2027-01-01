@@ -635,6 +635,23 @@ public class MailCommands {
     }
 
     /**
+     * {@link #renderManagedSubjectForOrg(String, String, Map)} in the version a reader of {@code locale} is sent:
+     * a preview of an email that goes out in its reader's language shows that version, not the English row.
+     */
+    public String renderManagedSubjectForOrg(final String templateId, final String orgId, final Locale locale,
+            final Map<String, Object> values) {
+        final ManagedMail rendered = renderManagedTemplateForOrg(templateId, orgId, locale, values);
+        return (rendered == null) ? "" : rendered.subject();
+    }
+
+    /** The body half of {@link #renderManagedSubjectForOrg(String, String, Locale, Map)}, cleaned the same way. */
+    public String renderManagedBodyForOrg(final String templateId, final String orgId, final Locale locale,
+            final Map<String, Object> values) {
+        final ManagedMail rendered = renderManagedTemplateForOrg(templateId, orgId, locale, values);
+        return (rendered == null) ? "" : RichTextHtml.clean(rendered.body());
+    }
+
+    /**
      * The body half of {@link #renderManagedSubjectForOrg}, through mail's allowlist: a page shows it unescaped, and an
      * organization's email admin writes the body while a traveler's own words fill some of its tokens.
      */

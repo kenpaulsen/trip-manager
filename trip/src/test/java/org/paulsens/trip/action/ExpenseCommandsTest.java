@@ -48,6 +48,7 @@ import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripBudget;
 import org.paulsens.trip.model.TripExpenseReport;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.pay.ExpenseOracle;
 import org.paulsens.trip.util.RandomData;
 import org.testng.annotations.BeforeClass;
@@ -1342,9 +1343,14 @@ public class ExpenseCommandsTest {
         assertEquals(admin.partyLabel("CREDIT"), "Who or where did this credit come from?");
         assertNull(admin.partyLabel("OTHER"));
         assertNull(admin.partyLabel("x"));
-        assertTrue(admin.typeHelp("RETURNED").contains("subtracted"));
-        assertTrue(admin.typeHelp("OTHER").contains("other types"));
-        assertEquals(admin.typeHelp("x"), "");
+        assertTrue(admin.typeHelp(null, "RETURNED").contains("subtracted"));
+        assertTrue(admin.typeHelp(null, "OTHER").contains("other types"));
+        assertEquals(admin.typeHelp(null, "x"), "");
+        final Trip conference = Trip.builder().id("th-conf").title("Conf").kind(TripKind.CONFERENCE).build();
+        assertTrue(admin.typeHelp(conference, "CASH").endsWith("before or during the conference."));
+        assertTrue(admin.typeHelp(Trip.builder().id("th-trip").title("Walk").build(), "CASH")
+                .endsWith("before or during the trip."));
+        assertTrue(admin.typeHelp(null, "CASH").endsWith("before or during the trip."));
     }
 
     @Test
