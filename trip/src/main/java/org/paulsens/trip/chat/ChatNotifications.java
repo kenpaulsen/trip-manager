@@ -13,6 +13,7 @@ import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.model.chat.ChatAttachment;
 import org.paulsens.trip.model.chat.ChatChannel;
 import org.paulsens.trip.model.chat.ChatMembership;
@@ -124,7 +125,8 @@ public final class ChatNotifications {
         }
         final ChatNotification notification = new ChatNotification(
                 channel.getId(), message.getId(), channel.getTripId(),
-                trip == null ? null : trip.getTitle(), message.getAuthorId(), authorName, everyMessage,
+                trip == null ? null : trip.getTitle(), kindOf(trip), message.getAuthorId(), authorName,
+                everyMessage,
                 includeContent(channel) ? snippet(message.getBody()) : null,
                 ChatNotification.Reason.ALL_MESSAGES, null, message.getSentAt(),
                 includeContent(channel) ? imageUrlFor(message, trip) : null);
@@ -153,7 +155,7 @@ public final class ChatNotifications {
         }
         final ChatNotification notification = new ChatNotification(
                 channel.getId(), message.getId(), channel.getTripId(),
-                trip == null ? null : trip.getTitle(), message.getAuthorId(), authorName,
+                trip == null ? null : trip.getTitle(), kindOf(trip), message.getAuthorId(), authorName,
                 List.of(repliedTo), includeContent(channel) ? snippet(message.getBody()) : null,
                 ChatNotification.Reason.REPLY, null, message.getSentAt(),
                 includeContent(channel) ? imageUrlFor(message, trip) : null);
@@ -198,7 +200,8 @@ public final class ChatNotifications {
         if (!recipients.isEmpty()) {
             final ChatNotification notification = new ChatNotification(
                     photoChannel.getId(), comment.getId(), photoChannel.getTripId(),
-                    trip == null ? null : trip.getTitle(), comment.getAuthorId(), authorName, recipients,
+                    trip == null ? null : trip.getTitle(), kindOf(trip), comment.getAuthorId(), authorName,
+                    recipients,
                     includeContent(photoChannel) ? snippet(comment.getBody()) : null,
                     ChatNotification.Reason.MENTION, null, comment.getSentAt(), image);
             TripThreads.startAs(AuditActor.system(), () -> dispatch(notification));
@@ -210,7 +213,7 @@ public final class ChatNotifications {
         }
         final ChatNotification ownerNote = new ChatNotification(
                 photoChannel.getId(), comment.getId(), photoChannel.getTripId(),
-                trip == null ? null : trip.getTitle(), comment.getAuthorId(), authorName,
+                trip == null ? null : trip.getTitle(), kindOf(trip), comment.getAuthorId(), authorName,
                 List.of(photoOwner), includeContent(photoChannel) ? snippet(comment.getBody()) : null,
                 ChatNotification.Reason.PHOTO_COMMENT, null, comment.getSentAt(), image);
         TripThreads.startAs(AuditActor.system(), () -> dispatch(ownerNote));
@@ -272,6 +275,11 @@ public final class ChatNotifications {
         return all.stream().filter(id -> id != null && !id.equals(author)).toList();
     }
 
+    /** The kind a notification about {@code trip} is worded for; none (a trip's wording) when the trip is unknown. */
+    private static TripKind kindOf(final Trip trip) {
+        return trip == null ? null : trip.getKind();
+    }
+
     private static void dispatch(final ChatNotification notification) {
         try {
             notifier().notify(notification);
@@ -297,6 +305,7 @@ public final class ChatNotifications {
                 message.getId(),
                 channel.getTripId(),
                 trip == null ? null : trip.getTitle(),
+                kindOf(trip),
                 message.getAuthorId(),
                 authorName,
                 recipients,

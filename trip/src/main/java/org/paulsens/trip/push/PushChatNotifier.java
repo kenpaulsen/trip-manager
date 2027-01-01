@@ -223,8 +223,8 @@ public final class PushChatNotifier implements ChatNotifier {
         final String tripId = notification.getTripId();
         final String photoKey = notification.getChannelId().photoKeyOrNull();
         final boolean photo = photoKey != null;
-        final String title = notification.getTripTitle() == null ? Text.forLocale(locale, "push.chat.title")
-                : notification.getTripTitle();
+        final String title = notification.getTripTitle() == null
+                ? Text.forKindIn(locale, notification.getTripKind(), "push.chat.title") : notification.getTripTitle();
         final String link = photo ? PushLinks.photosLink(tripId) : PushLinks.chatLink(tripId);
         final String url = photo ? PushLinks.photoUrl(trip, tripId, photoKey, config)
                 : PushLinks.chatUrl(trip, tripId, config);

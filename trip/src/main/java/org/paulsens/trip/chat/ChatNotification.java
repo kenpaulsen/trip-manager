@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.util.List;
 import lombok.Value;
 import org.paulsens.trip.model.Person;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.model.chat.ChatChannel;
 import org.paulsens.trip.model.chat.ChatMessage;
 
@@ -33,6 +34,12 @@ public class ChatNotification implements Serializable {
     ChatMessage.Id messageId;
     String tripId;
     String tripTitle;
+    /**
+     * The trip's kind, so each route words its sentences for it ("the conference's chat page") without reading
+     * the trip again for every recipient. Null reads as a trip: an unknown trip, or a notification built without
+     * one.
+     */
+    TripKind tripKind;
     Person.Id authorId;
     String authorName;
     List<Person.Id> recipients;
@@ -55,27 +62,20 @@ public class ChatNotification implements Serializable {
      */
     String imageUrl;
 
+    /**
+     * The one constructor, on purpose: a shorter one that left the kind out would let a place that builds a
+     * notification drop it and still compile, and a conference's mail would quietly say "trip" again.
+     *
+     * @param tripKind the kind of the trip named by {@code tripId}, which words the notification; null when no
+     *        trip is at hand, which reads as a trip
+     * @param imageUrl the display image for the rich push, or null
+     */
     public ChatNotification(
             final ChatChannel.Id channelId,
             final ChatMessage.Id messageId,
             final String tripId,
             final String tripTitle,
-            final Person.Id authorId,
-            final String authorName,
-            final List<Person.Id> recipients,
-            final String snippet,
-            final Reason reason,
-            final String dedupeKey,
-            final Instant queuedAt) {
-        this(channelId, messageId, tripId, tripTitle, authorId, authorName, recipients, snippet, reason,
-                dedupeKey, queuedAt, null);
-    }
-
-    public ChatNotification(
-            final ChatChannel.Id channelId,
-            final ChatMessage.Id messageId,
-            final String tripId,
-            final String tripTitle,
+            final TripKind tripKind,
             final Person.Id authorId,
             final String authorName,
             final List<Person.Id> recipients,
@@ -88,6 +88,7 @@ public class ChatNotification implements Serializable {
         this.messageId = messageId;
         this.tripId = tripId;
         this.tripTitle = tripTitle;
+        this.tripKind = tripKind;
         this.authorId = authorId;
         this.authorName = authorName;
         this.recipients = recipients == null ? List.of() : List.copyOf(recipients);

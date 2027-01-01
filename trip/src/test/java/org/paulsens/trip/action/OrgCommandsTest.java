@@ -925,7 +925,7 @@ public class OrgCommandsTest {
                 "the allowed role still lands");
         assertFalse(priv.check(PrivilegeCommands.TRIP_MGR, trip.getId(), creator.getId()),
                 "the withheld role must NOT be granted (no allow-list bypass)");
-        Mockito.verify(support).fileMissingTripRolesNotice(trip.getId(), trip.getTitle(),
+        Mockito.verify(support).fileMissingTripRolesNotice(trip.getId(), trip.getTitle(), trip.getKind(),
                 acme.getName(), missing);
     }
 

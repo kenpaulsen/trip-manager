@@ -485,6 +485,14 @@ public class PaymentMailerTest {
                 " A balance of $150.00 remains on your trip account; pay it from the trip's Pay page.");
         assertTrue(mailer.checkoutValues(payment, trip, "PayPal", Locale.ENGLISH).get("statusNote").toString()
                 .endsWith("due by March 1, 2027; pay it from the trip's Pay page."));
+        // The same balance on a conference is the conference's ("A trip's kind"), in the payer's language.
+        trip.setKind(org.paulsens.trip.model.TripKind.CONFERENCE);
+        assertEquals(PaymentMailer.balanceNote(payment, trip, payment.getCheckout().getRows(), Locale.ENGLISH),
+                " A balance of $150.00 remains on your conference account, due by March 1, 2027; pay it from the"
+                        + " conference's Pay page.");
+        assertTrue(PaymentMailer.balanceNote(payment, trip, payment.getCheckout().getRows(), Locale.of("es"))
+                .startsWith(" Queda un saldo de $150.00 en tu cuenta de la conferencia, con vencimiento el "));
+        trip.setKind(org.paulsens.trip.model.TripKind.PILGRIMAGE);
         payment.setAllocations(List.of(new Payment.Allocation(payer.getId(), 20000L)));
         assertEquals(PaymentMailer.balanceNote(payment, trip, payment.getCheckout().getRows(), Locale.ENGLISH), "",
                 "paid in full");

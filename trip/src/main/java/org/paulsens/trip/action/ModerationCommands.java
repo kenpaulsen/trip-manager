@@ -24,6 +24,7 @@ import org.paulsens.trip.model.AuditAction;
 import org.paulsens.trip.model.AuditOutcome;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.model.chat.ChatChannel;
 import org.paulsens.trip.model.chat.ChatMessage;
 import org.paulsens.trip.util.Html;
@@ -233,7 +234,7 @@ public class ModerationCommands {
                     trip == null ? null : trip.getOrgId(), locale,
                     Map.of("tripTitle", tripTitle, "reportTable", new MailTemplates.Raw(table)),
                     () -> new EditableMail.Words(Text.forLocale(locale, "mail.moderation.subject", tripTitle),
-                            body(table, locale)));
+                            body(table, trip == null ? null : trip.getKind(), locale)));
             mailSource.get().send(from, to, bcc == null || bcc.isBlank() ? null : bcc, null, words.subject(),
                     words.body(), caller.auditActor());
         } catch (final RuntimeException ex) {
@@ -250,9 +251,9 @@ public class ModerationCommands {
      * The report mail's body. Its two paragraphs were always written as they are (an apostrophe stays one), so
      * they are markup values; the table's labels are plain text and every value is escaped.
      */
-    private static String body(final String table, final Locale locale) {
-        return "<p>" + Text.forLocale(locale, "mail.moderation.intro") + "</p>" + table
-                + "<p>" + Text.forLocale(locale, "mail.moderation.howToAct") + "</p>";
+    static String body(final String table, final TripKind kind, final Locale locale) {
+        return "<p>" + Text.forKindIn(locale, kind, "mail.moderation.intro") + "</p>" + table
+                + "<p>" + Text.forKindIn(locale, kind, "mail.moderation.howToAct") + "</p>";
     }
 
     /** What was reported, by whom and why: the one part of the report mail its template cannot word. */
@@ -261,8 +262,9 @@ public class ModerationCommands {
         final Person reporter = DAO.getInstance().getPerson(report.caller().personId(), Cached.YES).orElse(null);
         final StringBuilder html = new StringBuilder(1024);
         html.append("<table cellpadding=\"4\">");
-        row(html, locale, "common.trip", report.trip() == null ? escape(target.tripId())
-                : escape(report.trip().getTitle()));
+        // The row's label follows the trip's kind, as the sentences around the table do ("Conference").
+        row(html, locale, Text.keyForKind(report.trip() == null ? null : report.trip().getKind(), "common.trip"),
+                report.trip() == null ? escape(target.tripId()) : escape(report.trip().getTitle()));
         row(html, locale, "mail.moderation.reportedBy", reporter == null
                 ? escape(report.caller().auditActor().email())
                 : escape(displayName(reporter) + " <" + Util.orDefault(reporter.getEmail(), "") + ">"));

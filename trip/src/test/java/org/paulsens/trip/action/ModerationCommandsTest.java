@@ -19,6 +19,7 @@ import org.paulsens.trip.model.MediaItem;
 import org.paulsens.trip.model.Organization;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.model.chat.ChatAttachment;
 import org.paulsens.trip.model.chat.ChatChannel;
 import org.paulsens.trip.model.chat.ChatMessage;
@@ -88,6 +89,42 @@ public class ModerationCommandsTest {
         Assert.assertTrue(body.getValue().contains("Author"), "the author is named");
         Assert.assertNotNull(to.getValue(), "the facilitators slot falls back to the Site email");
         Assert.assertEquals(bcc.getValue(), "info@unitetrip.com", "the platform copy rides on the default");
+    }
+
+    /**
+     * A report from a conference's chat calls it the conference's ({@code docs/i18n.md}, "A trip's kind"): the
+     * table's label on every path, and the sentences around it in the sender's own words. A stored wording of
+     * the email is an organization's or an installed starter's, and says what it says.
+     */
+    @Test
+    public void aReportFromAConferencesChatSaysConference() throws IOException {
+        // A conference of its own: the report reads the trip through the near cache, which holds setUp's copy.
+        final String conferenceId = "mod-" + RandomData.genAlpha(8);
+        final Trip conference = Trip.builder().id(conferenceId).title("Moderation test conference")
+                .openToPublic(false).startDate(LocalDateTime.now()).endDate(LocalDateTime.now().plusDays(7))
+                .people(new ArrayList<>(List.of(author.getId(), reporter.getId()))).build();
+        conference.setKind(TripKind.CONFERENCE);
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(conference)));
+        final ChatCommands.SendResult result = chat.send(conferenceId, author.getId(), "something awful", null, null,
+                new AuditActor(author.getEmail(), author.getId().getValue()));
+        Assert.assertTrue(result.isOk(), result.getMessage());
+
+        Assert.assertTrue(moderation.report(ModerationCommands.ReportTarget.message(conferenceId,
+                result.getMessageObj().getId()), null, callerFor(reporter)).ok());
+
+        final ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        Mockito.verify(mail).send(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.isNull(), ArgumentMatchers.any(), body.capture(),
+                ArgumentMatchers.any(AuditActor.class));
+        Assert.assertTrue(body.getValue().contains(">Conference</th><td>Moderation test conference</td>"),
+                body.getValue());
+        Assert.assertEquals(ModerationCommands.body("<table/>", TripKind.CONFERENCE, Locale.ENGLISH),
+                "<p>Someone reported content in the conference chat and asked for it to be reviewed. Please look at "
+                        + "it and act (delete, mute or remove) within 24 hours.</p><table/><p>Open the "
+                        + "conference's chat page as a Chat Moderator to delete the content, mute the author or "
+                        + "remove them from the chat. This report is also in the audit trail.</p>");
+        Assert.assertTrue(ModerationCommands.body("", TripKind.PILGRIMAGE, Locale.ENGLISH)
+                .startsWith("<p>Someone reported content in the trip chat and asked"));
     }
 
     @Test

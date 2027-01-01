@@ -23,6 +23,7 @@ import org.paulsens.trip.model.Family;
 import org.paulsens.trip.model.Language;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.model.chat.ChatChannel;
 import org.paulsens.trip.model.chat.ChatMembership;
 import org.paulsens.trip.model.chat.ChatMessage;
@@ -307,6 +308,47 @@ public class ChatMailLanguageTest {
                 forLucy[1]);
     }
 
+    /**
+     * A conference's chat mail calls it a conference, beside a trip's, which reads as it always did
+     * ({@code docs/i18n.md}, "A trip's kind"): the subject, the opening sentence (its key is held in a variable)
+     * and the footer, in each language, and the digest's footer from the trip itself.
+     */
+    @Test
+    public void aConferencesChatMailSaysConferenceWhereATripsSaysTrip() throws IOException {
+        final Person reader = savedPerson("Rita", "rita");
+        final ChatNotification trip = photoComment(TripKind.PILGRIMAGE, "Unite 2027", reader);
+        final ChatNotification conference = photoComment(TripKind.CONFERENCE, "Unite 2027", reader);
+
+        final String[] tripMail = send(trip, reader);
+        Assert.assertEquals(tripMail[0], "Ann commented on your photo from the Unite 2027 trip");
+        Assert.assertTrue(tripMail[1].contains("\">your photo from the Unite 2027 trip</a>.</p>"), tripMail[1]);
+        Assert.assertTrue(tripMail[1].contains("which can be turned off on the trip&#39;s chat page."), tripMail[1]);
+        final String[] conferenceMail = send(conference, reader);
+        Assert.assertEquals(conferenceMail[0], "Ann commented on your photo from the Unite 2027 conference");
+        Assert.assertTrue(conferenceMail[1].contains("\">your photo from the Unite 2027 conference</a>.</p>"),
+                conferenceMail[1]);
+        Assert.assertTrue(conferenceMail[1].contains("which can be turned off on the conference&#39;s chat page."),
+                conferenceMail[1]);
+
+        final Locale croatian = Language.Croatian.getLocale();
+        Assert.assertEquals(EmailChatNotifier.subjectFor(trip, null, croatian),
+                "Ann je komentirao/la vašu fotografiju s putovanja (Unite 2027)");
+        Assert.assertEquals(EmailChatNotifier.subjectFor(conference, null, croatian),
+                "Ann je komentirao/la vašu fotografiju s konferencije (Unite 2027)");
+        Assert.assertTrue(EmailChatNotifier.footerNote(conference, null, Language.Spanish.getLocale())
+                .endsWith("en la página del chat de la conferencia."));
+        // A notification that never learned its kind reads as a trip.
+        Assert.assertEquals(EmailChatNotifier.subjectFor(photoComment(null, "Unite 2027", reader), null),
+                "Ann commented on your photo from the Unite 2027 trip");
+
+        final Trip gathering = Trip.builder().id("t-conf").title("Unite 2027").people(new ArrayList<>()).build();
+        Assert.assertTrue(digest(reader, gathering, null, 1)[1].contains("it is on for you in this trip&#39;s chat. "
+                + "You can turn it off on the trip&#39;s chat page at any time."));
+        gathering.setKind(TripKind.CONFERENCE);
+        Assert.assertTrue(digest(reader, gathering, null, 1)[1].contains("it is on for you in this conference&#39;s "
+                + "chat. You can turn it off on the conference&#39;s chat page at any time."));
+    }
+
     /** A sentence with markup takes its markup from the bundle alone: every argument arrives escaped. */
     @Test
     public void aSentenceWithMarkupEscapesEveryArgument() {
@@ -325,8 +367,16 @@ public class ChatMailLanguageTest {
             final String tripTitle, final String author, final Person about, final String snippet,
             final ChatNotification.Reason reason) {
         return new ChatNotification(channel, ChatMessage.Id.from(String.valueOf(System.nanoTime())), tripId,
-                tripTitle, Person.Id.from("author"), author, List.of(about.getId()), snippet, reason, null,
-                Instant.now());
+                tripTitle, null, Person.Id.from("author"), author, List.of(about.getId()), snippet, reason, null,
+                Instant.now(), null);
+    }
+
+    /** Ann's comment on {@code about}'s photo from a trip of {@code kind}; a null kind is one nobody passed. */
+    private static ChatNotification photoComment(final TripKind kind, final String tripTitle, final Person about) {
+        return new ChatNotification(ChatChannel.Id.forPhoto("chat/trip-1/x.jpg"),
+                ChatMessage.Id.from(String.valueOf(System.nanoTime())), "trip-1", tripTitle, kind,
+                Person.Id.from("author"), "Ann", List.of(about.getId()), null,
+                ChatNotification.Reason.PHOTO_COMMENT, null, Instant.now(), null);
     }
 
     /** Sends one notification and answers the subject and body mailed to {@code to}. */

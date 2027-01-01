@@ -20,6 +20,7 @@ import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.mail.EditableMail;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.model.chat.ChatMembership;
 import org.paulsens.trip.model.chat.ChatNotifyPref;
 import org.paulsens.trip.site.SiteUrls;
@@ -223,8 +224,9 @@ public final class EmailChatNotifier implements ChatNotifier {
             final Locale locale, final String url) {
         final String author = notification.getAuthorName() == null ? Text.forLocale(locale, "common.someone")
                 : notification.getAuthorName();
-        final String trip = notification.getTripTitle() == null ? Text.forLocale(locale, "mail.chat.untitledTrip")
-                : notification.getTripTitle();
+        final TripKind kind = notification.getTripKind();
+        final String trip = notification.getTripTitle() == null
+                ? Text.forKindIn(locale, kind, "mail.chat.untitledTrip") : notification.getTripTitle();
         final boolean self = onBehalfOf == null;
         final String whom = self ? "" : nameOf(onBehalfOf, locale);
         final String key = switch (templateFor(notification)) {
@@ -233,7 +235,7 @@ public final class EmailChatNotifier implements ChatNotifier {
             case "photo-mention" -> self ? "mail.chat.body.photoMentionSelf" : "mail.chat.body.photoMentionOther";
             default -> self ? "mail.chat.body.mentionSelf" : "mail.chat.body.mentionOther";
         };
-        return MailTemplates.html(locale, key, author, url, trip, whom);
+        return MailTemplates.html(locale, Text.keyForKind(kind, key), author, url, trip, whom);
     }
 
     /**
@@ -252,14 +254,15 @@ public final class EmailChatNotifier implements ChatNotifier {
 
     /** Why this mail arrived: the template's own footer for the person, or the family-manager line. */
     static String footerNote(final ChatNotification notification, final Person onBehalfOf, final Locale locale) {
+        final TripKind kind = notification.getTripKind();
         if (onBehalfOf != null) {
-            return Text.forLocale(locale, "mail.chat.footer.onBehalf", nameOf(onBehalfOf, locale));
+            return Text.forKindIn(locale, kind, "mail.chat.footer.onBehalf", nameOf(onBehalfOf, locale));
         }
         return switch (templateFor(notification)) {
             case "chat-reply" -> Text.forLocale(locale, "mail.chat.footer.reply");
-            case "photo-comment" -> Text.forLocale(locale, "mail.chat.footer.photoComment");
-            case "photo-mention" -> Text.forLocale(locale, "mail.chat.footer.photoMention");
-            default -> Text.forLocale(locale, "mail.chat.footer.mention");
+            case "photo-comment" -> Text.forKindIn(locale, kind, "mail.chat.footer.photoComment");
+            case "photo-mention" -> Text.forKindIn(locale, kind, "mail.chat.footer.photoMention");
+            default -> Text.forKindIn(locale, kind, "mail.chat.footer.mention");
         };
     }
 
@@ -320,7 +323,8 @@ public final class EmailChatNotifier implements ChatNotifier {
      * whole message per case, in the reader's language.
      */
     static String subjectFor(final ChatNotification notification, final Person onBehalfOf, final Locale locale) {
-        final String trip = notification.getTripTitle() == null ? Text.forLocale(locale, "mail.chat.yourTrip")
+        final TripKind kind = notification.getTripKind();
+        final String trip = notification.getTripTitle() == null ? Text.forKindIn(locale, kind, "mail.chat.yourTrip")
                 : notification.getTripTitle();
         final boolean self = onBehalfOf == null;
         final String whom = self ? "" : nameOf(onBehalfOf, locale);
@@ -335,12 +339,12 @@ public final class EmailChatNotifier implements ChatNotifier {
                     : Text.forLocale(locale, "mail.chat.subject.replyOther", author, trip, whom);
         }
         if (notification.getReason() == ChatNotification.Reason.PHOTO_COMMENT) {
-            return self ? Text.forLocale(locale, "mail.chat.subject.photoCommentSelf", author, trip)
-                    : Text.forLocale(locale, "mail.chat.subject.photoCommentOther", author, trip, whom);
+            return self ? Text.forKindIn(locale, kind, "mail.chat.subject.photoCommentSelf", author, trip)
+                    : Text.forKindIn(locale, kind, "mail.chat.subject.photoCommentOther", author, trip, whom);
         }
         if (isPhotoNotification(notification)) {
-            return self ? Text.forLocale(locale, "mail.chat.subject.photoMentionSelf", author, trip)
-                    : Text.forLocale(locale, "mail.chat.subject.photoMentionOther", author, trip, whom);
+            return self ? Text.forKindIn(locale, kind, "mail.chat.subject.photoMentionSelf", author, trip)
+                    : Text.forKindIn(locale, kind, "mail.chat.subject.photoMentionOther", author, trip, whom);
         }
         return self ? Text.forLocale(locale, "mail.chat.subject.mentionSelf", author, trip)
                 : Text.forLocale(locale, "mail.chat.subject.mentionOther", author, trip, whom);

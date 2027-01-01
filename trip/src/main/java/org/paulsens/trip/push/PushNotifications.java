@@ -87,10 +87,10 @@ public class PushNotifications {
             }
             // Each recipient reads their OWN language (docs/i18n.md): the traveler and a manager may differ.
             final Locale locale = ReaderLanguage.of(recipient, trip);
-            final String title = trip.getTitle() == null ? Text.forLocale(locale, "push.trip.untitled")
-                    : trip.getTitle();
-            final String name = person.getPreferredName() == null ? Text.forLocale(locale, "push.reg.someone")
-                    : person.getPreferredName();
+            final String title = trip.getTitle() == null
+                    ? Text.forKindIn(locale, trip.getKind(), "push.trip.untitled") : trip.getTitle();
+            final String name = person.getPreferredName() == null
+                    ? Text.forKindIn(locale, trip.getKind(), "push.reg.someone") : person.getPreferredName();
             final String body = recipient.equals(person.getId())
                     ? Text.forLocale(locale, "push.reg.self", title)
                     : Text.forLocale(locale, "push.reg.other", name, title);
@@ -183,7 +183,8 @@ public class PushNotifications {
         final String url = balance ? PushLinks.paymentsUrl(trip, trip.getId(), config)
                 : PushLinks.tripUrl(trip, KnownSettings.REG_MAIL_BASE_URL, config);
         final String tripTitle = trip.getTitle() == null
-                ? Text.forLocale(ReaderLanguage.of(recipient, trip), "push.trip.untitled") : trip.getTitle();
+                ? Text.forKindIn(ReaderLanguage.of(recipient, trip), trip.getKind(), "push.trip.untitled")
+                : trip.getTitle();
         final PushPayload payload = PushPayload.alert(PushPayload.KIND_TRIP_REMINDER, tripTitle, title, text,
                 "trip:" + trip.getId(), link, url).withIcon(PushLinks.iconFor(trip, config));
         sender.sendAlert(recipient, payload,

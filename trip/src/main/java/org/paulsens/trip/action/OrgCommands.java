@@ -1233,7 +1233,7 @@ public class OrgCommands {
             }
         }
         if (!missing.isEmpty()) {
-            supportSource.get().fileMissingTripRolesNotice(trip.getId(), trip.getTitle(),
+            supportSource.get().fileMissingTripRolesNotice(trip.getId(), trip.getTitle(), trip.getKind(),
                     owner.getName(), missing);
             PageFeedback.callbackParam("showRoleWarning", true);
         }

@@ -30,6 +30,7 @@ import org.paulsens.trip.model.AuditOutcome;
 import org.paulsens.trip.model.Family;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.model.chat.ChatChannel;
 import org.paulsens.trip.model.chat.ChatMembership;
 import org.paulsens.trip.model.chat.ChatMessage;
@@ -428,7 +429,7 @@ public class SupportChatCommands {
      * own notice -- but the rate limiter still applies. The message is authored by the CREATOR (accurate
      * attribution, the postRequest contract).
      */
-    public boolean fileMissingTripRolesNotice(final String tripId, final String tripTitle,
+    public boolean fileMissingTripRolesNotice(final String tripId, final String tripTitle, final TripKind kind,
             final String orgName, final List<String> missingRoles) {
         final Caller caller = callerSource.get();
         final Person me = personOf(caller);
@@ -444,9 +445,10 @@ public class SupportChatCommands {
                 + " " + privilegesPath(tripId) + ", then grant it on /trip/edit.jsf?id="
                 + tripId + ".";
         return postRequest(me, caller, TRIP_ROLES_MARKER, chatBody,
-                locale -> Text.forLocale(locale, "mail.support.tripRoles.subject", title),
-                locale -> "<p>" + html(locale, "mail.support.tripRoles.intro", describe(me), title, orgName, roles)
-                        + "</p><p>" + html(locale, "mail.support.tripRoles.action",
+                locale -> Text.forKindIn(locale, kind, "mail.support.tripRoles.subject", title),
+                locale -> "<p>" + html(locale, Text.keyForKind(kind, "mail.support.tripRoles.intro"), describe(me),
+                        title, orgName, roles)
+                        + "</p><p>" + html(locale, Text.keyForKind(kind, "mail.support.tripRoles.action"),
                                 baseUrl() + "/trip/edit.jsf?id=" + tripId,
                                 baseUrl() + privilegesPath(tripId))
                         + "</p>",

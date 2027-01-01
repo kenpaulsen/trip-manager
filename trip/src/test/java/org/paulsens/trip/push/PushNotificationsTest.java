@@ -10,6 +10,8 @@ import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
+import org.paulsens.trip.model.TripReminder;
 import org.paulsens.trip.model.chat.ChatChannel;
 import org.paulsens.trip.model.chat.ChatMessage;
 import org.testng.Assert;
@@ -42,6 +44,62 @@ public class PushNotificationsTest {
     @AfterMethod(alwaysRun = true)
     public void restoreInstance() {
         PushNotifications.setInstance(null);
+    }
+
+    /**
+     * A conference's approval speaks of a conference and an attendee where a trip's speaks of a trip and a
+     * traveler ({@code docs/i18n.md}, "A trip's kind"). Both stand-ins show only when the title or the name is
+     * missing, so this pair has neither.
+     */
+    @Test
+    public void aConferencesApprovalNamesAConferenceAndAnAttendee() {
+        final Person nameless = new Person();
+        nameless.setId(Person.Id.from("nameless-1"));
+        final Person.Id manager = Person.Id.from("manager-1");
+        final Trip untitled = Trip.builder().id("trip-" + System.nanoTime())
+                .people(new ArrayList<>(List.of(nameless.getId()))).build();
+        untitled.setTitle(null);
+
+        Assert.assertEquals(approvalFor(nameless, untitled, manager).getTitle(), "Your trip");
+        Assert.assertEquals(approvalFor(nameless, untitled, manager).getBody(),
+                "A traveler is confirmed for Your trip");
+        untitled.setKind(TripKind.CONFERENCE);
+        Assert.assertEquals(approvalFor(nameless, untitled, manager).getTitle(), "Your conference");
+        Assert.assertEquals(approvalFor(nameless, untitled, manager).getBody(),
+                "An attendee is confirmed for Your conference");
+    }
+
+    /** A scheduled message about an untitled conference is titled for a conference, and a trip's for a trip. */
+    @Test
+    public void aReminderOfAnUntitledConferenceIsTitledForAConference() {
+        final TripReminder reminder = TripReminder.builder().id("r-" + System.nanoTime())
+                .fixedDate(java.time.LocalDate.of(2027, 3, 1)).anchor(TripReminder.Anchor.FIXED_DATE).build();
+        final Trip untitled = Trip.builder().id("trip-" + System.nanoTime())
+                .people(new ArrayList<>(List.of(traveler.getId()))).build();
+        untitled.setTitle(null);
+
+        Assert.assertEquals(reminderFor(untitled, reminder).getTitle(), "Your trip");
+        untitled.setKind(TripKind.CONFERENCE);
+        Assert.assertEquals(reminderFor(untitled, reminder).getTitle(), "Your conference");
+    }
+
+    /** What the traveler is pushed for {@code reminder} on {@code onTrip}. */
+    private PushPayload reminderFor(final Trip onTrip, final TripReminder reminder) {
+        Mockito.clearInvocations(sender);
+        push.tripReminder(onTrip, reminder, traveler.getId(), "Heads up", "Bring your badge");
+        final ArgumentCaptor<PushPayload> payload = ArgumentCaptor.forClass(PushPayload.class);
+        Mockito.verify(sender).sendAlert(ArgumentMatchers.eq(traveler.getId()), payload.capture(),
+                ArgumentMatchers.any());
+        return payload.getValue();
+    }
+
+    /** What {@code manager} is pushed when {@code person} is approved for {@code onTrip}. */
+    private PushPayload approvalFor(final Person person, final Trip onTrip, final Person.Id manager) {
+        Mockito.clearInvocations(sender);
+        push.registrationApproved(person, onTrip, List.of(manager));
+        final ArgumentCaptor<PushPayload> payload = ArgumentCaptor.forClass(PushPayload.class);
+        Mockito.verify(sender).sendAlert(ArgumentMatchers.eq(manager), payload.capture(), ArgumentMatchers.any());
+        return payload.getValue();
     }
 
     @Test

@@ -13,6 +13,7 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -38,11 +39,32 @@ public class BundlePolicyTest {
     private static final String ARG = "\\s*[^,()]+(?:\\([^()]*\\))?\\s*,";
     /**
      * A literal key handed straight to Text: {@code Text.get("a.b"}, {@code Text.forLocale(locale, "a.b"}, and the
-     * sentence worded for a kind of trip, {@code Text.forKind(kind, "a.b"} or
-     * {@code Text.forKindIn(locale, kind, "a.b"}.
+     * sentence worded for a kind of trip, {@code Text.forKind(kind, "a.b"},
+     * {@code Text.forKindIn(locale, kind, "a.b"} or, where a formatter of its own takes the key,
+     * {@code Text.keyForKind(kind, "a.b"}.
      */
     private static final Pattern ASKED = Pattern.compile("Text\\s*\\.\\s*(?:get\\(|forLocale\\(" + ARG
-            + "|forKind\\(" + ARG + "|forKindIn\\(" + ARG + ARG + ")\\s*\"([^\"]+)\"");
+            + "|forKind\\(" + ARG + "|keyForKind\\(" + ARG + "|forKindIn\\(" + ARG + ARG + ")\\s*\"([^\"]+)\"");
+    /**
+     * Plain reads of a worded key that are allowed, each named by its file and its exact key, so that a new one
+     * is looked at and a fixed one cannot stay listed: the check fails on an entry that is no longer read that
+     * way. Two reasons a read belongs here. ON PURPOSE: the sentence is about trips of any kind (the
+     * account-deletion notice's table of one person's trips). NOT YET: the PDFs ({@code docs/i18n.md}, "A trip's
+     * kind", "Still to do"), which leave when they are worded.
+     */
+    private static final Map<String, Set<String>> STILL_PLAIN = Map.of(
+            "org/paulsens/trip/action/AccountDeletionCommands.java", Set.of("common.trip"),
+            "org/paulsens/trip/action/BudgetPdf.java", Set.of("common.trip"),
+            "org/paulsens/trip/action/ExpenseReportPdf.java", Set.of("common.trip"));
+    /**
+     * The ways of asking that never look for a kind's wording: {@link #ASKED} without its kind forms, and the
+     * helpers that take a locale and a key and format it themselves ({@code MailTemplates.html(locale, "k"},
+     * a class's own {@code html(locale, "k"} or {@code word(locale, "k"}, a table's
+     * {@code row(html, locale, "k"}). A key handed to one of those through {@code Text.keyForKind} is not a
+     * literal in that place, so it is not a plain read.
+     */
+    private static final Pattern ASKED_PLAIN = Pattern.compile("(?:Text\\s*\\.\\s*(?:get\\(|forLocale\\(" + ARG
+            + ")|\\b(?:html|word)\\(" + ARG + "|\\brow\\(" + ARG + ARG + ")\\s*\"([^\"]+)\"");
     /**
      * A sentence's wording for a kind of trip ({@code docs/i18n.md}, "A trip's kind"): the key, then what the
      * resolver appends for a {@link TripKind} other than the default, whose wording is the key itself. Spelled by
@@ -63,18 +85,7 @@ public class BundlePolicyTest {
     @Test
     public void everyKeyTheCodeAsksForExists() throws IOException {
         final Set<String> known = all("").keySet();
-        final Map<String, Set<String>> missing = new TreeMap<>();
-        try (Stream<Path> sources = Files.walk(MAIN)) {
-            for (final Path source : sources.filter(file -> file.toString().endsWith(".java")).toList()) {
-                final Matcher asked = ASKED.matcher(Files.readString(source, StandardCharsets.UTF_8));
-                while (asked.find()) {
-                    if (!known.contains(asked.group(1))) {
-                        missing.computeIfAbsent(MAIN.relativize(source).toString(), name -> new TreeSet<>())
-                                .add(asked.group(1));
-                    }
-                }
-            }
-        }
+        final Map<String, Set<String>> missing = askedInMain(ASKED, key -> !known.contains(key));
         Assert.assertTrue(missing.isEmpty(), "the code asks for keys no English bundle has: " + missing);
     }
 
@@ -85,7 +96,64 @@ public class BundlePolicyTest {
         Assert.assertEquals(askedIn("Text.forLocale(reader.locale(), \"a.b\")"), List.of("a.b"));
         Assert.assertEquals(askedIn("Text.forKind(trip.getKind(), \"a.b\", left)"), List.of("a.b"));
         Assert.assertEquals(askedIn("Text.forKindIn(locale, kind,\n        \"a.b\")"), List.of("a.b"));
+        Assert.assertEquals(askedIn("html(locale, Text.keyForKind(kind, \"a.b\"), who)"), List.of("a.b"));
         Assert.assertEquals(askedIn("Text.get(key)"), List.of(), "a key in a variable is not a literal");
+    }
+
+    /**
+     * A sentence that has a wording for a kind of trip is never read the plain way in the code: {@code Text.get}
+     * and {@code Text.forLocale} cannot find the wording, so a conference's mail or push would say "trip" with the
+     * conference's words sitting unread in the bundle. The caller passes the trip's kind ({@code Text.forKind},
+     * {@code forKindIn}, {@code keyForKind}); a caller with no trip passes a null kind, which reads the key.
+     */
+    @Test
+    public void aSentenceWithAKindsWordingIsNeverReadThePlainWay() throws IOException {
+        final Set<String> worded = new TreeSet<>();
+        for (final String key : all("").keySet()) {
+            final Matcher wording = KIND_WORDING.matcher(key);
+            if (wording.matches() && BUILT_PREFIXES.stream().noneMatch(key::startsWith)) {
+                worded.add(wording.group(1));
+            }
+        }
+        final Map<String, Set<String>> plain = askedInMain(ASKED_PLAIN, worded::contains);
+        Assert.assertEquals(plain, new TreeMap<>(STILL_PLAIN), "a key that has a wording for a kind of trip is"
+                + " read with the trip's kind (Text.forKind, forKindIn, keyForKind), or a conference reads a"
+                + " trip's words; the only plain reads are STILL_PLAIN's, none missing and none left over");
+    }
+
+    /** {@link #ASKED_PLAIN} sees each plain way of asking, and not a key that goes through the kind. */
+    @Test
+    public void thePlainPatternSeesEveryPlainWayOfAsking() {
+        Assert.assertEquals(plainIn("Text.get(\"a.b\") + Text.forLocale(locale, \"c.d\", x)"), List.of("a.b", "c.d"));
+        Assert.assertEquals(plainIn("MailTemplates.html(locale, \"a.b\", who)"), List.of("a.b"));
+        Assert.assertEquals(plainIn("\"<p>\" + html(locale, \"a.b\") + word(locale, \"c.d\", n)"),
+                List.of("a.b", "c.d"));
+        Assert.assertEquals(plainIn("row(html, locale, \"a.b\", value)"), List.of("a.b"));
+        Assert.assertEquals(plainIn("html(locale, Text.keyForKind(kind, \"a.b\"), who)"), List.of());
+        Assert.assertEquals(plainIn("Text.forKindIn(locale, kind, \"a.b\") + Text.forKind(kind, \"c.d\")"),
+                List.of());
+    }
+
+    private static List<String> plainIn(final String source) {
+        return ASKED_PLAIN.matcher(source).results().map(asked -> asked.group(1)).toList();
+    }
+
+    /** Per source file of the main tree, the literal keys {@code asking} finds there that {@code wanted} picks. */
+    private static Map<String, Set<String>> askedInMain(final Pattern asking, final Predicate<String> wanted)
+            throws IOException {
+        final Map<String, Set<String>> found = new TreeMap<>();
+        try (Stream<Path> sources = Files.walk(MAIN)) {
+            for (final Path source : sources.filter(file -> file.toString().endsWith(".java")).toList()) {
+                final Matcher asked = asking.matcher(Files.readString(source, StandardCharsets.UTF_8));
+                while (asked.find()) {
+                    if (wanted.test(asked.group(1))) {
+                        found.computeIfAbsent(MAIN.relativize(source).toString(), name -> new TreeSet<>())
+                                .add(asked.group(1));
+                    }
+                }
+            }
+        }
+        return found;
     }
 
     private static List<String> askedIn(final String source) {

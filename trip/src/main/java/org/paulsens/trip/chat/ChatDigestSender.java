@@ -29,6 +29,7 @@ import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.mail.EditableMail;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.model.chat.ChatChannel;
 import org.paulsens.trip.model.chat.ChatMembership;
 import org.paulsens.trip.model.chat.ChatMessage;
@@ -356,8 +357,10 @@ public class ChatDigestSender {
         values.put("countLine", Text.forLocale(locale, "mail.digest.count", newsIn(candidate.page()).size()));
         values.put("messageBlock", messageBlock(candidate, locale));
         values.put("linkLabel", Text.forLocale(locale, "mail.chat.openChat"));
-        values.put("footerNote", onBehalfOf == null ? Text.forLocale(locale, "mail.digest.footerSelf")
-                : Text.forLocale(locale, "mail.digest.footerOther", EmailChatNotifier.nameOf(onBehalfOf, locale)));
+        final TripKind kind = kindOf(candidate);
+        values.put("footerNote", onBehalfOf == null ? Text.forKindIn(locale, kind, "mail.digest.footerSelf")
+                : Text.forKindIn(locale, kind, "mail.digest.footerOther",
+                        EmailChatNotifier.nameOf(onBehalfOf, locale)));
         return values;
     }
 
@@ -426,8 +429,13 @@ public class ChatDigestSender {
 
     private String tripTitle(final Candidate candidate, final Locale locale) {
         final Trip trip = candidate.trip();
-        return trip == null || trip.getTitle() == null ? Text.forLocale(locale, "mail.chat.untitledTrip")
-                : trip.getTitle();
+        return trip == null || trip.getTitle() == null
+                ? Text.forKindIn(locale, kindOf(candidate), "mail.chat.untitledTrip") : trip.getTitle();
+    }
+
+    /** The kind the digest is worded for ({@code docs/i18n.md}, "A trip's kind"); none when the trip is gone. */
+    private static TripKind kindOf(final Candidate candidate) {
+        return candidate.trip() == null ? null : candidate.trip().getKind();
     }
 
     /** The link's site comes from the digest TRIP's organization (its own site when it has one), never a host. */

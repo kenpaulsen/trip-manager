@@ -28,6 +28,7 @@ import org.paulsens.trip.model.Payment;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Registration;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.model.TripPaymentConfig;
 import org.paulsens.trip.security.TicketCodes;
 import org.paulsens.trip.site.SiteUrls;
@@ -259,8 +260,9 @@ public class PaymentMailer {
         }
         final java.time.LocalDate due = trip == null ? null : trip.getCheckout().getBalanceDueOn();
         final String balance = MoneyMath.formatCents(prices - credited);
-        return " " + (due == null ? Text.forLocale(locale, "mail.payment.balance", balance)
-                : Text.forLocale(locale, "mail.payment.balanceDue", balance, Formats.longDate(due, locale)));
+        final TripKind kind = trip == null ? null : trip.getKind();
+        return " " + (due == null ? Text.forKindIn(locale, kind, "mail.payment.balance", balance)
+                : Text.forKindIn(locale, kind, "mail.payment.balanceDue", balance, Formats.longDate(due, locale)));
     }
 
     private MailTemplates.Raw registrantsBlock(final Trip trip, final List<Registration> rows, final Locale locale) {

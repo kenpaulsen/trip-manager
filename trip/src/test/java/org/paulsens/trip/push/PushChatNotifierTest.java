@@ -3,6 +3,7 @@ package org.paulsens.trip.push;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
@@ -14,6 +15,7 @@ import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.model.chat.ChatChannel;
 import org.paulsens.trip.model.chat.ChatMembership;
 import org.paulsens.trip.model.chat.ChatMessage;
@@ -67,7 +69,7 @@ public class PushChatNotifierTest {
     private ChatNotification notification(final ChatNotification.Reason reason, final List<Person.Id> to,
             final String snippet, final String image) {
         return new ChatNotification(ChatChannel.Id.forTrip(tripId), ChatMessage.Id.from("77"), tripId, "Rome 2027",
-                author, "Ada Author", to, snippet, reason, null, Instant.now(), image);
+                null, author, "Ada Author", to, snippet, reason, null, Instant.now(), image);
     }
 
     @Test
@@ -244,17 +246,26 @@ public class PushChatNotifierTest {
         Assert.assertEquals(payload.getValue().getBody(), PushChatNotifier.OPEN_THE_CHAT);
 
         final ChatNotification announcement = new ChatNotification(ChatChannel.Id.forTrip(tripId),
-                ChatMessage.Id.from("78"), tripId, null, author, null, List.of(fan), "Bus at 7",
+                ChatMessage.Id.from("78"), tripId, null, null, author, null, List.of(fan), "Bus at 7",
                 ChatNotification.Reason.ADMIN_ANNOUNCEMENT, null, Instant.now(), null);
         Assert.assertEquals(PushChatNotifier.subtitleOf(announcement), "Announcement");
         Assert.assertEquals(PushChatNotifier.kindOf(announcement), PushPayload.KIND_CHAT_ANNOUNCEMENT);
         Assert.assertEquals(notifier.payloadFor(announcement, null).getTitle(), "Trip chat");
+        // The same untitled chat of a conference is the conference's, in the reader's language ("A trip's kind").
+        final ChatNotification atConference = new ChatNotification(ChatChannel.Id.forTrip(tripId),
+                ChatMessage.Id.from("78"), tripId, null, TripKind.CONFERENCE, author, null, List.of(fan), "Bus at 7",
+                ChatNotification.Reason.ADMIN_ANNOUNCEMENT, null, Instant.now(), null);
+        Assert.assertEquals(notifier.payloadFor(atConference, null).getTitle(), "Conference chat");
+        Assert.assertEquals(notifier.payloadFor(atConference, null, null, Locale.of("hr")).getTitle(),
+                "Chat konferencije");
+        Assert.assertEquals(notifier.payloadFor(announcement, null, null, Locale.of("hr")).getTitle(),
+                "Chat putovanja");
         Assert.assertEquals(PushChatNotifier.subtitleOf(notification(ChatNotification.Reason.PHOTO_COMMENT,
                 List.of(), null, null)), "Ada Author commented on your photo");
         Assert.assertEquals(PushChatNotifier.kindOf(notification(ChatNotification.Reason.PHOTO_COMMENT,
                 List.of(), null, null)), PushPayload.KIND_CHAT_PHOTO_COMMENT);
         final ChatNotification anonymous = new ChatNotification(ChatChannel.Id.forTrip(tripId),
-                null, tripId, "T", author, null, List.of(), null,
+                null, tripId, "T", null, author, null, List.of(), null,
                 ChatNotification.Reason.MENTION, null, Instant.now(), null);
         Assert.assertEquals(PushChatNotifier.subtitleOf(anonymous), "Someone mentioned you");
         Assert.assertNull(notifier.payloadFor(anonymous, null).getMessageId());
@@ -264,8 +275,8 @@ public class PushChatNotifierTest {
     public void photoThreadsReadTheTripChannelsPreferenceAndLinkToTheAlbum() {
         final String key = "chat/" + tripId + "/x.jpg";
         final ChatNotification comment = new ChatNotification(ChatChannel.Id.forPhoto(key), ChatMessage.Id.from("80"),
-                tripId, "Rome 2027", author, "Ada Author", List.of(fan, quiet), "nice", ChatNotification.Reason.MENTION,
-                null, Instant.now(), "https://f/" + key);
+                tripId, "Rome 2027", null, author, "Ada Author", List.of(fan, quiet), "nice",
+                ChatNotification.Reason.MENTION, null, Instant.now(), "https://f/" + key);
         notifier.notify(comment);
         final ArgumentCaptor<PushPayload> payload = ArgumentCaptor.forClass(PushPayload.class);
         Mockito.verify(sender).sendAlert(ArgumentMatchers.eq(fan), payload.capture(), ArgumentMatchers.any());
@@ -279,7 +290,7 @@ public class PushChatNotifierTest {
 
         // ALL_MESSAGES never walks a photo thread either.
         notifier.notify(new ChatNotification(ChatChannel.Id.forPhoto(key), ChatMessage.Id.from("81"), tripId,
-                "Rome 2027", author, "Ada Author", List.of(), "nice", ChatNotification.Reason.ALL_MESSAGES, null,
+                "Rome 2027", null, author, "Ada Author", List.of(), "nice", ChatNotification.Reason.ALL_MESSAGES, null,
                 Instant.now(), null));
         Mockito.verify(sender, Mockito.never()).sendSilent(ArgumentMatchers.any());
     }
@@ -288,7 +299,7 @@ public class PushChatNotifierTest {
     public void digestsNullsAndBrokenSendersAreAbsorbed() {
         notifier.notify(null);
         notifier.notify(notification(ChatNotification.Reason.DIGEST, List.of(fan), "x", null));
-        notifier.notify(new ChatNotification(null, null, tripId, null, author, null, List.of(fan), null,
+        notifier.notify(new ChatNotification(null, null, tripId, null, null, author, null, List.of(fan), null,
                 ChatNotification.Reason.MENTION, null, null, null));
         Mockito.verifyNoInteractions(sender);
 
@@ -298,7 +309,7 @@ public class PushChatNotifierTest {
 
         // A notification for a trip that no longer exists: alerts still go out, the silent walk has nobody.
         final ChatNotification orphan = new ChatNotification(ChatChannel.Id.forTrip("gone-" + System.nanoTime()),
-                ChatMessage.Id.from("82"), "gone-" + System.nanoTime(), "Gone", author, "A", List.of(), null,
+                ChatMessage.Id.from("82"), "gone-" + System.nanoTime(), "Gone", null, author, "A", List.of(), null,
                 ChatNotification.Reason.ALL_MESSAGES, null, Instant.now(), null);
         Mockito.reset(sender);
         notifier.notify(orphan);

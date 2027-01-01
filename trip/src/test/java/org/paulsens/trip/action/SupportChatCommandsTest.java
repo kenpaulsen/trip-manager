@@ -12,6 +12,7 @@ import org.paulsens.trip.chat.ChatRateLimiter;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.Person;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.model.chat.ChatChannel;
 import org.paulsens.trip.model.chat.ChatMembership;
 import org.paulsens.trip.util.RandomData;
@@ -292,7 +293,8 @@ public class SupportChatCommandsTest {
                         + "<p>Raise <code>family.maxMembers</code> on <a href=\"http://test/admin/settings.jsf\">"
                         + "the Settings page</a>.</p>"), Mockito.any());
 
-        assertTrue(commands.fileMissingTripRolesNotice("trip-w", "Spring & Co", "Org", List.of("Viewer")));
+        assertTrue(commands.fileMissingTripRolesNotice("trip-w", "Spring & Co", TripKind.PILGRIMAGE, "Org",
+                List.of("Viewer")));
         Mockito.verify(mail, Mockito.timeout(3000)).send(Mockito.any(), Mockito.eq(reader.getEmail()),
                 Mockito.any(), Mockito.any(), Mockito.eq("Trip created without full creator roles: Spring & Co"),
                 Mockito.endsWith("</b> created trip <b>Spring &amp; Co</b> (Org) but could not be granted: "
@@ -300,6 +302,18 @@ public class SupportChatCommandsTest {
                         + "organization may not grant has no effect. First allow it on <a href=\""
                         + "http://test/admin/organizations.jsf\">the organization's Privileges tab</a>, then "
                         + "<a href=\"http://test/trip/edit.jsf?id=trip-w\">grant it on the trip</a>.</p>"),
+                Mockito.any());
+
+        // The same notice about a conference calls it one (docs/i18n.md, "A trip's kind").
+        assertTrue(commands.fileMissingTripRolesNotice("conf-w", "Unite 2027", TripKind.CONFERENCE, "Org",
+                List.of("Viewer")));
+        Mockito.verify(mail, Mockito.timeout(3000)).send(Mockito.any(), Mockito.eq(reader.getEmail()),
+                Mockito.any(), Mockito.any(), Mockito.eq("Conference created without full creator roles: Unite 2027"),
+                Mockito.endsWith("</b> created conference <b>Unite 2027</b> (Org) but could not be granted: "
+                        + "<b>Viewer</b>: withheld by the organization's allow-list.</p><p>A role the "
+                        + "organization may not grant has no effect. First allow it on <a href=\""
+                        + "http://test/admin/organizations.jsf\">the organization's Privileges tab</a>, then "
+                        + "<a href=\"http://test/trip/edit.jsf?id=conf-w\">grant it on the conference</a>.</p>"),
                 Mockito.any());
     }
 
@@ -470,11 +484,11 @@ public class SupportChatCommandsTest {
         final Person creator = savedPerson("creator");
         final SupportChatCommands commands = supportFor(creator, false);
 
-        assertTrue(commands.fileMissingTripRolesNotice("trip-a", "Fall Trip", "Acme Inc",
+        assertTrue(commands.fileMissingTripRolesNotice("trip-a", "Fall Trip", TripKind.PILGRIMAGE, "Acme Inc",
                 List.of("Editor Admin", "Registration Admin")));
         // A second created trip inside the cooldown window still gets its own notice: notices are
         // per-trip facts, not user-filed requests, so the one-open-request guard must not swallow them.
-        assertTrue(commands.fileMissingTripRolesNotice("trip-b", "Spring Trip", "Acme Inc",
+        assertTrue(commands.fileMissingTripRolesNotice("trip-b", "Spring Trip", TripKind.PILGRIMAGE, "Acme Inc",
                 List.of("Editor Admin")));
 
         final List<String> bodies = asReader().recentMessages(10).stream()
@@ -486,9 +500,9 @@ public class SupportChatCommandsTest {
         assertTrue(bodies.get(1).contains("/trip/edit.jsf?id=trip-a"), "the admin grant link: "
                 + bodies.get(1));
 
-        assertFalse(commands.fileMissingTripRolesNotice("trip-c", "T", "O", List.of()),
+        assertFalse(commands.fileMissingTripRolesNotice("trip-c", "T", null, "O", List.of()),
                 "nothing missing means nothing to report");
-        assertFalse(commands.fileMissingTripRolesNotice(null, "T", "O", List.of("Viewer")));
+        assertFalse(commands.fileMissingTripRolesNotice(null, "T", null, "O", List.of("Viewer")));
     }
 
     private SupportChatCommands supportFor(final Person person, final boolean siteAdmin) {

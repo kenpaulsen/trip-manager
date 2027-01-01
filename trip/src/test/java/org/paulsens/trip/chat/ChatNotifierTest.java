@@ -48,9 +48,9 @@ public class ChatNotifierTest {
 
     private static ChatNotification notification(final ChatNotification.Reason reason, final String snippet) {
         return new ChatNotification(
-                ChatChannel.Id.forTrip("trip-1"), ChatMessage.Id.from("1"), "trip-1", "Rome 2027",
+                ChatChannel.Id.forTrip("trip-1"), ChatMessage.Id.from("1"), "trip-1", "Rome 2027", null,
                 Person.Id.from("author"), "Author Name", List.of(RECIPIENT), snippet, reason,
-                ChatNotification.dedupeKeyFor(ChatMessage.Id.from("1"), RECIPIENT, "EMAIL"), Instant.now());
+                ChatNotification.dedupeKeyFor(ChatMessage.Id.from("1"), RECIPIENT, "EMAIL"), Instant.now(), null);
     }
 
     // --- ChatNotification ---
@@ -73,8 +73,8 @@ public class ChatNotifierTest {
 
     @Test
     public void recipientsAreCopiedAndNeverNull() {
-        final ChatNotification withNulls = new ChatNotification(null, null, null, null, null, null,
-                null, null, ChatNotification.Reason.MENTION, "k", null);
+        final ChatNotification withNulls = new ChatNotification(null, null, null, null, null, null, null,
+                null, null, ChatNotification.Reason.MENTION, "k", null, null);
 
         Assert.assertEquals(withNulls.getRecipients(), List.of());
         Assert.assertNotNull(withNulls.getQueuedAt(), "queuedAt defaults to now rather than staying null");
@@ -211,9 +211,9 @@ public class ChatNotifierTest {
                 .thenAnswer(inv -> ((Person) inv.getArgument(0)).getEmail());
 
         final ChatNotification mention = new ChatNotification(
-                ChatChannel.Id.forTrip("trip-1"), ChatMessage.Id.from("1"), "trip-1", "Rome 2027",
+                ChatChannel.Id.forTrip("trip-1"), ChatMessage.Id.from("1"), "trip-1", "Rome 2027", null,
                 Person.Id.from("author"), "Author Name", List.of(child.getId()), "bus at 7",
-                ChatNotification.Reason.MENTION, null, Instant.now());
+                ChatNotification.Reason.MENTION, null, Instant.now(), null);
         notifier.notify(mention);
 
         final org.mockito.ArgumentCaptor<String> body = org.mockito.ArgumentCaptor.forClass(String.class);
@@ -234,9 +234,9 @@ public class ChatNotifierTest {
         // Mom named directly as well: told once, as herself, and the reply wording names the child.
         Mockito.clearInvocations(mail);
         notifier.notify(new ChatNotification(
-                ChatChannel.Id.forTrip("trip-1"), ChatMessage.Id.from("2"), "trip-1", "Rome 2027",
+                ChatChannel.Id.forTrip("trip-1"), ChatMessage.Id.from("2"), "trip-1", "Rome 2027", null,
                 Person.Id.from("author"), "Author Name", List.of(child.getId(), mom.getId()), "bus at 7",
-                ChatNotification.Reason.REPLY, null, Instant.now()));
+                ChatNotification.Reason.REPLY, null, Instant.now(), null));
         Mockito.verify(mail, Mockito.times(1)).send(ArgumentMatchers.any(), ArgumentMatchers.eq(mom.getEmail()),
                 ArgumentMatchers.any(), ArgumentMatchers.any(),
                 ArgumentMatchers.eq("Author Name replied to you in the Rome 2027 chat"), ArgumentMatchers.any(),
@@ -286,7 +286,7 @@ public class ChatNotifierTest {
         }
         // A photo thread reads the TRIP channel's row (now back on), so its mention is mailed.
         final ChatNotification photo = new ChatNotification(ChatChannel.Id.forPhoto("chat/trip-1/x.jpg"),
-                ChatMessage.Id.from("2"), "trip-1", "Rome 2027", Person.Id.from("author"), "Author Name",
+                ChatMessage.Id.from("2"), "trip-1", "Rome 2027", null, Person.Id.from("author"), "Author Name",
                 List.of(RECIPIENT), "nice", ChatNotification.Reason.MENTION, null, Instant.now(), null);
         notifier.notify(photo);
         Mockito.verify(mail).send(ArgumentMatchers.any(), ArgumentMatchers.eq("R <r@example.org>"),
@@ -372,8 +372,8 @@ public class ChatNotifierTest {
         mailIsConfigured();
         final ChatNotification note = new ChatNotification(
                 ChatChannel.Id.forPhoto("chat/trip-1/x.jpg"), ChatMessage.Id.from("1"), "trip-1",
-                "Rome 2027", Person.Id.from("author"), "Author Name", List.of(RECIPIENT), "lovely",
-                ChatNotification.Reason.PHOTO_COMMENT, null, Instant.now());
+                "Rome 2027", null, Person.Id.from("author"), "Author Name", List.of(RECIPIENT), "lovely",
+                ChatNotification.Reason.PHOTO_COMMENT, null, Instant.now(), null);
         final org.mockito.ArgumentCaptor<String> subject = org.mockito.ArgumentCaptor.forClass(String.class);
 
         final String body = sendAndCaptureBody(note, subject).getValue();
@@ -415,9 +415,9 @@ public class ChatNotifierTest {
     public void missingAuthorAndTripFallBackToGenericWording() {
         mailIsConfigured();
         final ChatNotification bare = new ChatNotification(
-                ChatChannel.Id.forTrip("trip-1"), ChatMessage.Id.from("1"), null, null,
+                ChatChannel.Id.forTrip("trip-1"), ChatMessage.Id.from("1"), null, null, null,
                 Person.Id.from("author"), null, List.of(RECIPIENT), null,
-                ChatNotification.Reason.MENTION, null, Instant.now());
+                ChatNotification.Reason.MENTION, null, Instant.now(), null);
         final org.mockito.ArgumentCaptor<String> subject = org.mockito.ArgumentCaptor.forClass(String.class);
 
         final String body = sendAndCaptureBody(bare, subject).getValue();

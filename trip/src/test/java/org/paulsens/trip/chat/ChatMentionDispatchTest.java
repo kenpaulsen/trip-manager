@@ -11,6 +11,7 @@ import org.paulsens.trip.action.TenancyFixtures;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.model.chat.ChatChannel;
 import org.paulsens.trip.model.chat.ChatMessage;
 import org.paulsens.trip.model.chat.ChatQuote;
@@ -133,6 +134,14 @@ public class ChatMentionDispatchTest {
         return built;
     }
 
+    /** {@link #trip} for a conference: the same roster and title, of the other kind. */
+    private Trip conference(final String tripId, final Person.Id... people) throws java.io.IOException {
+        final Trip built = Trip.builder().id(tripId).title("Rome 2027").people(List.of(people)).build();
+        built.setKind(TripKind.CONFERENCE);
+        Assert.assertTrue(DAO.getInstance().saveTrip(TenancyFixtures.tenanted(built)));
+        return built;
+    }
+
     private static String mention(final Person.Id who) {
         return "@{" + who.getValue() + "}";
     }
@@ -177,6 +186,31 @@ public class ChatMentionDispatchTest {
         Assert.assertEquals(notification.getReason(), ChatNotification.Reason.MENTION);
         Assert.assertEquals(notification.getTripTitle(), "Rome 2027");
         Assert.assertEquals(notification.getAuthorName(), "Author Notified");
+        Assert.assertEquals(notification.getTripKind(), TripKind.PILGRIMAGE, "a trip's kind rides along");
+    }
+
+    /**
+     * A conference's notifications say so, each one: the routes word "the conference's chat page" from the kind
+     * the notification carries and never read the trip again. One message here is a reply that also names
+     * somebody, so it raises the mention, the reply and the every-message event, three of the places that build
+     * a notification; the photo test below covers the other two.
+     */
+    @Test
+    public void everyNotificationOfAConferencesChatCarriesItsKind() throws Exception {
+        final String tripId = "kind-" + System.nanoTime();
+        final Person.Id quoted = person("Quoted");
+        dispatched = new CountDownLatch(2);
+        ChatNotifications.mentionsFor(
+                reply("what do you think " + mention(mentioned) + "?", tripId, quoted),
+                channel(tripId), conference(tripId, author, mentioned, quoted), "Author Notified");
+
+        Assert.assertTrue(dispatched.await(10, TimeUnit.SECONDS), "the mention and the reply must dispatch");
+        Assert.assertTrue(everyMessageSeen.await(10, TimeUnit.SECONDS));
+        Assert.assertEquals(Set.copyOf(captured.stream().map(ChatNotification::getReason).toList()),
+                Set.of(ChatNotification.Reason.MENTION, ChatNotification.Reason.REPLY));
+        Assert.assertTrue(captured.stream().allMatch(sent -> sent.getTripKind() == TripKind.CONFERENCE),
+                "the mention and the reply: " + captured);
+        Assert.assertEquals(everyMessage.get(0).getTripKind(), TripKind.CONFERENCE, "the every-message event");
     }
 
     /** Mentioning yourself must not email you. */
@@ -421,6 +455,25 @@ public class ChatMentionDispatchTest {
 
         Assert.assertEquals(notification.getRecipients(), List.of(mentioned));
         Assert.assertEquals(notification.getReason(), ChatNotification.Reason.PHOTO_COMMENT);
+        Assert.assertNull(notification.getTripKind(), "no trip at hand is no kind, which reads as a trip");
+    }
+
+    /** A comment on a conference's photo that names somebody: the mention and the uploader's note both say so. */
+    @Test
+    public void bothPhotoNotificationsOfAConferenceCarryItsKind() throws Exception {
+        final String tripId = "photo-" + System.nanoTime();
+        final String s3Key = "chat/" + tripId + "/x.jpg";
+        final Person.Id uploader = person("Uploader");
+        dispatched = new CountDownLatch(2);
+        ChatNotifications.photoMentionsFor(comment("nice one " + mention(mentioned), s3Key),
+                photoChannel(tripId, s3Key), conference(tripId, author, mentioned, uploader), "Author Notified",
+                true, uploader);
+
+        Assert.assertTrue(dispatched.await(10, TimeUnit.SECONDS), "the mention and the uploader's note");
+        Assert.assertEquals(Set.copyOf(captured.stream().map(ChatNotification::getReason).toList()),
+                Set.of(ChatNotification.Reason.MENTION, ChatNotification.Reason.PHOTO_COMMENT));
+        Assert.assertTrue(captured.stream().allMatch(sent -> sent.getTripKind() == TripKind.CONFERENCE),
+                "both: " + captured);
     }
 
     @Test

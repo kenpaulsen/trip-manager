@@ -150,6 +150,14 @@ public class RegistrationStatusChangeTest {
                 // The notice says what the audit line says, in the office's language (English here), on its own.
                 ArgumentMatchers.eq(AuditCommands.describe(traveler) + " was removed from '" + trip.getTitle()
                         + "'."), ArgumentMatchers.any());
+        // English names neither; the note's own Croatian words say what the person was removed from, so a
+        // conference's say "konferencije" ("A trip's kind"). A stored wording is not the code's to reword.
+        final java.util.Locale croatian = java.util.Locale.of("hr");
+        final String removed = RegistrationCommands.builtInRemovedNotice(traveler, trip, "T", croatian).body();
+        assertTrue(removed.endsWith(": uklonjen/a s putovanja 'T'."), removed);
+        trip.setKind(org.paulsens.trip.model.TripKind.CONFERENCE);
+        final String fromConference = RegistrationCommands.builtInRemovedNotice(traveler, trip, "T", croatian).body();
+        assertTrue(fromConference.endsWith(": uklonjen/a s konferencije 'T'."), fromConference);
     }
 
     @Test

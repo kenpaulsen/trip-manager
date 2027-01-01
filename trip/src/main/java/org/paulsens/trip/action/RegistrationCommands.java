@@ -1110,8 +1110,18 @@ public class RegistrationCommands {
         final java.util.Map<String, Object> values = java.util.Map.of("travelerName", AuditCommands.describe(person),
                 "tripTitle", title);
         return EditableMail.of(NoticeStarters.REGISTRATION_REMOVED_NOTICE_ID, trip.getOrgId(), locale, values,
-                () -> new EditableMail.Words(Text.forLocale(locale, "mail.reg.cancelled.subject", trip.getTitle()),
-                        Text.forLocale(locale, "mail.reg.cancelled.body", AuditCommands.describe(person), title)));
+                () -> builtInRemovedNotice(person, trip, title, locale));
+    }
+
+    /**
+     * The note's own words, sent where no stored wording is written for the reader. They follow the trip's kind
+     * ({@code docs/i18n.md}, "A trip's kind"); a stored wording is the organization's and says what it says.
+     */
+    static EditableMail.Words builtInRemovedNotice(final Person person, final org.paulsens.trip.model.Trip trip,
+            final String title, final Locale locale) {
+        return new EditableMail.Words(Text.forLocale(locale, "mail.reg.cancelled.subject", trip.getTitle()),
+                Text.forKindIn(locale, trip.getKind(), "mail.reg.cancelled.body", AuditCommands.describe(person),
+                        title));
     }
 
     /**
