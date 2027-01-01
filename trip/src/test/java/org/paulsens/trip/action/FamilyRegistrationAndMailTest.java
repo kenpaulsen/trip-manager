@@ -5,6 +5,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.mockito.ArgumentMatchers;
@@ -282,12 +283,14 @@ public class FamilyRegistrationAndMailTest {
         final Trip trip = savedTrip();
         final Person traveler = savedPerson("tok");
 
-        final Map<String, Object> received = reg.receivedMailValues(trip, List.of(traveler));
+        final Map<String, Object> received = reg.receivedMailValues(trip, List.of(traveler), Locale.ENGLISH);
         assertEquals(received.get("tripTitle"), trip.getTitle());
+        assertEquals(received.get("tripLinkLabel"), "See the trip details");
         assertTrue(received.get("tripUrl").toString().endsWith("/trip/tripDetails.jsf?trip=" + trip.getId()));
         assertTrue(received.get("travelersBlock").toString().contains(traveler.getPreferredName()));
 
         final Map<String, Object> approved = reg.approvedMailValues(trip, traveler);
+        assertEquals(approved.get("itineraryLinkLabel"), "See your trip");
         assertEquals(approved.get("firstName"), traveler.getPreferredName());
         assertTrue(approved.get("profileUrl").toString().contains(traveler.getId().getValue()));
     }

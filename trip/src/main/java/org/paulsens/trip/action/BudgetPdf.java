@@ -14,6 +14,7 @@ import org.paulsens.trip.action.BudgetViews.PayeeRow;
 import org.paulsens.trip.action.PdfSheet.Table;
 import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.model.TripKind;
 
 import static org.paulsens.trip.action.PdfSheet.nonNull;
 import static org.paulsens.trip.action.PdfSheet.safeTitle;
@@ -47,29 +48,34 @@ public final class BudgetPdf {
     private BudgetPdf() {
     }
 
-    /** The whole document, printed today, in the language of the request asking for it. */
-    public static byte[] render(final BudgetPage page, final String tripTitle, final String orgName) {
-        return render(page, tripTitle, orgName, RequestContext.currentLocale());
+    /**
+     * The whole document, printed today, in the language of the request asking for it. {@code kind} is the
+     * trip's, which words every line that names it ("Conference nights"); null reads a trip's words.
+     */
+    public static byte[] render(final BudgetPage page, final String tripTitle, final TripKind kind,
+            final String orgName) {
+        return render(page, tripTitle, kind, orgName, LocalDate.now(), RequestContext.currentLocale());
     }
 
-    /** The whole document, printed today, for a reader of {@code locale}. */
-    public static byte[] render(final BudgetPage page, final String tripTitle, final String orgName,
-            final Locale locale) {
-        return render(page, tripTitle, orgName, LocalDate.now(), locale);
-    }
-
+    /** As the request's own render, printed on a day the test names, for a trip that is no conference. */
     static byte[] render(final BudgetPage page, final String tripTitle, final String orgName,
             final LocalDate printed) {
-        return render(page, tripTitle, orgName, printed, RequestContext.currentLocale());
+        return render(page, tripTitle, null, orgName, printed, RequestContext.currentLocale());
     }
 
+    /** {@link #render(BudgetPage, String, String, LocalDate)} for a reader of {@code locale}. */
     static byte[] render(final BudgetPage page, final String tripTitle, final String orgName,
             final LocalDate printed, final Locale locale) {
+        return render(page, tripTitle, null, orgName, printed, locale);
+    }
+
+    static byte[] render(final BudgetPage page, final String tripTitle, final TripKind kind, final String orgName,
+            final LocalDate printed, final Locale locale) {
         final String title = Text.forLocale(locale, "pdf.budget.title",
-                (tripTitle == null) ? Text.forLocale(locale, "common.trip") : tripTitle);
+                (tripTitle == null) ? Text.forKindIn(locale, kind, "common.trip") : tripTitle);
         try {
             final PdfSheet out = new PdfSheet(title, locale);
-            out.title(title, List.of(nonNull(orgName), Text.forLocale(locale, "pdf.budget.peopleAndNights",
+            out.title(title, List.of(nonNull(orgName), Text.forKindIn(locale, kind, "pdf.budget.peopleAndNights",
                     page.getPeople(), page.getTripNights())));
             for (final String warning : page.getWarnings()) {
                 out.paragraph(Text.forLocale(locale, "pdf.shared.note", warning), true);
@@ -77,7 +83,7 @@ public final class BudgetPdf {
             out.section(Text.forLocale(locale, "pdf.budget.inputs"), 60);
             out.fields(List.of(
                     new String[] {Text.forLocale(locale, "common.people"), String.valueOf(page.getPeople())},
-                    new String[] {Text.forLocale(locale, "pdf.budget.tripNights"),
+                    new String[] {Text.forKindIn(locale, kind, "pdf.budget.tripNights"),
                         String.valueOf(page.getTripNights())},
                     new String[] {Text.forLocale(locale, "pdf.budget.perPersonSharedBudget"),
                         Text.forLocale(locale, "pdf.budget.sharedBudgetWithEstimate", page.getPerPersonBudget(),
@@ -86,13 +92,13 @@ public final class BudgetPdf {
                         Text.forLocale(locale, "pdf.budget.groundBudgetWithEstimate", page.getToBillRange(),
                                 page.getEstimatedGroundPerPerson())}));
             out.section(Text.forLocale(locale, "pdf.budget.sharedExpenses"));
-            out.table(sharedTable(locale), shared(page.getSharedRows(), locale), new String[] {
+            out.table(sharedTable(locale), shared(page.getSharedRows(), locale, kind), new String[] {
                 Text.forLocale(locale, "pdf.budget.sharedExpensesTotal"), "", "", "", page.getSharedTotal()});
             lodging(out, page, locale);
             out.section(Text.forLocale(locale, "pdf.budget.individualExtras"));
             out.table(extrasTable(locale), extras(page.getIndividualRows(), locale), new String[] {
                 Text.forLocale(locale, "pdf.budget.perPersonExtras"), "", "", "", page.getIndividualExtras()});
-            payments(out, page, locale);
+            payments(out, page, locale, kind);
             summary(out, page, locale);
             return out.finish(printed);
         } catch (final IOException ex) {
@@ -146,12 +152,12 @@ public final class BudgetPdf {
         return safeTitle(tripTitle) + " - Budget.pdf";
     }
 
-    private static List<String[]> shared(final List<LineRow> rows, final Locale locale) {
+    private static List<String[]> shared(final List<LineRow> rows, final Locale locale, final TripKind kind) {
         final List<String[]> out = new ArrayList<>();
         for (final LineRow r : rows) {
             final String named = r.isUnsplit() ? Text.forLocale(locale, "pdf.budget.notSplit", r.getName())
                     : r.getName();
-            final String name = r.isOnSite() ? named : Text.forLocale(locale, "pdf.budget.paidBeforeTrip", named);
+            final String name = r.isOnSite() ? named : Text.forKindIn(locale, kind, "pdf.budget.paidBeforeTrip", named);
             out.add(new String[] {name, r.getCategory(),
                 nonNull(r.getPayee()), nonNull(r.getNote()), amountOf(r)});
         }
@@ -196,8 +202,8 @@ public final class BudgetPdf {
         }
     }
 
-    private static void payments(final PdfSheet out, final BudgetPage page, final Locale locale)
-            throws IOException {
+    private static void payments(final PdfSheet out, final BudgetPage page, final Locale locale,
+            final TripKind kind) throws IOException {
         out.section(Text.forLocale(locale, "common.payees"));
         final List<String[]> payees = new ArrayList<>();
         for (final PayeeRow p : page.getPayees()) {
@@ -205,7 +211,7 @@ public final class BudgetPdf {
                 withNote(p.getAmount(), p.getFullNote())});
         }
         out.table(payeesTable(locale), payees, new String[] {
-            Text.forLocale(locale, "pdf.budget.paymentsDuringTrip"), "", "", page.getOnSiteTotal()});
+            Text.forKindIn(locale, kind, "pdf.budget.paymentsDuringTrip"), "", "", page.getOnSiteTotal()});
         final String otherPayments = Text.forLocale(locale, "pdf.budget.otherPayments");
         out.section(otherPayments);
         final List<String[]> others = new ArrayList<>();
@@ -215,7 +221,7 @@ public final class BudgetPdf {
         }
         out.table(otherTable(locale), others, new String[] {otherPayments, "", "", page.getOtherTotal()});
         out.fields(List.of(
-                new String[] {Text.forLocale(locale, "pdf.budget.estimatedTripTotal"), page.getTripTotal()},
+                new String[] {Text.forKindIn(locale, kind, "pdf.budget.estimatedTripTotal"), page.getTripTotal()},
                 new String[] {Text.forLocale(locale, "pdf.budget.estimatedMoneyToCollect"),
                     page.getMoneyToCollect()}));
     }

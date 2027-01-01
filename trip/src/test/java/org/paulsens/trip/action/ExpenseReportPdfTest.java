@@ -18,6 +18,7 @@ import org.paulsens.trip.model.Language;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripExpenseReport;
+import org.paulsens.trip.model.TripKind;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
 
@@ -329,6 +330,26 @@ public class ExpenseReportPdfTest {
             assertTrue(text.contains(expected), "missing '" + expected + "' in:\n" + text);
         }
         assertFalse(text.contains("Trip cost"), text);
+    }
+
+    /** A conference's report totals its expenses as the conference's cost, and a trip's as the trip's. */
+    @Test
+    public void aConferencesReportSaysConferenceCostWhereATripsSaysTripCost() throws IOException {
+        final LocalDate printed = LocalDate.of(2026, 10, 26);
+        final ExpensePage untitled = fullPage();
+        untitled.setTripTitle(null);
+        // A label wraps where its column does, so each sheet is compared without its line breaks.
+        final String conference = String.join(" ", PdfText.pages(ExpenseReportPdf.render(untitled, Map.of(),
+                List.of(), printed, Locale.ENGLISH, TripKind.CONFERENCE))).replaceAll("\\s+", " ");
+        assertTrue(conference.contains("Conference cost") && conference.contains("Conference: Expense Report"),
+                conference);
+        final String trip = String.join(" ", PdfText.pages(ExpenseReportPdf.render(untitled, Map.of(),
+                List.of(), printed, Locale.ENGLISH, null))).replaceAll("\\s+", " ");
+        assertTrue(trip.contains("Trip cost") && trip.contains("Trip: Expense Report"), trip);
+        assertFalse(trip.contains("Conference"), trip);
+        final String croatian = String.join(" ", PdfText.pages(ExpenseReportPdf.render(untitled, Map.of(),
+                List.of(), printed, Locale.forLanguageTag("hr"), TripKind.CONFERENCE))).replaceAll("\\s+", " ");
+        assertTrue(croatian.contains("Trošak konferencije"), croatian);
     }
 
     /** The treasurer's copy is mailed, so no request names its language: without one it is English. */

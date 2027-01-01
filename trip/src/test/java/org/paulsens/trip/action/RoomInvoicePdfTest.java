@@ -8,6 +8,7 @@ import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.font.PDType0Font;
 import org.paulsens.trip.audit.AuditActor;
 import org.paulsens.trip.audit.RequestContext;
+import org.paulsens.trip.model.TripKind;
 import org.testng.Assert;
 import org.testng.annotations.Test;
 
@@ -193,6 +194,29 @@ public class RoomInvoicePdfTest {
                 PRINTED));
         Assert.assertEquals(pages.size(), 1);
         Assert.assertTrue(pages.get(0).contains("nothing to invoice"), pages.get(0));
+    }
+
+    /** A conference's invoice names the conference where a trip's names the trip, empty or not. */
+    @Test
+    public void aConferencesInvoiceSaysConferenceWhereATripsSaysTrip() throws IOException {
+        final RoomInvoiceHeading conference =
+                new RoomInvoiceHeading("Spring Summit", "Center for Peace West", TripKind.CONFERENCE);
+        final ReportCommands.RoomInvoice empty = new ReportCommands.RoomInvoice();
+        Assert.assertTrue(pages(RoomInvoicePdf.render(conference, empty, false, PRINTED, Locale.ENGLISH)).get(0)
+                .contains("No rooms are reserved for this conference yet"));
+        Assert.assertTrue(pages(RoomInvoicePdf.render(heading("Spring Trip"), empty, false, PRINTED,
+                Locale.ENGLISH)).get(0).contains("No rooms are reserved on this trip yet"));
+        final Locale spanish = Locale.forLanguageTag("es");
+        final String ofConference = pages(RoomInvoicePdf.render(conference, twoHotels(), false, PRINTED, spanish))
+                .get(0).replaceAll("\\s+", " ");
+        Assert.assertTrue(ofConference.contains("de la conferencia Spring Summit"), ofConference);
+        final String ofTrip = pages(RoomInvoicePdf.render(heading("Spring Trip"), twoHotels(), false, PRINTED,
+                spanish)).get(0).replaceAll("\\s+", " ");
+        Assert.assertTrue(ofTrip.contains("del viaje Spring Trip"), ofTrip);
+        final String noOrganization = pages(RoomInvoicePdf.render(
+                new RoomInvoiceHeading("Spring Summit", null, TripKind.CONFERENCE), twoHotels(), false, PRINTED,
+                spanish)).get(0).replaceAll("\\s+", " ");
+        Assert.assertTrue(noOrganization.contains("de la conferencia Spring Summit"), noOrganization);
     }
 
     @Test

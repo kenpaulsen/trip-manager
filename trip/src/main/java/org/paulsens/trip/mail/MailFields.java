@@ -209,10 +209,12 @@ public final class MailFields {
         final Map<String, List<Field>> all = new LinkedHashMap<>();
         all.put(StarterTemplates.REGISTRATION_RECEIVED_ID, List.of(TRIP_TITLE,
                 html("travelersBlock", Group.PERSON, "<ul><li>Ann Lee</li><li>Ben Lee</li></ul>"),
-                link("tripUrl", "/trip/tripDetails.jsf", false)));
+                link("tripUrl", "/trip/tripDetails.jsf", false),
+                text("tripLinkLabel", Group.LINKS, "mail.reg.received.linkLabel")));
         all.put(StarterTemplates.REGISTRATION_APPROVED_ID, List.of(FIRST_NAME, TRIP_TITLE,
                 note("ticketBlock", Group.TRIP, HTML),
                 link("itineraryUrl", "/trip/itinerary.jsf", false),
+                text("itineraryLinkLabel", Group.LINKS, "mail.reg.approved.linkLabel"),
                 link("profileUrl", "/account/person.jsf", false)));
         all.put(StarterTemplates.PAYMENT_CONFIRMATION_ID, List.of(PAYER, TOTAL, TRIP_TITLE, ORG_NAME,
                 html("amountsBlock", Group.MONEY, SAMPLE_KEY + "amountsBlock"), FEE_NOTE,

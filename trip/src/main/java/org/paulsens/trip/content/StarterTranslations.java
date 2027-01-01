@@ -55,7 +55,7 @@ public final class StarterTranslations {
                     {{travelersBlock}}
                     <p>El siguiente paso es la aprobación: revisamos cada inscripción y te escribiremos en cuanto
                     la tuya esté confirmada.</p>
-                    <p><a href="{{tripUrl}}">Ver los detalles del viaje</a></p>
+                    <p><a href="{{tripUrl}}">{{tripLinkLabel}}</a></p>
                     <p>¿Tienes preguntas? Responde a este correo y te contestaremos.</p>
                     """),
             new Version(StarterTemplates.REGISTRATION_RECEIVED_ID, Language.Croatian,
@@ -66,7 +66,7 @@ public final class StarterTranslations {
                     {{travelersBlock}}
                     <p>Sljedeći korak je odobrenje: pregledavamo svaku prijavu i javit ćemo vam se čim vaša
                     bude potvrđena.</p>
-                    <p><a href="{{tripUrl}}">Pogledajte pojedinosti putovanja</a></p>
+                    <p><a href="{{tripUrl}}">{{tripLinkLabel}}</a></p>
                     <p>Imate pitanja? Samo odgovorite na ovaj e-mail i javit ćemo vam se.</p>
                     """),
             // ---------------------------------------------------------------- registration-approved
@@ -76,7 +76,7 @@ public final class StarterTranslations {
                     <p>Te damos la bienvenida a <b>{{tripTitle}}</b>, {{firstName}}.</p>
                     <p>Tu inscripción fue aprobada. Nos alegra mucho que vengas.</p>
                     {{ticketBlock}}
-                    <p><a href="{{itineraryUrl}}">Ver tu viaje</a></p>
+                    <p><a href="{{itineraryUrl}}">{{itineraryLinkLabel}}</a></p>
                     <p>Asegúrate de que <a href="{{profileUrl}}">tu perfil</a> esté completo (pasaporte, fecha
                     de nacimiento, contacto de emergencia): lo necesitamos para organizar el viaje.</p>
                     <p>¿Tienes preguntas? Responde a este correo y te contestaremos.</p>
@@ -87,7 +87,7 @@ public final class StarterTranslations {
                     <p>{{firstName}}, dobro došli na <b>{{tripTitle}}</b>!</p>
                     <p>Vaša prijava je odobrena. Jako nam je drago što dolazite.</p>
                     {{ticketBlock}}
-                    <p><a href="{{itineraryUrl}}">Pogledajte svoje putovanje</a></p>
+                    <p><a href="{{itineraryUrl}}">{{itineraryLinkLabel}}</a></p>
                     <p>Provjerite je li <a href="{{profileUrl}}">vaš profil</a> potpun (putovnica, datum
                     rođenja, kontakt za hitne slučajeve): trebamo ga za organizaciju putovanja.</p>
                     <p>Imate pitanja? Samo odgovorite na ovaj e-mail i javit ćemo vam se.</p>

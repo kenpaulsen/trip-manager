@@ -16,6 +16,7 @@ import org.paulsens.trip.action.ExpenseViews.PaymentRow;
 import org.paulsens.trip.action.ExpenseViews.TotalRow;
 import org.paulsens.trip.action.PdfSheet.Table;
 import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.model.TripKind;
 
 import static org.paulsens.trip.action.PdfSheet.nonNull;
 
@@ -64,24 +65,32 @@ public final class ExpenseReportPdf {
     /** The whole document in English, printed today; {@code receiptLabels} maps an expense id to "R1, R2". */
     public static byte[] render(final ExpensePage page, final Map<String, String> receiptLabels,
             final List<ReceiptDoc> receipts) {
-        return render(page, receiptLabels, receipts, Locale.ENGLISH);
+        return render(page, receiptLabels, receipts, Locale.ENGLISH, null);
     }
 
-    /** The whole document, printed today, for a reader of {@code locale}. */
+    /**
+     * The whole document, printed today, for a reader of {@code locale}. {@code kind} is the trip's, which words
+     * the lines that name it ("Conference cost", as the page's totals say); null reads a trip's words.
+     */
     public static byte[] render(final ExpensePage page, final Map<String, String> receiptLabels,
-            final List<ReceiptDoc> receipts, final Locale locale) {
-        return render(page, receiptLabels, receipts, LocalDate.now(), locale);
+            final List<ReceiptDoc> receipts, final Locale locale, final TripKind kind) {
+        return render(page, receiptLabels, receipts, LocalDate.now(), locale, kind);
     }
 
     static byte[] render(final ExpensePage page, final Map<String, String> receiptLabels,
             final List<ReceiptDoc> receipts, final LocalDate printed) {
-        return render(page, receiptLabels, receipts, printed, Locale.ENGLISH);
+        return render(page, receiptLabels, receipts, printed, Locale.ENGLISH, null);
     }
 
     static byte[] render(final ExpensePage page, final Map<String, String> receiptLabels,
             final List<ReceiptDoc> receipts, final LocalDate printed, final Locale locale) {
+        return render(page, receiptLabels, receipts, printed, locale, null);
+    }
+
+    static byte[] render(final ExpensePage page, final Map<String, String> receiptLabels,
+            final List<ReceiptDoc> receipts, final LocalDate printed, final Locale locale, final TripKind kind) {
         final String title = Text.forLocale(locale, "pdf.expenseReport.title", (page.getTripTitle() == null)
-                ? Text.forLocale(locale, "common.trip") : page.getTripTitle());
+                ? Text.forKindIn(locale, kind, "common.trip") : page.getTripTitle());
         try {
             final PdfSheet out = new PdfSheet(title, locale);
             out.title(title, List.of(nonNull(page.getTripDates()), nonNull(page.getOrgName()),
@@ -108,7 +117,8 @@ public final class ExpenseReportPdf {
             // Expenses before the budget they are measured against, as the page shows them (owner, 2026-12-20).
             out.section(Text.forLocale(locale, "common.expenses"));
             out.table(expensesTable(locale), expenses(page.getLineRows(), receiptLabels, locale), new String[] {
-                Text.forLocale(locale, "pdf.expenseReport.tripCost"), "", "", "", page.getTotal(), "", "", ""});
+                Text.forKindIn(locale, kind, "pdf.expenseReport.tripCost"), "", "", "", page.getTotal(), "", "",
+                ""});
             if (page.getLinesWithoutReceipt() > 0) {
                 out.paragraph(Text.forLocale(locale, "pdf.expenseReport.withoutReceipt",
                         page.getLinesWithoutReceipt()), true);

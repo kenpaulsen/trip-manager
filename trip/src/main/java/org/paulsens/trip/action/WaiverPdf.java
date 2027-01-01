@@ -10,6 +10,7 @@ import java.util.Locale;
 import org.paulsens.trip.i18n.Formats;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.model.WaiverAcceptance;
 import org.paulsens.trip.model.WaiverVersion;
 
@@ -55,22 +56,28 @@ public final class WaiverPdf {
         final String title = (text.getTitle() == null) ? row.getTitle() : text.getTitle();
         final PdfSheet out = new PdfSheet(title, locale);
         out.title(title, List.of(nonNull(orgName),
-                Text.forLocale(locale, "pdf.waiver.trip", nonNull(trip.getTitle())), versionLine(text, locale)));
+                Text.forKindIn(locale, trip.getKind(), "pdf.waiver.trip", nonNull(trip.getTitle())),
+                versionLine(text, locale)));
         for (final String paragraph : WaiverHtml.toText(text.getBodyHtml()).split("\n\n")) {
             out.paragraph(paragraph, false);
             out.gap(6);
         }
         out.gap(12);
         out.section(Text.forLocale(locale, "common.signature"), 160);
-        out.fields(signatureFields(title, row, locale));
+        out.fields(signatureFields(title, row, locale, trip.getKind()));
         out.gap(8);
         out.paragraph(Text.forLocale(locale, "pdf.waiver.recordNote"), true);
         return out.finish(LocalDate.now());
     }
 
-    static List<String[]> signatureFields(final String title, final WaiverAcceptance row, final Locale locale) {
+    /**
+     * The signature block. Its LABELS follow the trip's kind ("Attendee" on a conference's copy); the two
+     * attestations under them are the signer's own statements and read the same for every kind.
+     */
+    static List<String[]> signatureFields(final String title, final WaiverAcceptance row, final Locale locale,
+            final TripKind kind) {
         final List<String[]> fields = new ArrayList<>();
-        fields.add(new String[] {Text.forLocale(locale, "common.traveler"), nonNull(row.getSubjectName())});
+        fields.add(new String[] {Text.forKindIn(locale, kind, "common.traveler"), nonNull(row.getSubjectName())});
         fields.add(new String[] {Text.forLocale(locale, "pdf.waiver.signedBy"), nonNull(row.getSignerName())
                 + (row.getSignerEmail() == null ? "" : " (" + row.getSignerEmail() + ")")});
         if (row.isOnBehalf()) {

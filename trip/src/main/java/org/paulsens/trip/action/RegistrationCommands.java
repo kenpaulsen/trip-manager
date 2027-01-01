@@ -467,9 +467,10 @@ public class RegistrationCommands {
             mail.sendLater(addresses.tripFromFor("reg.notify.from", trip), office, null, null, notice.subject(),
                     notice.body(), actor);
             // In the registrant's own language (the email's version in it, when one is written).
+            final Locale registrantLanguage = ReaderLanguage.of(me, trip);
             mail.sendManagedTemplateForOrgLater("registration-received",
                     trip.getOrgId() == null ? "" : trip.getOrgId(),
-                    org.paulsens.trip.i18n.ReaderLanguage.of(me, trip), receivedMailValues(trip, registered),
+                    registrantLanguage, receivedMailValues(trip, registered, registrantLanguage),
                     me == null ? null : me.getEmail(),
                     addresses.tripFromFor("reg.mail.from", trip), addresses.replyToFor("reg.mail.replyTo", trip), null,
                     actor);
@@ -676,9 +677,13 @@ public class RegistrationCommands {
         return text.toString();
     }
 
-    /** Tokens for the registration-received MAIL template: one email to the submitting owner. */
+    /**
+     * Tokens for the registration-received MAIL template: one email to the submitting owner, who reads
+     * {@code locale}. {@code tripLinkLabel} is the link's words, for the kind of trip: the template holds the
+     * link and the code its words, so one stored template serves a trip and a conference.
+     */
     public java.util.Map<String, Object> receivedMailValues(final org.paulsens.trip.model.Trip trip,
-            final List<Person> travelers) {
+            final List<Person> travelers, final Locale locale) {
         final StringBuilder block = new StringBuilder("<ul>");
         for (final Person traveler : travelers) {
             block.append("<li>").append(org.paulsens.trip.chat.MailTemplates.escape(PersonNames.display(traveler)))
@@ -688,6 +693,7 @@ public class RegistrationCommands {
         return java.util.Map.of(
                 "tripTitle", trip.getTitle() == null ? "" : trip.getTitle(),
                 "tripUrl", regBaseUrl(trip) + "/trip/tripDetails.jsf?trip=" + trip.getId(),
+                "tripLinkLabel", Text.forKindIn(locale, trip.getKind(), "mail.reg.received.linkLabel"),
                 "travelersBlock", new org.paulsens.trip.chat.MailTemplates.Raw(block.toString()));
     }
 
@@ -720,6 +726,7 @@ public class RegistrationCommands {
                 "firstName", person.getPreferredName() == null ? "" : person.getPreferredName(),
                 "itineraryUrl", regBaseUrl(trip) + "/trip/itinerary.jsf?trip=" + trip.getId()
                         + "&id=" + person.getId().getValue(),
+                "itineraryLinkLabel", Text.forKindIn(locale, trip.getKind(), "mail.reg.approved.linkLabel"),
                 "profileUrl", regBaseUrl(trip) + "/account/person.jsf?id=" + person.getId().getValue());
     }
 

@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Locale;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.model.WaiverAcceptance;
 import org.paulsens.trip.model.WaiverVersion;
 import org.testng.annotations.Test;
@@ -48,6 +49,34 @@ public class WaiverPdfTest {
                 "This record was made electronically", "Release, printed ", "Page 1 of 1")) {
             assertTrue(text.contains(expected), "missing '" + expected + "' in:\n" + text);
         }
+    }
+
+    /**
+     * A conference's signed copy is framed for a conference ("Conference:", "Attendee"); the attestation under
+     * the labels is the signer's own statement and reads the same on both.
+     */
+    @Test
+    public void aConferencesCopyIsFramedForAConference() throws IOException {
+        final Trip conference = Trip.builder().id("waiver-pdf-trip").title("Šibenik 2027")
+                .kind(TripKind.CONFERENCE).build();
+        final String framed = String.join("\n", PdfText.pages(WaiverPdf.render(conference, "CFPW", version(),
+                signature())));
+        assertTrue(framed.contains("Conference: Šibenik 2027") && framed.contains("Attendee"), framed);
+        assertFalse(framed.contains("Trip: Šibenik 2027") || framed.contains("Traveler"), framed);
+        final String trip = String.join("\n", PdfText.pages(WaiverPdf.render(trip(), "CFPW", version(),
+                signature())));
+        assertTrue(trip.contains("Trip: Šibenik 2027") && trip.contains("Traveler"), trip);
+        final String attested = WaiverCommands.authorityText("Šibenik Đurđević", Locale.ENGLISH);
+        assertTrue(oneLine(framed).contains(oneLine(attested)) && oneLine(trip).contains(oneLine(attested)),
+                "the attestation is not worded by kind:\n" + framed);
+        final String spanish = String.join("\n", PdfText.pages(WaiverPdf.render(conference, "CFPW", version(),
+                signature(), Locale.forLanguageTag("es"))));
+        assertTrue(spanish.contains("Conferencia: Šibenik 2027") && spanish.contains("Asistente"), spanish);
+    }
+
+    /** A drawn paragraph wraps where the sheet does; compared without its line breaks. */
+    private static String oneLine(final String text) {
+        return text.replaceAll("\\s+", " ");
     }
 
     /**

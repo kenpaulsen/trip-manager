@@ -167,6 +167,28 @@ public class ConferenceFoundationsTest {
                 .get("ticketBlock")).html(), "", "no row, no ticket");
     }
 
+    /**
+     * The two registration emails hold their link and the code fills its words, so ONE stored template says
+     * "conference" for a conference and "trip" for any other trip, in the reader's language.
+     */
+    @Test
+    public void theRegistrationEmailsLinkWordsFollowTheKind() throws IOException {
+        final Person me = savedPerson();
+        final Trip conference = Trip.builder().id(java.util.UUID.randomUUID().toString()).title("Conf")
+                .kind(TripKind.CONFERENCE).build();
+        final Trip pilgrimage = Trip.builder().id(java.util.UUID.randomUUID().toString()).title("Walk").build();
+        final RegistrationCommands reg = new RegistrationCommands();
+        final java.util.Locale spanish = java.util.Locale.forLanguageTag("es");
+        assertEquals(reg.receivedMailValues(conference, List.of(me), java.util.Locale.ENGLISH).get("tripLinkLabel"),
+                "See the conference details");
+        assertEquals(reg.receivedMailValues(pilgrimage, List.of(me), java.util.Locale.ENGLISH).get("tripLinkLabel"),
+                "See the trip details");
+        assertEquals(reg.receivedMailValues(conference, List.of(me), spanish).get("tripLinkLabel"),
+                "Ver los detalles de la conferencia");
+        assertEquals(reg.approvedMailValues(conference, me).get("itineraryLinkLabel"), "See your conference");
+        assertEquals(reg.approvedMailValues(pilgrimage, me).get("itineraryLinkLabel"), "See your trip");
+    }
+
     /** Every save path refuses an inconsistent pricing policy (the editor's dialog X skips its Done check). */
     @Test
     public void aTripWithAnInconsistentPricingPolicyIsNotSaved() {

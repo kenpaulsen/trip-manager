@@ -106,15 +106,15 @@ public final class RoomInvoicePdf {
     static byte[] render(final RoomInvoiceHeading heading, final ReportCommands.RoomInvoice invoice,
             final boolean internal, final LocalDate printed, final Locale reader) {
         final Locale locale = (reader == null) ? Locale.ENGLISH : reader;
+        final RoomInvoiceHeading named = (heading == null) ? new RoomInvoiceHeading(null, null) : heading;
         try (PDDocument doc = new PDDocument()) {
-            final Writer out = new Writer(doc, load(doc, REGULAR), load(doc, BOLD),
-                    heading == null ? new RoomInvoiceHeading(null, null) : heading, locale);
+            final Writer out = new Writer(doc, load(doc, REGULAR), load(doc, BOLD), named, locale);
             if (invoice.isBlocked()) {
                 out.newPage(null, null);
                 out.paragraph(ReportCommands.blockedMessage(invoice.getMissingCost(), !internal));
             } else if (invoice.getSections().isEmpty()) {
                 out.newPage(null, null);
-                out.paragraph(Text.forLocale(locale, "pdf.roomInvoice.noRooms"));
+                out.paragraph(Text.forKindIn(locale, named.kind(), "pdf.roomInvoice.noRooms"));
             }
             final List<ReportCommands.InvoiceSection> sections = invoice.getSections();
             for (int i = 0; i < sections.size(); i++) {
@@ -342,9 +342,9 @@ public final class RoomInvoicePdf {
         /** Whose invoice a hotel's sheet is; no "to" without an organization. */
         private String invoiceLine(final String accommodation) {
             return heading.orgName().isEmpty()
-                    ? Text.forLocale(locale, "pdf.roomInvoice.invoiceFor", tripTitle, accommodation)
-                    : Text.forLocale(locale, "pdf.roomInvoice.invoiceTo", heading.orgName(), tripTitle,
-                            accommodation);
+                    ? Text.forKindIn(locale, heading.kind(), "pdf.roomInvoice.invoiceFor", tripTitle, accommodation)
+                    : Text.forKindIn(locale, heading.kind(), "pdf.roomInvoice.invoiceTo", heading.orgName(),
+                            tripTitle, accommodation);
         }
 
         /**

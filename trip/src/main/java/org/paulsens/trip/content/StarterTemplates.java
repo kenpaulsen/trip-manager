@@ -564,12 +564,13 @@ public final class StarterTemplates {
                 {{travelersBlock}}
                 <p>The next step is approval: we review every registration, and you will hear from us once
                 yours is confirmed.</p>
-                <p><a href="{{tripUrl}}">See the trip details</a></p>
+                <p><a href="{{tripUrl}}">{{tripLinkLabel}}</a></p>
                 <p>Questions? Just reply to this email and we will get back to you.</p>
                 """;
         return mail(REGISTRATION_RECEIVED_ID, "Registration received - {{tripTitle}}",
                 "Sent to the registrant (the account owner for a family) when a registration is submitted. "
-                        + "Tokens: tripTitle, tripUrl, travelersBlock (the submitted travelers as HTML).",
+                        + "Tokens: tripTitle, tripUrl, tripLinkLabel (the link's words, for the kind of trip), "
+                        + "travelersBlock (the submitted travelers as HTML).",
                 body);
     }
 
@@ -579,14 +580,15 @@ public final class StarterTemplates {
                 <p>Welcome to <b>{{tripTitle}}</b>, {{firstName}}!</p>
                 <p>Your registration has been approved. We are so glad you are coming.</p>
                 {{ticketBlock}}
-                <p><a href="{{itineraryUrl}}">See your trip</a></p>
+                <p><a href="{{itineraryUrl}}">{{itineraryLinkLabel}}</a></p>
                 <p>Please make sure <a href="{{profileUrl}}">your profile</a> is complete (passport,
                 birthdate, emergency contact): we need it for travel arrangements.</p>
                 <p>Questions? Just reply to this email and we will get back to you.</p>
                 """;
         return mail(REGISTRATION_APPROVED_ID, "You're confirmed - {{tripTitle}}",
                 "Sent to a person (or, if they have no email, their family's managers) when their "
-                        + "registration is approved. Tokens: tripTitle, firstName, itineraryUrl, profileUrl, "
+                        + "registration is approved. Tokens: tripTitle, firstName, itineraryUrl, "
+                        + "itineraryLinkLabel (the link's words, for the kind of trip), profileUrl, "
                         + "ticketBlock (a conference's ticket link, empty otherwise).",
                 body);
     }

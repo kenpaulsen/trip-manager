@@ -1533,7 +1533,7 @@ public class ExpenseCommands {
         final Map<String, String> labels = new HashMap<>();
         final List<ExpenseReportPdf.ReceiptDoc> receipts = receiptDocs(report, labels, locale);
         return ExpenseReportPdf.render(reportPageIn(tripId, locale), labels, withReceipts ? receipts : List.of(),
-                locale);
+                locale, trip.getKind());
     }
 
     /**

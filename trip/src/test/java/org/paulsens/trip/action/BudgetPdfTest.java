@@ -9,6 +9,7 @@ import org.paulsens.trip.action.BudgetViews.LineRow;
 import org.paulsens.trip.action.BudgetViews.LodgingRow;
 import org.paulsens.trip.action.BudgetViews.OtherRow;
 import org.paulsens.trip.action.BudgetViews.PayeeRow;
+import org.paulsens.trip.model.TripKind;
 import org.testng.annotations.Test;
 
 import static org.testng.Assert.assertEquals;
@@ -123,6 +124,30 @@ public class BudgetPdfTest {
                 "$2,000.00", "Holy Angels: Budget, printed Oct 26, 2026", "Page 1 of")) {
             assertTrue(text.contains(expected), "missing '" + expected + "' in:\n" + text);
         }
+    }
+
+    /** A conference's budget names it wherever a trip's names the trip, the title's stand-in included. */
+    @Test
+    public void aConferencesBudgetSaysConferenceWhereATripsSaysTrip() throws IOException {
+        final LocalDate printed = LocalDate.of(2026, 10, 26);
+        final String conference = String.join("\n", PdfText.pages(BudgetPdf.render(page(), null,
+                TripKind.CONFERENCE, "CFPW", printed, Locale.ENGLISH)));
+        for (final String expected : List.of("Conference: Budget", "46 people, 10 conference nights",
+                "Conference nights", "Tips (paid before conference)", "Payments During Conference",
+                "Estimated conference total")) {
+            assertTrue(conference.contains(expected), "missing '" + expected + "' in:\n" + conference);
+        }
+        assertFalse(conference.contains("Trip nights") || conference.contains("Payments During Trip"), conference);
+        final String trip = String.join("\n", PdfText.pages(BudgetPdf.render(page(), null, null, "CFPW", printed,
+                Locale.ENGLISH)));
+        for (final String expected : List.of("Trip: Budget", "46 people, 10 trip nights", "Trip nights",
+                "Tips (paid before trip)", "Payments During Trip", "Estimated trip total")) {
+            assertTrue(trip.contains(expected), "missing '" + expected + "' in:\n" + trip);
+        }
+        final String spanish = String.join("\n", PdfText.pages(BudgetPdf.render(page(), null,
+                TripKind.CONFERENCE, "CFPW", printed, Locale.forLanguageTag("es"))));
+        assertTrue(spanish.contains("10 noches de conferencia")
+                && spanish.contains("Pagos durante la conferencia"), spanish);
     }
 
     @Test

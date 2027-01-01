@@ -145,7 +145,7 @@ public class SiteUrlsTest {
         final RegistrationCommands reg = new RegistrationCommands(
                 () -> new Caller(person.getId(), true, new AuditActor("admin@test", "admin"), null));
 
-        final Map<String, Object> received = reg.receivedMailValues(trip, List.of(person));
+        final Map<String, Object> received = reg.receivedMailValues(trip, List.of(person), Locale.ENGLISH);
         Assert.assertEquals(received.get("tripUrl"),
                 "https://" + slug + ".unitetrip.com/trip/tripDetails.jsf?trip=" + trip.getId());
         final Map<String, Object> approved = reg.approvedMailValues(trip, person);
@@ -156,7 +156,7 @@ public class SiteUrlsTest {
 
         // The same trip with no org site: the site-wide setting, exactly as before.
         final Trip shared = Trip.builder().id(java.util.UUID.randomUUID().toString()).title("Shared").build();
-        Assert.assertEquals(reg.receivedMailValues(shared, List.of()).get("tripUrl"),
+        Assert.assertEquals(reg.receivedMailValues(shared, List.of(), Locale.ENGLISH).get("tripUrl"),
                 KnownSettings.REG_MAIL_BASE_URL.getDefaultValue() + "/trip/tripDetails.jsf?trip=" + shared.getId());
     }
 }

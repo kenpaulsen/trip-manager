@@ -91,8 +91,8 @@ public class RoomInvoicePdfServlet extends SignedInServlet {
             writeNoStore(resp, "text/plain;charset=UTF-8", null, why);
             return;
         }
-        final byte[] pdf = RoomInvoicePdf.render(new RoomInvoiceHeading(trip.getTitle(), orgNameOf(trip)), invoice,
-                internal);
+        final byte[] pdf = RoomInvoicePdf.render(
+                new RoomInvoiceHeading(trip.getTitle(), orgNameOf(trip), trip.getKind()), invoice, internal);
         writeNoStore(resp, "application/pdf", ContentDisposition.attachment(RoomInvoicePdf.fileName(trip.getTitle())),
                 pdf);
     }

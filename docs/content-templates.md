@@ -57,7 +57,10 @@ strand instances; `saveTemplate` rejects it):
 MAIL templates are excluded from every content picker; the shipped ones are `registration-received`,
 `registration-approved`, `support-request`, `payment-confirmation`, `payment-failed` (a bank debit that was
 accepted and later returned; see `docs/payments.md`), and `org-invite` (the org-admin
-"invite by email" flow -- see `docs/org-admin.md`). They are edited on the
+"invite by email" flow -- see `docs/org-admin.md`). The two registration emails hold their link's WORDS as a
+field (`{{tripLinkLabel}}`, `{{itineraryLinkLabel}}`) that the sender fills for the kind of trip, so one template
+serves a trip and a conference; a copy installed before 2026-12-31 holds the words themselves and is never
+rewritten (`docs/i18n.md`, "A trip's kind"). They are edited on the
 same `/admin/templates.jsf` manager as everything else (contentAdmin): the page has a kind filter
 (`TemplateCommands.getTemplates(kind)`, fails open to the full list on blank/bogus values) and the
 admin menu carries a dedicated "Email Templates" entry deep-linking `?kind=MAIL` -- the discoverability
