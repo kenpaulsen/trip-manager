@@ -34,7 +34,8 @@ conference." and the registration refusals are worded the same way, each for its
 the plain key, as before.
 
 **Still to do** (these still say "trip" for a conference; the full list is in `docs/i18n.md`, "A trip's kind"):
-both apps, and the sentences some starters hold themselves (the reminders' starting texts). Mail and push
+the sentences some starters hold themselves (the reminders' starting texts) and the REST API's own refusals.
+Both apps read a trip's kind and word a conference's screens for it since their 1.2.1. Mail and push
 are worded since 2026-12-31, in the recipient's language; an email wording an organization has stored keeps its
 words, and so does a starter already installed. The PDFs are worded, and the two registration emails fill their
 link's words for the kind in a new install (`docs/i18n.md`). The staff's pages of one trip (the trip editor,

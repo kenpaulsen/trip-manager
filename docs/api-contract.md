@@ -78,6 +78,8 @@ succeed, the loser with `refreshToken` omitted.
 
 - `GET /api/trips?filter=mine&limit=[&personId=]` → `[TripDto]` (no events), filtered by request host.
 - `GET /api/trips/{id}[?personId=]` → `TripDto` with `tripEvents` (subject-relative `participating`, `privNote`).
+  `TripDto.kind` is `PILGRIMAGE` or `CONFERENCE` (on the list too). The apps keep it with the cached trip and word
+  a screen of one trip for it (`docs/i18n.md`, "A trip's kind"); an app reads an absent or unknown kind as a trip.
 - `GET /api/trips/{id}/events[?personId=]`, `GET .../events/{eid}[?personId=]`,
   `GET .../events/{eid}/lodging[?personId=]` → `{arrival, departure, nights}`.
 - `PUT /api/trips/{id}/events/participation?personId=` `{eventIds:[...]}` → `[TripEventDto]` -- **replaces** the set.
