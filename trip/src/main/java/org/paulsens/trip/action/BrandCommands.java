@@ -20,6 +20,7 @@ import org.paulsens.trip.cache.Cached;
 import org.paulsens.trip.config.KnownSettings;
 import org.paulsens.trip.config.OrgSettingsTabs;
 import org.paulsens.trip.content.ContentRenderer;
+import org.paulsens.trip.content.LineHtml;
 import org.paulsens.trip.dynamo.DAO;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.CustomPalette;
@@ -336,7 +337,8 @@ public class BrandCommands {
                 safeUrl(stored(org, KnownSettings.SITE_BACKGROUND_URL)),
                 SettingDef.hexColor(stored(org, KnownSettings.SITE_BACKGROUND_COLOR)),
                 stored(org, KnownSettings.SITE_FOOTER_TITLE),
-                stored(org, KnownSettings.SITE_FOOTER_TEXT),
+                // Words only: a native client draws its own chrome and no markup.
+                LineHtml.text(stored(org, KnownSettings.SITE_FOOTER_TEXT)),
                 stored(org, KnownSettings.SITE_CONTACT_NAME),
                 stored(org, KnownSettings.SITE_CONTACT_PHONE),
                 safeUrl(stored(org, KnownSettings.SITE_DONATE_URL)),
@@ -538,9 +540,19 @@ public class BrandCommands {
         return own == null ? orgName() : own;
     }
 
-    /** The footer's line of text, or null (plain text: the page escapes it). */
+    /** The footer's line of text as it is stored, or null. A page writes {@link #getFooterTextHtml()}. */
     public String getFooterText() {
         return setting(KnownSettings.SITE_FOOTER_TEXT);
+    }
+
+    /**
+     * The footer's line of text as HTML that is safe to write unescaped; "" when there is none. The line may hold
+     * links and plain emphasis ({@link LineHtml}, which says why no more than that); one with no markup is escaped
+     * and shows as it always did. Its links take the color chosen for the footer's own links, so the row below
+     * and a link in the line read as one.
+     */
+    public String getFooterTextHtml() {
+        return LineHtml.html(getFooterText(), getFooterLinksStyle());
     }
 
     /** The footer title's {@code style}: {@code color:} the org's chosen color, or null for the theme's own. */

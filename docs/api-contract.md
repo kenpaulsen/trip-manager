@@ -458,7 +458,9 @@ customColors{light{}, dark{}}, brandColors[{var, light, dark}], editorColors{lig
 -- the caller's memberships (`all=true` is site-admin only, 403 else). `siteUrl` is built from the host the
 request came in on (`http://acme.localhost:8080` locally, even for an org with a custom domain; in production the
 org's custom domain, `https://{customDomain}`, when it has one, else `https://acme.unitetrip.com`) and is null when
-the org has no slug; `branding.palette` is null when the org never chose a look. `palette` is a stock name
+the org has no slug; `branding.palette` is null when the org never chose a look. `branding.footerText` is words
+only: the website's footer line may hold links and emphasis, and the API hands on its text with the markup taken
+out. `palette` is a stock name
 (`blue`, ...) or `custom:<id>` for one of the org's OWN palettes (added 2026-11-15); only then is `customColors`
 present: per mode, its colors as `"input-name": "#rrggbb"` (or `#rrggbbaa`), keyed by the
 generated theme's inputs (`primary-color`, `primary-text-color`, `shade000`, ...; `docs/org-admin.md`, "Custom

@@ -253,6 +253,23 @@ public class BrandCommandsTest {
     }
 
     @Test
+    public void theFooterLineKeepsItsLinksAndWritesNothingElseThatWasTyped() throws IOException {
+        setAcme(Map.of(KnownSettings.SITE_FOOTER_TEXT.getName(),
+                "by <a href=\"https://partner.example\" onclick=\"alert(1)\">Partner</a><script>alert(1)</script>",
+                KnownSettings.SITE_FOOTER_LINKS_COLOR.getName(), "#00FF00"), null);
+        runOnSite(ACME_SITE, () -> Assert.assertEquals(brand.getFooterTextHtml(),
+                "by <a style=\"color:#00ff00\" href=\"https://partner.example\">Partner</a>",
+                "the link, in the color of the footer's own links, and nothing that runs"));
+        setAcme(Map.of(KnownSettings.SITE_FOOTER_TEXT.getName(), "Tours & Travel, est. 1990"), null);
+        runOnSite(ACME_SITE, () -> Assert.assertEquals(brand.getFooterTextHtml(), "Tours &amp; Travel, est. 1990",
+                "a line with no markup is escaped text, as it was before links were allowed"));
+        setAcme(Map.of(), null);
+        runOnSite(ACME_SITE, () -> Assert.assertEquals(brand.getFooterTextHtml(), "", "no line"));
+        runOnSite(SiteContext.shared("www.visitqueenofpeace.com"),
+                () -> Assert.assertEquals(brand.getFooterTextHtml(), "", "a shared host has no organization's line"));
+    }
+
+    @Test
     public void theLinkPreviewFallsBackToTheLogoAndTheContactCardNeedsAnyOneField() throws IOException {
         setAcme(Map.of(KnownSettings.SITE_LOGO_URL.getName(), "https://cdn.acme.example/logo.png",
                 KnownSettings.SITE_CONTACT_PHONE.getName(), "555"), null);

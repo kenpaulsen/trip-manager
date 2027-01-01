@@ -1861,9 +1861,9 @@ apart from the two `BOOLEAN`s (`site.theme.dark`, `site.donate.paypalImage`):
 | `site.background.color` | **follow the palette**: `var(--site-bg-default, var(--surface-ground, #333333))` -- a tint of the palette's own color | `#rgb`/`#rrggbb`, validated by `SettingDef.hexColor` |
 | `site.footer.title` | the org's name | plain text |
 | `site.footer.title.color` | the theme's own footer color (`#feeeee` on the classic layout, the palette's colors on a full-width page) | `#rgb`/`#rrggbb`, validated by `SettingDef.hexColor`; drawn as an inline `style="color:..."`, which outranks the theme on both layouts |
-| `site.footer.text` | nothing | plain text |
+| `site.footer.text` | nothing | one line of text that may hold links and plain emphasis (`a`, `b`, `strong`, `i`, `em`, `u`, `s`, `small`, `br`); cleaned where it is written out by `content.LineHtml`, which says why a footer gets no more than that; a line with no `<` is escaped text; its links take `site.footer.links.color` |
 | `site.footer.text.color` | the theme's own footer color | as `site.footer.title.color`, for the line of text |
-| `site.footer.links.color` | the theme's own footer link color | as `site.footer.title.color`, ONE color for the Privacy / Terms / Support links and the dots between them |
+| `site.footer.links.color` | the theme's own footer link color | as `site.footer.title.color`, ONE color for the Privacy / Terms / Support links, the dots between them, and every link typed into `site.footer.text` |
 | `site.contact.name`, `site.contact.phone` | left off the "Questions?" card | the card's email is the org profile's `contactEmail`; the card is hidden when all three are blank |
 | `site.donate.url` | no Donate card / menu entry | http(s) URL |
 | `site.donate.paypalImage` | the themed Donate button | `true` shows PayPal's own Donate image instead, but ONLY while `site.donate.url` is an https page on paypal.com (`BrandCommands.isDonatePaypalImage`), so PayPal's mark never fronts another site |
@@ -1932,15 +1932,19 @@ literal chrome; the bean changes no byte of a shared page. On an org host: `getT
 `getLogoUrl()` / `getWordmark()` (mutually exclusive), `getFaviconHref()` (`data:,` when unset), `getOgImage()`,
 `getRootStyle()` (`--site-bg:url(<url>)`, or `--site-bg:none;--site-bg-color:<hex or the palette var>`, for the root
 element's `style`), `getDetailFields()` (the branding settings the Appearance page repeats over),
-`getFooterTitle()`/`getFooterText()`, `getFooterTitleStyle()`/`getFooterTextStyle()`/`getFooterLinksStyle()`
+`getFooterTitle()`/`getFooterText()`/`getFooterTextHtml()`,
+`getFooterTitleStyle()`/`getFooterTextStyle()`/`getFooterLinksStyle()`
 (`color:#hex` or null, re-screened as hex; every footer link is a `p:link`, because a null EL value in a plain tag's
 style prints the word "null"), `getContactName()`/`getContactPhone()`/`getContactEmail()` + `isShowContact()`,
 `getDonateUrl()` + `isShowDonate()`, `getPageAnalyticsId()` (screened; also answers a shared host). An org whose row
 cannot be read gets the neutral look and its slug as the name -- never a broken page. Every URL is re-screened in the
 bean even though the save paths validate (a hand-written row bypasses the page): anything with a quote, angle bracket,
 backslash or whitespace is dropped (null → the blank behavior), and the background URL is additionally percent-encoded
-for the unquoted CSS `url()` context (`( ) ' " ; \ { }`). Text values (footer, contact) are returned raw for the page to
-escape as usual.
+for the unquoted CSS `url()` context (`( ) ' " ; \ { }`). Text values (footer title, contact) are returned raw for
+the page to escape as usual. The one exception is the footer LINE: a page writes it only through
+`getFooterTextHtml()`, unescaped, which is `content.LineHtml`'s cleaned HTML with the footer links color on each
+link. `getFooterText()` is the stored line, for "is there one" and for a reader that draws no markup; never write it
+with `escape="false"`.
 
 **The page side** (sibling repo): `web.xml`'s `primefaces.THEME` is `#{brand.theme}`; `template.xhtml`
 puts `brand.rootStyle` on `<html>` (`site.css` reads `--site-bg` with the shared rainbow as the `var()`

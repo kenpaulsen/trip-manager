@@ -29,6 +29,7 @@ public class BrandCommandsLookTest {
                 "site.logo.url", "https://cdn.example/logo.png",
                 "site.donate.url", "javascript:alert(1)",
                 "site.background.color", "#ABCDEF",
+                "site.footer.text", "by <a href=\"https://partner.example\">Partner</a>",
                 "site.contact.name", "Office")));
 
         Assert.assertEquals(look.palette(), "purple");
@@ -37,6 +38,7 @@ public class BrandCommandsLookTest {
         Assert.assertEquals(look.logoUrl(), "https://cdn.example/logo.png");
         Assert.assertNull(look.donateUrl(), "a non-http URL is dropped, the same as on the page");
         Assert.assertEquals(look.backgroundColor(), "#abcdef");
+        Assert.assertEquals(look.footerText(), "by Partner", "a client that draws no markup gets the words");
         Assert.assertEquals(look.contactName(), "Office");
         Assert.assertEquals(brand.themeNameOf(look), "freya-purple-dark");
     }
