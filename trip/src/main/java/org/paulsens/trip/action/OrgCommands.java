@@ -1447,7 +1447,8 @@ public class OrgCommands {
             return fail(Text.get("feedback.shared.unableToSave"), Text.get("feedback.orgCommands.noTripOrPerson"));
         }
         if (!caller().isSiteAdmin() && !canManageOrg(trip.getOrgId())) {
-            return fail(Text.get("feedback.shared.notAllowed"), Text.get("feedback.orgCommands.rolesNeedAdmin"));
+            return fail(Text.get("feedback.shared.notAllowed"),
+                    Text.forKind(trip.getKind(), "feedback.orgCommands.rolesNeedAdmin"));
         }
         // Taking a role away always works (owner, 2026-12-30): a role left over from before the organization's
         // list was narrowed could be seen and not removed. Only a GRANT asks the allow-list.
@@ -1464,7 +1465,8 @@ public class OrgCommands {
         // stale role is still removable. Org-less trips have no boundary to enforce.
         if (granted && trip.getOrgId() != null && !trip.getOrgId().isBlank()
                 && !isMember(trip.getOrgId(), personId)) {
-            return fail(Text.get("feedback.orgCommands.notAMember"), Text.get("feedback.orgCommands.rolesMembersOnly"));
+            return fail(Text.get("feedback.orgCommands.notAMember"),
+                    Text.forKind(trip.getKind(), "feedback.orgCommands.rolesMembersOnly"));
         }
         final PrivilegeCommands priv = privCommands();
         final Privilege row;
@@ -2636,7 +2638,8 @@ public class OrgCommands {
         }
         final String from = sendablePaymentFrom(trip, effective);
         if (from == null) {
-            return fail(Text.get("feedback.orgCommands.noFrom"), Text.get("feedback.orgCommands.setFrom"));
+            return fail(Text.get("feedback.orgCommands.noFrom"),
+                    Text.forKind(trip == null ? null : trip.getKind(), "feedback.orgCommands.setFrom"));
         }
         // The test must be the real thing: the trip's org picks the copy, and the From, exactly as the live send does.
         final boolean sent = mailSource.get().sendManagedTemplateForOrg(

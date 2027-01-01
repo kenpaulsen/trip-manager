@@ -10,6 +10,7 @@ import org.paulsens.trip.action.ExpenseViews.TotalRow;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.ExpenseStatus;
 import org.paulsens.trip.model.TripExpenseReport;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.pay.ExpenseMath;
 
 import static org.paulsens.trip.action.MoneyForms.money;
@@ -32,8 +33,13 @@ final class ExpenseTotals {
     private ExpenseTotals() {
     }
 
-    /** Fills the page's totals; its {@code orgName} and {@code paymentRows} must already be set. */
-    static void fill(final ExpensePage page, final TripExpenseReport report, final Locale locale) {
+    /**
+     * Fills the page's totals; its {@code orgName} and {@code paymentRows} must already be set. {@code kind} is
+     * the trip's, which words the starting figure ("Conference cost" on the page and in the treasurer's mail, as
+     * the PDF will say it); null reads a trip's words.
+     */
+    static void fill(final ExpensePage page, final TripExpenseReport report, final Locale locale,
+            final TripKind kind) {
         final Parties parties = new Parties(nameOrNull(report.getSubmittedBy()), nameOrNull(page.getOrgName()));
         final long owed = -ExpenseMath.stillDue(report);
         final boolean settled = ExpenseMath.settled(report);
@@ -48,7 +54,7 @@ final class ExpenseTotals {
         page.setBalanceNote(balanceNote(report, locale));
         // One split for the rows and the bar, so the two cannot disagree.
         final ExpenseMath.Coverage cover = ExpenseMath.coverage(report);
-        page.setTotalRows(rows(page, report, parties, cover, locale));
+        page.setTotalRows(rows(page, report, parties, cover, locale, kind));
         page.setBarParts(barParts(cover));
     }
 
@@ -105,13 +111,14 @@ final class ExpenseTotals {
 
     /** The chain, top to bottom. A row carries a swatch only when the bar draws its part. */
     private static List<TotalRow> rows(final ExpensePage page, final TripExpenseReport report,
-            final Parties parties, final ExpenseMath.Coverage cover, final Locale locale) {
+            final Parties parties, final ExpenseMath.Coverage cover, final Locale locale, final TripKind kind) {
         final boolean anySeparate = report.getLines().stream().anyMatch(line -> !line.isOutOfPocket());
         final long advanced = ExpenseMath.advanced(report);
         final long claimed = ExpenseMath.outOfPocket(report);
         final List<TotalRow> rows = new ArrayList<>();
-        rows.add(row("Total", TotalRow.STYLE_HEAD, null, Text.forLocale(locale, "pdf.expenseReport.tripCost"),
-                page.getTotal(), (anySeparate || report.getLines().isEmpty()) ? null
+        rows.add(row("Total", TotalRow.STYLE_HEAD, null,
+                Text.forKindIn(locale, kind, "pdf.expenseReport.tripCost"), page.getTotal(),
+                (anySeparate || report.getLines().isEmpty()) ? null
                         : Text.forLocale(locale, "feedback.expenseCommands.allClaimedHint")));
         if (anySeparate) {
             rows.add(row("PaidSeparately", TotalRow.STYLE_LESS, swatch(BarPart.SEPARATELY, cover.separately()),

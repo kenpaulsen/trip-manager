@@ -171,6 +171,16 @@ public class MailMergeTest {
         Assert.assertEquals(listed(manager, null), basic, "until their trip is chosen");
     }
 
+    /** The page words its field list for the chosen trip, which it is handed only when the sender may mail it. */
+    @Test
+    public void theChosenTripIsHandedOverOnlyToASenderWhoMayMailIt() {
+        Assert.assertEquals(asAdmin().chosenTrip(trip).getId(), trip);
+        Assert.assertNull(asAdmin().chosenTrip(null), "no trip chosen");
+        Assert.assertNull(asAdmin().chosenTrip(""), "the Trip row's empty choice");
+        Assert.assertNull(merge(holding((name, scope) -> false), new MailCommands()).chosenTrip(trip),
+                "a trip this sender may not mail words nothing and fills nothing");
+    }
+
     /** Filtering the To search by a trip fills an empty Trip row, and never replaces one the author chose. */
     @Test
     public void aRosterPickFillsOnlyAnEmptyTripRow() {

@@ -47,6 +47,11 @@ public final class MergeText {
             return Text.get(labelKey);
         }
 
+        /** The label's message key, for a page that words it for the chosen trip's kind ({@code text.forTrip}). */
+        public String getLabelKey() {
+            return labelKey;
+        }
+
         /** Whether the field has no value until the author chooses a trip. */
         public boolean isNeedsTrip() {
             return needsTrip;

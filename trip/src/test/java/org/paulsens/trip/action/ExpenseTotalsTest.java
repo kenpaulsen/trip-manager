@@ -15,6 +15,7 @@ import org.paulsens.trip.model.ExpenseLine;
 import org.paulsens.trip.model.ExpensePaidStatus;
 import org.paulsens.trip.model.ExpensePayment;
 import org.paulsens.trip.model.TripExpenseReport;
+import org.paulsens.trip.model.TripKind;
 import org.testng.annotations.Test;
 
 import static org.testng.Assert.assertEquals;
@@ -46,6 +47,11 @@ public class ExpenseTotalsTest {
 
     /** The page as {@code ExpenseCommands} hands it over: the organization named and the payments numbered. */
     private static ExpensePage totals(final TripExpenseReport report, final String orgName, final Locale locale) {
+        return totals(report, orgName, locale, null);
+    }
+
+    private static ExpensePage totals(final TripExpenseReport report, final String orgName, final Locale locale,
+            final TripKind kind) {
         final ExpensePage page = new ExpensePage();
         page.setOrgName(orgName);
         for (int i = 0; i < report.getPayments().size(); i++) {
@@ -53,7 +59,7 @@ public class ExpenseTotalsTest {
             row.setRef(ExpenseCommands.paymentRef(i));
             page.getPaymentRows().add(row);
         }
-        ExpenseTotals.fill(page, report, locale);
+        ExpenseTotals.fill(page, report, locale, kind);
         return page;
     }
 
@@ -71,6 +77,17 @@ public class ExpenseTotalsTest {
 
     private static List<String> bar(final ExpensePage page) {
         return page.getBarParts().stream().map(part -> part.getKey() + "=" + part.getCents()).toList();
+    }
+
+    /** The starting figure is the one row that names the trip, on the page and in the treasurer's mail. */
+    @Test
+    public void aConferencesChainStartsFromTheConferenceCost() {
+        final TripExpenseReport report = report(100_000L, 60_000L);
+        assertEquals(row(totals(report), "Total").getLabel(), "Trip cost");
+        assertEquals(row(totals(report, "Harbor Travel Club", Locale.ENGLISH, TripKind.CONFERENCE), "Total")
+                .getLabel(), "Conference cost");
+        assertEquals(row(totals(report, "Harbor Travel Club", Locale.forLanguageTag("es"), TripKind.CONFERENCE),
+                "Total").getLabel(), "Costo de la conferencia");
     }
 
     @Test

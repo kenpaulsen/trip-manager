@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.regex.Pattern;
 import org.paulsens.trip.i18n.Text;
 import org.paulsens.trip.model.Person;
+import org.paulsens.trip.model.TripKind;
 
 /**
  * How long a traveler's private note on a trip event may be, and how much the notes of one event may hold together:
@@ -51,10 +52,16 @@ final class NoteLimit {
      * the one it replaces always fits, so an event that is already full can still be corrected and emptied.
      */
     static String roomProblem(final Map<Person.Id, String> notes, final Person.Id writer, final String note) {
+        return roomProblem(notes, writer, note, null);
+    }
+
+    /** {@link #roomProblem(Map, Person.Id, String)} in the words of the trip's kind: it names whom to ask. */
+    static String roomProblem(final Map<Person.Id, String> notes, final Person.Id writer, final String note,
+            final TripKind kind) {
         final int added = storedBytes(note) - storedBytes(notes.getOrDefault(writer, ""));
         final int held = notes.values().stream().mapToInt(NoteLimit::storedBytes).sum();
         return (added > 0 && held + added > MAX_EVENT_BYTES)
-                ? Text.get("feedback.tripCommands.noteNoRoom") : null;
+                ? Text.forKind(kind, "feedback.tripCommands.noteNoRoom") : null;
     }
 
     /** The bytes a note takes inside the row's JSON, which writes a quote as two characters and a control as six. */

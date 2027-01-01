@@ -8,6 +8,7 @@ import java.util.function.BiFunction;
 import org.paulsens.trip.model.Address;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
 
 /**
  * The values of the mail merge's fields ({@link MergeText}) for each recipient of ONE merge. Built after
@@ -66,6 +67,11 @@ final class MergeValues {
             }
         }
         return false;
+    }
+
+    /** The chosen trip's kind, which words what the page says about that trip; null when no trip was chosen. */
+    TripKind tripKind() {
+        return (trip == null) ? null : trip.getKind();
     }
 
     /** Whether this person is on the chosen trip's roster; false when no trip was chosen. */

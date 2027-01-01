@@ -401,11 +401,11 @@ public class PaymentCommands {
         final PaymentProcessorConfig config = resolveConfig(trip, effective);
         if (config == null) {
             return failNull(Text.get("feedback.paymentCommands.notConfigured"),
-                    Text.get("feedback.paymentCommands.tripTakesNoPayments"));
+                    Text.forKind(trip.getKind(), "feedback.paymentCommands.tripTakesNoPayments"));
         }
         if (sandbox && !isSandboxAllowed(trip)) {
             return failNull(Text.get("feedback.shared.notAllowed"),
-                    Text.get("feedback.paymentCommands.sandboxNeedsPrivilege"));
+                    Text.forKind(trip.getKind(), "feedback.paymentCommands.sandboxNeedsPrivilege"));
         }
         final List<Payment.Allocation> allocations = parseTripAllocations(payer, trip, config, effective,
                 tripAmounts);
@@ -420,7 +420,7 @@ public class PaymentCommands {
         final long credits = allocations.stream().mapToLong(Payment.Allocation::getAmountCents).sum();
         if (credits <= 0 && donation <= 0) {
             return failNull(Text.get("feedback.paymentCommands.nothingToPay"),
-                    Text.get("feedback.paymentCommands.enterAnAmount"));
+                    Text.forKind(trip.getKind(), "feedback.paymentCommands.enterAnAmount"));
         }
         return new TripsStart(payer, effective, config, allocations, donation);
     }

@@ -5,6 +5,8 @@ import java.util.Locale;
 import java.util.Map;
 import org.paulsens.trip.audit.RequestContext;
 import org.paulsens.trip.content.ReminderDefaults;
+import org.paulsens.trip.i18n.Text;
+import org.paulsens.trip.model.TripKind;
 import org.testng.annotations.Test;
 
 import static org.testng.Assert.assertEquals;
@@ -66,6 +68,22 @@ public class ReminderTextTest {
         }
         assertEquals(ReminderText.TOKENS.get(0).getHelp(), "The first name of the person receiving the message.");
         assertEquals(helpFor("es", ReminderText.TOKENS.get(0)), "El nombre de la persona que recibe el mensaje.");
+    }
+
+    /**
+     * A page that holds one trip reads a token's help for that trip's kind, from the key the token hands it: the
+     * list of tokens knows no trip, so its own help stays a trip's.
+     */
+    @Test
+    public void aTokensHelpHasAConferencesWording() {
+        final ReminderText.Token title = ReminderText.TOKENS.stream()
+                .filter(token -> ReminderText.TRIP_TITLE.equals(token.getName())).findFirst().orElseThrow();
+        assertEquals(title.getHelp(), "The trip's title.");
+        assertEquals(Text.forKind(TripKind.CONFERENCE, title.getHelpKey()), "The conference's title.");
+        assertEquals(Text.forKind(null, title.getHelpKey()), title.getHelp());
+        final ReminderText.Token name = ReminderText.TOKENS.stream()
+                .filter(token -> ReminderText.TRAVELER_NAME.equals(token.getName())).findFirst().orElseThrow();
+        assertTrue(Text.forKind(TripKind.CONFERENCE, name.getHelpKey()).startsWith("The attendee "));
     }
 
     private static String helpFor(final String tag, final ReminderText.Token token) {

@@ -129,7 +129,7 @@ public class TransactionsCommands {
             return Text.get("feedback.transactionsCommands.notALedgerTrip");
         }
         return storedOrNull != null && isOtherOrgs(storedOrNull, trip)
-                ? Text.get("feedback.transactionsCommands.otherOrgTrip") : null;
+                ? Text.forKind(trip.getKind(), "feedback.transactionsCommands.otherOrgTrip") : null;
     }
 
     /**
@@ -210,7 +210,8 @@ public class TransactionsCommands {
             return new GroupTrip(Text.get("feedback.transactionsCommands.notALedgerTrip"), null);
         }
         final boolean foreign = stored.stream().anyMatch(row -> isOtherOrgs(row, trip));
-        return new GroupTrip(foreign ? Text.get("feedback.transactionsCommands.otherOrgTrip") : null, trip);
+        return new GroupTrip(
+                foreign ? Text.forKind(trip.getKind(), "feedback.transactionsCommands.otherOrgTrip") : null, trip);
     }
 
     /** Whether a stored row carries another organization than the trip's (one with none stamped does not). */

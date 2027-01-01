@@ -743,7 +743,8 @@ public class TripPageCommands {
             return false;
         }
         if (!OrgPageBootstrap.isTripId(tripId.trim())) {
-            PageFeedback.warn(Text.get("feedback.tripPageCommands.cannotCarryPage"));
+            // No trip is read for an id that cannot be one, so there is no kind to word it for.
+            PageFeedback.warn(Text.forKind(null, "feedback.tripPageCommands.cannotCarryPage"));
             return false;
         }
         final Trip trip = DAO.getInstance().getTrip(tripId.trim(), Cached.NO).orElse(null);
@@ -753,7 +754,7 @@ public class TripPageCommands {
         }
         final String key = OrgPageBootstrap.tripPageKey(trip.getId());
         if (!new ContentCommands().canEditPage(key, userId)) {
-            PageFeedback.warn(Text.get("feedback.tripPageCommands.onlyManagersEdit"));
+            PageFeedback.warn(Text.forKind(trip.getKind(), "feedback.tripPageCommands.onlyManagersEdit"));
             return false;
         }
         if (trip.getPageSeededAt() != null) {
@@ -784,7 +785,7 @@ public class TripPageCommands {
                 trip.setPageTopSectionsAt(now);
             }
             if (!DAO.getInstance().saveTrip(trip)) {
-                PageFeedback.warn(Text.get("feedback.tripPageCommands.createdButTripNotSaved"));
+                PageFeedback.warn(Text.forKind(trip.getKind(), "feedback.tripPageCommands.createdButTripNotSaved"));
                 return false;
             }
             log.info("Trip {} given its page from its {}", trip.getId(), described ? "description" : "starters");
@@ -947,7 +948,7 @@ public class TripPageCommands {
         }
         if (!saved) {
             log.error("Page of trip {} copied from {}, but its stamps were not saved", stored.getId(), source.getId());
-            PageFeedback.warn(Text.get("feedback.tripPageCommands.cloneStampsNotSaved"));
+            PageFeedback.warn(Text.forKind(stored.getKind(), "feedback.tripPageCommands.cloneStampsNotSaved"));
         }
     }
 
@@ -957,7 +958,7 @@ public class TripPageCommands {
             return Optional.of(Text.get("feedback.tripPageCommands.clonePickTrip"));
         }
         if (!OrgPageBootstrap.isTripId(draft.getId())) {
-            return Optional.of(Text.get("feedback.tripPageCommands.cannotCarryPage"));
+            return Optional.of(Text.forKind(draft.getKind(), "feedback.tripPageCommands.cannotCarryPage"));
         }
         final Trip stored = DAO.getInstance().getTrip(draft.getId(), Cached.NO).orElse(null);
         final Trip source = DAO.getInstance().getTrip(sourceId.trim(), Cached.NO).orElse(null);

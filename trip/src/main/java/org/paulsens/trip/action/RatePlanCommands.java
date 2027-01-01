@@ -483,8 +483,8 @@ public class RatePlanCommands {
             return refuseInto(priceFields, Text.get("feedback.ratePlanCommands.planRetired", plan.getName()));
         }
         if (!plan.covers(dateOf(trip.getStartDate()), dateOf(trip.getEndDate()))) {
-            return refuseInto(priceFields,
-                    Text.get("feedback.ratePlanCommands.datesNotCovered", plan.getName(), datesLabel(plan)));
+            return refuseInto(priceFields, Text.forKind(trip.getKind(),
+                    "feedback.ratePlanCommands.datesNotCovered", plan.getName(), datesLabel(plan)));
         }
         final String money = OfferSchedules.attachProblem(priceFields);
         if (money != null) {

@@ -62,6 +62,7 @@ import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripBudget;
 import org.paulsens.trip.model.TripExpenseReport;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.pay.BudgetMath;
 import org.paulsens.trip.pay.ExpenseMath;
 import org.paulsens.trip.pay.MoneyMath;
@@ -232,11 +233,11 @@ public class ExpenseCommands {
         }
         final TripBudget budget = budgetOf(tripId);
         final SpendCategories categories = SpendCategoryCommands.of(trip);
-        fillBudget(page, report, budget, categories, BudgetCommands.offersById(tripId), locale);
+        fillBudget(page, report, budget, categories, BudgetCommands.offersById(tripId), locale, trip.getKind());
         fillLines(page, report, budget, categories, locale);
         page.setReportReceipts(withHolders(receiptRows(report.getReceiptIds(), locale), report, Holder.REPORT, locale));
         fillPayments(page, report, locale);
-        ExpenseTotals.fill(page, report, locale);
+        ExpenseTotals.fill(page, report, locale, trip.getKind());
         page.setCanRecordPayments(canRecordPayments(tripId));
         page.setLinesWithoutReceipt(ExpenseMath.linesWithoutReceipt(report));
         page.setTreasurerEmail(treasurerEmail(trip));
@@ -382,7 +383,8 @@ public class ExpenseCommands {
      * budget" row, so the Spent column always adds up to the report's total.
      */
     private static void fillBudget(final ExpensePage page, final TripExpenseReport report, final TripBudget budget,
-            final SpendCategories categories, final Map<String, ReservationOffer> offers, final Locale locale) {
+            final SpendCategories categories, final Map<String, ReservationOffer> offers, final Locale locale,
+            final TripKind kind) {
         final Set<String> ids = new HashSet<>();
         long planned = 0L;
         long spent = 0L;
@@ -395,7 +397,7 @@ public class ExpenseCommands {
                         : Text.forLocale(locale, "common.perPerson"),
                         line.getName(), BudgetMath.categoryOf(line, categories), amount);
                 // Said on the row, so a $1,850 scholarship budgeted at $850 does not read as a mistake.
-                row.setNote((line.isSplit() && line.getSharedTripCents() > 0) ? Text.forLocale(locale,
+                row.setNote((line.isSplit() && line.getSharedTripCents() > 0) ? Text.forKindIn(locale, kind,
                         "feedback.expenseCommands.plusSharedTripCosts", money(line.getSharedTripCents())) : null);
                 row.setUnsplit(BudgetCommands.couldBeSplit(line, categories));
                 page.getBudgetRows().add(row);
@@ -2076,7 +2078,7 @@ public class ExpenseCommands {
             }
             for (final String id : ids) {
                 if (!trip.getPeople().contains(Person.Id.from(id))) {
-                    return Text.get("feedback.expenseCommands.notOnTrip", personName(id));
+                    return Text.forKind(trip.getKind(), "feedback.expenseCommands.notOnTrip", personName(id));
                 }
             }
         }

@@ -79,6 +79,15 @@ public class MailMerge {
     }
 
     /**
+     * The trip the Trip row names, for the page's own words about it (the field list is worded for its kind) and
+     * for the merge's values: only when this sender may mail it. Null when no trip is chosen and for a trip that
+     * is not theirs to mail, which reads a trip's words and fills no trip field.
+     */
+    public Trip chosenTrip(final String tripId) {
+        return org().canMailTrip(tripId) ? DAO.getInstance().getTrip(tripId, Cached.YES).orElse(null) : null;
+    }
+
+    /**
      * The Trip row after the author filters the To search by a trip: that trip only while the row is still empty.
      * A trip the author chose wins, so browsing another trip's roster to add one person never silently changes
      * which trip every {@code {{tripTitle}}} and {@code {{balanceDue}}} describes.
@@ -352,8 +361,7 @@ public class MailMerge {
      * refused every trip field without that, and an unmailable trip must not decide whose address fields fill.
      */
     private MergeValues values(final String tripId, final String subject, final String body) {
-        final Trip trip = org().canMailTrip(tripId) ? DAO.getInstance().getTrip(tripId, Cached.YES).orElse(null)
-                : null;
+        final Trip trip = chosenTrip(tripId);
         // One RegistrationCommands for the whole merge, not one per recipient.
         final RegistrationCommands registrations = new RegistrationCommands(callerSource);
         return new MergeValues(trip, callerSource.get().isSiteAdmin(), MergeText.fieldsUsed(subject, body),
@@ -367,7 +375,8 @@ public class MailMerge {
         final boolean blanks = values.blanksOffTrip(MergeText.kindsUsed(subject, body));
         final long off = blanks ? people.stream().filter(person -> !values.onTrip(person)).count() : 0;
         if (off > 0) {
-            PageFeedback.warn(Text.get("feedback.mailMerge.offTrip", off, String.valueOf(off)));
+            PageFeedback.warn(Text.forKind(values.tripKind(), "feedback.mailMerge.offTrip", off,
+                    String.valueOf(off)));
         }
     }
 }

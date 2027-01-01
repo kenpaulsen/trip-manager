@@ -295,7 +295,7 @@ public class TripCommands {
         if (trip.getOrgId() == null || trip.getOrgId().isBlank()) {
             // Every trip belongs to an organization: its ledger rows, payments and pages take their tenancy from
             // it, and a row recorded on an org-less trip would belong to nobody (TransactionsCommands.ledgerTrip).
-            PageFeedback.warn(Text.get("feedback.tripCommands.noOrganization"));
+            PageFeedback.warn(Text.forKind(trip.getKind(), "feedback.tripCommands.noOrganization"));
             return false;
         }
         if (hasUnnamedShownOption(trip)) {
@@ -335,16 +335,16 @@ public class TripCommands {
         // with every ledger row left on the old one, no marker to finish the move, and no site-admin check.
         final Trip judged = before.readable() ? stored : cachedForMove(trip.getId());
         if (!before.readable() && judged == null && mayHaveLedgerRows(trip.getId())) {
-            PageFeedback.warn(Text.get("feedback.tripCommands.moveUnchecked"));
+            PageFeedback.warn(Text.forKind(trip.getKind(), "feedback.tripCommands.moveUnchecked"));
             return false;
         }
         if (!mayMoveBetweenOrgs(trip, judged, org)) {
-            PageFeedback.warn(Text.get("feedback.tripCommands.moveNeedsBothAdmins"));
+            PageFeedback.warn(Text.forKind(trip.getKind(), "feedback.tripCommands.moveNeedsBothAdmins"));
             return false;
         }
         final LedgerMove ledgerMove = ledgerMoveOf(trip, judged, before.readable(), org);
         if (ledgerMove != null && ledgerMove.refused()) {
-            PageFeedback.warn(Text.get("feedback.tripCommands.ledgerMoveRefused"));
+            PageFeedback.warn(Text.forKind(trip.getKind(), "feedback.tripCommands.ledgerMoveRefused"));
             return false;
         }
         // Last check before the write, so a refusal above never leaves anyone joined to an org the trip is not in;
@@ -354,7 +354,8 @@ public class TripCommands {
                 ? TripMoveJoins.Result.NONE : TripMoveJoins.joinRoster(trip, joiner);
         if (joins.failed() != null) {
             TripMoveJoins.undo(joiner, trip, joins.joined());
-            PageFeedback.warn(Text.get("feedback.tripCommands.moveJoinFailed", displayName(joins.failed())));
+            PageFeedback.warn(Text.forKind(trip.getKind(), "feedback.tripCommands.moveJoinFailed",
+                    displayName(joins.failed())));
             return false;
         }
         // The marker is this method's alone: a moving trip carries it into the trip write (so a re-stamp that
@@ -586,7 +587,8 @@ public class TripCommands {
         if (failed > 0) {
             log.error("Trip {} moved to organization {} but {} of its ledger rows were NOT re-stamped", trip.getId(),
                     trip.getOrgId(), failed);
-            PageFeedback.failure(Text.get("feedback.tripCommands.ledgerRowsLeft", String.valueOf(failed)));
+            PageFeedback.failure(Text.forKind(trip.getKind(), "feedback.tripCommands.ledgerRowsLeft",
+                    String.valueOf(failed)));
         }
         return failed == 0;
     }
@@ -753,7 +755,7 @@ public class TripCommands {
             return id;
         } catch (final IllegalStateException ex) {
             PageFeedback.refuseKeepingOpen(
-                    Text.get("feedback.tripCommands.duplicateNotAdded", title, eventWhen(start)));
+                    Text.forKind(trip.getKind(), "feedback.tripCommands.duplicateNotAdded", title, eventWhen(start)));
             return null;
         }
     }
@@ -803,11 +805,11 @@ public class TripCommands {
         }
         final TripEvent owned = eventId == null ? null : trip.getTripEvent(eventId);
         if (owned == null) {
-            return PageFeedback.refuse(Text.get("feedback.tripCommands.eventGone"));
+            return PageFeedback.refuse(Text.forKind(trip.getKind(), "feedback.tripCommands.eventGone"));
         }
         if (hasOtherEventAt(trip, eventId, title, start)) {
             return PageFeedback.refuseKeepingOpen(
-                    Text.get("feedback.tripCommands.duplicateOnChange", title, eventWhen(start)));
+                    Text.forKind(trip.getKind(), "feedback.tripCommands.duplicateOnChange", title, eventWhen(start)));
         }
         final String problem = eventNotesProblem(notes);
         if (problem != null) {
@@ -897,7 +899,8 @@ public class TripCommands {
         final TripEvent event = trip == null ? null : trip.getTripEvent(eventId);
         if (event == null) {
             PageFeedback.callbackParam("openFailed", true);
-            PageFeedback.error(Text.get("feedback.tripCommands.eventGone"));
+            PageFeedback.error(Text.forKind(trip == null ? null : trip.getKind(),
+                    "feedback.tripCommands.eventGone"));
             return null;
         }
         form.setMode(TripEventForm.EDIT);
@@ -982,7 +985,8 @@ public class TripCommands {
             return PageFeedback.refuseKeepingOpen(Text.get("feedback.tripCommands.eventNeedsStart"));
         }
         if (form.isLodgingCreate()) {
-            return PageFeedback.refuseKeepingOpen(Text.get("feedback.tripCommands.lodgingIsAnOption"));
+            return PageFeedback.refuseKeepingOpen(
+                    Text.forKind(trip.getKind(), "feedback.tripCommands.lodgingIsAnOption"));
         }
         final String title;
         final String notes;
@@ -1205,14 +1209,15 @@ public class TripCommands {
         if (problem != null) {
             return NoteOutcome.tooLong(problem);
         }
-        final String roomProblem = NoteLimit.roomProblem(owned.getPrivNotes(), personId, cleaned.body());
+        final String roomProblem = NoteLimit.roomProblem(owned.getPrivNotes(), personId, cleaned.body(),
+                trip.getKind());
         if (roomProblem != null) {
             log.warn("No room left for a private note on event {} of trip {}", eventId, trip.getId());
             return NoteOutcome.tooLong(roomProblem);
         }
         owned.getPrivNotes().put(personId, cleaned.body());
         if (!saveTrip(trip)) {
-            return new NoteOutcome(false, false, Text.get("feedback.tripCommands.noteNotSaved"));
+            return new NoteOutcome(false, false, Text.forKind(trip.getKind(), "feedback.tripCommands.noteNotSaved"));
         }
         if (cleaned.dropped()) {
             PageFeedback.warn(Text.get("feedback.tripCommands.noteFormattingLost"));
@@ -1543,7 +1548,7 @@ public class TripCommands {
         final List<String> problems = new ArrayList<>();
         final boolean externalChanged = trip.isExternal() && !trip.getNonHostedTripUrl().equals(storedExternal);
         if (externalChanged && externalUrl(trip).isEmpty()) {
-            problems.add(Text.get("feedback.tripCommands.externalUrlShape"));
+            problems.add(Text.forKind(trip.getKind(), "feedback.tripCommands.externalUrlShape"));
         }
         final String flyer = trip.getFlyerUrl();
         if (flyer != null && !flyer.isBlank() && !flyer.equals(storedFlyer) && flyerLink(flyer).isEmpty()) {
@@ -1970,8 +1975,10 @@ public class TripCommands {
         final boolean codesNameRemoved = codesNameMissingChoices(draft, copies);
         draft.setRegOptions(copies);
         log.info("Trip {} given the {} questions of trip {}", draft.getId(), copies.size(), source.getId());
-        PageFeedback.info(Text.get(codesNameRemoved ? "feedback.tripCommands.optionsCopiedReviewCodes"
-                : "feedback.tripCommands.optionsCopied", source.getTitle()));
+        // Worded for the trip being edited ("Save the conference"); the source is named by its title only.
+        PageFeedback.info(Text.forKind(draft.getKind(), codesNameRemoved
+                ? "feedback.tripCommands.optionsCopiedReviewCodes" : "feedback.tripCommands.optionsCopied",
+                source.getTitle()));
         PageFeedback.callbackParam("cloneOptsOk", true);
         return true;
     }
@@ -1991,7 +1998,7 @@ public class TripCommands {
             return Optional.of(Text.get("feedback.tripCommands.optionsCopyRefused"));
         }
         if (!optionsReplaceable(stored, draft.getId(), Cached.NO)) {
-            return Optional.of(Text.get("feedback.tripCommands.optionsHaveRegistrations"));
+            return Optional.of(Text.forKind(draft.getKind(), "feedback.tripCommands.optionsHaveRegistrations"));
         }
         return Optional.empty();
     }

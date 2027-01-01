@@ -25,6 +25,7 @@ import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripBudget;
 import org.paulsens.trip.model.TripEvent;
+import org.paulsens.trip.model.TripKind;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
 
@@ -116,6 +117,19 @@ public class TripDeleteCommandsTest {
         assertEquals(blockers.size(), 1);
         assertTrue(blockers.get(0).contains("still part of this trip"), blockers.get(0));
         assertTrue(siteAdmin().isBlocked(trip));
+    }
+
+    /** A conference is called one by what blocks its delete: the same reason a trip gets, in its own words. */
+    @Test
+    public void aConferencesBlockersCallItAConference() throws IOException {
+        final Trip conference = Trip.builder().people(List.of(savedPerson().getId())).build();
+        conference.setTitle("Blocked " + unique());
+        conference.setKind(TripKind.CONFERENCE);
+        assertTrue(dao.saveTrip(TenancyFixtures.tenanted(conference)));
+        final List<String> blockers = siteAdmin().blockers(conference);
+        assertEquals(blockers.size(), 1);
+        assertEquals(blockers.get(0),
+                "1 person is still part of this conference. Remove everyone from the conference first.");
     }
 
     @Test

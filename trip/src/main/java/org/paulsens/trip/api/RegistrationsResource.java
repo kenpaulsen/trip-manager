@@ -350,7 +350,8 @@ public class RegistrationsResource extends BaseResource {
         final Person person = requireSubject(subject);
         if (!actsFor(subject) && !new RegistrationCommands(this::caller).withinStaffReach(trip, subject)) {
             // Staff reach stops at the trip's own people: a registration is what makes someone "on the trip".
-            return error(403, ApiErrors.FORBIDDEN, Text.get("feedback.registrationCommands.outOfReach"));
+            return error(403, ApiErrors.FORBIDDEN,
+                    Text.forKind(trip.getKind(), "feedback.registrationCommands.outOfReach"));
         }
         final RegistrationCommands registrations = Beans.get(RegistrationCommands.class);
         final Registration existing = registrations.getRegistration(tripId, subject);

@@ -104,7 +104,9 @@ public class RegistrationCommands {
             return PageFeedback.refuse(Text.get("feedback.registrationCommands.notMovedNotAdmin"));
         }
         if (!withinStaffReach(to, userId)) {
-            return PageFeedback.refuse(Text.get("feedback.registrationCommands.notMovedOutOfReach"));
+            // The sentence's "this trip" is the destination, so it takes the destination's kind.
+            return PageFeedback.refuse(
+                    Text.forKind(to.getKind(), "feedback.registrationCommands.notMovedOutOfReach"));
         }
         return true;
     }
@@ -292,7 +294,8 @@ public class RegistrationCommands {
             final java.util.Map<String, Object> waiverChecks) {
         if (trip == null || currentPerson() == null || selected == null || regs == null) {
             PageFeedback.error(Text.get("feedback.registrationCommands.nothingRegistered"),
-                    Text.get("feedback.registrationCommands.selectTraveler"));
+                    Text.forKind(trip == null ? null : trip.getKind(),
+                            "feedback.registrationCommands.selectTraveler"));
             return new java.util.ArrayList<>();
         }
         final PartyOutcome outcome = registerPartyOutcome(trip, selected, regs, digests,
@@ -305,7 +308,7 @@ public class RegistrationCommands {
                         Text.get("api.registrations.cannotRegister", name));
             } else if (PartyOutcome.CANNOT_JOIN.equals(refusal.getValue())) {
                 PageFeedback.warn(Text.get("feedback.registrationCommands.notRegistered"),
-                        Text.get("feedback.registrationCommands.cannotJoin", name));
+                        Text.forKind(trip.getKind(), "feedback.registrationCommands.cannotJoin", name));
             } else if (PartyOutcome.WAIVERS_REQUIRED.equals(refusal.getValue())) {
                 PageFeedback.warn(Text.get("feedback.registrationCommands.notRegistered"),
                         Text.get("feedback.registrationCommands.waiversRequired", name));
@@ -319,7 +322,7 @@ public class RegistrationCommands {
         }
         if (outcome.registered().isEmpty() && outcome.updated().isEmpty()) {
             PageFeedback.warn(Text.get("feedback.registrationCommands.nothingRegistered"),
-                    Text.get("feedback.registrationCommands.noTravelersRegistered"));
+                    Text.forKind(trip.getKind(), "feedback.registrationCommands.noTravelersRegistered"));
         } else if (!outcome.updated().isEmpty()) {
             final List<String> names = outcome.updated().stream().map(Person::getPreferredName).toList();
             PageFeedback.info(Text.get("feedback.registrationCommands.changesSaved"),
@@ -976,10 +979,12 @@ public class RegistrationCommands {
                     current.getStatus().getLabel(), labelOf(newStatus)));
             return false;
         }
-        if (current.getStatus() == Registration.Status.NOT_REGISTERED && !withinStaffReach(
-                DAO.getInstance().getTrip(tripId, Cached.YES).orElse(null), userId)) {
+        final org.paulsens.trip.model.Trip trip = current.getStatus() != Registration.Status.NOT_REGISTERED ? null
+                : DAO.getInstance().getTrip(tripId, Cached.YES).orElse(null);
+        if (current.getStatus() == Registration.Status.NOT_REGISTERED && !withinStaffReach(trip, userId)) {
             // A crafted row id must not turn a stranger into a traveler (withinStaffReach).
-            PageFeedback.warn(Text.get("feedback.registrationCommands.outOfReach"));
+            PageFeedback.warn(Text.forKind(trip == null ? null : trip.getKind(),
+                    "feedback.registrationCommands.outOfReach"));
             return false;
         }
         return switch (to) {
@@ -1001,7 +1006,7 @@ public class RegistrationCommands {
         // the same join filing the registration made, made again here, since an admin may confirm a row nobody
         // filed through the join page, or one filed before the trip moved to its organization.
         if (!orgSource.get().joinOnRegistration(trip, reg.getUserId())) {
-            PageFeedback.warn(Text.get("feedback.registrationCommands.notMadeMember"));
+            PageFeedback.warn(Text.forKind(trip.getKind(), "feedback.registrationCommands.notMadeMember"));
             return false;
         }
         final Registration confirmed = withTicket(reg.withStatus(Registration.Status.CONFIRMED));

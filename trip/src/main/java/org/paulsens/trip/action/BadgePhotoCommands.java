@@ -16,6 +16,7 @@ import org.paulsens.trip.media.QuarterTurn;
 import org.paulsens.trip.model.BadgeImage;
 import org.paulsens.trip.model.MediaItem;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.util.Util;
 import org.primefaces.event.FileUploadEvent;
 import org.primefaces.model.CroppedImage;
@@ -112,17 +113,24 @@ public class BadgePhotoCommands extends PhotoUploadBean {
         return trip == null ? null : trip.getId();
     }
 
+    /** The kind a refusal about this trip is worded for: none where the gate was asked about no trip at all. */
+    private static TripKind kindOf(final Trip trip) {
+        return trip == null ? null : trip.getKind();
+    }
+
     /** Only the trip's managers; the album listing asks this too, so the image limit still lists (and says so). */
     @Override
     protected UploadGate authorization() {
-        return mayEdit(subjectTrip()) ? UploadGate.allow()
-                : UploadGate.deny(Text.get("feedback.badgePhotoCommands.addGate"));
+        final Trip trip = subjectTrip();
+        return mayEdit(trip) ? UploadGate.allow()
+                : UploadGate.deny(Text.forKind(kindOf(trip), "feedback.badgePhotoCommands.addGate"));
     }
 
     @Override
     protected String limit() {
-        return subjectTrip().getBadgeImages().size() >= MAX_IMAGES
-                ? Text.get("feedback.badgePhotoCommands.limitReached", MAX_IMAGES)
+        final Trip trip = subjectTrip();
+        return trip.getBadgeImages().size() >= MAX_IMAGES
+                ? Text.forKind(trip.getKind(), "feedback.badgePhotoCommands.limitReached", MAX_IMAGES)
                 : null;
     }
 
@@ -169,7 +177,7 @@ public class BadgePhotoCommands extends PhotoUploadBean {
      */
     public boolean applyCrop(final Trip trip, final CroppedImage crop) {
         if (!mayEdit(trip)) {
-            error(Text.get("feedback.badgePhotoCommands.addGate"));
+            error(Text.forKind(kindOf(trip), "feedback.badgePhotoCommands.addGate"));
             return false;
         }
         final Optional<PendingUploads.Pending> claimed = claim(trip.getId());
@@ -178,7 +186,7 @@ public class BadgePhotoCommands extends PhotoUploadBean {
         }
         final PendingUploads.Pending pending = claimed.get();
         if (trip.getBadgeImages().size() >= MAX_IMAGES) {
-            error(Text.get("feedback.badgePhotoCommands.limitReached", MAX_IMAGES));
+            error(Text.forKind(trip.getKind(), "feedback.badgePhotoCommands.limitReached", MAX_IMAGES));
             return false;
         }
         final PhotoProcessor.CropRect rect = scaledRect(crop, pending);
@@ -199,7 +207,7 @@ public class BadgePhotoCommands extends PhotoUploadBean {
         if (!saveTrip(trip)) {
             removeStored(key);
             trip.getBadgeImages().removeIf(img -> key.equals(img.getKey()));
-            error(Text.get("feedback.badgePhotoCommands.addNotSaved"));
+            error(Text.forKind(trip.getKind(), "feedback.badgePhotoCommands.addNotSaved"));
             return false;
         }
         finish(pending);
@@ -219,18 +227,18 @@ public class BadgePhotoCommands extends PhotoUploadBean {
      */
     public boolean delete(final Trip trip, final String key) {
         if (!mayEdit(trip)) {
-            error(Text.get("feedback.badgePhotoCommands.deleteGate"));
+            error(Text.forKind(kindOf(trip), "feedback.badgePhotoCommands.deleteGate"));
             return false;
         }
         final BadgeImage image = trip.getBadgeImage(key);
         if (image == null) {
-            error(Text.get("feedback.badgePhotoCommands.notFound"));
+            error(Text.forKind(trip.getKind(), "feedback.badgePhotoCommands.notFound"));
             return false;
         }
         trip.getBadgeImages().remove(image);
         if (!saveTrip(trip)) {
             trip.getBadgeImages().add(image);
-            error(Text.get("feedback.badgePhotoCommands.deleteNotSaved"));
+            error(Text.forKind(trip.getKind(), "feedback.badgePhotoCommands.deleteNotSaved"));
             return false;
         }
         removeStored(key);
@@ -263,13 +271,13 @@ public class BadgePhotoCommands extends PhotoUploadBean {
      */
     public boolean rotate(final Trip trip, final String key, final QuarterTurn turn) {
         if (!mayEdit(trip)) {
-            error(Text.get("feedback.badgePhotoCommands.rotateGate"));
+            error(Text.forKind(kindOf(trip), "feedback.badgePhotoCommands.rotateGate"));
             return false;
         }
         final BadgeImage image = trip.getBadgeImage(key);
         final Optional<byte[]> current = (image == null) ? Optional.empty() : storedBytes(key);
         if (current.isEmpty()) {
-            error(Text.get("feedback.badgePhotoCommands.notFound"));
+            error(Text.forKind(trip.getKind(), "feedback.badgePhotoCommands.notFound"));
             return false;
         }
         final byte[] jpeg;
@@ -288,7 +296,7 @@ public class BadgePhotoCommands extends PhotoUploadBean {
         if (!saveTrip(trip)) {
             image.setKey(key);
             removeStored(newKey);
-            error(Text.get("feedback.badgePhotoCommands.rotateNotSaved"));
+            error(Text.forKind(trip.getKind(), "feedback.badgePhotoCommands.rotateNotSaved"));
             return false;
         }
         removeStored(key);

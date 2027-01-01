@@ -42,6 +42,7 @@ import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.ReminderSend;
 import org.paulsens.trip.model.TemplateKind;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.model.TripPaymentConfig;
 import org.paulsens.trip.model.TripReminder;
 import org.paulsens.trip.model.TripReminderPlan;
@@ -208,7 +209,7 @@ public class ReminderCommands {
         final List<TripReminder> reminders = planOf(trip).getReminders();
         if (reminders.isEmpty()) {
             return new ReminderViews.Card(Text.get("feedback.reminderCommands.cardNoMessages"),
-                    Text.get("feedback.reminderCommands.cardNothingScheduled"));
+                    Text.forKind(trip.getKind(), "feedback.reminderCommands.cardNothingScheduled"));
         }
         final long approved = reminders.stream().filter(r -> r.isApprovedFor(trip)).count();
         final long waiting = reminders.size() - approved;
@@ -329,7 +330,8 @@ public class ReminderCommands {
         final boolean paused = !isSendingOn() && !reminder.isRightAway();
         final Status status = eachStatus(trip, reminder, approved, paused);
         return rowBase(reminder, status).dated(false).triggered(reminder.isTriggered()).sendDateText("")
-                .whenMain(reminder.isPerTraveler() ? Text.get("feedback.reminderCommands.eachOwnTime")
+                .whenMain(reminder.isPerTraveler()
+                        ? Text.forKind(trip.getKind(), "feedback.reminderCommands.eachOwnTime")
                         : reminder.getScheduleText())
                 .whenIso("").whenSub(reminder.isPerTraveler() ? reminder.getScheduleText() : "")
                 .audienceLabel(reminder.isTriggered() ? EnumLabels.of("labels.reminder.to", reminder.getAction())
@@ -371,7 +373,8 @@ public class ReminderCommands {
             final boolean approved, final List<ReminderSend> ran, final Instant now) {
         final LocalDate today = ReminderClock.dayFor(configSource.get(), reminder, now);
         if (date == null) {
-            return new Status(Text.get("feedback.reminderCommands.noDate"), "nodate", missingDateNote(reminder));
+            return new Status(Text.get("feedback.reminderCommands.noDate"), "nodate",
+                    missingDateNote(reminder, trip.getKind()));
         }
         if (reminder.isApprovalStale(trip)) {
             return new Status(Text.get("feedback.reminderCommands.statusChanged"), "changed",
@@ -408,13 +411,13 @@ public class ReminderCommands {
                 : new Status(Text.get("labels.enum.ReminderSend.Outcome.SENT"), "sent", note, hint);
     }
 
-    private static String missingDateNote(final TripReminder reminder) {
+    private static String missingDateNote(final TripReminder reminder, final TripKind kind) {
         return switch (reminder.getAnchor()) {
-            case BALANCE_DUE_DATE -> Text.get("feedback.reminderCommands.noBalanceDueDate");
+            case BALANCE_DUE_DATE -> Text.forKind(kind, "feedback.reminderCommands.noBalanceDueDate");
             case FIXED_DATE -> Text.get("feedback.reminderCommands.chooseADate");
-            case TRIP_END -> Text.get("feedback.reminderCommands.noEndDate");
+            case TRIP_END -> Text.forKind(kind, "feedback.reminderCommands.noEndDate");
             // FIRST_FLIGHT and ACTION never get here: only a dated message can lack its date.
-            default -> Text.get("feedback.reminderCommands.noStartDate");
+            default -> Text.forKind(kind, "feedback.reminderCommands.noStartDate");
         };
     }
 
@@ -588,7 +591,8 @@ public class ReminderCommands {
             return refuseInto(refusal, Text.get("feedback.reminderCommands.noLongerExists"));
         }
         if (adding && plan.getReminders().size() >= MAX_REMINDERS) {
-            return refuseInto(refusal, Text.get("feedback.reminderCommands.tooManyMessages", MAX_REMINDERS));
+            return refuseInto(refusal,
+                    Text.forKind(trip.getKind(), "feedback.reminderCommands.tooManyMessages", MAX_REMINDERS));
         }
         final TripReminder.Kind kind = adding ? TripReminder.Kind.CUSTOM : existing.getKind();
         if (form.isTriggered() && kind != TripReminder.Kind.CUSTOM) {
@@ -607,7 +611,7 @@ public class ReminderCommands {
                 .pushText((form.getPushText() == null) ? "" : form.getPushText().trim())
                 .status(TripReminder.Status.DRAFT)).build();
         if (!reminder.isReachable(trip)) {
-            return refuseInto(refusal, tooLate());
+            return refuseInto(refusal, tooLate(trip.getKind()));
         }
         plan.put(reminder);
         if (!persist(trip, plan, refusal, (adding ? "added" : "edited") + " '" + reminder.getName() + "' (draft)")) {
@@ -870,7 +874,7 @@ public class ReminderCommands {
             }
         }
         if (added == 0) {
-            info(Text.get("feedback.reminderCommands.suggestedAlreadyThere"));
+            info(Text.forKind(trip.getKind(), "feedback.reminderCommands.suggestedAlreadyThere"));
             return true;
         }
         if (!persist(trip, plan, PageFeedback::refuse, "added " + added + " suggested message(s) as drafts")) {
@@ -955,10 +959,10 @@ public class ReminderCommands {
             return refuse(Text.get("feedback.reminderCommands.changedSinceShown"));
         }
         if (!reminder.isReachable(trip)) {
-            return refuse(tooLate());
+            return refuse(tooLate(trip.getKind()));
         }
         if (senderFrom(trip, plan) == null) {
-            return refuse(Text.get("feedback.reminderCommands.setFromFirst"));
+            return refuse(Text.forKind(trip.getKind(), "feedback.reminderCommands.setFromFirst"));
         }
         plan.put(reminder.approved(trip, caller().personId(), clock.get()));
         if (!persist(trip, plan, PageFeedback::refuse, "APPROVED '" + reminder.getName() + "' to send "
@@ -1015,8 +1019,8 @@ public class ReminderCommands {
         return Formats.format(date, DAY, RequestContext.currentLocale());
     }
 
-    private static String tooLate() {
-        return Text.get("feedback.reminderCommands.tooLate", TripReminder.MAX_DAYS_AFTER_END);
+    private static String tooLate(final TripKind kind) {
+        return Text.forKind(kind, "feedback.reminderCommands.tooLate", TripReminder.MAX_DAYS_AFTER_END);
     }
 
     /** Withdraws an approval: the message stays, as a draft, and will not be sent. */
@@ -1298,7 +1302,7 @@ public class ReminderCommands {
                 : trip.getEndDate().toLocalDate().plusDays(TripReminder.MAX_DAYS_AFTER_END);
         final LocalDate day = form.getDay();
         form.setProblem(day.isBefore(today) ? Text.get("feedback.reminderCommands.dayPassed")
-                : (last != null && day.isAfter(last)) ? tooLate() : null);
+                : (last != null && day.isAfter(last)) ? tooLate(trip.getKind()) : null);
         return day.isBefore(today) ? today : (last != null && day.isAfter(last)) ? last : day;
     }
 
@@ -1395,7 +1399,7 @@ public class ReminderCommands {
                 .body(ReminderText.renderBody(reminder.getBody(), values))
                 .push(ReminderText.renderPlain(reminder.getPushText(), values))
                 .note(reminder.isTriggered() ? Text.get("feedback.reminderCommands.previewEachPerson")
-                        : previewNote(shown, sight))
+                        : previewNote(shown, sight, trip.getKind()))
                 .from((from == null) ? "" : from)
                 .replyTo((replyTo == null || replyTo.isBlank()) ? Text.get("feedback.reminderCommands.replyToIsFrom")
                         : replyTo)
@@ -1403,7 +1407,7 @@ public class ReminderCommands {
     }
 
     private static String previewNote(final List<ReminderRecipients.Target> shown,
-            final ReminderRecipients.Sight sight) {
+            final ReminderRecipients.Sight sight, final TripKind kind) {
         if (shown.isEmpty()) {
             return Text.get("feedback.reminderCommands.previewNobody");
         }
@@ -1411,7 +1415,7 @@ public class ReminderCommands {
         final String name = shown.get(0).getName();
         final String count = String.valueOf(shown.size());
         return all ? Text.get("feedback.reminderCommands.previewShownAs", name, count)
-                : Text.get("feedback.reminderCommands.previewShownAsPartial", name, count);
+                : Text.forKind(kind, "feedback.reminderCommands.previewShownAsPartial", name, count);
     }
 
     /** The values of the first shown target that has a mailbox; sample values when nobody is in the audience. */
@@ -1452,7 +1456,7 @@ public class ReminderCommands {
             return refuse(Text.get("feedback.orgCommands.enterTestAddress"));
         }
         if (review.getFrom().isEmpty()) {
-            return refuse(Text.get("feedback.reminderCommands.setFromFirst"));
+            return refuse(Text.forKind(trip.getKind(), "feedback.reminderCommands.setFromFirst"));
         }
         if (!underTestLimit()) {
             return refuse(Text.get("feedback.reminderCommands.testLimit", MAX_TESTS_PER_HOUR));
@@ -1655,7 +1659,7 @@ public class ReminderCommands {
             final boolean ownConfirmation = entry == MailCatalog.PAYMENT_CONFIRMATION
                     && payments.getConfirmationTemplateId() != null;
             addAuto(out, trip, ownConfirmation ? payments.getConfirmationTemplateId() : entry.templateId(),
-                    Text.get(entry.nameKey()), Text.get(entry.whenKey()));
+                    Text.get(entry.nameKey()), Text.forKind(trip.getKind(), entry.whenKey()));
         }
         return out;
     }

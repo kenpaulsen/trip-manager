@@ -51,6 +51,30 @@ public class TextCommandsTest {
                 .call(() -> text.forTrip(conference, "testwords.goes", "Lucy")), "Lucy está en esta conferencia");
     }
 
+    /** A sentence with markup is worded for the kind the same way, and still escapes every argument. */
+    @Test
+    public void aSentenceWithMarkupAboutOneTripIsWordedAndEscaped() {
+        final Trip conference = Trip.builder().title("Kind words").kind(TripKind.CONFERENCE).build();
+        Assert.assertEquals(text.htmlForTrip(conference, "testwords.goes", "<b>Lucy</b>"),
+                "&lt;b&gt;Lucy&lt;/b&gt; is at this conference");
+        Assert.assertEquals(text.htmlForTrip(Trip.builder().title("Kind words").build(), "testwords.goes", "L&L"),
+                "L&amp;L is on this trip");
+        Assert.assertEquals(text.htmlForTrip(null, "testwords.goes", "Lucy"), "Lucy is on this trip");
+        Assert.assertEquals(text.htmlForTrip(conference, "testwords.greeting", "Lucy"), "Hello, Lucy");
+    }
+
+    /** A page's notice to the office about a conference is worded for it; with no trip it reads the key. */
+    @Test
+    public void anOfficeNoticeAboutAConferenceIsWordedForIt() {
+        final String office = "nobody-" + System.nanoTime() + "@example.org";
+        final Trip conference = Trip.builder().title("Kind words").kind(TripKind.CONFERENCE).build();
+        Assert.assertEquals(text.forStaff(office, conference, "testwords.goes", "Lucy"),
+                "Lucy is at this conference");
+        Assert.assertEquals(text.forStaff(office, Trip.builder().title("Kind words").build(), "testwords.goes",
+                "Lucy"), "Lucy is on this trip");
+        Assert.assertEquals(text.forStaff(office, null, "testwords.goes", "Lucy"), "Lucy is on this trip");
+    }
+
     @Test
     public void aSavedLanguageThisSiteLacksStaysInTheProfileMenu() {
         Assert.assertEquals(text.offeredWith("hr"), List.of(Language.English, Language.Croatian),
@@ -143,6 +167,8 @@ public class TextCommandsTest {
         Assert.assertTrue(script.startsWith("window.TripText = (function (messages) {"));
         Assert.assertTrue(script.endsWith("})(" + TextCommands.scriptJson(Locale.ENGLISH) + ");\n"));
         Assert.assertTrue(script.contains("text.replace(/\\{(\\d+)\\}/g"), "the regex survives the text block");
+        Assert.assertTrue(script.contains("return { get: get, plural: plural, forKind: forKind };"),
+                "a script words a sentence for the trip's kind through TripText.forKind");
     }
 
     /** The page's address and the servlet's answer read one entry, built once: neither rebuilds nor rehashes. */

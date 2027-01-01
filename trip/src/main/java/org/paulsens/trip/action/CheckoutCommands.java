@@ -417,7 +417,8 @@ public class CheckoutCommands {
                 // The registrations are confirmed and paid for; only the roster write was refused or failed.
                 log.error("Checkout payment {} confirmed {} registration(s) on trip {}, but the trip's roster was "
                         + "not saved", payment.getPaymentId(), confirmed.size(), trip.getId());
-                warnings.add(Text.get("feedback.checkoutCommands.rosterNotSaved", confirmed.size()));
+                warnings.add(Text.forKind(trip.getKind(), "feedback.checkoutCommands.rosterNotSaved",
+                        confirmed.size()));
             }
             final RegistrationCommands regs = new RegistrationCommands(callerSource);
             confirmed.forEach(row -> regs.afterConfirmed(trip, row));
@@ -450,7 +451,8 @@ public class CheckoutCommands {
         // On a roster means a member of the trip's organization (TripDAO refuses anyone else): a traveler the
         // join failed for stays registered and paid for, but is not seated, and the admin is told.
         if (!new OrgCommands(callerSource).joinOnRegistration(trip, row.getUserId())) {
-            warnings.add(Text.get("feedback.checkoutCommands.travelerNotJoined", nameOf(row.getUserId())));
+            warnings.add(Text.forKind(trip.getKind(), "feedback.checkoutCommands.travelerNotJoined",
+                    nameOf(row.getUserId())));
             return null;
         }
         return toWrite;

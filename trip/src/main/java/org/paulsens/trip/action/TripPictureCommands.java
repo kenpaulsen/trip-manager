@@ -23,6 +23,7 @@ import org.paulsens.trip.media.PhotoProcessor;
 import org.paulsens.trip.media.PhotoRejectedException;
 import org.paulsens.trip.model.MediaItem;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.model.TripPicture;
 import org.primefaces.model.CroppedImage;
 import org.primefaces.model.ResponsiveOption;
@@ -277,7 +278,7 @@ public class TripPictureCommands extends PhotoUploadBean {
                 albums().offered(caller, AlbumPhotoSource.tripScope(trip.getId()), pick.mediaId());
         if (photo.isEmpty()) {
             return Prepared.failed(PictureResult.fail(PictureResult.Status.FORBIDDEN,
-                    Text.get("feedback.tripPictureCommands.albumPhotoNotAvailable")));
+                    Text.forKind(trip.getKind(), "feedback.tripPictureCommands.albumPhotoNotAvailable")));
         }
         final Optional<byte[]> original = albums().bytesOf(photo.get());
         if (original.isEmpty()) {
@@ -294,7 +295,7 @@ public class TripPictureCommands extends PhotoUploadBean {
             return notFound();
         }
         if (!mayEdit(caller, found.get())) {
-            return forbidden();
+            return forbidden(found.get());
         }
         return found.get().getPictures().size() >= Trip.MAX_PICTURES ? limitReached() : null;
     }
@@ -359,7 +360,7 @@ public class TripPictureCommands extends PhotoUploadBean {
         trip.getPictures().addAll(kept);
         if (!save(trip)) {
             return new Appended(List.of(), false, PictureResult.fail(PictureResult.Status.FAILED,
-                    Text.get("feedback.tripPictureCommands.notSavedAdd")), null);
+                    Text.forKind(trip.getKind(), "feedback.tripPictureCommands.notSavedAdd")), null);
         }
         kept.forEach(picture -> audit("Trip picture added", caller, trip, picture.getKey()));
         return new Appended(kept, cover, kept.size() < pictures.size() ? limitReached() : null, trip);
@@ -384,7 +385,7 @@ public class TripPictureCommands extends PhotoUploadBean {
         trip.getPictures().remove(picture);
         if (!save(trip)) {
             return PictureResult.fail(PictureResult.Status.FAILED,
-                    Text.get("feedback.tripPictureCommands.notSavedRemove"));
+                    Text.forKind(trip.getKind(), "feedback.tripPictureCommands.notSavedRemove"));
         }
         audit("Trip picture removed", caller, trip, key);
         return PictureResult.ok(picture, Text.get("feedback.tripPictureCommands.removed"), null, trip);
@@ -412,7 +413,7 @@ public class TripPictureCommands extends PhotoUploadBean {
         trip.setPictures(pictures);
         if (!save(trip)) {
             return PictureResult.fail(PictureResult.Status.FAILED,
-                    Text.get("feedback.tripPictureCommands.notSavedMove"));
+                    Text.forKind(trip.getKind(), "feedback.tripPictureCommands.notSavedMove"));
         }
         audit("Trip picture moved to position " + (position + 1), caller, trip, key);
         return PictureResult.ok(picture, position == 0 ? Text.get("feedback.tripPictureCommands.coverChanged")
@@ -435,7 +436,7 @@ public class TripPictureCommands extends PhotoUploadBean {
         picture.setAlt(cleanAlt(alt));
         if (!save(trip)) {
             return PictureResult.fail(PictureResult.Status.FAILED,
-                    Text.get("feedback.tripPictureCommands.notSavedDescribe"));
+                    Text.forKind(trip.getKind(), "feedback.tripPictureCommands.notSavedDescribe"));
         }
         audit("Trip picture described", caller, trip, key);
         return PictureResult.ok(picture, Text.get("feedback.tripPictureCommands.descriptionSaved"), null, trip);
@@ -451,12 +452,13 @@ public class TripPictureCommands extends PhotoUploadBean {
             return refused(notFound());
         }
         if (!mayEdit(caller, found.get())) {
-            return refused(forbidden());
+            return refused(forbidden(found.get()));
         }
         final TripPicture picture = found.get().getPicture(key);
         if (picture == null) {
+            final TripKind kind = found.get().getKind();
             return refused(PictureResult.fail(PictureResult.Status.NOT_FOUND,
-                    Text.get("feedback.tripPictureCommands.pictureGone")));
+                    Text.forKind(kind, "feedback.tripPictureCommands.pictureGone")));
         }
         return new Target(found.get(), picture, null);
     }
@@ -469,9 +471,9 @@ public class TripPictureCommands extends PhotoUploadBean {
         return PictureResult.fail(PictureResult.Status.NOT_FOUND, Text.get("feedback.tripPictureCommands.noSuchTrip"));
     }
 
-    private static PictureResult forbidden() {
+    private static PictureResult forbidden(final Trip trip) {
         return PictureResult.fail(PictureResult.Status.FORBIDDEN,
-                Text.get("feedback.tripPictureCommands.notAllowed"));
+                Text.forKind(trip.getKind(), "feedback.tripPictureCommands.notAllowed"));
     }
 
     /**
@@ -539,8 +541,9 @@ public class TripPictureCommands extends PhotoUploadBean {
     protected UploadGate authorization() {
         final String tripId = targetId();
         final Optional<Trip> trip = tripId == null ? Optional.empty() : readStored(tripId);
+        final TripKind kind = trip.map(Trip::getKind).orElse(null);
         return trip.isPresent() && mayEdit(caller(), trip.get()) ? UploadGate.allow()
-                : UploadGate.deny(Text.get("feedback.tripPictureCommands.notAllowed"));
+                : UploadGate.deny(Text.forKind(kind, "feedback.tripPictureCommands.notAllowed"));
     }
 
     @Override
@@ -632,7 +635,8 @@ public class TripPictureCommands extends PhotoUploadBean {
             default -> null;
         };
         if (target == null || now < 0) {
-            error(now < 0 ? Text.get("feedback.tripPictureCommands.pictureGone")
+            final TripKind kind = trip.map(Trip::getKind).orElse(null);
+            error(now < 0 ? Text.forKind(kind, "feedback.tripPictureCommands.pictureGone")
                     : Text.get("feedback.tripPictureCommands.notMoved"));
             publishParam("picChanged", false);
             return;

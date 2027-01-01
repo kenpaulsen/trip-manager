@@ -1238,14 +1238,14 @@ public class LodgingCommands {
             final String id = trip.addTripEvent(TripEvent.Type.LODGING, title, lodgingEventNotes(acc),
                     form.getDefaultStart(), form.getDefaultEnd());
             if (!tripSource.get().saveTrip(trip)) {
-                refuse(Text.get("feedback.lodgingCommands.eventNotAdded"));
+                refuse(Text.forKind(trip.getKind(), "feedback.lodgingCommands.eventNotAdded"));
                 return null;
             }
             return id;
         }
         final TripEvent event = trip.getTripEvent(form.getTripEventId());
         if (event == null) {
-            refuse(Text.get("feedback.lodgingCommands.eventNotOnTrip"));
+            refuse(Text.forKind(trip.getKind(), "feedback.lodgingCommands.eventNotOnTrip"));
             return null;
         }
         if (event.getType() != TripEvent.Type.LODGING) {
@@ -1654,7 +1654,7 @@ public class LodgingCommands {
         }
         for (final Person.Id person : people) {
             if (!trip.getPeople().contains(person)) {
-                return Text.get("feedback.lodgingCommands.notOnRoster", displayName(person));
+                return Text.forKind(trip.getKind(), "feedback.lodgingCommands.notOnRoster", displayName(person));
             }
         }
         if (start == null || end == null || !end.isAfter(start)) {
@@ -2839,7 +2839,7 @@ public class LodgingCommands {
         final Trip trip = tripSource.get().getTripForEdit(tripId);
         // getTripForEdit answers a blank trip with a fresh id for an unknown one; the same-id probe is the test.
         if (trip == null || !tripId.equals(trip.getId())) {
-            return refuse(Text.get("feedback.tripDeleteCommands.tripGone"));
+            return refuse(Text.forKind(null, "feedback.tripDeleteCommands.tripGone"));
         }
         trip.setRoomNumbersShown(shown);
         if (!tripSource.get().saveTrip(trip)) {
@@ -2848,8 +2848,8 @@ public class LodgingCommands {
         auditSource.get().lodging(AuditEventBuilder.TARGET_TRIP, tripId, trip.getOrgId(),
                 (shown ? "Room numbers shown" : "Room numbers hidden") + " on itineraries for '" + trip.getTitle()
                         + "'", caller().auditActor());
-        info(shown ? Text.get("feedback.lodgingCommands.roomNumbersShown")
-                : Text.get("feedback.lodgingCommands.roomNumbersHidden"));
+        info(Text.forKind(trip.getKind(), shown ? "feedback.lodgingCommands.roomNumbersShown"
+                : "feedback.lodgingCommands.roomNumbersHidden"));
         return true;
     }
 

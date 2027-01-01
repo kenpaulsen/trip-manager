@@ -27,6 +27,7 @@ import org.paulsens.trip.model.Registration;
 import org.paulsens.trip.model.ReservationOffer;
 import org.paulsens.trip.model.Transaction;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.model.chat.ChatChannel;
 
 /**
@@ -134,7 +135,7 @@ public class TripDeleteCommands {
         }
         final List<String> blockers = computeBlockers(trip);
         if (blockers.isEmpty()) {
-            PageFeedback.info(Text.get("feedback.tripDeleteCommands.deletableNow"));
+            PageFeedback.info(Text.forKind(trip.getKind(), "feedback.tripDeleteCommands.deletableNow"));
             return;
         }
         for (final String blocker : blockers) {
@@ -200,19 +201,20 @@ public class TripDeleteCommands {
         final Trip fresh = DAO.getInstance().getTrip(trip.getId(), Cached.NO).orElse(null);
         if (fresh == null) {
             // Someone else finished the job (or a retried cascade already took the row): goal state reached.
-            PageFeedback.info(Text.get("feedback.tripDeleteCommands.tripGone"));
+            PageFeedback.info(Text.forKind(trip.getKind(), "feedback.tripDeleteCommands.tripGone"));
             return true;
         }
         if (!canDelete(fresh)) {
             audit(fresh, AuditOutcome.FAILURE, "refused: not an Editor Admin + organization admin");
-            PageFeedback.error(Text.get("feedback.tripDeleteCommands.notAllowed"));
+            PageFeedback.error(Text.forKind(fresh.getKind(), "feedback.tripDeleteCommands.notAllowed"));
             return false;
         }
         final Blocking blocking = blocking(fresh);
-        final List<String> blockers = blocking.sentences(RequestContext.currentLocale());
+        final List<String> blockers = blocking.sentences(RequestContext.currentLocale(), fresh.getKind());
         if (!blockers.isEmpty()) {
-            // The audit trail stays English whatever language the growls below are in.
-            audit(fresh, AuditOutcome.FAILURE, "refused: " + String.join(" | ", blocking.sentences(Locale.ENGLISH)));
+            // The audit trail stays English, and in the one wording, whatever the growls below say.
+            audit(fresh, AuditOutcome.FAILURE, "refused: " + String.join(" | ",
+                    blocking.sentences(Locale.ENGLISH, null)));
             for (final String blocker : blockers) {
                 PageFeedback.warn(Text.get("feedback.tripDeleteCommands.cannotDelete", blocker));
             }
@@ -222,7 +224,7 @@ public class TripDeleteCommands {
             final String summary = cascade(fresh);
             audit(fresh, AuditOutcome.SUCCESS, summary);
             log.warn("Trip {} ('{}') permanently deleted: {}", fresh.getId(), fresh.getTitle(), summary);
-            PageFeedback.info(Text.get("feedback.tripDeleteCommands.deleted", fresh.getTitle()));
+            PageFeedback.info(Text.forKind(fresh.getKind(), "feedback.tripDeleteCommands.deleted", fresh.getTitle()));
             return true;
         } catch (final RuntimeException ex) {
             log.error("Trip delete for {} did not finish", fresh.getId(), ex);
@@ -290,7 +292,7 @@ public class TripDeleteCommands {
     }
 
     private List<String> computeBlockers(final Trip trip) {
-        return blocking(trip).sentences(RequestContext.currentLocale());
+        return blocking(trip).sentences(RequestContext.currentLocale(), trip.getKind());
     }
 
     /**
@@ -299,19 +301,20 @@ public class TripDeleteCommands {
      */
     private record Blocking(int people, long approved, long livePayments, int liveTxs) {
 
-        List<String> sentences(final Locale locale) {
+        List<String> sentences(final Locale locale, final TripKind kind) {
             final List<String> blockers = new ArrayList<>();
             if (people > 0) {
-                blockers.add(Text.forLocale(locale, "feedback.tripDeleteCommands.peopleOnTrip", people));
+                blockers.add(Text.forKindIn(locale, kind, "feedback.tripDeleteCommands.peopleOnTrip", people));
             }
             if (approved > 0) {
-                blockers.add(Text.forLocale(locale, "feedback.tripDeleteCommands.approvedRegistrations", approved));
+                blockers.add(
+                        Text.forKindIn(locale, kind, "feedback.tripDeleteCommands.approvedRegistrations", approved));
             }
             if (livePayments > 0) {
-                blockers.add(Text.forLocale(locale, "feedback.tripDeleteCommands.livePayments", livePayments));
+                blockers.add(Text.forKindIn(locale, kind, "feedback.tripDeleteCommands.livePayments", livePayments));
             }
             if (liveTxs > 0) {
-                blockers.add(Text.forLocale(locale, "feedback.tripDeleteCommands.liveTransactions", liveTxs));
+                blockers.add(Text.forKindIn(locale, kind, "feedback.tripDeleteCommands.liveTransactions", liveTxs));
             }
             return blockers;
         }

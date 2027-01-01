@@ -674,10 +674,10 @@ public class WaiverCommands {
         }
         final WaiverDocument doc = tripDocument(trip, waiverId);
         if (doc == null || doc.isRetired()) {
-            return Text.get("feedback.waiverCommands.documentNotAvailable");
+            return Text.forKind(trip.getKind(), "feedback.waiverCommands.documentNotAvailable");
         }
         if (trip.waiver(waiverId) != null) {
-            return Text.get("feedback.waiverCommands.alreadyRequired", doc.getTitle());
+            return Text.forKind(trip.getKind(), "feedback.waiverCommands.alreadyRequired", doc.getTitle());
         }
         final List<TripWaiver> pins = new ArrayList<>(trip.getWaivers());
         pins.add(TripWaiver.builder().waiverId(waiverId).version(doc.getCurrentNumber()).acceptOlder(true)
@@ -761,12 +761,12 @@ public class WaiverCommands {
                 final Trip fresh = stored.get();
                 fresh.setWaivers(pins);
                 if (!dao.saveTrip(fresh)) {
-                    return Text.get("feedback.waiverCommands.tripNotSaved");
+                    return Text.forKind(trip.getKind(), "feedback.waiverCommands.tripNotSaved");
                 }
             }
         } catch (final IOException | RuntimeException ex) {
             log.error("Saving the required documents of trip {} failed", trip.getId(), ex);
-            return Text.get("feedback.waiverCommands.tripNotSaved");
+            return Text.forKind(trip.getKind(), "feedback.waiverCommands.tripNotSaved");
         }
         trip.setWaivers(pins);
         auditSource.get().waiver(AuditEventBuilder.TARGET_TRIP, trip.getId(), trip.getOrgId(),
@@ -891,8 +891,8 @@ public class WaiverCommands {
             return new AcceptResult(AcceptResult.NOT_ALLOWED, Text.get("feedback.waiverCommands.signInToAgree"), null);
         }
         if (trip == null || subject == null) {
-            return new AcceptResult(AcceptResult.NOT_FOUND, Text.get("feedback.waiverCommands.unknownTripOrTraveler"),
-                    null);
+            return new AcceptResult(AcceptResult.NOT_FOUND, Text.forKind(trip == null ? null : trip.getKind(),
+                    "feedback.waiverCommands.unknownTripOrTraveler"), null);
         }
         if (!agreed || !authorityAttested) {
             return new AcceptResult(AcceptResult.MISSING_ATTESTATION,
@@ -901,7 +901,8 @@ public class WaiverCommands {
         final Person me = DAO.getInstance().getPerson(caller.personId(), Cached.NO).orElse(null);
         if (me == null || !mayActFor(caller, me, subject)) {
             // A signature names a real signer: an account with no person row (a bare site-admin login) cannot sign.
-            return new AcceptResult(AcceptResult.NOT_ALLOWED, Text.get("feedback.waiverCommands.cannotSignFor"), null);
+            return new AcceptResult(AcceptResult.NOT_ALLOWED,
+                    Text.forKind(trip.getKind(), "feedback.waiverCommands.cannotSignFor"), null);
         }
         final TripWaiver pin = trip.waiver(waiverId);
         if (pin == null || pin.getVersion() != version) {
@@ -913,7 +914,7 @@ public class WaiverCommands {
         final Person traveler = DAO.getInstance().getPerson(subject, Cached.NO).orElse(null);
         if (text == null || traveler == null) {
             return new AcceptResult(AcceptResult.NOT_FOUND,
-                    Text.get("feedback.waiverCommands.unknownDocumentOrTraveler"), null);
+                    Text.forKind(trip.getKind(), "feedback.waiverCommands.unknownDocumentOrTraveler"), null);
         }
         final ClientInfo from = (client == null) ? new ClientInfo(WaiverAcceptance.Client.API, null, null) : client;
         final WaiverAcceptance row = WaiverAcceptance.builder()

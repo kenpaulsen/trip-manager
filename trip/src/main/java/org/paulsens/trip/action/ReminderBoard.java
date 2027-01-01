@@ -19,6 +19,7 @@ import org.paulsens.trip.model.EnumLabels;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.ReminderSend;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.model.TripReminder;
 import org.paulsens.trip.model.TripReminderPlan;
 import org.paulsens.trip.reminder.TriggeredSend;
@@ -217,19 +218,20 @@ public final class ReminderBoard {
         final String to = (row == null || row.getToEmail() == null) ? "" : row.getToEmail();
         final String name = (entry.name() == null) ? "" : entry.name();
         final String action = actionOf(reminder, entry, sendable);
+        final TripKind kind = (trip == null) ? null : trip.getKind();
         return ReminderViews.PersonLine.builder()
                 .personId((entry.personId() == null) ? "" : entry.personId().getValue())
                 .name(name)
                 .when((entry.at() == null) ? "" : momentText.apply(entry.at()))
                 .whenIso((entry.at() == null) ? "" : entry.at().toString())
-                .note(noteOf(reminder, entry, paused))
+                .note(noteOf(reminder, entry, paused, kind))
                 .to((addressesShown || to.isBlank()) ? to : ReminderRecipients.ADDRESS_HIDDEN)
                 .stateLabel(stateLabel(state, paused))
                 .stateClass((state == State.COMING && paused) ? "off" : state.styleClass())
                 .seg(state.segment())
                 .action(action)
                 .actionLabel(actionLabelOf(action))
-                .actionConfirm(actionConfirmOf(action, name))
+                .actionConfirm(actionConfirmOf(action, name, kind))
                 .key((row == null) ? "" : row.getSortKey()).build();
     }
 
@@ -243,19 +245,20 @@ public final class ReminderBoard {
         };
     }
 
-    private static String actionConfirmOf(final String action, final String name) {
+    private static String actionConfirmOf(final String action, final String name, final TripKind kind) {
         return switch (action) {
             case "again" -> Text.get("feedback.reminderCommands.resendConfirm", name);
-            case "allow" -> Text.get("feedback.reminderCommands.allowResendConfirm");
+            case "allow" -> Text.forKind(kind, "feedback.reminderCommands.allowResendConfirm");
             case "send" -> Text.get("feedback.reminderCommands.sendOneConfirm", name);
             default -> "";
         };
     }
 
-    private static String noteOf(final TripReminder reminder, final Entry entry, final boolean paused) {
+    private static String noteOf(final TripReminder reminder, final Entry entry, final boolean paused,
+            final TripKind kind) {
         final ReminderSend row = entry.row();
         if (entry.state() == State.NO_FLIGHT) {
-            return Text.get("feedback.reminderCommands.noteAddFlight");
+            return Text.forKind(kind, "feedback.reminderCommands.noteAddFlight");
         }
         if (row != null && row.isAgain()) {
             return Text.get("feedback.reminderCommands.noteAgain");

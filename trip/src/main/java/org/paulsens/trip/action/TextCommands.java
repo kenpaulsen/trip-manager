@@ -78,14 +78,26 @@ public class TextCommands {
     }
 
     /**
+     * {@link #html} for a sentence about ONE trip that carries markup: worded for the trip's kind as
+     * {@link #forTrip} words a plain one, and escaped as {@link #html} escapes, every argument and never the
+     * bundle's own markup. {@code <h:outputText value="#{text.htmlForTrip(theTrip, 'k', name)}" escape="false"/>}.
+     */
+    public String htmlForTrip(final Trip trip, final String key, final Object... args) {
+        return MailTemplates.html(RequestContext.currentLocale(),
+                Text.keyForKind(trip == null ? null : trip.getKind(), key), args).html();
+    }
+
+    /**
      * A message for STAFF (a page's notice to the office), known by the address it is sent to: in that person's
      * own language when the address is one account's and the sending site offers it, else English
      * ({@link ReaderLanguage#ofStaffAddress}). Never the request's language: the office is not the one on the
-     * page. The sender is {@code trip}'s organization, or this site's when there is no trip.
+     * page. The sender is {@code trip}'s organization, or this site's when there is no trip, and a notice about
+     * a trip is worded for its kind as {@link #forTrip} words a page's sentence.
      */
     public String forStaff(final String address, final Trip trip, final String key, final Object... args) {
         final Organization org = trip != null ? trip.getOrganization() : siteOrganization();
-        return Text.forLocale(ReaderLanguage.ofStaffAddress(address, org), key, args);
+        return Text.forKindIn(ReaderLanguage.ofStaffAddress(address, org),
+                trip == null ? null : trip.getKind(), key, args);
     }
 
     /** The organization whose site this request is on; null on the shared and marketing sites. */
@@ -108,7 +120,10 @@ public class TextCommands {
     /**
      * The script around the words: {@code window.TripText}, read by every script on the page (its API is the head
      * comment of the pages repo's {@code WEB-INF/tripText.xhtml}). A plural picks its form with
-     * {@code Intl.PluralRules} for the page's lang and falls back to the {@code .other} key.
+     * {@code Intl.PluralRules} for the page's lang and falls back to the {@code .other} key. {@code forKind} is
+     * {@link Text#keyForKind} in the browser: the key's wording for the kind's name the page hands the script
+     * ({@code CONFERENCE}) where the bundle has one, else the key, so a sentence with no wording, a pilgrimage
+     * and a page that named no kind all read as {@code get} does.
      */
     private static final String SCRIPT_HEAD = """
             window.TripText = (function (messages) {
@@ -134,7 +149,12 @@ public class TextCommands {
                     var key = messages[base + '.' + category] === undefined ? base + '.other' : base + '.' + category;
                     return get.apply(null, [key, count].concat(slice.call(arguments, 2)));
                 }
-                return { get: get, plural: plural };
+                function forKind(kind, key) {
+                    var worded = kind ? key + '.' + String(kind).replace(/_/g, '') : key;
+                    return get.apply(null, [messages[worded] === undefined ? key : worded]
+                            .concat(slice.call(arguments, 2)));
+                }
+                return { get: get, plural: plural, forKind: forKind };
             })(""";
     private static final String SCRIPT_TAIL = ");\n";
 

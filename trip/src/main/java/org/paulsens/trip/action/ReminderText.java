@@ -43,6 +43,15 @@ public final class ReminderText {
             return Text.get(helpKey);
         }
 
+        /**
+         * The help's message key, for a page that holds ONE trip: it reads the key for that trip's kind
+         * ({@code text.forTrip}), so a conference's field is described in a conference's words. The token list
+         * itself knows no trip, which is why {@link #getHelp} reads the plain sentence.
+         */
+        public String getHelpKey() {
+            return helpKey;
+        }
+
         /** The token as it is typed: {@code {{name}}}. */
         public String getMarkup() {
             return "{{" + name + "}}";

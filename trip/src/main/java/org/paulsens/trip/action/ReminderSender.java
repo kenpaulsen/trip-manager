@@ -220,7 +220,7 @@ public class ReminderSender {
         }
         final String from = fromSource.apply(trip, plan);
         if (from == null || from.isBlank()) {
-            return new Ready(Text.get("feedback.reminderCommands.noFromNotSent"), null, null,
+            return new Ready(Text.forKind(trip.getKind(), "feedback.reminderCommands.noFromNotSent"), null, null,
                     null);
         }
         // Cleaned ONCE here, on the way out, and merged per traveler in sendOne with ReminderText.render: the

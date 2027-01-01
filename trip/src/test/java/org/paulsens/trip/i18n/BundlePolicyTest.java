@@ -50,12 +50,17 @@ public class BundlePolicyTest {
      * is looked at and a fixed one cannot stay listed: the check fails on an entry that is no longer read that
      * way. Two reasons a read belongs here. ON PURPOSE: the sentence is about trips of any kind (the
      * account-deletion notice's table of one person's trips). NOT YET: the PDFs ({@code docs/i18n.md}, "A trip's
-     * kind", "Still to do"), which leave when they are worded.
+     * kind", "Still to do"), which leave when they are worded; the report PAGES that show the same labels
+     * already read them for the trip's kind.
      */
     private static final Map<String, Set<String>> STILL_PLAIN = Map.of(
             "org/paulsens/trip/action/AccountDeletionCommands.java", Set.of("common.trip"),
-            "org/paulsens/trip/action/BudgetPdf.java", Set.of("common.trip"),
-            "org/paulsens/trip/action/ExpenseReportPdf.java", Set.of("common.trip"));
+            "org/paulsens/trip/action/BudgetPdf.java", Set.of("common.trip", "pdf.budget.tripNights",
+                    "pdf.budget.paymentsDuringTrip", "pdf.budget.estimatedTripTotal"),
+            "org/paulsens/trip/action/ExpenseReportPdf.java", Set.of("common.trip", "pdf.expenseReport.tripCost"),
+            "org/paulsens/trip/action/RoomInvoicePdf.java",
+            Set.of("pdf.roomInvoice.invoiceTo", "pdf.roomInvoice.noRooms"),
+            "org/paulsens/trip/action/WaiverPdf.java", Set.of("common.traveler"));
     /**
      * The ways of asking that never look for a kind's wording: {@link #ASKED} without its kind forms, and the
      * helpers that take a locale and a key and format it themselves ({@code MailTemplates.html(locale, "k"},

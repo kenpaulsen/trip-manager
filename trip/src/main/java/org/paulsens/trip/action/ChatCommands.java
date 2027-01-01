@@ -37,6 +37,7 @@ import org.paulsens.trip.model.AuditOutcome;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Registration;
 import org.paulsens.trip.model.Trip;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.model.chat.ChatAppearance;
 import org.paulsens.trip.model.chat.ChatAttachment;
 import org.paulsens.trip.model.chat.ChatChannel;
@@ -427,12 +428,14 @@ public class ChatCommands {
             return Text.get("feedback.chatCommands.notAvailable");
         }
         final Instant now = Instant.now();
-        if (ChatVisibility.isArchived(channel, tripOf(channel), now)) {
-            return Text.get("feedback.chatCommands.closedTripOver");
+        final Trip trip = tripOf(channel);
+        final TripKind kind = (trip == null) ? null : trip.getKind();
+        if (ChatVisibility.isArchived(channel, trip, now)) {
+            return Text.forKind(kind, "feedback.chatCommands.closedTripOver");
         }
         if (channel.getSettings().getPostPolicy() == ChatSettings.PostPolicy.ADMINS_ONLY
                 && !canAdminister(tripId)) {
-            return Text.get("feedback.chatCommands.onlyTripAdminsPost");
+            return Text.forKind(kind, "feedback.chatCommands.onlyTripAdminsPost");
         }
         final ChatMembership row = membershipFor(channel.getId(), personId);
         // The send path's own denial answers the rest (muted, not a member, left, removed). This method spelled

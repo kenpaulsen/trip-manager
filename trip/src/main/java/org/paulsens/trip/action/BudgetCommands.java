@@ -43,6 +43,7 @@ import org.paulsens.trip.model.ReservationOffer;
 import org.paulsens.trip.model.SpendCategories;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripBudget;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.pay.BudgetMath;
 import org.paulsens.trip.pay.BudgetMath.LodgingFigures;
 import org.paulsens.trip.pay.BudgetMath.OtherItem;
@@ -178,10 +179,10 @@ public class BudgetCommands {
         page.setPeopleDiffers(page.getTripPeople() != budget.getPeople());
         page.setNightsDiffers(page.getTripNightsFromDates() != budget.getTripNights());
         final SpendCategories categories = SpendCategoryCommands.of(trip);
-        page.setSharedRows(rowsOf(budget, categories, budget.sharedLines()));
+        page.setSharedRows(rowsOf(budget, categories, budget.sharedLines(), trip.getKind()));
         page.setUnsplitLines(page.getSharedRows().stream().anyMatch(LineRow::isUnsplit));
         page.setSharedTotal(money(BudgetMath.sharedTotal(budget)));
-        page.setIndividualRows(rowsOf(budget, categories, budget.individualLines()));
+        page.setIndividualRows(rowsOf(budget, categories, budget.individualLines(), trip.getKind()));
         page.setIndividualExtras(money(BudgetMath.individualExtras(budget)));
         final long estimate = BudgetMath.estimatedPerPerson(budget);
         page.setEstimatedPerPerson(money(estimate));
@@ -189,7 +190,7 @@ public class BudgetCommands {
         page.setBudgetAboveEstimate(budget.getPerPersonBudgetCents() >= estimate);
         page.setToBill(money(budget.getToBillCents()));
         page.setToBillDollars(dollars(budget.getToBillCents()));
-        fillLodging(page, budget, offers);
+        fillLodging(page, budget, offers, trip.getKind());
         final long leftOver = BudgetMath.budgetLeftOver(budget);
         page.setBudgetLeftOver(money(leftOver));
         page.setLeftOverNegative(leftOver < 0);
@@ -199,12 +200,12 @@ public class BudgetCommands {
         fillToBill(page, budget, figures);
         final List<PayeeTotal> payees = BudgetMath.payeeTotals(budget, categories, figures, hotel);
         for (final PayeeTotal payee : payees) {
-            page.getPayees().add(payeeRow(payee));
+            page.getPayees().add(payeeRow(payee, trip.getKind()));
         }
         final List<OtherItem> others = BudgetMath.otherItems(budget, categories, figures,
                 line -> lodgingLabel(line, offers.get(line.getOfferId())), hotel);
         for (final OtherItem item : others) {
-            page.getOtherRows().add(otherRow(item));
+            page.getOtherRows().add(otherRow(item, trip.getKind()));
         }
         long revenue = 0L;
         for (final BudgetLodgingLine line : budget.getLodging()) {
@@ -236,34 +237,34 @@ public class BudgetCommands {
         page.setEstimatedGroundPerPerson(money(BudgetMath.estimatedGroundPerPerson(budget, lodgingCost)));
     }
 
-    private static PayeeRow payeeRow(final PayeeTotal payee) {
+    private static PayeeRow payeeRow(final PayeeTotal payee, final TripKind kind) {
         final PayeeRow row = new PayeeRow();
         row.setName(payee.name());
         row.setCategory(payee.categories());
         row.setItems(payee.items());
         row.setAmount(money(payee.cents()));
-        row.setFullNote(fullNote(payee.cents(), payee.fullCents()));
+        row.setFullNote(fullNote(payee.cents(), payee.fullCents(), kind));
         return row;
     }
 
-    private static OtherRow otherRow(final OtherItem item) {
+    private static OtherRow otherRow(final OtherItem item, final TripKind kind) {
         final OtherRow row = new OtherRow();
         row.setName(item.name());
         row.setCategory(item.category());
         row.setPayee(item.payee());
         row.setAmount(money(item.cents()));
-        row.setFullNote(fullNote(item.cents(), item.fullCents()));
+        row.setFullNote(fullNote(item.cents(), item.fullCents(), kind));
         return row;
     }
 
     /** "including shared trip costs: $1,850.00" for an amount a split line made smaller; null otherwise. */
-    private static String fullNote(final long cents, final long fullCents) {
+    private static String fullNote(final long cents, final long fullCents, final TripKind kind) {
         return (fullCents == cents) ? null
-                : Text.get("feedback.budgetCommands.includingSharedTripCosts", money(fullCents));
+                : Text.forKind(kind, "feedback.budgetCommands.includingSharedTripCosts", money(fullCents));
     }
 
     private void fillLodging(final BudgetPage page, final TripBudget budget,
-            final Map<String, ReservationOffer> offers) {
+            final Map<String, ReservationOffer> offers, final TripKind kind) {
         long revenue = 0L;
         long cost = 0L;
         for (final BudgetLodgingLine line : budget.getLodging()) {
@@ -274,7 +275,8 @@ public class BudgetCommands {
             final LodgingRow row = lodgingRow(budget, line, offer, figures);
             page.getLodgingRows().add(row);
             if (row.isDeletedOption()) {
-                page.getWarnings().add(Text.get("feedback.budgetCommands.warnOptionGone", row.getLabel()));
+                page.getWarnings().add(
+                        Text.forKind(kind, "feedback.budgetCommands.warnOptionGone", row.getLabel()));
             } else {
                 if (row.isPriceMissing()) {
                     page.getWarnings().add(Text.get("feedback.budgetCommands.warnNoPrice", row.getLabel()));
@@ -362,7 +364,7 @@ public class BudgetCommands {
     }
 
     private static List<LineRow> rowsOf(final TripBudget budget, final SpendCategories categories,
-            final List<BudgetLine> lines) {
+            final List<BudgetLine> lines, final TripKind kind) {
         final int tripNights = budget.getTripNights();
         final List<LineRow> rows = new ArrayList<>();
         for (int i = 0; i < lines.size(); i++) {
@@ -378,7 +380,7 @@ public class BudgetCommands {
             if (line.isSplit()) {
                 row.setIndividualLabel(Text.get("feedback.budgetCommands.individualCosts",
                         money(line.payableCents())));
-                row.setSharedTripLabel(Text.get("feedback.budgetCommands.sharedTripCosts",
+                row.setSharedTripLabel(Text.forKind(kind, "feedback.budgetCommands.sharedTripCosts",
                         money(line.getSharedTripCents())));
             }
             row.setUnsplit(couldBeSplit(line, categories));
@@ -704,15 +706,15 @@ public class BudgetCommands {
         }
         final TripBudget from = DAO.getInstance().getTripBudget(fromTripId, Cached.NO).orElse(null);
         if (from == null || from.getLines().isEmpty()) {
-            return refuse(Text.get("feedback.budgetCommands.cloneNothing"));
+            return refuse(Text.forKind(source.getKind(), "feedback.budgetCommands.cloneNothing"));
         }
         final TripBudget budget = budgetOrDefault(trip, Cached.NO);
         budget.setPerPersonBudgetCents(from.getPerPersonBudgetCents());
         budget.setToBillCents(from.getToBillCents());
         budget.getLines().addAll(copies(from.getLines()));
         final String done = from.hasLodging()
-                ? Text.get("feedback.budgetCommands.clonedWithoutLodging", source.getTitle())
-                : Text.get("feedback.budgetCommands.cloned", source.getTitle());
+                ? Text.forKind(trip.getKind(), "feedback.budgetCommands.clonedWithoutLodging", source.getTitle())
+                : Text.forKind(source.getKind(), "feedback.budgetCommands.cloned", source.getTitle());
         return persist(trip, budget, PageFeedback::refuse, "cloned " + from.getLines().size() + " lines from '"
                 + source.getTitle() + "'", done);
     }
@@ -887,7 +889,7 @@ public class BudgetCommands {
         if (trip == null) {
             return false;
         }
-        final String problem = inputsProblem(form);
+        final String problem = inputsProblem(form, trip.getKind());
         if (problem != null) {
             return refuse(problem);
         }
@@ -900,12 +902,12 @@ public class BudgetCommands {
                 Text.get("feedback.budgetCommands.inputsSaved"));
     }
 
-    private static String inputsProblem(final InputsForm form) {
+    private static String inputsProblem(final InputsForm form, final TripKind kind) {
         if (form.getPeople() < 0 || form.getPeople() > MAX_PEOPLE) {
             return Text.get("feedback.budgetCommands.peopleFromZero", String.valueOf(MAX_PEOPLE));
         }
         if (form.getTripNights() < 0 || form.getTripNights() > MAX_NIGHTS) {
-            return Text.get("feedback.budgetCommands.tripNightsRange", MAX_NIGHTS);
+            return Text.forKind(kind, "feedback.budgetCommands.tripNightsRange", MAX_NIGHTS);
         }
         final String budget = dollarsProblem("feedback.moneyForms.perPersonBudgetRange", form.getPerPersonBudget());
         return (budget != null) ? budget : dollarsProblem("feedback.moneyForms.toBillRange", form.getToBill());
@@ -1109,7 +1111,7 @@ public class BudgetCommands {
         final ReservationOffer offer = (form.getOfferId() == null) ? null
                 : offersById(tripId).get(form.getOfferId());
         if (offer == null) {
-            return refuseInto(refusal, Text.get("feedback.budgetCommands.chooseLodgingOption"));
+            return refuseInto(refusal, Text.forKind(trip.getKind(), "feedback.budgetCommands.chooseLodgingOption"));
         }
         refreshFlags(form, offer);
         final String problem = lodgingProblem(form);

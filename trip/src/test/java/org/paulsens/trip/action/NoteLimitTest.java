@@ -9,6 +9,7 @@ import org.paulsens.trip.dynamo.FakeData;
 import org.paulsens.trip.model.Person;
 import org.paulsens.trip.model.Trip;
 import org.paulsens.trip.model.TripEvent;
+import org.paulsens.trip.model.TripKind;
 import org.paulsens.trip.util.RichText;
 import org.testng.Assert;
 import org.testng.annotations.BeforeClass;
@@ -139,6 +140,17 @@ public class NoteLimitTest {
         Assert.assertNull(NoteLimit.roomProblem(over, who, "Seat 15C"));
         Assert.assertNull(NoteLimit.roomProblem(over, who, ""));
         Assert.assertNotNull(NoteLimit.roomProblem(over, who, "Seat 15C, aisle"));
+    }
+
+    /** A full event names whom to ask in the words of the trip's kind: a conference has no "trip's organizer". */
+    @Test
+    public void aFullEventNamesTheOrganizerInTheKindsWords() {
+        final Map<Person.Id, String> full = Map.of(Person.Id.newInstance(),
+                "\"".repeat(NoteLimit.MAX_EVENT_BYTES / 2));
+        Assert.assertEquals(NoteLimit.roomProblem(full, who, "n"),
+                "This event has no room left for this note. Try a shorter one, or ask the trip's organizer.");
+        Assert.assertEquals(NoteLimit.roomProblem(full, who, "n", TripKind.CONFERENCE),
+                "This event has no room left for this note. Try a shorter one, or ask the conference's organizer.");
     }
 
     /** Only a missing event has no reason to show beside the text: a save that failed keeps the text for a retry. */
